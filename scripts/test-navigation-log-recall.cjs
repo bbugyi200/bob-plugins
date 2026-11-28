@@ -213,3 +213,22 @@ test("a stale catalog refresh waits while recalling, then re-ranks after Esc", (
   recall.detach();
 });
 
+
+test("recall overlay stamps every kind with minutes and ages follow the last_used shape", () => {
+  const at = new Date(2026, 10, 19, 10, 5).toISOString();
+  for (const kind of ["work", "rotten", "schedule", "cancel"]) {
+    const stamped = helpers.logRecallOverlayStamp({ at }, kind);
+    assert.match(stamped, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, kind);
+  }
+  const now = new Date(2026, 10, 19, 12, 0);
+  const precisionFor = (lastUsed) =>
+    String(lastUsed || "").includes(":") ? "minute" : "day";
+  assert.equal(
+    helpers.formatLogRecallAge({ last_used: "2026-11-19 10:00" }, precisionFor("2026-11-19 10:00"), now),
+    "2h",
+  );
+  assert.equal(
+    helpers.formatLogRecallAge({ last_used: "2026-11-18" }, precisionFor("2026-11-18"), now),
+    "yesterday",
+  );
+});

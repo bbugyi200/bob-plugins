@@ -214,12 +214,24 @@ function rottenLogEntryCount(value) {
   return count;
 }
 
+function isValidRottenLogTimeText(value) {
+  const match = /^(\d{2}):(\d{2})$/.exec(String(value || ""));
+  if (!match) return false;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
+}
+
 function parseRottenLogEntryBullet(line) {
   const match = ROTTEN_LOG_ENTRY_RE.exec(String(line || ""));
   if (!match) return null;
   const groups = match.groups || {};
   const { indent, marker, date } = groups;
-  const base = { indent, marker, date };
+  const rawTime = groups.time === undefined || groups.time === null
+    ? null
+    : String(groups.time);
+  if (rawTime !== null && !isValidRottenLogTimeText(rawTime)) return null;
+  const base = { indent, marker, date, time: rawTime };
   const kept = (reason, count, rung) => {
     if (count === null) return null;
     return Object.freeze({ ...base, reason, keeps: count, rung,
@@ -374,6 +386,21 @@ function planFreshStampBatchWithLogs(content, targets, stamper, dateText, option
   return { ...plan, content: lines.join(lineEnding), workLogWrittenCount: 0, rottenLogWrittenCount };
 }
 
+// Display-only date for one Rotten Log entry: the short date plus the
+// stamp time when it has one (`Nov 28 14:32`), else the short date
+// alone (`Nov 28`). One helper so the card header and the EARLIER KEEPS
+// rows cannot drift. Never throws.
+function formatRottenLogDisplayDate(date, time) {
+  try {
+    const base = reviewShortDate(date);
+    const stamp = String(time === undefined || time === null ? "" : time);
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(stamp)) return base;
+    return `${base} ${stamp}`;
+  } catch (error) {
+    return reviewShortDate(date);
+  }
+}
+
 // Display-only card header for the logged keeps: per-rung tallies plus
 // the newest entry, or "" when nothing is logged. Ambiguous markers
 // report unreadable; the stage submit stays disabled because the
@@ -385,7 +412,7 @@ function buildFreshnessDecayRottenHeaderLine(history) {
   const tallies = formatRottenLogRungTallies(entries);
   const last = entries[0] || {};
   const tail = tallies ? `🥀 ${tallies} · last ` : "🥀 last ";
-  return `${tail}${reviewShortDate(last.date)} — ${last.reason}`;
+  return `${tail}${formatRottenLogDisplayDate(last.date, last.time)} — ${last.reason}`;
 }
 
 // One rung's allowance subtitle: `keep 1 of 2 in Next`, `keep 2 of 2
@@ -467,7 +494,7 @@ function buildRottenKeepPromptModel(options = {}) {
     destinationText: history.status === "missing" || history.status === "none"
       ? "Adds 🥀 ROTTEN LOG as the task's last child" : "Prepends under 🥀 ROTTEN LOG",
     historyRows: entries.slice(0, 3).map((item) => ({
-      date: reviewShortDate(item.date), reason: item.reason,
+      date: formatRottenLogDisplayDate(item.date, item.time), reason: item.reason,
       kept: item.kind === "stayed" ? `stayed in ${item.rung} after ${item.keeps} keep${item.keeps === 1 ? "" : "s"}`
         : item.kind === "step" || item.kind === "reroll" || item.kind === "drop" ? item.reason
         : item.keeps === null || item.keeps === undefined ? `kept in ${item.rung || "Next"}`

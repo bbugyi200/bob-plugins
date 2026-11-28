@@ -87,6 +87,7 @@ const {
   freshnessTaskStatus,
   freshnessMarkRottenLogHistory,
   freshnessMarkRottenLogLine,
+  freshnessMarkRottenLogShortDate,
   freshnessMarkRottenLogSummary,
   freshnessMarkRottenLogTallies,
   freshnessRottenParseEntry,
@@ -99,7 +100,7 @@ test("shared grammar fixture round-trips parse vectors and tallies", () => {
     const parsed = freshnessRottenParseEntry(vector.line);
     assert.ok(parsed, "parses: " + vector.line);
     assert.deepEqual(
-      { date: parsed.date, reason: parsed.reason, keeps: parsed.keeps, rung: parsed.rung, lane: parsed.lane, kind: parsed.kind },
+      { date: parsed.date, time: parsed.time, reason: parsed.reason, keeps: parsed.keeps, rung: parsed.rung, lane: parsed.lane, kind: parsed.kind },
       vector.entry,
       "fields: " + vector.line,
     );
@@ -862,7 +863,7 @@ test("rotten marker vectors reject mismatched emoji and missing spaces", () => {
   const nextHistory = freshnessMarkRottenLogHistory(next.split("\n"), 0);
   assert.equal(nextHistory.status, "ok");
   assert.deepEqual(nextHistory.entries[0], {
-    date: "2026-10-16", reason: "still needed", keeps: null,
+    date: "2026-10-16", time: null, reason: "still needed", keeps: null,
     rung: "Next", lane: "next", kind: "kept",
   });
   assert.equal(
@@ -898,3 +899,42 @@ test("rotten line splices before the action line and reaches aria-label", () => 
   assert.equal(el.attrs["aria-label"], withRotten.tooltip);
 });
 // __FRESHNESS_MARK_TEST_END__
+
+test("stamped rotten entries parse with time and render it in the tooltip line", () => {
+  const stamped = freshnessRottenParseEntry(
+    "\t\t- *2026-11-28 14:32* — Still blocked · kept 2× in Next",
+  );
+  assert.ok(stamped);
+  assert.equal(stamped.date, "2026-11-28");
+  assert.equal(stamped.time, "14:32");
+  const legacy = freshnessRottenParseEntry(
+    "\t\t- *2026-10-16* — old · kept 2×",
+  );
+  assert.ok(legacy);
+  assert.equal(legacy.time, null);
+  const history = freshnessMarkRottenLogHistory(
+    "- [ ] #task T\n\t- 🥀 **ROTTEN LOG**\n\t\t- *2026-11-28 14:32* — newest · kept 2× in Next\n\t\t- *2026-10-16* — oldest · kept 1×\n".split("\n"),
+    0,
+  );
+  assert.equal(history.status, "ok");
+  assert.equal(
+    freshnessMarkRottenLogLine(history, "2026-11-28"),
+    "🥀 Next 1 · Ready 1 · last Nov 28 14:32 — newest",
+  );
+  assert.equal(
+    freshnessMarkRottenLogShortDate("2026-11-28", "2026-11-28", "14:32"),
+    "Nov 28 14:32",
+  );
+  assert.equal(
+    freshnessMarkRottenLogShortDate("2026-11-28 14:32", "2026-11-28"),
+    "Nov 28 14:32",
+  );
+  assert.equal(
+    freshnessMarkRottenLogShortDate("2025-12-30", "2026-11-28", "09:05"),
+    "Dec 30, 2025 09:05",
+  );
+  assert.equal(
+    freshnessMarkRottenLogShortDate("2026-11-28", "2026-11-28"),
+    "Nov 28",
+  );
+});

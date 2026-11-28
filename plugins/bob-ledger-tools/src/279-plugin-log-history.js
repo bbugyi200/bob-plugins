@@ -54,12 +54,12 @@ function logHistoryDecodeReport(stdout, stderr) {
   return { ok: true, report: body };
 }
 
-function logHistoryStampForOverlay(at, kind) {
+function logHistoryStampForOverlay(at) {
   const date = new Date(at);
   if (!Number.isFinite(date.getTime())) return String(at || "");
   const pad = (value) => String(value).padStart(2, "0");
   const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  return kind === "work" ? `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}` : day;
+  return `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function logHistoryPhraseFromOverlay(entry, recencyRank, kind) {

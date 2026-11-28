@@ -28,12 +28,12 @@ function logRecallOverlayEntries(overlay, kind) {
   return overlay && Array.isArray(overlay[kind]) ? overlay[kind] : [];
 }
 
-function logRecallOverlayStamp(entry, kind) {
+function logRecallOverlayStamp(entry) {
   const date = new Date(entry.at);
   if (!Number.isFinite(date.getTime())) return entry.at;
   const pad = (value) => String(value).padStart(2, "0");
   const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  return kind === "work" ? `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}` : day;
+  return `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function logRecallWordPrefix(text, query) {

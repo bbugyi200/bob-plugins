@@ -15312,7 +15312,7 @@ function buildFreshnessMarkElement(doc, model, options) {
 const FRESHNESS_ROTTEN_PARENT_RE =
   /^(?<indent>\s*(?:>\s*)*)(?<marker>(?:[-*+]|\d+[.)]))[ \t]+(?<emoji>🥀\uFE0F?[ \t]+)?\*\*(?<label>ROTTEN LOG|Rotten log):?\*\*[ \t]*$/;
 const FRESHNESS_ROTTEN_ENTRY_RE =
-  /^(?<indent>\s*(?:>\s*)*)(?<marker>(?:[-*+]|\d+[.)]))[ \t]+\*(?<date>\d{4}-\d{2}-\d{2})\* — (?:(?<keptReason>.+) · kept (?<keptCount>\d{1,3})× in (?<keptRung>WIP|Next|Ready)|(?<keptAtReason>.+) · kept (?<keptAtCount>\d{1,3})× at (?<keptAtRung>[^·\n]+?)|(?<legacyReason>.+) · kept (?<legacyCount>\d{1,3})×|(?<nextReason>.+) · kept in (?<lane>Next)|(?<stayReason>.+) · stayed in (?<stayRung>WIP|Next|Ready) after (?<stayCount>\d{1,3}) keeps?|(?<stayAtReason>.+) · stayed at (?<stayAtRung>[^·\n]+?) after (?<stayAtCount>\d{1,3}) keeps?|🍂\uFE0F? rolled again at (?<rerollAt>[^·\n]+?) · after (?<rerollCount>\d{1,3}) keeps?|🍂\uFE0F? (?<dropFrom>.+?) → dropped · after (?<dropCount>\d{1,3}) keeps?|🍂\uFE0F? (?<stepFrom>.+?) → (?<stepTo>.+?) · after (?<stepCount>\d{1,3}) keeps?)$/;
+  /^(?<indent>\s*(?:>\s*)*)(?<marker>(?:[-*+]|\d+[.)]))[ \t]+\*(?<date>\d{4}-\d{2}-\d{2})(?: (?<time>\d{2}:\d{2}))?\* — (?:(?<keptReason>.+) · kept (?<keptCount>\d{1,3})× in (?<keptRung>WIP|Next|Ready)|(?<keptAtReason>.+) · kept (?<keptAtCount>\d{1,3})× at (?<keptAtRung>[^·\n]+?)|(?<legacyReason>.+) · kept (?<legacyCount>\d{1,3})×|(?<nextReason>.+) · kept in (?<lane>Next)|(?<stayReason>.+) · stayed in (?<stayRung>WIP|Next|Ready) after (?<stayCount>\d{1,3}) keeps?|(?<stayAtReason>.+) · stayed at (?<stayAtRung>[^·\n]+?) after (?<stayAtCount>\d{1,3}) keeps?|🍂\uFE0F? rolled again at (?<rerollAt>[^·\n]+?) · after (?<rerollCount>\d{1,3}) keeps?|🍂\uFE0F? (?<dropFrom>.+?) → dropped · after (?<dropCount>\d{1,3}) keeps?|🍂\uFE0F? (?<stepFrom>.+?) → (?<stepTo>.+?) · after (?<stepCount>\d{1,3}) keeps?)$/;
 const FRESHNESS_ROTTEN_LIST_ITEM_RE =
   /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s/;
 
@@ -15405,14 +15405,30 @@ function freshnessRottenEntryCount(value) {
   return count;
 }
 
+function freshnessRottenTimeOrNull(value) {
+  if (value === undefined || value === null) return null;
+  const text = String(value);
+  const match = /^(\d{2}):(\d{2})$/.exec(text);
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (!(hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59)) return null;
+  return text;
+}
+
 function freshnessRottenParseEntry(line) {
   try {
     const match = FRESHNESS_ROTTEN_ENTRY_RE.exec(String(line || ""));
     if (!match) return null;
     const groups = (match && match.groups) || {};
+    const rawTime = groups.time === undefined || groups.time === null
+      ? null
+      : String(groups.time);
+    if (rawTime !== null && freshnessRottenTimeOrNull(rawTime) === null) return null;
+    const time = rawTime;
     const kept = (reason, count, rung) => {
       if (count === null || !reason) return null;
-      return { date: groups.date, reason, keeps: count, rung,
+      return { date: groups.date, time, reason, keeps: count, rung,
         lane: rung === "Next" ? "next" : null, kind: "kept" };
     };
     if (groups.keptRung !== undefined) {
@@ -15429,11 +15445,11 @@ function freshnessRottenParseEntry(line) {
     if (groups.lane !== undefined) {
       const reason = String(groups.nextReason || "").trim();
       if (!reason) return null;
-      return { date: groups.date, reason, keeps: null, rung: "Next", lane: "next", kind: "kept" };
+      return { date: groups.date, time, reason, keeps: null, rung: "Next", lane: "next", kind: "kept" };
     }
     const stayed = (reason, count, rung) => {
       if (count === null || !reason) return null;
-      return { date: groups.date, reason, keeps: count, rung,
+      return { date: groups.date, time, reason, keeps: count, rung,
         lane: rung === "Next" ? "next" : null, kind: "stayed" };
     };
     if (groups.stayRung !== undefined) {
@@ -15448,14 +15464,14 @@ function freshnessRottenParseEntry(line) {
       const rung = String(groups.rerollAt || "").trim();
       const count = freshnessRottenEntryCount(groups.rerollCount);
       if (!rung || count === null) return null;
-      return { date: groups.date, reason: `🍂 rolled again at ${rung}`, keeps: count, rung,
+      return { date: groups.date, time, reason: `🍂 rolled again at ${rung}`, keeps: count, rung,
         lane: rung === "Next" ? "next" : null, kind: "reroll" };
     }
     if (groups.dropFrom !== undefined) {
       const from = String(groups.dropFrom || "").trim();
       const count = freshnessRottenEntryCount(groups.dropCount);
       if (!from || count === null) return null;
-      return { date: groups.date, reason: `🍂 ${from} → dropped`, keeps: count, rung: from,
+      return { date: groups.date, time, reason: `🍂 ${from} → dropped`, keeps: count, rung: from,
         lane: from === "Next" ? "next" : null, kind: "drop" };
     }
     if (groups.stepFrom !== undefined) {
@@ -15463,7 +15479,7 @@ function freshnessRottenParseEntry(line) {
       const to = String(groups.stepTo || "").trim();
       const count = freshnessRottenEntryCount(groups.stepCount);
       if (!from || !to || count === null) return null;
-      return { date: groups.date, reason: `🍂 ${from} → ${to}`, keeps: count, rung: from,
+      return { date: groups.date, time, reason: `🍂 ${from} → ${to}`, keeps: count, rung: from,
         lane: from === "Next" ? "next" : null, kind: "step" };
     }
     return null;
@@ -15499,8 +15515,9 @@ function freshnessMarkRottenLogTallies(entries) {
 // `empty` (marker but no valid entries), `ok`, or `unknown`
 // (two or more direct-child markers). Only direct children of the task
 // count as markers, and only direct children of the marker count as
-// entries, each exactly `*YYYY-MM-DD* — <reason> · kept N×` with N
-// from 1 to 999, or `*YYYY-MM-DD* — <reason> · kept in Next`. Never throws.
+// entries, each `*YYYY-MM-DD* — <reason> · kept N×` (or the stamped
+// `*YYYY-MM-DD HH:MM* — …` form) with N from 1 to 999, or
+// `*YYYY-MM-DD* — <reason> · kept in Next`. Never throws.
 function freshnessMarkRottenLogHistory(lines, taskLine) {
   try {
     const source = Array.isArray(lines)
@@ -15538,10 +15555,19 @@ function freshnessMarkRottenLogHistory(lines, taskLine) {
 // Short `Oct 16` date for the rotten line, using the same
 // `FRESHNESS_MARK_MONTHS` names that `freshnessShortDate` uses but
 // without the weekday, with `, YYYY` appended when the year differs
-// from today's. Bad input yields null. Never throws.
-function freshnessMarkRottenLogShortDate(dateText, todayText) {
+// from today's, plus ` HH:MM` when the entry carries a stamp time
+// (`Oct 16 14:32`). `dateText` may be `YYYY-MM-DD` or the combined
+// `YYYY-MM-DD HH:MM` a stamped `<em>` holds; an explicit `timeText`
+// wins over the combined form. Bad input yields null. Never throws.
+function freshnessMarkRottenLogShortDate(dateText, todayText, timeText) {
   try {
-    const date = String(dateText || "");
+    let date = String(dateText || "");
+    let time = timeText === undefined || timeText === null ? "" : String(timeText);
+    const combined = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$/.exec(date);
+    if (combined) {
+      date = combined[1];
+      if (!time) time = combined[2];
+    }
     const today = String(todayText || "");
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
     if (!match) return null;
@@ -15549,12 +15575,13 @@ function freshnessMarkRottenLogShortDate(dateText, todayText) {
     const day = Number(match[3]);
     if (!Number.isInteger(month) || month < 1 || month > 12) return null;
     if (!Number.isInteger(day) || day < 1 || day > 31) return null;
+    if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return null;
     const name = FRESHNESS_MARK_MONTHS[month - 1];
     if (!name) return null;
     const base = `${name} ${day}`;
     const todayYear = /^(\d{4})-\d{2}-\d{2}$/.exec(today);
-    if (!todayYear) return base;
-    return todayYear[1] === match[1] ? base : `${base}, ${match[1]}`;
+    const dated = !todayYear ? base : todayYear[1] === match[1] ? base : `${base}, ${match[1]}`;
+    return time ? `${dated} ${time}` : dated;
   } catch (error) {
     return null;
   }
@@ -15588,7 +15615,7 @@ function freshnessMarkRottenLogLine(history, today) {
       : [];
     if (!entries.length) return null;
     const latest = entries[0] || {};
-    const date = freshnessMarkRottenLogShortDate(latest.date, today);
+    const date = freshnessMarkRottenLogShortDate(latest.date, today, latest.time);
     if (!date) return null;
     const rawReason = String(latest.reason || "").trim() || "🤷 no reason given";
     const reason = freshnessMarkRottenTruncateReason(rawReason);
@@ -169561,12 +169588,12 @@ function logHistoryDecodeReport(stdout, stderr) {
   return { ok: true, report: body };
 }
 
-function logHistoryStampForOverlay(at, kind) {
+function logHistoryStampForOverlay(at) {
   const date = new Date(at);
   if (!Number.isFinite(date.getTime())) return String(at || "");
   const pad = (value) => String(value).padStart(2, "0");
   const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  return kind === "work" ? `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}` : day;
+  return `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function logHistoryPhraseFromOverlay(entry, recencyRank, kind) {

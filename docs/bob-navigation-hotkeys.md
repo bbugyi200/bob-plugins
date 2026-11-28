@@ -450,7 +450,7 @@ Ready also offers Less often and explicit level picks; every rung offers
 Reword and Drop. Step, Stay, and Drop write a dated rung-qualified Rotten Log event with
 the task change in one undo step; Stay also stamps and clears the keep
 count. Lane steps write no Work Log. The card header shows per-rung tallies (`🥀 WIP 2 · Next 1 · last
-<date> — <reason>`) when the task has logged keeps. Esc returns from the Stay
+Nov 28 14:32 — <reason>`, `last Oct 16` before stamps) when the task has logged keeps. Esc returns from the Stay
 stage to the choices; a second Esc writes nothing. If the card is
 unavailable, the single keep uses the reason prompt and combined log write.
 Counted `N<Alt+F>` and Task Link sessions show one Keep reason prompt when

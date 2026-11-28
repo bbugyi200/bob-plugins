@@ -80,6 +80,7 @@
       "line": "\t\t- *2026-11-04* — still mid-refactor · kept 1× in WIP",
       "entry": {
         "date": "2026-11-04",
+        "time": null,
         "reason": "still mid-refactor",
         "keeps": 1,
         "rung": "WIP",
@@ -91,6 +92,7 @@
       "line": "\t\t- *2026-11-08* — waiting on Alice's review · kept 1× in Next",
       "entry": {
         "date": "2026-11-08",
+        "time": null,
         "reason": "waiting on Alice's review",
         "keeps": 1,
         "rung": "Next",
@@ -102,6 +104,7 @@
       "line": "\t\t- *2026-11-02* — still the primer · kept 3× in Ready",
       "entry": {
         "date": "2026-11-02",
+        "time": null,
         "reason": "still the primer",
         "keeps": 3,
         "rung": "Ready",
@@ -113,6 +116,7 @@
       "line": "\t\t- *2026-11-07* — defer a week · kept 1× at P2",
       "entry": {
         "date": "2026-11-07",
+        "time": null,
         "reason": "defer a week",
         "keeps": 1,
         "rung": "P2",
@@ -124,6 +128,7 @@
       "line": "\t\t- *2026-11-08* — 🤷 no reason given · kept 2× in WIP",
       "entry": {
         "date": "2026-11-08",
+        "time": null,
         "reason": "🤷 no reason given",
         "keeps": 2,
         "rung": "WIP",
@@ -135,6 +140,7 @@
       "line": "\t\t- *2026-11-09* — 🍂 WIP → Next · after 2 keeps",
       "entry": {
         "date": "2026-11-09",
+        "time": null,
         "reason": "🍂 WIP → Next",
         "keeps": 2,
         "rung": "WIP",
@@ -146,6 +152,7 @@
       "line": "\t\t- *2026-11-09* — 🍂 Ready → P1 · after 1 keep",
       "entry": {
         "date": "2026-11-09",
+        "time": null,
         "reason": "🍂 Ready → P1",
         "keeps": 1,
         "rung": "Ready",
@@ -157,6 +164,7 @@
       "line": "\t\t- *2026-11-09* — 🍂 P2 → P3 · after 2 keeps",
       "entry": {
         "date": "2026-11-09",
+        "time": null,
         "reason": "🍂 P2 → P3",
         "keeps": 2,
         "rung": "P2",
@@ -168,6 +176,7 @@
       "line": "\t\t- *2026-11-09* — 🍂 rolled again at P4 · after 2 keeps",
       "entry": {
         "date": "2026-11-09",
+        "time": null,
         "reason": "🍂 rolled again at P4",
         "keeps": 2,
         "rung": "P4",
@@ -179,6 +188,7 @@
       "line": "\t\t- *2026-11-09* — 🍂 Next → dropped · after 2 keeps",
       "entry": {
         "date": "2026-11-09",
+        "time": null,
         "reason": "🍂 Next → dropped",
         "keeps": 2,
         "rung": "Next",
@@ -190,6 +200,7 @@
       "line": "\t\t- *2026-11-08* — still the next thing · stayed in Next after 2 keeps",
       "entry": {
         "date": "2026-11-08",
+        "time": null,
         "reason": "still the next thing",
         "keeps": 2,
         "rung": "Next",
@@ -201,6 +212,7 @@
       "line": "\t\t- *2026-11-08* — holding · stayed at P1 after 1 keep",
       "entry": {
         "date": "2026-11-08",
+        "time": null,
         "reason": "holding",
         "keeps": 1,
         "rung": "P1",
@@ -212,6 +224,7 @@
       "line": "\t\t- *2026-10-16* — old reason · kept 2×",
       "entry": {
         "date": "2026-10-16",
+        "time": null,
         "reason": "old reason",
         "keeps": 2,
         "rung": "Ready",
@@ -223,11 +236,48 @@
       "line": "\t\t- *2026-10-16* — still needed · kept in Next",
       "entry": {
         "date": "2026-10-16",
+        "time": null,
         "reason": "still needed",
         "keeps": null,
         "rung": "Next",
         "lane": "next",
         "kind": "kept"
+      }
+    },
+    {
+      "line": "\t\t- *2026-11-28 14:32* — Still blocked on Ada · kept 2× in Next",
+      "entry": {
+        "date": "2026-11-28",
+        "time": "14:32",
+        "reason": "Still blocked on Ada",
+        "keeps": 2,
+        "rung": "Next",
+        "lane": "next",
+        "kind": "kept"
+      }
+    },
+    {
+      "line": "\t\t- *2026-11-09 08:05* — 🍂 Next → Ready · after 2 keeps",
+      "entry": {
+        "date": "2026-11-09",
+        "time": "08:05",
+        "reason": "🍂 Next → Ready",
+        "keeps": 2,
+        "rung": "Next",
+        "lane": "next",
+        "kind": "step"
+      }
+    },
+    {
+      "line": "\t\t- *2026-11-08 00:01* — holding · stayed at P1 after 1 keep",
+      "entry": {
+        "date": "2026-11-08",
+        "time": "00:01",
+        "reason": "holding",
+        "keeps": 1,
+        "rung": "P1",
+        "lane": null,
+        "kind": "stayed"
       }
     }
   ],
@@ -240,7 +290,10 @@
     "\t\t- *2026-10-16* — old reason · stayed in Next after 0 keeps",
     "\t\t- *2026-10-16* — old reason",
     "\t\t- 2026-10-16 — old reason · kept 2× in Ready",
-    "\t\t- *2026-10-16* - old reason · kept 2× in Ready"
+    "\t\t- *2026-10-16* - old reason · kept 2× in Ready",
+    "\t\t- *2026-11-28 9:05* — Still blocked · kept 1× in Next",
+    "\t\t- *2026-11-28 14:32:10* — Still blocked · kept 1× in Next",
+    "\t\t- *2026-11-28T14:32* — Still blocked · kept 1× in Next"
   ],
   "tallies": [
     {
@@ -261,6 +314,14 @@
         "\t\t- *2026-10-16* — old reason · kept 2×"
       ],
       "text": "Ready 3"
+    },
+    {
+      "lines": [
+        "\t\t- *2026-11-28 14:32* — Still blocked on Ada · kept 2× in Next",
+        "\t\t- *2026-11-08* — waiting on review · kept 1× in Next",
+        "\t\t- *2026-11-09 08:05* — 🍂 WIP → Next · after 2 keeps"
+      ],
+      "text": "WIP 1 · Next 2"
     }
   ]
 }

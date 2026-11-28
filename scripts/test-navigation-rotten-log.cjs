@@ -82,7 +82,7 @@ test("shared grammar fixture round-trips format and parse vectors", () => {
     const parsed = h.parseRottenLogEntryBullet(vector.line);
     assert.ok(parsed, "parses: " + vector.line);
     assert.deepEqual(
-      { date: parsed.date, reason: parsed.reason, keeps: parsed.keeps, rung: parsed.rung, lane: parsed.lane, kind: parsed.kind },
+      { date: parsed.date, time: parsed.time, reason: parsed.reason, keeps: parsed.keeps, rung: parsed.rung, lane: parsed.lane, kind: parsed.kind },
       vector.entry,
       "fields: " + vector.line,
     );
@@ -269,4 +269,38 @@ test("Work Log writes never file under the Rotten marker", () => {
     /did work/i,
     "no Work entry sits under the Rotten marker",
   );
+});
+
+test("stamped entries parse with time and render it in the header and rows", () => {
+  const stamped = h.parseRottenLogEntryBullet(
+    "\t\t- *2026-11-28 14:32* — Still blocked · kept 2× in Next",
+  );
+  assert.ok(stamped);
+  assert.equal(stamped.date, "2026-11-28");
+  assert.equal(stamped.time, "14:32");
+  const legacy = h.parseRottenLogEntryBullet(
+    "\t\t- *2026-10-16* — old · kept 2×",
+  );
+  assert.ok(legacy);
+  assert.equal(legacy.time, null);
+  for (const line of [
+    "\t\t- *2026-11-28 9:05* — one-digit · kept 1× in Next",
+    "\t\t- *2026-11-28 14:32:10* — seconds · kept 1× in Next",
+    "\t\t- *2026-11-28T14:32* — tee · kept 1× in Next",
+  ]) {
+    assert.equal(h.parseRottenLogEntryBullet(line), null, "rejects: " + line);
+  }
+  const history = h.readRottenLog(
+    "- [ ] #task T\n\t- 🥀 **ROTTEN LOG**\n\t\t- *2026-11-28 14:32* — newest · kept 2× in Next\n\t\t- *2026-10-16* — oldest · kept 1×\n",
+    0,
+  );
+  assert.equal(history.status, "ok");
+  assert.equal(
+    h.buildFreshnessDecayRottenHeaderLine(history),
+    "🥀 Next 1 · Ready 1 · last Nov 28 14:32 — newest",
+  );
+  const model = h.buildRottenKeepPromptModel({ history, dateText: "2026-11-28" });
+  assert.equal(model.historyRows[0].date, "Nov 28 14:32");
+  assert.equal(model.historyRows[1].date, "Oct 16");
+  assert.equal(h.formatRottenLogDisplayDate("2026-11-25", null), "Nov 25");
 });

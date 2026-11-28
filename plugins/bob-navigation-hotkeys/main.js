@@ -449,14 +449,23 @@ const ROTTEN_LOG_PARENT_RE = buildManagedTaskLogParentRe(
 // at <Level> · after N keeps`), or a drop (`🍂 <Rung> → dropped ·
 // after N keeps`). Lanes and Ready use "in", P-levels use "at"; "after
 // 1 keep" is singular. Legacy `kept N×` reads as Ready and legacy
-// `kept in Next` as an uncounted Next keep. The shared vectors live in
+// `kept in Next` as an uncounted Next keep. The stamp is `YYYY-MM-DD`
+// or `YYYY-MM-DD HH:MM` (strict two digits); one-digit hours, seconds,
+// `T`, and offsets never match. The shared vectors live in
 // `scripts/fixtures/rotten-log-grammar.json`; ledger-tools mirrors
 // this byte-for-byte in `FRESHNESS_ROTTEN_ENTRY_RE`.
 const ROTTEN_LOG_ENTRY_RE = new RegExp(
-  `^(?<indent>\\s*(?:>\\s*)*)(?<marker>(?:[-*+]|\\d+[.)]))[ \\t]+\\*(?<date>\\d{4}-\\d{2}-\\d{2})\\*${SCHEDULE_LOG_SEPARATOR}(?:(?<keptReason>.+) · kept (?<keptCount>\\d{1,3})× in (?<keptRung>WIP|Next|Ready)|(?<keptAtReason>.+) · kept (?<keptAtCount>\\d{1,3})× at (?<keptAtRung>[^·\\n]+?)|(?<legacyReason>.+) · kept (?<legacyCount>\\d{1,3})×|(?<nextReason>.+) · kept in (?<lane>Next)|(?<stayReason>.+) · stayed in (?<stayRung>WIP|Next|Ready) after (?<stayCount>\\d{1,3}) keeps?|(?<stayAtReason>.+) · stayed at (?<stayAtRung>[^·\\n]+?) after (?<stayAtCount>\\d{1,3}) keeps?|${PRIORITY_DECAY_CANCEL_EMOJI}\\uFE0F? rolled again at (?<rerollAt>[^·\\n]+?) · after (?<rerollCount>\\d{1,3}) keeps?|${PRIORITY_DECAY_CANCEL_EMOJI}\\uFE0F? (?<dropFrom>.+?) → dropped · after (?<dropCount>\\d{1,3}) keeps?|${PRIORITY_DECAY_CANCEL_EMOJI}\\uFE0F? (?<stepFrom>.+?) → (?<stepTo>.+?) · after (?<stepCount>\\d{1,3}) keeps?)$`,
+  `^(?<indent>\\s*(?:>\\s*)*)(?<marker>(?:[-*+]|\\d+[.)]))[ \\t]+\\*(?<date>\\d{4}-\\d{2}-\\d{2})(?: (?<time>\\d{2}:\\d{2}))?\\*${SCHEDULE_LOG_SEPARATOR}(?:(?<keptReason>.+) · kept (?<keptCount>\\d{1,3})× in (?<keptRung>WIP|Next|Ready)|(?<keptAtReason>.+) · kept (?<keptAtCount>\\d{1,3})× at (?<keptAtRung>[^·\\n]+?)|(?<legacyReason>.+) · kept (?<legacyCount>\\d{1,3})×|(?<nextReason>.+) · kept in (?<lane>Next)|(?<stayReason>.+) · stayed in (?<stayRung>WIP|Next|Ready) after (?<stayCount>\\d{1,3}) keeps?|(?<stayAtReason>.+) · stayed at (?<stayAtRung>[^·\\n]+?) after (?<stayAtCount>\\d{1,3}) keeps?|${PRIORITY_DECAY_CANCEL_EMOJI}\\uFE0F? rolled again at (?<rerollAt>[^·\\n]+?) · after (?<rerollCount>\\d{1,3}) keeps?|${PRIORITY_DECAY_CANCEL_EMOJI}\\uFE0F? (?<dropFrom>.+?) → dropped · after (?<dropCount>\\d{1,3}) keeps?|${PRIORITY_DECAY_CANCEL_EMOJI}\\uFE0F? (?<stepFrom>.+?) → (?<stepTo>.+?) · after (?<stepCount>\\d{1,3}) keeps?)$`,
 );
+// Managed Schedule Log entry grammar: the italic lead holds the write
+// stamp plus the transition (`STAMP · FROM → TO`, `STAMP · TO`, or bare
+// `STAMP`), or a legacy date-only transition (`FROM → TO` or `TO`).
+// The stamp is `YYYY-MM-DD HH:MM` (strict two digits); legacy leads
+// carry no stamp. Malformed stamps (one-digit hours, seconds, `T`,
+// offsets, out-of-range times) never parse. The reason after ` — ` is
+// unchanged, so the roll streak reads `reason` only.
 const SCHEDULE_LOG_ENTRY_RE = new RegExp(
-  `^(?<indent>\\s*(?:>\\s*)*)(?<marker>(?:[-*+]|\\d+[.)]))[ \\t]+(?<emphasis>\\*\\*?)(?:(?<from>.+?)${SCHEDULE_LOG_TRANSITION})?(?<to>.+?)\\k<emphasis>${SCHEDULE_LOG_SEPARATOR}(?<reason>.+)$`,
+  `^(?<indent>\\s*(?:>\\s*)*)(?<marker>(?:[-*+]|\\d+[.)]))[ \\t]+(?<emphasis>\\*\\*?)(?<lead>.+?)\\k<emphasis>${SCHEDULE_LOG_SEPARATOR}(?<reason>.+)$`,
 );
 const BULLET_PROPERTY_FIELD_RE = /\[([^\[\]\n]+?)::([^\]\n]*)\]/g;
 const BULLET_PROPERTY_TRAILING_BLOCK_ID_RE =
@@ -3135,14 +3144,55 @@ function parseScheduleLogParentBullet(line) {
     : null;
 }
 
+function isValidScheduleLogStampText(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(String(value || ""));
+  if (!match) return false;
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  if (!(hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59)) return false;
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  return month >= 1 && month <= 12 && day >= 1 && day <= 31;
+}
+
+function parseScheduleLogLeadText(lead) {
+  const text = String(lead || "");
+  const stamped = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2})(?: · (.+))?$/.exec(text);
+  if (stamped) {
+    if (!isValidScheduleLogStampText(stamped[1])) return null;
+    const rest = stamped[2];
+    if (rest === undefined) return { stamp: stamped[1], from: "", to: "" };
+    const arrow = rest.indexOf(SCHEDULE_LOG_TRANSITION);
+    if (arrow !== -1) {
+      return {
+        stamp: stamped[1],
+        from: rest.slice(0, arrow),
+        to: rest.slice(arrow + SCHEDULE_LOG_TRANSITION.length),
+      };
+    }
+    return { stamp: stamped[1], from: "", to: rest };
+  }
+  if (/^\d{4}-\d{2}-\d{2}T/.test(text)) return null;
+  if (/^\d{4}-\d{2}-\d{2} /.test(text) && !/^\d{4}-\d{2}-\d{2} → /.test(text)) return null;
+  const arrow = text.indexOf(SCHEDULE_LOG_TRANSITION);
+  if (arrow !== -1) {
+    return { stamp: "", from: text.slice(0, arrow), to: text.slice(arrow + SCHEDULE_LOG_TRANSITION.length) };
+  }
+  return { stamp: "", from: "", to: text };
+}
+
 function parseScheduleLogEntryBullet(line) {
   const match = SCHEDULE_LOG_ENTRY_RE.exec(String(line || ""));
   if (!match) {
     return null;
   }
 
-  const { indent, marker, from, to, reason } = match.groups;
-  return Object.freeze({ indent, marker, from: from || "", to, reason });
+  const { indent, marker, lead, reason } = match.groups;
+  const parsed = parseScheduleLogLeadText(lead);
+  if (!parsed) {
+    return null;
+  }
+  return Object.freeze({ indent, marker, stamp: parsed.stamp, from: parsed.from, to: parsed.to, reason });
 }
 
 // Trim and collapse a raw reason input to a single normalized string, without
@@ -30373,12 +30423,12 @@ function logRecallOverlayEntries(overlay, kind) {
   return overlay && Array.isArray(overlay[kind]) ? overlay[kind] : [];
 }
 
-function logRecallOverlayStamp(entry, kind) {
+function logRecallOverlayStamp(entry) {
   const date = new Date(entry.at);
   if (!Number.isFinite(date.getTime())) return entry.at;
   const pad = (value) => String(value).padStart(2, "0");
   const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  return kind === "work" ? `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}` : day;
+  return `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function logRecallWordPrefix(text, query) {
@@ -30769,7 +30819,7 @@ function attachLogRecall(options = {}) {
       logRecallSetAttr(rowEl, "title", tooltip);
       const textEl = logRecallCreateElement(rowEl, "span", "bob-log-recall-text");
       logRecallHighlight(textEl, row.text, state.draft);
-      const age = formatLogRecallAge(row, kind === "work" ? "minute" : "day");
+      const age = formatLogRecallAge(row, String(row.last_used || "").includes(":") ? "minute" : "day");
       logRecallCreateElement(rowEl, "span", "bob-log-recall-meta", `${Number(row.uses) || 1}× · ${age}`);
       if (rowEl && typeof rowEl.addEventListener === "function") {
         rowEl.addEventListener("mousedown", (event) => event.preventDefault());
@@ -37546,12 +37596,24 @@ function rottenLogEntryCount(value) {
   return count;
 }
 
+function isValidRottenLogTimeText(value) {
+  const match = /^(\d{2}):(\d{2})$/.exec(String(value || ""));
+  if (!match) return false;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
+}
+
 function parseRottenLogEntryBullet(line) {
   const match = ROTTEN_LOG_ENTRY_RE.exec(String(line || ""));
   if (!match) return null;
   const groups = match.groups || {};
   const { indent, marker, date } = groups;
-  const base = { indent, marker, date };
+  const rawTime = groups.time === undefined || groups.time === null
+    ? null
+    : String(groups.time);
+  if (rawTime !== null && !isValidRottenLogTimeText(rawTime)) return null;
+  const base = { indent, marker, date, time: rawTime };
   const kept = (reason, count, rung) => {
     if (count === null) return null;
     return Object.freeze({ ...base, reason, keeps: count, rung,
@@ -37706,6 +37768,21 @@ function planFreshStampBatchWithLogs(content, targets, stamper, dateText, option
   return { ...plan, content: lines.join(lineEnding), workLogWrittenCount: 0, rottenLogWrittenCount };
 }
 
+// Display-only date for one Rotten Log entry: the short date plus the
+// stamp time when it has one (`Nov 28 14:32`), else the short date
+// alone (`Nov 28`). One helper so the card header and the EARLIER KEEPS
+// rows cannot drift. Never throws.
+function formatRottenLogDisplayDate(date, time) {
+  try {
+    const base = reviewShortDate(date);
+    const stamp = String(time === undefined || time === null ? "" : time);
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(stamp)) return base;
+    return `${base} ${stamp}`;
+  } catch (error) {
+    return reviewShortDate(date);
+  }
+}
+
 // Display-only card header for the logged keeps: per-rung tallies plus
 // the newest entry, or "" when nothing is logged. Ambiguous markers
 // report unreadable; the stage submit stays disabled because the
@@ -37717,7 +37794,7 @@ function buildFreshnessDecayRottenHeaderLine(history) {
   const tallies = formatRottenLogRungTallies(entries);
   const last = entries[0] || {};
   const tail = tallies ? `🥀 ${tallies} · last ` : "🥀 last ";
-  return `${tail}${reviewShortDate(last.date)} — ${last.reason}`;
+  return `${tail}${formatRottenLogDisplayDate(last.date, last.time)} — ${last.reason}`;
 }
 
 // One rung's allowance subtitle: `keep 1 of 2 in Next`, `keep 2 of 2
@@ -37799,7 +37876,7 @@ function buildRottenKeepPromptModel(options = {}) {
     destinationText: history.status === "missing" || history.status === "none"
       ? "Adds 🥀 ROTTEN LOG as the task's last child" : "Prepends under 🥀 ROTTEN LOG",
     historyRows: entries.slice(0, 3).map((item) => ({
-      date: reviewShortDate(item.date), reason: item.reason,
+      date: formatRottenLogDisplayDate(item.date, item.time), reason: item.reason,
       kept: item.kind === "stayed" ? `stayed in ${item.rung} after ${item.keeps} keep${item.keeps === 1 ? "" : "s"}`
         : item.kind === "step" || item.kind === "reroll" || item.kind === "drop" ? item.reason
         : item.keeps === null || item.keeps === undefined ? `kept in ${item.rung || "Next"}`
@@ -152804,7 +152881,7 @@ module.exports.helpers = {
   buildFreshnessDecayRottenHeaderLine,
   buildRottenKeepPromptModel,
   classifyRottenKeepTarget,
-  rottenKeepRungForTarget, rottenKeepRungPreposition, rottenKeepIsDueRung, rottenKeepAllowanceSubtitle, rottenLogRungTallies, formatRottenLogRungTallies, freshnessTargetIsToday, freshnessQuietNotCountedNotice,
+  rottenKeepRungForTarget, rottenKeepRungPreposition, rottenKeepIsDueRung, rottenKeepAllowanceSubtitle, rottenLogRungTallies, formatRottenLogRungTallies, formatRottenLogDisplayDate, freshnessTargetIsToday, freshnessQuietNotCountedNotice,
   planFreshStampBatchWithLogs,
   TaskLinkLanePromptModal,
   ChildNotePickerModal,

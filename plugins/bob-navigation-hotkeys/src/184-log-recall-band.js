@@ -219,7 +219,7 @@ function attachLogRecall(options = {}) {
       logRecallSetAttr(rowEl, "title", tooltip);
       const textEl = logRecallCreateElement(rowEl, "span", "bob-log-recall-text");
       logRecallHighlight(textEl, row.text, state.draft);
-      const age = formatLogRecallAge(row, kind === "work" ? "minute" : "day");
+      const age = formatLogRecallAge(row, String(row.last_used || "").includes(":") ? "minute" : "day");
       logRecallCreateElement(rowEl, "span", "bob-log-recall-meta", `${Number(row.uses) || 1}× · ${age}`);
       if (rowEl && typeof rowEl.addEventListener === "function") {
         rowEl.addEventListener("mousedown", (event) => event.preventDefault());

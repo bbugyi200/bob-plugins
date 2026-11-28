@@ -260,14 +260,55 @@ function parseScheduleLogParentBullet(line) {
     : null;
 }
 
+function isValidScheduleLogStampText(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(String(value || ""));
+  if (!match) return false;
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  if (!(hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59)) return false;
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  return month >= 1 && month <= 12 && day >= 1 && day <= 31;
+}
+
+function parseScheduleLogLeadText(lead) {
+  const text = String(lead || "");
+  const stamped = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2})(?: · (.+))?$/.exec(text);
+  if (stamped) {
+    if (!isValidScheduleLogStampText(stamped[1])) return null;
+    const rest = stamped[2];
+    if (rest === undefined) return { stamp: stamped[1], from: "", to: "" };
+    const arrow = rest.indexOf(SCHEDULE_LOG_TRANSITION);
+    if (arrow !== -1) {
+      return {
+        stamp: stamped[1],
+        from: rest.slice(0, arrow),
+        to: rest.slice(arrow + SCHEDULE_LOG_TRANSITION.length),
+      };
+    }
+    return { stamp: stamped[1], from: "", to: rest };
+  }
+  if (/^\d{4}-\d{2}-\d{2}T/.test(text)) return null;
+  if (/^\d{4}-\d{2}-\d{2} /.test(text) && !/^\d{4}-\d{2}-\d{2} → /.test(text)) return null;
+  const arrow = text.indexOf(SCHEDULE_LOG_TRANSITION);
+  if (arrow !== -1) {
+    return { stamp: "", from: text.slice(0, arrow), to: text.slice(arrow + SCHEDULE_LOG_TRANSITION.length) };
+  }
+  return { stamp: "", from: "", to: text };
+}
+
 function parseScheduleLogEntryBullet(line) {
   const match = SCHEDULE_LOG_ENTRY_RE.exec(String(line || ""));
   if (!match) {
     return null;
   }
 
-  const { indent, marker, from, to, reason } = match.groups;
-  return Object.freeze({ indent, marker, from: from || "", to, reason });
+  const { indent, marker, lead, reason } = match.groups;
+  const parsed = parseScheduleLogLeadText(lead);
+  if (!parsed) {
+    return null;
+  }
+  return Object.freeze({ indent, marker, stamp: parsed.stamp, from: parsed.from, to: parsed.to, reason });
 }
 
 // Trim and collapse a raw reason input to a single normalized string, without

@@ -7,7 +7,7 @@ module.exports.helpers = {
   buildFreshnessDecayRottenHeaderLine,
   buildRottenKeepPromptModel,
   classifyRottenKeepTarget,
-  rottenKeepRungForTarget, rottenKeepRungPreposition, rottenKeepIsDueRung, rottenKeepAllowanceSubtitle, rottenLogRungTallies, formatRottenLogRungTallies, freshnessTargetIsToday, freshnessQuietNotCountedNotice,
+  rottenKeepRungForTarget, rottenKeepRungPreposition, rottenKeepIsDueRung, rottenKeepAllowanceSubtitle, rottenLogRungTallies, formatRottenLogRungTallies, formatRottenLogDisplayDate, freshnessTargetIsToday, freshnessQuietNotCountedNotice,
   planFreshStampBatchWithLogs,
   TaskLinkLanePromptModal,
   ChildNotePickerModal,

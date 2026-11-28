@@ -1142,3 +1142,26 @@ test("mark gate holds in popout windows for both toggle states", () => {
     }
   }
 });
+
+test("reading-view DOM history accepts a stamped em and shows the time", () => {
+  const emphasis = { tagName: "EM", textContent: "2026-11-28 14:32", children: [] };
+  const entry = {
+    tagName: "LI",
+    textContent: "2026-11-28 14:32 — Still blocked · kept 2× in Next",
+    children: [emphasis],
+  };
+  const entryList = { tagName: "UL", children: [entry] };
+  const markerLabel = { nodeType: 3, nodeValue: "🥀 **ROTTEN LOG**" };
+  const marker = {
+    tagName: "LI",
+    textContent: "🥀 **ROTTEN LOG**",
+    childNodes: [markerLabel, entryList],
+    children: [entryList],
+  };
+  const taskList = { tagName: "UL", children: [marker] };
+  const task = { children: [taskList] };
+  assert.equal(
+    freshnessMarkRottenLogSummaryFromListItem(task, "2026-11-28"),
+    "🥀 Next 1 · last Nov 28 14:32 — Still blocked",
+  );
+});

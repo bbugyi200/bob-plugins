@@ -293,7 +293,8 @@ Marks are display-only; session toggles restore source rendering:
   memo match or unanimous consensus drives the tone, otherwise the mark shows
   only the neutral lease and never a guessed due. In source-note Live Preview
   and Reading view, the freshness mark tooltip adds a per-rung tally line
-  (`🥀 WIP 2 · Next 1 · last <date> — <reason>`) from the task's Rotten Log;
+  (`🥀 WIP 2 · Next 1 · last Nov 28 14:32 — <reason>`) from the task's Rotten
+  Log; entries written before stamps show the date alone (`last Oct 16`).
   Tasks and Dataview query rows never show it.
 - The blocked-reason mark paints each canonical Blocked `[?]` `#task`
   checkbox with the proven reason (`&`, project chevron, reply plane,

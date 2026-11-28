@@ -267,6 +267,7 @@ test("schedule log bullet formatting and parsing round-trip with and without a p
   assert.deepEqual(helpers.parseScheduleLogEntryBullet(entryWithFrom), {
     indent: "\t\t",
     marker: "-",
+    stamp: "",
     from: "2026-08-13",
     to: "2026-08-20",
     reason: "waiting on the API review to land",
@@ -280,6 +281,7 @@ test("schedule log bullet formatting and parsing round-trip with and without a p
   assert.deepEqual(helpers.parseScheduleLogEntryBullet(entryWithMarkdownReason), {
     indent: "\t\t",
     marker: "-",
+    stamp: "",
     from: "2026-08-13",
     to: "2026-09-02",
     reason: "🎲 P1 → P2 · in **30** (8–30) days",
@@ -294,6 +296,7 @@ test("schedule log bullet formatting and parsing round-trip with and without a p
   assert.deepEqual(helpers.parseScheduleLogEntryBullet(entryWithoutFrom), {
     indent: "  ",
     marker: "+",
+    stamp: "",
     from: "",
     to: "2026-08-20",
     reason: "was out sick",
@@ -308,6 +311,7 @@ test("schedule log bullet formatting and parsing round-trip with and without a p
     {
       indent: "\t\t",
       marker: "-",
+    stamp: "",
       from: "2026-08-13",
       to: "2026-08-20",
       reason: "legacy bold",
@@ -906,4 +910,94 @@ test("setProjectNoteScheduledValue writes a schedule log entry under the ^prj ta
     /- \[\?\] #task Ship .*\[scheduled:: 2026-08-20\].*\^prj\n\t- 🗓️ \*\*SCHEDULE LOG\*\*\n\t\t- \*2026-08-13 → 2026-08-20\* — waiting on the API review to land/,
   );
   assert.match(notices.at(-1), /logged reason/);
+});
+
+test("stamped schedule entries parse the inside layout alongside legacy forms", () => {
+  assert.deepEqual(
+    helpers.parseScheduleLogEntryBullet(
+      "\t\t- *2026-11-28 14:32 · 2026-11-18 → 2026-12-02* — waiting on Ada",
+    ),
+    {
+      indent: "\t\t",
+      marker: "-",
+      stamp: "2026-11-28 14:32",
+      from: "2026-11-18",
+      to: "2026-12-02",
+      reason: "waiting on Ada",
+    },
+  );
+  assert.deepEqual(
+    helpers.parseScheduleLogEntryBullet(
+      "\t\t- *2026-11-28 14:32 · 2026-12-01* — 🎲 P0 → P1 · in **8** (2–7) days",
+    ),
+    {
+      indent: "\t\t",
+      marker: "-",
+      stamp: "2026-11-28 14:32",
+      from: "",
+      to: "2026-12-01",
+      reason: "🎲 P0 → P1 · in **8** (2–7) days",
+    },
+  );
+  assert.deepEqual(
+    helpers.parseScheduleLogEntryBullet("\t\t- *2026-11-28 14:32* — no value yet"),
+    {
+      indent: "\t\t",
+      marker: "-",
+      stamp: "2026-11-28 14:32",
+      from: "",
+      to: "",
+      reason: "no value yet",
+    },
+  );
+  assert.deepEqual(
+    helpers.parseScheduleLogEntryBullet("\t\t- *2026-10-30 → 2026-11-18* — legacy entry"),
+    {
+      indent: "\t\t",
+      marker: "-",
+      stamp: "",
+      from: "2026-10-30",
+      to: "2026-11-18",
+      reason: "legacy entry",
+    },
+  );
+  assert.deepEqual(
+    helpers.parseScheduleLogEntryBullet("\t\t- *2026-11-06* — legacy to-only"),
+    {
+      indent: "\t\t",
+      marker: "-",
+      stamp: "",
+      from: "",
+      to: "2026-11-06",
+      reason: "legacy to-only",
+    },
+  );
+  for (const line of [
+    "\t\t- *2026-11-28 9:05* — one-digit hour",
+    "\t\t- *2026-11-28 14:32:10* — seconds",
+    "\t\t- *2026-11-28T14:32* — t separator",
+    "\t\t- *2026-11-28 24:00* — out-of-range hour",
+  ]) {
+    assert.equal(helpers.parseScheduleLogEntryBullet(line), null, "rejects: " + line);
+  }
+});
+
+test("the roll streak mixes stamped and legacy entries on reason text only", () => {
+  const roll = "🎲 P2 roll · in **17** (8–30) days";
+  const content = [
+    "- [ ] #task Mixed streak [priority:: medium]",
+    "\t- 🗓️ **SCHEDULE LOG**",
+    `\t\t- *2026-11-28 14:32 · 2026-11-18 → 2026-11-25* — ${roll}`,
+    `\t\t- *2026-10-01* — ${roll}`,
+    `\t\t- *2026-11-20 09:05* — ${roll}`,
+  ].join("\n");
+  assert.equal(helpers.getPriorityRollStreak(content, 0, "P2"), 3);
+  const stopped = [
+    "- [ ] #task Mixed stop [priority:: medium]",
+    "\t- 🗓️ **SCHEDULE LOG**",
+    "\t\t- *2026-11-28 9:05* — one-digit hour never parses",
+    `\t\t- *2026-11-28 14:32 · 2026-11-18 → 2026-11-25* — ${roll}`,
+    `\t\t- *2026-10-01* — ${roll}`,
+  ].join("\n");
+  assert.equal(helpers.getPriorityRollStreak(stopped, 0, "P2"), 0);
 });

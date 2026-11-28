@@ -362,7 +362,7 @@ test("lane keeps always log with their rung tail and refuse ambiguous markers", 
   const logged = h.planFreshStampBatchWithLogs(next, [{ line: 0, counted: true }], keep, DATE,
     { laneTargets: [{ line: 0, rung: "Next" }], keepReason: "still needed" });
   assert.deepEqual(h.readRottenLog(logged.content, 0).entries[0], {
-    indent: "\t\t", marker: "-", date: "2026-10-23", reason: "still needed",
+    indent: "\t\t", marker: "-", date: "2026-10-23", time: null, reason: "still needed",
     keeps: 3, rung: "Next", lane: "next", kind: "kept",
   });
 

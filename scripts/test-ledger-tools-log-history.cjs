@@ -108,3 +108,24 @@ test("api.logs reports mobile and remembers an unsupported bob path until reload
   plugin.teardownLogHistory();
 });
 
+
+test("api.logs overlay stamps every kind with minutes", () => {
+  const plugin = makePlugin();
+  const catalog = report();
+  catalog.logs.push({ kind: "rotten", label: "Rotten Log", emoji: "🥀", recency_precision: "day", phrases_total: 0, truncated: false, excluded: {}, phrases: [] });
+  catalog.logs.push({ kind: "schedule", label: "Schedule Log", emoji: "🗓️", recency_precision: "day", phrases_total: 0, truncated: false, excluded: {}, phrases: [] });
+  plugin.logHistoryCache = { catalog, fetchedAt: 123 };
+  assert.equal(plugin.api.logs.noteUsed("rotten", "Still blocked on Ada"), true);
+  assert.equal(plugin.api.logs.noteUsed("schedule", "Waiting on Ada"), true);
+  const snapshot = plugin.api.logs.snapshot();
+  const rotten = snapshot.logs.find((log) => log.kind === "rotten");
+  const schedule = snapshot.logs.find((log) => log.kind === "schedule");
+  const work = snapshot.logs.find((log) => log.kind === "work");
+  assert.ok(rotten);
+  assert.ok(schedule);
+  for (const phrase of [...rotten.phrases, ...schedule.phrases]) {
+    assert.match(phrase.last_used, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  }
+  assert.equal(work.phrases.length, 1);
+  plugin.teardownLogHistory();
+});
