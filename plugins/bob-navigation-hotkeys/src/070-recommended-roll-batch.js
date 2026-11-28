@@ -91,8 +91,15 @@ function planRecommendedRollBatch(
         }),
       ]),
     );
+    const stampText =
+      typeof details.stampText === "string" && isTaskLogStamp(details.stampText)
+        ? details.stampText
+        : formatTaskLogStamp(
+            details.now instanceof Date ? details.now : baseDate,
+          );
     cancelPlan = planTaskCancelBatch(intermediateContent, cancelSession, {
       date: dateText,
+      stamp: stampText,
       reasonByLine,
       fallbackReason: "",
     });

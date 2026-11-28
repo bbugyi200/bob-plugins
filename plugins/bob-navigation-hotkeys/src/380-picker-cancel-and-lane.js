@@ -21,6 +21,7 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
       openCount,
       fromStatus: (cancelItem && cancelItem.fromStatus) || null,
       dateText: formatBulletPropertyDate(this.valueBaseDate),
+      stampText: null,
     });
     this.clearLocalTaskMarks();
     this.selectedIndex = 0;
@@ -129,6 +130,10 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
   renderCancelReasonPreviewItem(item, rowEl, query) {
     const pending = this.pendingCancel;
     const dateText = pending ? pending.dateText : "";
+    const stampText =
+      pending && typeof pending.stampText === "string" && pending.stampText
+        ? pending.stampText
+        : formatTaskLogStamp(this.workLogClockNow());
     const state = item.empty
       ? (item.fallback ? "fallback" : "empty")
       : item.hasInlineField
@@ -159,7 +164,7 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
       appendHighlighted(
         titleEl,
         formatCancelLogEntryText({
-          date: dateText,
+          stamp: stampText,
           reason: item.empty
             ? SCHEDULE_LOG_SKIPPED_REASON_TEXT
             : item.reason,
@@ -214,10 +219,14 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
     // The payload is supplied even for an empty input: a task that already
     // keeps a log records the fallback entry, and planTaskCancelBatch is what
     // decides that per task (per target, in counted and link sessions).
-    return this.plugin.applyTaskCancelFromPicker(this, {
+    const payload = {
       reason: item.empty ? "" : item.reason,
       fallbackReason: SCHEDULE_LOG_SKIPPED_REASON_TEXT,
-    });
+    };
+    if (this.fixedWorkLogNow instanceof Date) {
+      payload.now = this.fixedWorkLogNow;
+    }
+    return this.plugin.applyTaskCancelFromPicker(this, payload);
   }
 
   workLogClockNow() {

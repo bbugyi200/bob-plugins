@@ -46,6 +46,13 @@ function planTaskCancelBatch(content, session, details = {}) {
   if (!dateText) {
     return invalid("Cancel date is required");
   }
+  const stampText = String(details.stamp || "");
+  if (!stampText) {
+    return invalid("Cancel stamp is required");
+  }
+  if (!isTaskLogStamp(stampText)) {
+    return invalid("Cancel stamp must be YYYY-MM-DD HH:MM");
+  }
   const reasonInput = String(details.reason ?? "");
   const fallbackInput = String(details.fallbackReason ?? "");
   const reasonByLine =
@@ -130,7 +137,7 @@ function planTaskCancelBatch(content, session, details = {}) {
     const plan = planCancelLogEntry(
       workingLines.join(source.lineEnding),
       target.line,
-      { date: dateText, reason: targetReason, fallbackReason: fallbackInput },
+      { stamp: stampText, reason: targetReason, fallbackReason: fallbackInput },
     );
     let logApplied = false;
     if (plan.valid && plan.changed) {

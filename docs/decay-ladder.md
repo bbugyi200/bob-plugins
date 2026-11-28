@@ -7,8 +7,9 @@ The task-decay ladder moves through WIP → Next → Ready → P1 … P4. Each r
 allows its configured number of due keeps; the next due keep opens a card.
 Enter steps one rung, Alt+F stays and restarts the count, and D drops. P4
 Enter rolls again at P4. Each keep and card decision writes one rung-qualified
-Rotten Log entry with the local write stamp (`YYYY-MM-DD HH:MM`). These answers
-are explicit; freshness never demotes a task on a timer.
+Rotten Log entry with the local write stamp (`YYYY-MM-DD HH:MM`). Drop also
+writes a Cancel Log entry with that same stamp; `[cancelled::]` stays a date.
+These answers are explicit; freshness never demotes a task on a timer.
 
 ## Live verification
 

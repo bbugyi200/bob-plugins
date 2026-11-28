@@ -32,7 +32,7 @@ const NavigationHotkeysPlugin = require("../plugins/bob-navigation-hotkeys/main.
 const { helpers } = NavigationHotkeysPlugin;
 Module._load = originalLoad;
 
-const TODAY = new Date(2026, 9, 22);
+const TODAY = new Date(2026, 9, 22, 14, 32);
 const DAILY = "2026/20261022.md";
 const CANCEL_LABELS = ["duplicate of", "superseded by"];
 
@@ -174,7 +174,7 @@ test("same-note cancel is one transaction and undo restores LINKS/status/log", a
   assert.equal(editor.undoGroups, 1);
   assert.match(editor.getValue(), /^- \[-] #task Source .*\[cancelled:: 2026-10-22]/m);
   assert.match(editor.getValue(), /🪢 \*\*LINKS:\*\* duplicate of \[\[#\^target\]\]/);
-  assert.match(editor.getValue(), /\*2026-10-22\* — 🪢 duplicate of \[\[#\^target\]\]/);
+  assert.match(editor.getValue(), /\*2026-10-22 14:32\* — 🪢 duplicate of \[\[#\^target\]\]/);
   assert.match(outcome.notice, /⊘ cancelled/);
   editor.undo();
   assert.equal(editor.getValue(), source);
@@ -404,12 +404,12 @@ test("two cancel edges produce one fallback log entry", async () => {
   });
   assert.equal(outcome.ok, true);
   const text = harness.store.get("Tasks.md");
-  const fallback = text.match(/^\s+- \*2026-10-22\* — (.+)$/m);
+  const fallback = text.match(/^\s+- \*2026-10-22 14:32\* — (.+)$/m);
   assert.ok(fallback);
   assert.match(fallback[1], /duplicate of/);
   assert.match(fallback[1], /superseded by/);
   assert.match(fallback[1], / · /);
-  assert.equal((text.match(/\*2026-10-22\*/g) || []).length, 1);
+  assert.equal((text.match(/\*2026-10-22 14:32\*/g) || []).length, 1);
 });
 
 test("hidden and one-off cancel labels still match configured keys", async () => {

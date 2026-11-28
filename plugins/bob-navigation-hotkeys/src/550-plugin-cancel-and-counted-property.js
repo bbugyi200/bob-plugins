@@ -19,7 +19,7 @@ class BobNavigationHotkeysCancelPropertyMixin {
     const planned = [];
     for (const group of groups) {
       const plan = planTaskCancelBatch(group.content, group.session, {
-        date: cancel.dateText,
+        date: cancel.dateText, stamp: cancel.stampText,
         reason: cancel.reason,
         fallbackReason: cancel.fallbackReason,
       });

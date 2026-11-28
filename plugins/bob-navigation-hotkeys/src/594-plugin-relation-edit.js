@@ -190,6 +190,15 @@ class BobNavigationHotkeysRelationEditMixin {
         typeof args.cancelDate === "string" && args.cancelDate
           ? String(args.cancelDate)
           : formatBulletPropertyDate(today instanceof Date ? today : new Date());
+      const cancelStamp = isTaskLogStamp(args.cancelStamp)
+        ? String(args.cancelStamp)
+        : formatTaskLogStamp(
+            args.now instanceof Date
+              ? args.now
+              : today instanceof Date
+                ? today
+                : new Date(),
+          );
       const cancelTrigger = args.trigger || RELATION_CANCEL_EXPLICIT_TRIGGER;
       const completeDate = cancelDate;
 
@@ -690,7 +699,7 @@ class BobNavigationHotkeysRelationEditMixin {
         const folded = applyComposedRelationSourceCancel({
           policySource, cancelRefusals, content: contentOf(source.path), source,
           liveSource: foldSource, sourceLine: resolvedLine, consumed, cancelEdges, cancelLabels,
-          cancelTrigger, cancelDate, liveAdd, liveRelabel, liveRemove, original,
+          cancelTrigger, cancelDate, cancelStamp, liveAdd, liveRelabel, liveRemove, original,
           stageWrite, cancelledIdentities, cancelledNoticeRows, consumedLinesByPath,
         });
         if (!folded.ok) {

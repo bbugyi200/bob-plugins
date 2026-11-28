@@ -3264,13 +3264,13 @@ function formatCancelLogParentBullet(indent, marker) {
 }
 
 // The text of one cancel-log entry without its indentation or list marker:
-// `*YYYY-MM-DD* — <reason>`. Split out from formatCancelLogEntryBullet so the
-// modal preview renders the exact text the writers insert instead of
-// duplicating the format inline.
-function formatCancelLogEntryText({ date, reason }) {
+// `*YYYY-MM-DD HH:MM* — <reason>`. Stamp is the write minute; `[cancelled::]`
+// stays a date. Unconverted date-only stamps fail closed (empty string).
+function formatCancelLogEntryText({ stamp, reason }) {
+  const stampText = String(stamp || "");
+  if (!isTaskLogStamp(stampText)) return "";
   const emphasis = SCHEDULE_LOG_ENTRY_EMPHASIS;
-  const dateText = normalizeBulletPropertyValue(date);
-  return `${emphasis}${dateText}${emphasis}${SCHEDULE_LOG_SEPARATOR}${reason}`;
+  return `${emphasis}${stampText}${emphasis}${SCHEDULE_LOG_SEPARATOR}${reason}`;
 }
 
 function formatCancelLogEntryBullet(indent, marker, fields) {
@@ -3353,8 +3353,9 @@ function getCancelLogEntryIndent(lines, parentLine) {
 // Plan the cancel-log write for one task: either prepend a new entry above
 // an existing marker's entries, or insert a fresh marker + entry as the
 // task's first direct child, directly below the task line. Guards (never
-// throws) on an out-of-range line, a non-list-item line, a missing date, or
-// an empty/whitespace-only reason.
+// throws) on an out-of-range line, a non-list-item line, a missing or
+// invalid stamp, or an empty/whitespace-only reason. `[cancelled::]` is
+// owned by planTaskCancelBatch; this planner only writes the log entry.
 function planCancelLogEntry(content, taskLine, details = {}) {
   const lines = String(content || "").split(/\r?\n/);
   const taskIndex = Math.floor(numericOrDefault(taskLine, Number.NaN));
@@ -3378,9 +3379,12 @@ function planCancelLogEntry(content, taskLine, details = {}) {
     return guard("not-list-item");
   }
 
-  const dateText = normalizeBulletPropertyValue(details.date);
-  if (!dateText) {
-    return guard("missing-date");
+  const stampText = String(details.stamp || "");
+  if (!stampText) {
+    return guard("missing-stamp");
+  }
+  if (!isTaskLogStamp(stampText)) {
+    return guard("invalid-stamp");
   }
 
   const normalized = normalizeScheduleReasonText(details.reason);
@@ -3395,7 +3399,7 @@ function planCancelLogEntry(content, taskLine, details = {}) {
   }
 
   const entryFields = {
-    date: dateText,
+    stamp: stampText,
     reason: reasonText,
   };
 
@@ -5231,7 +5235,7 @@ function planFreshnessDecayCard(options = {}) {
   if (content !== null && taskLine !== null) {
     try {
       dropCancelLogPlan = planCancelLogEntry(content, taskLine, {
-        date: todayText,
+        stamp: formatTaskLogStamp(baseDate),
         reason: dropReason,
       });
     } catch (error) {
@@ -7419,8 +7423,15 @@ function planRecommendedRollBatch(
         }),
       ]),
     );
+    const stampText =
+      typeof details.stampText === "string" && isTaskLogStamp(details.stampText)
+        ? details.stampText
+        : formatTaskLogStamp(
+            details.now instanceof Date ? details.now : baseDate,
+          );
     cancelPlan = planTaskCancelBatch(intermediateContent, cancelSession, {
       date: dateText,
+      stamp: stampText,
       reasonByLine,
       fallbackReason: "",
     });
@@ -56427,6 +56438,13 @@ function planTaskCancelBatch(content, session, details = {}) {
   if (!dateText) {
     return invalid("Cancel date is required");
   }
+  const stampText = String(details.stamp || "");
+  if (!stampText) {
+    return invalid("Cancel stamp is required");
+  }
+  if (!isTaskLogStamp(stampText)) {
+    return invalid("Cancel stamp must be YYYY-MM-DD HH:MM");
+  }
   const reasonInput = String(details.reason ?? "");
   const fallbackInput = String(details.fallbackReason ?? "");
   const reasonByLine =
@@ -56511,7 +56529,7 @@ function planTaskCancelBatch(content, session, details = {}) {
     const plan = planCancelLogEntry(
       workingLines.join(source.lineEnding),
       target.line,
-      { date: dateText, reason: targetReason, fallbackReason: fallbackInput },
+      { stamp: stampText, reason: targetReason, fallbackReason: fallbackInput },
     );
     let logApplied = false;
     if (plan.valid && plan.changed) {
@@ -82091,6 +82109,7 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
       openCount,
       fromStatus: (cancelItem && cancelItem.fromStatus) || null,
       dateText: formatBulletPropertyDate(this.valueBaseDate),
+      stampText: null,
     });
     this.clearLocalTaskMarks();
     this.selectedIndex = 0;
@@ -82199,6 +82218,10 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
   renderCancelReasonPreviewItem(item, rowEl, query) {
     const pending = this.pendingCancel;
     const dateText = pending ? pending.dateText : "";
+    const stampText =
+      pending && typeof pending.stampText === "string" && pending.stampText
+        ? pending.stampText
+        : formatTaskLogStamp(this.workLogClockNow());
     const state = item.empty
       ? (item.fallback ? "fallback" : "empty")
       : item.hasInlineField
@@ -82229,7 +82252,7 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
       appendHighlighted(
         titleEl,
         formatCancelLogEntryText({
-          date: dateText,
+          stamp: stampText,
           reason: item.empty
             ? SCHEDULE_LOG_SKIPPED_REASON_TEXT
             : item.reason,
@@ -82284,10 +82307,14 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
     // The payload is supplied even for an empty input: a task that already
     // keeps a log records the fallback entry, and planTaskCancelBatch is what
     // decides that per task (per target, in counted and link sessions).
-    return this.plugin.applyTaskCancelFromPicker(this, {
+    const payload = {
       reason: item.empty ? "" : item.reason,
       fallbackReason: SCHEDULE_LOG_SKIPPED_REASON_TEXT,
-    });
+    };
+    if (this.fixedWorkLogNow instanceof Date) {
+      payload.now = this.fixedWorkLogNow;
+    }
+    return this.plugin.applyTaskCancelFromPicker(this, payload);
   }
 
   workLogClockNow() {
@@ -101411,8 +101438,8 @@ class BobNavigationHotkeysTransclusionLinkMixin {
         linkResolving: true,
         initialTaskCardRow: options.initialTaskCardRow || null,
         initialTaskCardIntent: options.initialTaskCardIntent || null,
-        random: options.random,
-        baseDate: options.baseDate,
+        random: options.random, baseDate: options.baseDate,
+        now: options.now, workLogNow: options.workLogNow,
       },
     );
     picker.linkResolutionToken = requestToken;
@@ -111282,19 +111309,17 @@ class BobNavigationHotkeysDecayCancelMixin {
     }
     const reason = String(options.reason || "");
     const fallbackReason = String(options.fallbackReason || "");
-    const baseDate =
-      picker.valueBaseDate instanceof Date
-        ? picker.valueBaseDate
-        : getLocalDateStart(new Date());
-    const dateText = formatBulletPropertyDate(baseDate);
+    const commitNow = options.now instanceof Date ? options.now
+      : picker.fixedWorkLogNow instanceof Date ? picker.fixedWorkLogNow
+      : new Date();
+    const baseDate = picker.valueBaseDate instanceof Date
+      ? picker.valueBaseDate : getLocalDateStart(commitNow);
+    const stampText = options.rottenLogStampText || formatTaskLogStamp(commitNow);
     const cancel = {
-      reason,
-      fallbackReason,
-      baseDate,
-      dateText,
+      reason, fallbackReason, baseDate, stampText, now: commitNow,
+      dateText: formatBulletPropertyDate(baseDate),
       rottenLogBody: String(options.rottenLogBody || "").trim(),
-      now: options.now,
-      rottenLogStampText: options.rottenLogStampText,
+      rottenLogStampText: stampText,
     };
     let applied = false;
     if (
@@ -111382,7 +111407,7 @@ class BobNavigationHotkeysDecayCancelMixin {
       return false;
     }
     const plan = planTaskCancelBatch(writeContext.content, session, {
-      date: cancel.dateText,
+      date: cancel.dateText, stamp: cancel.stampText,
       reason: cancel.reason,
       fallbackReason: cancel.fallbackReason,
     });
@@ -113788,7 +113813,7 @@ class BobNavigationHotkeysCancelPropertyMixin {
     const planned = [];
     for (const group of groups) {
       const plan = planTaskCancelBatch(group.content, group.session, {
-        date: cancel.dateText,
+        date: cancel.dateText, stamp: cancel.stampText,
         reason: cancel.reason,
         fallbackReason: cancel.fallbackReason,
       });
@@ -120212,6 +120237,15 @@ class BobNavigationHotkeysRelationEditMixin {
         typeof args.cancelDate === "string" && args.cancelDate
           ? String(args.cancelDate)
           : formatBulletPropertyDate(today instanceof Date ? today : new Date());
+      const cancelStamp = isTaskLogStamp(args.cancelStamp)
+        ? String(args.cancelStamp)
+        : formatTaskLogStamp(
+            args.now instanceof Date
+              ? args.now
+              : today instanceof Date
+                ? today
+                : new Date(),
+          );
       const cancelTrigger = args.trigger || RELATION_CANCEL_EXPLICIT_TRIGGER;
       const completeDate = cancelDate;
 
@@ -120712,7 +120746,7 @@ class BobNavigationHotkeysRelationEditMixin {
         const folded = applyComposedRelationSourceCancel({
           policySource, cancelRefusals, content: contentOf(source.path), source,
           liveSource: foldSource, sourceLine: resolvedLine, consumed, cancelEdges, cancelLabels,
-          cancelTrigger, cancelDate, liveAdd, liveRelabel, liveRemove, original,
+          cancelTrigger, cancelDate, cancelStamp, liveAdd, liveRelabel, liveRemove, original,
           stageWrite, cancelledIdentities, cancelledNoticeRows, consumedLinesByPath,
         });
         if (!folded.ok) {
@@ -123249,6 +123283,7 @@ function composeRelationSourceCancel(details = {}) {
   });
   const batch = planTaskCancelBatch(content, session, {
     date: details.cancelDate,
+    stamp: details.cancelStamp,
     reason: "",
     fallbackReason: planned.fallbackReason,
   });
@@ -123488,6 +123523,7 @@ function applyComposedRelationSourceCancel(details = {}) {
     cancelLabels: details.cancelLabels,
     trigger: details.cancelTrigger,
     cancelDate: details.cancelDate,
+    cancelStamp: details.cancelStamp,
     targetName:
       (primaryTarget && (primaryTarget.description || primaryTarget.blockId)) ||
       "task",
@@ -154237,11 +154273,18 @@ function createCancelApi() {
     version: 1,
     planCancel(content, targets, options = {}) {
       const rows = Array.isArray(targets) ? targets : [];
+      const stamp =
+        options.stamp == null || String(options.stamp).trim() === ""
+          ? formatTaskLogStamp(
+              options.now instanceof Date ? options.now : new Date(),
+            )
+          : String(options.stamp);
       return planTaskCancelBatch(
         content,
         { valid: true, targets: rows },
         {
           date: options.date,
+          stamp,
           reason: options.reason,
           fallbackReason: OFFER_CANCEL_FALLBACK_REASON,
         },

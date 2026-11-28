@@ -5,6 +5,8 @@ const {
   helpers,
 } = require("./navigation-hotkeys-harness.cjs");
 
+const STAMP = "2026-09-30 14:32";
+
 test("cancel log grammar recognizes the marker, FE0F, and emoji-less spellings", () => {
   assert.equal(helpers.CANCEL_LOG_EMOJI, "❌");
   assert.equal(helpers.CANCEL_LOG_LABEL, "CANCEL LOG");
@@ -108,15 +110,19 @@ test("getCancelLogEntryIndent reuses an entry indent or falls back to marker plu
 
 test("formatCancelLogEntryText renders the exact preview text", () => {
   assert.equal(
-    helpers.formatCancelLogEntryText({ date: "2026-09-30", reason: "obsolete" }),
-    "*2026-09-30* — obsolete",
+    helpers.formatCancelLogEntryText({ stamp: STAMP, reason: "obsolete" }),
+    "*2026-09-30 14:32* — obsolete",
+  );
+  assert.equal(
+    helpers.formatCancelLogEntryText({ stamp: "2026-09-30", reason: "obsolete" }),
+    "",
   );
 });
 
 test("planCancelLogEntry inserts a first-child log with tabs or spaces", () => {
   const fresh = "- [ ] #task Ship ^ship";
   const created = helpers.planCancelLogEntry(fresh, 0, {
-    date: "2026-09-30",
+    stamp: STAMP,
     reason: "superseded",
   });
   assert.equal(created.valid, true);
@@ -125,7 +131,7 @@ test("planCancelLogEntry inserts a first-child log with tabs or spaces", () => {
   assert.equal(created.insertLine, 1);
   assert.deepEqual(created.lineTexts, [
     "\t- ❌ **CANCEL LOG**",
-    "\t\t- *2026-09-30* — superseded",
+    "\t\t- *2026-09-30 14:32* — superseded",
   ]);
 
   const withChild = [
@@ -133,46 +139,51 @@ test("planCancelLogEntry inserts a first-child log with tabs or spaces", () => {
     "  - some existing note",
   ].join("\n");
   const afterChild = helpers.planCancelLogEntry(withChild, 0, {
-    date: "2026-09-30",
+    stamp: STAMP,
     reason: "kickoff",
   });
   assert.equal(afterChild.createdParent, true);
   assert.equal(afterChild.insertLine, 1);
   assert.deepEqual(afterChild.lineTexts, [
     "  - ❌ **CANCEL LOG**",
-    "  \t- *2026-09-30* — kickoff",
+    "  \t- *2026-09-30 14:32* — kickoff",
   ]);
 
   const quoted = "> - [ ] #task Quoted ^quoted";
   const inQuote = helpers.planCancelLogEntry(quoted, 0, {
-    date: "2026-09-30",
+    stamp: STAMP,
     reason: "quoted context",
   });
   assert.deepEqual(inQuote.lineTexts, [
     "> \t- ❌ **CANCEL LOG**",
-    "> \t\t- *2026-09-30* — quoted context",
+    "> \t\t- *2026-09-30 14:32* — quoted context",
   ]);
 
   assert.equal(
-    helpers.planCancelLogEntry(fresh, 0, { date: "2026-09-30", reason: "" })
+    helpers.planCancelLogEntry(fresh, 0, { stamp: STAMP, reason: "" })
       .reason,
     "empty-reason",
   );
   assert.equal(
-    helpers.planCancelLogEntry(fresh, 99, { date: "2026-09-30", reason: "y" })
+    helpers.planCancelLogEntry(fresh, 99, { stamp: STAMP, reason: "y" })
       .reason,
     "task-out-of-range",
   );
   assert.equal(
     helpers.planCancelLogEntry("not a list item", 0, {
-      date: "2026-09-30",
+      stamp: STAMP,
       reason: "y",
     }).reason,
     "not-list-item",
   );
   assert.equal(
-    helpers.planCancelLogEntry(fresh, 0, { date: "", reason: "y" }).reason,
-    "missing-date",
+    helpers.planCancelLogEntry(fresh, 0, { stamp: "", reason: "y" }).reason,
+    "missing-stamp",
+  );
+  assert.equal(
+    helpers.planCancelLogEntry(fresh, 0, { stamp: "2026-09-30", reason: "y" })
+      .reason,
+    "invalid-stamp",
   );
 });
 
@@ -184,14 +195,14 @@ test("planCancelLogEntry prepends under an existing log wherever it sits", () =>
     "    * *2026-09-29* — old",
   ].join("\n");
   const prepended = helpers.planCancelLogEntry(existing, 0, {
-    date: "2026-09-30",
+    stamp: STAMP,
     reason: "newer",
   });
   assert.equal(prepended.valid, true);
   assert.equal(prepended.createdParent, false);
   assert.equal(prepended.insertLine, 3);
   assert.deepEqual(prepended.lineTexts, [
-    "    * *2026-09-30* — newer",
+    "    * *2026-09-30 14:32* — newer",
   ]);
 });
 
@@ -202,19 +213,19 @@ test("planCancelLogEntry uses the fallback only when a marker exists", () => {
     "    - *2026-09-29* — old",
   ].join("\n");
   const marked = helpers.planCancelLogEntry(withMarker, 0, {
-    date: "2026-09-30",
+    stamp: STAMP,
     reason: "",
     fallbackReason: "🤷 no reason given",
   });
   assert.equal(marked.valid, true);
   assert.equal(marked.usedFallback, true);
   assert.deepEqual(marked.lineTexts, [
-    "    - *2026-09-30* — 🤷 no reason given",
+    "    - *2026-09-30 14:32* — 🤷 no reason given",
   ]);
 
   const withoutMarker = "- [ ] #task Ship ^ship";
   const unmarked = helpers.planCancelLogEntry(withoutMarker, 0, {
-    date: "2026-09-30",
+    stamp: STAMP,
     reason: "",
     fallbackReason: "🤷 no reason given",
   });
@@ -222,15 +233,15 @@ test("planCancelLogEntry uses the fallback only when a marker exists", () => {
   assert.equal(unmarked.reason, "no-cancel-log");
 
   const typed = helpers.planCancelLogEntry(withMarker, 0, {
-    date: "2026-09-30",
+    stamp: STAMP,
     reason: "typed wins",
     fallbackReason: "🤷 no reason given",
   });
   assert.equal(typed.usedFallback, false);
-  assert.deepEqual(typed.lineTexts, ["    - *2026-09-30* — typed wins"]);
+  assert.deepEqual(typed.lineTexts, ["    - *2026-09-30 14:32* — typed wins"]);
 
   const inlineField = helpers.planCancelLogEntry(withoutMarker, 0, {
-    date: "2026-09-30",
+    stamp: STAMP,
     reason: "blocked:: x",
   });
   assert.equal(inlineField.valid, true);
@@ -327,6 +338,7 @@ test("planTaskCancelBatch cancels a single task with a first-child log", () => {
   const session = helpers.discoverCountedObsidianTaskTargets(content, 0, 0);
   const result = helpers.planTaskCancelBatch(content, session, {
     date: "2026-09-30",
+    stamp: STAMP,
     reason: "Superseded by [[other]]",
   });
   assert.equal(result.valid, true);
@@ -342,7 +354,7 @@ test("planTaskCancelBatch cancels a single task with a first-child log", () => {
   assert.match(lines[0], /\[cancelled:: 2026-09-30]/);
   assert.match(lines[0], /\^agents-tab$/);
   assert.equal(lines[1], "  - ❌ **CANCEL LOG**");
-  assert.equal(lines[2], "  \t- *2026-09-30* — Superseded by [[other]]");
+  assert.equal(lines[2], "  \t- *2026-09-30 14:32* — Superseded by [[other]]");
   assert.equal(lines[3], "  - existing note");
   assert.match(lines[0], /\[priority:: high]/);
   assert.match(lines[0], /\[created:: 2026-08-14]/);
@@ -356,6 +368,7 @@ test("planTaskCancelBatch upserts cancelled before the block id and preserves fi
   const session = helpers.discoverCountedObsidianTaskTargets(content, 0, 0);
   const result = helpers.planTaskCancelBatch(content, session, {
     date: "2026-09-30",
+    stamp: STAMP,
     reason: "done",
   });
   assert.equal(result.valid, true);
@@ -375,6 +388,7 @@ test("planTaskCancelBatch records id-field task identities", () => {
   const session = helpers.discoverCountedObsidianTaskTargets(content, 0, 0);
   const result = helpers.planTaskCancelBatch(content, session, {
     date: "2026-09-30",
+    stamp: STAMP,
     reason: "r",
   });
   assert.equal(result.cancelled[0].blockId, "blk");
@@ -390,6 +404,7 @@ test("planTaskCancelBatch skips closed targets and stays bottom-up", () => {
   const session = helpers.discoverCountedObsidianTaskTargets(content, 0, 2);
   const result = helpers.planTaskCancelBatch(content, session, {
     date: "2026-09-30",
+    stamp: STAMP,
     reason: "batch",
   });
   assert.equal(result.valid, true);
@@ -401,6 +416,7 @@ test("planTaskCancelBatch skips closed targets and stays bottom-up", () => {
   assert.match(lines[1], /- ❌ \*\*CANCEL LOG\*\*/);
   assert.match(lines[3], /- \[x\] #task Done/);
   assert.match(lines[4], /- \[-].*\[cancelled:: 2026-09-30].*\^c1/);
+  assert.equal((result.content.match(/\*2026-09-30 14:32\*/g) || []).length, 2);
 });
 
 test("planTaskCancelBatch refuses recurring targets in all three syntaxes", () => {
@@ -413,6 +429,7 @@ test("planTaskCancelBatch refuses recurring targets in all three syntaxes", () =
     const session = helpers.discoverCountedObsidianTaskTargets(content, 0, 1);
     const result = helpers.planTaskCancelBatch(content, session, {
       date: "2026-09-30",
+    stamp: STAMP,
       reason: "r",
     });
     assert.equal(result.valid, false);
@@ -427,6 +444,7 @@ test("planTaskCancelBatch handles empty reasons and stale preimages", () => {
   const freshSession = helpers.discoverCountedObsidianTaskTargets(fresh, 0, 0);
   const noLog = helpers.planTaskCancelBatch(fresh, freshSession, {
     date: "2026-09-30",
+    stamp: STAMP,
     reason: "",
   });
   assert.equal(noLog.valid, true);
@@ -445,16 +463,18 @@ test("planTaskCancelBatch handles empty reasons and stale preimages", () => {
   );
   const fallback = helpers.planTaskCancelBatch(withMarker, markerSession, {
     date: "2026-09-30",
+    stamp: STAMP,
     reason: "",
     fallbackReason: "🤷 no reason given",
   });
   assert.equal(fallback.valid, true);
   assert.equal(fallback.fallbackLoggedCount, 1);
-  assert.match(fallback.content, /🤷 no reason given/);
+  assert.match(fallback.content, /\*2026-09-30 14:32\* — 🤷 no reason given/);
 
   const staleSession = { valid: true, targets: [{ line: 0, rawLine: "stale" }] };
   const stale = helpers.planTaskCancelBatch(fresh, staleSession, {
     date: "2026-09-30",
+    stamp: STAMP,
     reason: "r",
   });
   assert.equal(stale.valid, false);
@@ -466,11 +486,25 @@ test("planTaskCancelBatch preserves CRLF line endings", () => {
   const session = helpers.discoverCountedObsidianTaskTargets(content, 0, 1);
   const result = helpers.planTaskCancelBatch(content, session, {
     date: "2026-09-30",
+    stamp: STAMP,
     reason: "r",
   });
   assert.equal(result.valid, true);
   assert.match(result.content, /\r\n/);
   assert.doesNotMatch(result.content, /[^\r]\n[^\r]/);
+});
+
+test("planTaskCancelBatch rejects a date-only stamp", () => {
+  const content = "- [ ] #task T ^t1";
+  const session = helpers.discoverCountedObsidianTaskTargets(content, 0, 0);
+  const result = helpers.planTaskCancelBatch(content, session, {
+    date: "2026-09-30",
+    stamp: "2026-09-30",
+    reason: "r",
+  });
+  assert.equal(result.valid, false);
+  assert.match(result.error, /YYYY-MM-DD HH:MM/);
+  assert.equal(result.content, content);
 });
 
 test("cancel project conversion carries the log and reports it", () => {

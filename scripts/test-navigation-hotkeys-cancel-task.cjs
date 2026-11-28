@@ -36,6 +36,7 @@ function openCancelReasonStage(harnessOptions = {}, openOptions = {}) {
   const harness = createBulletPropertyPickerHarness({
     config: buildScheduleReasonConfig(),
     baseDate: new Date(2026, 7, 3),
+    now: new Date(2026, 7, 3, 14, 32),
     ...harnessOptions,
   });
   assert.equal(harness.open(openOptions), true);
@@ -216,8 +217,8 @@ test("cancel reason stage previews the typed, empty, fallback, and :: cases", ()
   assert.equal(typed.fallback, false);
   assert.equal(typed.reason, "Superseded by [[other]]");
   assert.equal(
-    helpers.formatCancelLogEntryText({ date: "2026-08-03", reason: typed.reason }),
-    "*2026-08-03* — Superseded by [[other]]",
+    helpers.formatCancelLogEntryText({ stamp: "2026-08-03 14:32", reason: typed.reason }),
+    "*2026-08-03 14:32* — Superseded by [[other]]",
   );
 
   picker.inputEl = { value: "" };
@@ -328,7 +329,7 @@ test("single cancel writes [-], stamp, and first-child log in one transaction", 
   assert.deepEqual(harness.editor.content.split("\n"), [
     "- [-] #task Ship it [priority:: high] [cancelled:: 2026-08-03] ^ship",
     "\t- ❌ **CANCEL LOG**",
-    "\t\t- *2026-08-03* — Superseded by [[other]]",
+    "\t\t- *2026-08-03 14:32* — Superseded by [[other]]",
   ]);
   assert.equal(harness.editor.transactions.length, 1);
   assert.equal(harness.editor.cursor.line, 0);
@@ -365,7 +366,7 @@ test("empty reason writes no log unless one already exists", async () => {
   assert.deepEqual(logged.editor.content.split("\n"), [
     "- [-] #task Ship it [cancelled:: 2026-08-03] ^ship",
     "  - ❌ **CANCEL LOG**",
-    "    - *2026-08-03* — 🤷 no reason given",
+    "    - *2026-08-03 14:32* — 🤷 no reason given",
     "    - *2026-08-01* — first reason",
   ]);
   assert.match(notices.at(-1), /🤷 no reason given · logged/);
@@ -496,10 +497,10 @@ test("counted cancel skips closed targets and reports them", async () => {
   assert.deepEqual(harness.editor.content.split("\n"), [
     "- [-] #task One [cancelled:: 2026-08-03] ^one",
     "\t- ❌ **CANCEL LOG**",
-    "\t\t- *2026-08-03* — obsolete",
+    "\t\t- *2026-08-03 14:32* — obsolete",
     "- [-] #task Two [cancelled:: 2026-08-03] ^two",
     "\t- ❌ **CANCEL LOG**",
-    "\t\t- *2026-08-03* — obsolete",
+    "\t\t- *2026-08-03 14:32* — obsolete",
     "- [x] #task Done ^done",
   ]);
   assert.match(notices.at(-1), /Cancelled 2 tasks · “obsolete”/);
@@ -509,10 +510,12 @@ test("counted cancel skips closed targets and reports them", async () => {
 test("same-file cancel folds today's Pomodoro prune into one transaction", async () => {
   notices.length = 0;
   const today = new Date();
+  today.setHours(14, 32, 0, 0);
   const year = String(today.getFullYear()).padStart(4, "0");
   const month = String(today.getMonth() + 1).padStart(2, "0");
   const day = String(today.getDate()).padStart(2, "0");
   const dateText = `${year}-${month}-${day}`;
+  const stampText = `${dateText} 14:32`;
   const dailyPath = `${year}/${year}${month}${day}.md`;
   const content = [
     "## Pomodoros",
@@ -547,6 +550,7 @@ test("same-file cancel folds today's Pomodoro prune into one transaction", async
     plugin.openBulletPropertyPicker(editor, {
       config: buildScheduleReasonConfig(),
       baseDate: today,
+      now: today,
     }),
     true,
   );
@@ -559,7 +563,7 @@ test("same-file cancel folds today's Pomodoro prune into one transaction", async
   assert.doesNotMatch(editor.content, /## Snoozed|- \*\*1530\*\*|\[\[#\^ship\]\]/);
   assert.match(editor.content, new RegExp(`^- \\[-\\] #task Ship it \\[cancelled:: ${dateText}\\] \\^ship`, "m"));
   assert.match(editor.content, /\t- ❌ \*\*CANCEL LOG\*\*/);
-  assert.match(editor.content, new RegExp(`\\t\\t- \\*${dateText}\\* — done`));
+  assert.match(editor.content, new RegExp(`\\t\\t- \\*${stampText}\\* — done`));
   assert.equal(editor.transactions.length, 1);
   assert.equal(editor.undoGroups, 1);
   assert.match(editor.getLine(editor.cursor.line), /^- \[-\] #task Ship it/);
@@ -570,10 +574,12 @@ test("same-file cancel folds today's Pomodoro prune into one transaction", async
 test("link session cancels the target and removes the invoking link bullet", async () => {
   notices.length = 0;
   const today = new Date();
+  today.setHours(14, 32, 0, 0);
   const year = String(today.getFullYear()).padStart(4, "0");
   const month = String(today.getMonth() + 1).padStart(2, "0");
   const day = String(today.getDate()).padStart(2, "0");
   const dateText = `${year}-${month}-${day}`;
+  const stampText = `${dateText} 14:32`;
   const dailyPath = `${year}/${year}${month}${day}.md`;
   const linkContent = [
     "## Pomodoros",
@@ -596,6 +602,7 @@ test("link session cancels the target and removes the invoking link bullet", asy
     await harness.plugin.openLinkPicker(harness.linkEditor, {
       config: harness.config,
       baseDate: today,
+      now: today,
       random: () => 0,
     }),
     true,
@@ -613,7 +620,7 @@ test("link session cancels the target and removes the invoking link bullet", asy
   assert.deepEqual(taskEditor.content.split("\n"), [
     `- [-] #task Ship it [cancelled:: ${dateText}] ^a1`,
     "\t- ❌ **CANCEL LOG**",
-    `\t\t- *${dateText}* — superseded`,
+    `\t\t- *${stampText}* — superseded`,
   ]);
   assert.equal(harness.linkEditor.content, "## Pomodoros");
   assert.equal(harness.linkEditor.undoGroups, 1);

@@ -14,6 +14,7 @@ test("cancel v1 delegates to Task Card cancel vectors", () => {
   for (const row of vectors.cancel.filter((entry) => !entry.rust_only && !entry.fallbackReason)) {
     const result = cancelApi.planCancel(row.content, target(row.content.split(/\r?\n/)[row.line]), {
       date: row.date,
+      stamp: row.stamp,
       reason: row.reason,
     });
     assert.equal(result.valid, row.expected.valid, row.name);
@@ -24,15 +25,30 @@ test("cancel v1 delegates to Task Card cancel vectors", () => {
 test("cancel v1 applies the fixed blank-reason fallback only to an existing log", () => {
   const task = "- [ ] #task Task ^task";
   const existing = `${task}\n  - ❌ **CANCEL LOG**\n    - *2026-11-04* — old`;
-  const blank = cancelApi.planCancel(existing, target(task), { date, reason: " " });
-  assert.match(blank.content, /🤷 no reason given/);
-  const authored = cancelApi.planCancel(task, target(task), { date, reason: " duplicate " });
+  const stamp = "2026-11-05 14:32";
+  const blank = cancelApi.planCancel(existing, target(task), { date, stamp, reason: " " });
+  assert.match(blank.content, /\*2026-11-05 14:32\* — 🤷 no reason given/);
+  const authored = cancelApi.planCancel(task, target(task), { date, stamp, reason: " duplicate " });
   assert.match(authored.content, /duplicate/);
   assert.match(authored.content, /CANCEL LOG/);
-  const noLog = cancelApi.planCancel(task, target(task), { date, reason: "" });
+  assert.match(authored.content, /\*2026-11-05 14:32\*/);
+  const noLog = cancelApi.planCancel(task, target(task), { date, stamp, reason: "" });
   assert.equal(noLog.valid, true);
   assert.match(noLog.content, new RegExp(`\\[cancelled:: ${date}\\]`));
   assert.doesNotMatch(noLog.content, /CANCEL LOG/);
+});
+
+test("cancel v1 samples a stamp when the caller omits it", () => {
+  const task = "- [ ] #task Task ^task";
+  const pinned = new Date(2026, 10, 5, 9, 7);
+  const result = cancelApi.planCancel(task, target(task), {
+    date,
+    reason: "sampled",
+    now: pinned,
+  });
+  assert.equal(result.valid, true);
+  assert.match(result.content, /\*2026-11-05 09:07\* — sampled/);
+  assert.match(result.content, /\[cancelled:: 2026-11-05\]/);
 });
 
 test("notice v4 renders offer closes, refusal copy, ticklers, and guarded Undo action", () => {

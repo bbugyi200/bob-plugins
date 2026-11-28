@@ -6,11 +6,18 @@ function createCancelApi() {
     version: 1,
     planCancel(content, targets, options = {}) {
       const rows = Array.isArray(targets) ? targets : [];
+      const stamp =
+        options.stamp == null || String(options.stamp).trim() === ""
+          ? formatTaskLogStamp(
+              options.now instanceof Date ? options.now : new Date(),
+            )
+          : String(options.stamp);
       return planTaskCancelBatch(
         content,
         { valid: true, targets: rows },
         {
           date: options.date,
+          stamp,
           reason: options.reason,
           fallbackReason: OFFER_CANCEL_FALLBACK_REASON,
         },

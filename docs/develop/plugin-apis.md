@@ -464,11 +464,16 @@ handles successor receipts; versions 2–6 add keep-moving, relation, close,
 jump, and requirement outcomes. Their payload details follow the same Task
 Dependencies contract.
 
-`cancel` v1 exposes the pure `planCancel(content, targets, { date, reason })`.
+`cancel` v1 exposes the pure
+`planCancel(content, targets, { date, reason, stamp })`.
 Targets
 contain the source `line` and `rawLine`; blank reasons use `🤷 no reason given`
-only when a Cancel Log already exists. Callers write its returned content
-through their own transaction.
+only when a Cancel Log already exists. `date` writes `[cancelled::]` as
+`YYYY-MM-DD`. Optional `stamp` is the Cancel Log write minute
+(`YYYY-MM-DD HH:MM`); when it is absent or blank, the plugin samples the clock
+once per call so older callers still write a stamp. A present but invalid
+stamp is refused. Callers write its returned content through their own
+transaction.
 
 Navigation methods settle to result objects or `null`, not rejected promises.
 `reviewWalk.capture(editor)` returns `null` without a current landing;

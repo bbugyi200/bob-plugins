@@ -1534,13 +1534,14 @@ test("picker-counted stale lines refuse and new options stay byte-identical", ()
   const cancelBefore = helpers.planTaskCancelBatch(
     cancelContent,
     cancelSession,
-    { date: "2026-09-30", reason: "🍂 decayed past P4" },
+    { date: "2026-09-30", stamp: "2026-09-30 14:32", reason: "🍂 decayed past P4" },
   );
   const cancelAfter = helpers.planTaskCancelBatch(
     cancelContent,
     cancelSession,
     {
       date: "2026-09-30",
+      stamp: "2026-09-30 14:32",
       reason: "🍂 decayed past P4",
       reasonByLine: new Map([
         [0, "🍂 decayed past P4"],
@@ -2408,7 +2409,7 @@ test("picker-single Ctrl+Enter cancels a P4 task in one undo group", async () =>
     [
       "- [-] #task C [priority:: lowest] [scheduled:: 2026-10-01] [cancelled:: 2026-09-30] ^c",
       "\t- ❌ **CANCEL LOG**",
-      "\t\t- *2026-09-30* — 🍂 decayed past P4 after 1 roll",
+      "\t\t- *2026-10-02 14:32* — 🍂 decayed past P4 after 1 roll",
       "\t- 🗓️ **SCHEDULE LOG**",
       "\t\t- *2026-10-01* — 🎲 P4 roll · in **200** (91–365) days",
     ].join("\n"),
@@ -2715,7 +2716,7 @@ test("picker-counted Ctrl+Enter applies a mixed roll/decay/cancel batch in one u
       `\t\t- *2026-10-01* — ${rollP2}`,
       "- [-] #task C [priority:: lowest] [scheduled:: 2026-10-01] [cancelled:: 2026-09-30] ^c",
       "\t- ❌ **CANCEL LOG**",
-      "\t\t- *2026-09-30* — 🍂 decayed past P4 after 1 roll",
+      "\t\t- *2026-10-02 14:32* — 🍂 decayed past P4 after 1 roll",
       "\t- 🗓️ **SCHEDULE LOG**",
       `\t\t- *2026-10-01* — ${rollP4}`,
       "- [x] #task D [priority:: medium] [scheduled:: 2026-10-01] ^d",

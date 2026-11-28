@@ -311,7 +311,7 @@ overlapping selections refuse with a teaching notice.
 levels roll dates; previews show ISO date, span, distance, and rerolls. Choosing `scheduled` opens combined Reason/Work
 review; its optional reason becomes a nested Schedule Log entry. A blank reason
 logs `🤷 no reason given` when a task has a log, otherwise leaves it untouched.
-Both logs use local `YYYY-MM-DD HH:MM` stamps; Schedule transitions stay in
+Cancel, Schedule, and Work logs stamp `YYYY-MM-DD HH:MM`; transitions stay in
 the italic lead.
 Priority rolls write deterministic reasons; future dates unlink today's open
 Pomodoros.

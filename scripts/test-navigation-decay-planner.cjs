@@ -522,6 +522,10 @@ test("kept tails preserve roll classification; decisions break it deliberately",
   assert.equal(logged.lessOften.scheduleLogPlan.valid, true);
   assert.ok(logged.drop.cancelLogPlan);
   assert.equal(logged.drop.cancelLogPlan.valid, true);
+  assert.match(
+    (logged.drop.cancelLogPlan.lineTexts || []).join("\n"),
+    /\*2026-10-08 00:00\* — 🍂 dropped after 3 keeps/,
+  );
 });
 
 test("invalid priority config offers no priority-changing action", () => {

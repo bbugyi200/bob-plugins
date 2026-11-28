@@ -903,7 +903,7 @@ test("Drop cancels with the dropped-after-keeps reason and keeps history", async
   assert.match(seen[0].rottenLogBody, /Ready → dropped · after 3 keeps/);
 });
 
-test("Drop writes Cancel Log and Rotten Log in one transaction", async () => {
+test("Drop writes Cancel Log and Rotten Log with one shared stamp", async () => {
   clearNotices();
   const editor = makeEditor(["# Tasks", "", ROTTEN_AT_LIMIT].join("\n"), 2);
   const entry = rottenEntry({ line: 3, originalMarkdown: ROTTEN_AT_LIMIT });
@@ -915,20 +915,24 @@ test("Drop writes Cancel Log and Rotten Log in one transaction", async () => {
   });
   await plugin.refreshTaskFreshness(editor, { dateText: DATE });
   plugin.finishTaskCancelNotice = async () => true;
+  const commitNow = new Date(2026, 9, 20, 14, 32);
   const ok = await plugin.applyFreshnessDecayCardDrop(plugin.openedCards[0], {
     content: editor.getValue(),
     lineText: ROTTEN_AT_LIMIT,
-  });
+  }, commitNow);
   assert.equal(ok, true);
   assert.equal(editor.state.transactions.length, 1, JSON.stringify({ lines: editor.state.lines, notices }));
   const content = editor.state.lines.join("\n");
-  assert.match(content, /\[-\].*\[cancelled::/);
+  assert.match(content, /\[-\].*\[cancelled:: 2026-10-20\]/);
   assert.match(content, /CANCEL LOG/);
+  assert.match(content, /\*2026-10-20 14:32\* — 🍂 dropped after 3 keeps/);
   const history = helpers.readRottenLog(content, 2);
   assert.equal(history.entries.length, 1);
   assert.equal(history.entries[0].kind, "drop");
   assert.match(history.entries[0].reason, /🍂 Ready → dropped/);
   assert.equal(history.entries[0].keeps, 3);
+  assert.equal(history.entries[0].date, "2026-10-20");
+  assert.equal(history.entries[0].time, "14:32");
 });
 
 // --- 8. Less often at 90+ opens the picker; dismiss writes nothing ---

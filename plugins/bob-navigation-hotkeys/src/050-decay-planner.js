@@ -413,7 +413,7 @@ function planFreshnessDecayCard(options = {}) {
   if (content !== null && taskLine !== null) {
     try {
       dropCancelLogPlan = planCancelLogEntry(content, taskLine, {
-        date: todayText,
+        stamp: formatTaskLogStamp(baseDate),
         reason: dropReason,
       });
     } catch (error) {

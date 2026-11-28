@@ -156,6 +156,7 @@ test("cancel vectors drive planTaskCancelBatch", () => {
     };
     const plan = helpers.planTaskCancelBatch(vector.content, session, {
       date: vector.date,
+      stamp: vector.stamp,
       reason: vector.reason,
       fallbackReason: vector.fallbackReason,
     });

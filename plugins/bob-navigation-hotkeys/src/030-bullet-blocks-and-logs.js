@@ -380,13 +380,13 @@ function formatCancelLogParentBullet(indent, marker) {
 }
 
 // The text of one cancel-log entry without its indentation or list marker:
-// `*YYYY-MM-DD* — <reason>`. Split out from formatCancelLogEntryBullet so the
-// modal preview renders the exact text the writers insert instead of
-// duplicating the format inline.
-function formatCancelLogEntryText({ date, reason }) {
+// `*YYYY-MM-DD HH:MM* — <reason>`. Stamp is the write minute; `[cancelled::]`
+// stays a date. Unconverted date-only stamps fail closed (empty string).
+function formatCancelLogEntryText({ stamp, reason }) {
+  const stampText = String(stamp || "");
+  if (!isTaskLogStamp(stampText)) return "";
   const emphasis = SCHEDULE_LOG_ENTRY_EMPHASIS;
-  const dateText = normalizeBulletPropertyValue(date);
-  return `${emphasis}${dateText}${emphasis}${SCHEDULE_LOG_SEPARATOR}${reason}`;
+  return `${emphasis}${stampText}${emphasis}${SCHEDULE_LOG_SEPARATOR}${reason}`;
 }
 
 function formatCancelLogEntryBullet(indent, marker, fields) {
@@ -469,8 +469,9 @@ function getCancelLogEntryIndent(lines, parentLine) {
 // Plan the cancel-log write for one task: either prepend a new entry above
 // an existing marker's entries, or insert a fresh marker + entry as the
 // task's first direct child, directly below the task line. Guards (never
-// throws) on an out-of-range line, a non-list-item line, a missing date, or
-// an empty/whitespace-only reason.
+// throws) on an out-of-range line, a non-list-item line, a missing or
+// invalid stamp, or an empty/whitespace-only reason. `[cancelled::]` is
+// owned by planTaskCancelBatch; this planner only writes the log entry.
 function planCancelLogEntry(content, taskLine, details = {}) {
   const lines = String(content || "").split(/\r?\n/);
   const taskIndex = Math.floor(numericOrDefault(taskLine, Number.NaN));
@@ -494,9 +495,12 @@ function planCancelLogEntry(content, taskLine, details = {}) {
     return guard("not-list-item");
   }
 
-  const dateText = normalizeBulletPropertyValue(details.date);
-  if (!dateText) {
-    return guard("missing-date");
+  const stampText = String(details.stamp || "");
+  if (!stampText) {
+    return guard("missing-stamp");
+  }
+  if (!isTaskLogStamp(stampText)) {
+    return guard("invalid-stamp");
   }
 
   const normalized = normalizeScheduleReasonText(details.reason);
@@ -511,7 +515,7 @@ function planCancelLogEntry(content, taskLine, details = {}) {
   }
 
   const entryFields = {
-    date: dateText,
+    stamp: stampText,
     reason: reasonText,
   };
 

@@ -361,6 +361,7 @@ test("cancel never stamps", () => {
   const session = helpers.discoverCountedObsidianTaskTargets(content, 0, 0);
   const plan = helpers.planTaskCancelBatch(content, session, {
     date: DATE,
+    stamp: `${DATE} 14:32`,
     reason: "dropped",
   });
   assert.equal(plan.valid, true);

@@ -742,19 +742,17 @@ class BobNavigationHotkeysDecayCancelMixin {
     }
     const reason = String(options.reason || "");
     const fallbackReason = String(options.fallbackReason || "");
-    const baseDate =
-      picker.valueBaseDate instanceof Date
-        ? picker.valueBaseDate
-        : getLocalDateStart(new Date());
-    const dateText = formatBulletPropertyDate(baseDate);
+    const commitNow = options.now instanceof Date ? options.now
+      : picker.fixedWorkLogNow instanceof Date ? picker.fixedWorkLogNow
+      : new Date();
+    const baseDate = picker.valueBaseDate instanceof Date
+      ? picker.valueBaseDate : getLocalDateStart(commitNow);
+    const stampText = options.rottenLogStampText || formatTaskLogStamp(commitNow);
     const cancel = {
-      reason,
-      fallbackReason,
-      baseDate,
-      dateText,
+      reason, fallbackReason, baseDate, stampText, now: commitNow,
+      dateText: formatBulletPropertyDate(baseDate),
       rottenLogBody: String(options.rottenLogBody || "").trim(),
-      now: options.now,
-      rottenLogStampText: options.rottenLogStampText,
+      rottenLogStampText: stampText,
     };
     let applied = false;
     if (
@@ -842,7 +840,7 @@ class BobNavigationHotkeysDecayCancelMixin {
       return false;
     }
     const plan = planTaskCancelBatch(writeContext.content, session, {
-      date: cancel.dateText,
+      date: cancel.dateText, stamp: cancel.stampText,
       reason: cancel.reason,
       fallbackReason: cancel.fallbackReason,
     });
