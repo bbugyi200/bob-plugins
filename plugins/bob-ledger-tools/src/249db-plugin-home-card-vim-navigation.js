@@ -113,6 +113,9 @@ Object.assign(BobLedgerToolsHomeCardMixin.prototype, {
         event.stopPropagation?.();
         homeCardCancelPendingVimInput(view);
         view.dispatch({ selection: { anchor: bodyLine.from }, scrollIntoView: true });
+        try {
+          if (typeof vimTopRevealRequest === "function") vimTopRevealRequest(view);
+        } catch (_) {}
         return true;
       }
       nav.lastG = 0;

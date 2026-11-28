@@ -30,13 +30,32 @@ Object.assign(BobLedgerToolsRefNoteCardMixin.prototype, {
 
   // After the editor's own motion: land on the body start when the cursor
   // ended above it (`always` for gg, whose target is the top of the note).
+  // The gg path then requests the same header reveal from the landed line,
+  // whether or not the clamp had to move the head.
   refNoteCardClampToBody(view, bodyFrom, always) {
     this.refNoteCardNavigationDeferred(() => {
       try {
         const head = view?.state?.selection?.main?.head;
-        if (!Number.isInteger(head) || (!always && head >= bodyFrom)) return;
-        if (head === bodyFrom) return;
+        if (!Number.isInteger(head) || (!always && head >= bodyFrom)) {
+          if (always) {
+            try {
+              if (typeof vimTopRevealRequest === "function") vimTopRevealRequest(view);
+            } catch (_) {}
+          }
+          return;
+        }
+        if (head === bodyFrom) {
+          if (always) {
+            try {
+              if (typeof vimTopRevealRequest === "function") vimTopRevealRequest(view);
+            } catch (_) {}
+          }
+          return;
+        }
         view.dispatch({ selection: { anchor: bodyFrom }, scrollIntoView: true });
+      } catch (_) {}
+      try {
+        if (always && typeof vimTopRevealRequest === "function") vimTopRevealRequest(view);
       } catch (_) {}
     });
   },

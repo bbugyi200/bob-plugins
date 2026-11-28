@@ -18,7 +18,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.175.1 |
+| Version | 1.176.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, dependencies, relations, calendar events, task types, and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -282,6 +282,18 @@ only when cached `bob bank list` says every account is balanced, otherwise the
 worst account's own status. It hides when unset, indexing, loading, or mobile.
 Review uses `setAttention` v3, off-`s` dots and selected-`s` ink in v6; bank
 uses per-family v4, off-`b` amber dots, and selected-`b` ink in v6.
+
+## Vim `gg` reveals the note header
+
+Vim `gg` that lands on the note's first line also runs `zb`: the editor
+scroller goes to `max(0, lineBottom - clientHeight)` so the header above line
+1 (Bob card, inline title, or Properties) is visible. Bare `gg` and `1gg`
+reveal; a counted `Ngg` that lands below line 1 keeps today's scroll. Visual
+`Vgg` reveals with the selection intact; operator `dgg` / `ygg` / `cgg` keep
+the stock landing, selection, register contents, and one jump-list entry.
+Area/Project home cards and Ref Cards keep their body-start landing and request
+the same reveal; `k`, Up, `G`, and Ctrl+O / Ctrl+I are unchanged. The mapping
+is plugin-owned (`normal` and `visual` contexts), never in the vault vimrc.
 
 ## Marks and rendered blocks
 

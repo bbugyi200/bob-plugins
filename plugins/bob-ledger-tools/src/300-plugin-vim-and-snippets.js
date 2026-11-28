@@ -40,6 +40,12 @@ class BobLedgerToolsVimSnippetsMixin {
       context: "normal",
     });
 
+    if (typeof this.registerVimTopRevealMappings === "function") {
+      if (!this.registerVimTopRevealMappings()) {
+        return false;
+      }
+    }
+
     this.vimMappingsRegistered = true;
     return true;
   }

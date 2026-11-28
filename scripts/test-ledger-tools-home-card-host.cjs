@@ -872,3 +872,51 @@ test("whole ownership suppresses the row fallback; loss restores native and rows
   assert.equal(home.homeCardReleaseKeys(scope, "note.md"), true);
   assert.equal(homeRowTagged(container, "task_type"), false);
 });
+
+test("home-card gg requests the header reveal while k stays quiet", async () => {
+  const plugin = makeHostPlugin({ app: { vault: { getConfig: () => true } } });
+  plugin.homeCardLivePath = () => "work.md";
+  plugin.homeCardVisibleBodyLine = () => ({ from: 40 });
+  const editorRoot = {
+    isConnected: true,
+    classList: { contains: (name) => ["bob-property-card-owns-frontmatter", "bob-property-card-owns-title"].includes(name) },
+    querySelector: () => ({}),
+  };
+  const makeView = () => {
+    let measures = 0;
+    const view = {
+      dom: editorRoot,
+      state: { selection: { main: { head: 40 } } },
+      scrollDOM: {
+        scrollTop: 600,
+        clientHeight: 400,
+        getBoundingClientRect: () => ({ top: 0 }),
+      },
+      documentTop: -500,
+      lineBlockAt: () => ({ bottom: 520 }),
+      requestMeasure: ({ read, write }) => {
+        measures += 1;
+        const measured = read(view);
+        write(measured, view);
+      },
+      dispatch(spec) { this.state.selection.main.head = spec.selection.anchor; },
+      measureCount: () => measures,
+    };
+    return view;
+  };
+  const key = (view, name) => {
+    const event = { key: name, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} };
+    return plugin.homeCardHandleVisibleBodyNavigation(event, view);
+  };
+  const ggView = makeView();
+  assert.equal(key(ggView, "g"), false);
+  assert.equal(key(ggView, "g"), true, "second g lands on the visible body");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(ggView.measureCount(), 1, "gg requests one header reveal");
+
+  const kView = makeView();
+  kView.state.selection.main.head = 40;
+  assert.equal(key(kView, "k"), true, "k at the body start is guarded");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(kView.measureCount(), 0, "k never requests the reveal");
+});

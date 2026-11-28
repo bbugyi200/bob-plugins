@@ -386,3 +386,51 @@ test("Ref Card gg, k, and Up stop at the first visible body line while the card 
   view.state.selection.main.head = 120;
   assert.equal(key("ArrowUp").handled, false, "without frontmatter ownership the editor moves normally");
 });
+
+test("Ref Card gg requests the header reveal while k stays quiet", async () => {
+  const host = new H.BobLedgerToolsRefNoteCardMixin();
+  host.app = { vault: { getConfig: (key) => key === "vimMode" } };
+  host.refNoteCardLivePath = () => "ref/ref-finished-blog.md";
+  host.refNoteCardNavigationOwned = () => true;
+  host.homeCardVisibleBodyLine = () => ({ from: 120 });
+  const deferred = [];
+  host.refNoteCardNavigationDefer = (callback) => { deferred.push(callback); };
+  const settle = () => { while (deferred.length) deferred.shift()(); };
+  let measures = 0;
+  const view = {
+    dom: { isConnected: true },
+    state: { selection: { main: { head: 300 } } },
+    scrollDOM: {
+      scrollTop: 600,
+      clientHeight: 400,
+      getBoundingClientRect: () => ({ top: 0 }),
+    },
+    documentTop: -500,
+    lineBlockAt: () => ({ bottom: 520 }),
+    requestMeasure: ({ read, write }) => {
+      measures += 1;
+      const measured = read(view);
+      write(measured, view);
+    },
+    dispatch(spec) { this.state.selection.main.head = spec.selection.anchor; },
+  };
+  const key = (name) => {
+    const event = { key: name, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} };
+    return host.refNoteCardHandleVisibleBodyNavigation(event, view);
+  };
+  key("Escape");
+  assert.equal(key("g"), false);
+  assert.equal(key("g"), true, "second g takes the gg path");
+  view.state.selection.main.head = 8;
+  settle();
+  assert.equal(view.state.selection.main.head, 120, "gg clamps to the visible body");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(measures, 1, "gg requests one header reveal even after the clamp");
+
+  measures = 0;
+  view.state.selection.main.head = 120;
+  assert.equal(key("k"), true, "k at the body start is guarded");
+  settle();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(measures, 0, "k never requests the reveal");
+});

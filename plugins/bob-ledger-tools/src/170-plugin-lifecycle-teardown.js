@@ -325,6 +325,9 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     }
     cancelDeferred(this.pendingCenterDeferred);
     this.pendingCenterDeferred = null;
+    try {
+      if (typeof this.teardownVimTopReveal === "function") this.teardownVimTopReveal();
+    } catch (_) {}
     this.dailyNavigationActionId += 1;
     this.cancelPendingDailyLocationRestore();
     this.cancelPendingDailyLocationCapture();

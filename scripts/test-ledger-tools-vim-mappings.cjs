@@ -39,12 +39,20 @@ test("Ledger Vim mappings restore \\p and retain the other normal-mode actions",
   });
 
   const actions = new Map();
+  const motions = new Map();
   const mappings = [];
+  const unmaps = [];
   global.window = {
     CodeMirrorAdapter: {
+      Pos: function (line, ch) {
+        this.line = line;
+        this.ch = ch;
+      },
       Vim: {
         defineAction: (name, handler) => actions.set(name, handler),
+        defineMotion: (name, handler) => motions.set(name, handler),
         mapCommand: (...args) => mappings.push(args),
+        unmap: (...args) => unmaps.push(args),
       },
     },
   };
@@ -57,8 +65,10 @@ test("Ledger Vim mappings restore \\p and retain the other normal-mode actions",
   assert.equal(plugin.registerVimMappings(), true);
 
   assert.equal(actions.has("bobLedgerAddPomodoroUnit"), true);
+  assert.equal(motions.has("bobLedgerMoveToTopAndReveal"), true);
+  const slashMappings = mappings.filter(([key]) => String(key).startsWith("\\"));
   assert.deepEqual(
-    mappings.map(([key, type, name, args, options]) => ({
+    slashMappings.map(([key, type, name, args, options]) => ({
       key,
       type,
       name,
@@ -96,8 +106,37 @@ test("Ledger Vim mappings restore \\p and retain the other normal-mode actions",
       },
     ],
   );
-  for (const mapping of mappings) {
+  const ggMappings = mappings.filter(([key]) => key === "gg");
+  assert.deepEqual(
+    ggMappings.map(([key, type, name, args, options]) => ({
+      key,
+      type,
+      name,
+      args,
+      context: options.context,
+    })),
+    [
+      {
+        key: "gg",
+        type: "motion",
+        name: "bobLedgerMoveToTopAndReveal",
+        args: { forward: false, explicitRepeat: true, linewise: true, toJumplist: true },
+        context: "normal",
+      },
+      {
+        key: "gg",
+        type: "motion",
+        name: "bobLedgerMoveToTopAndReveal",
+        args: { forward: false, explicitRepeat: true, linewise: true, toJumplist: true },
+        context: "visual",
+      },
+    ],
+  );
+  for (const mapping of slashMappings) {
     assert.equal(actions.has(mapping[2]), true);
+  }
+  for (const mapping of ggMappings) {
+    assert.equal(motions.has(mapping[2]), true);
   }
   assert.equal(mappings.some(([key]) => key === "\\s"), false);
 
