@@ -1,7 +1,7 @@
 // Pure o / O open-line planner (bob-cli-q4.2). Built on the RQ/RL twins;
-// no Obsidian, no clock, no `this`. Non-task lines keep getOpenLineBelowPrefix
-// bytes. A new Ready task is `{indent}- [ ] #task  [created::YYYY-MM-DD]`
-// with the caret after `#task `.
+// no Obsidian, no clock, no `this`. Headline `o` opens a req; `O` still
+// opens a Ready task `{indent}- [ ] #task  [created::YYYY-MM-DD]` with the
+// caret after `#task `. Non-task lines keep getOpenLineBelowPrefix bytes.
 
 const OPEN_LINE_GROUP_TITLES = Object.freeze([
   "Next & In Progress",
@@ -9,7 +9,6 @@ const OPEN_LINE_GROUP_TITLES = Object.freeze([
   "Done & Canceled",
 ]);
 const OPEN_LINE_MANAGED_NOTICE = "Managed line · not a task";
-const OPEN_LINE_NO_TASK_NOTICE = "Put the cursor in a task block to open a task note";
 const OPEN_LINE_PRJ_NO_TASKS_NOTICE = "No ## Tasks section — cannot open a task on ^prj";
 const OPEN_LINE_TASKS_TITLE = "Tasks";
 
@@ -336,6 +335,10 @@ function openLineNoteSlotPlan(contents, originLine, task) {
   let workingTask = task;
   let createdDrawer = false;
   let home = taskBlockNoteHome(working, workingTask);
+  if (home.home === "loose") {
+    const drawer = taskBlockNotesDrawer(working, workingTask);
+    if (drawer) home = { home: "notes", drawer };
+  }
   if (home.home === "new-notes") {
     const ensured = taskBlockEnsureNotesDrawer(working, workingTask);
     if (!ensured) {
@@ -439,6 +442,52 @@ function openLineNoteSlotPlan(contents, originLine, task) {
   });
 }
 
+function openLineHeadlineReqPlan(contents, originLine, task) {
+  const text = String(contents == null ? "" : contents);
+  const doc = taskReqDocument(text);
+  const preimage = doc.texts[task.lineIndex];
+  const result = taskReqInsert(text, { lineIndex: task.lineIndex, preimage }, ["- [ ] "]);
+  if (!result || result.ok !== true) {
+    return { kind: "refuse", notice: (result && result.message) || OPEN_LINE_MANAGED_NOTICE };
+  }
+  const updatedDoc = taskReqDocument(result.updated);
+  const reqText = updatedDoc.texts[result.firstLine] || openLineReqLine(
+    taskBlockChildIndentIn(doc, task),
+  );
+  const cursorCh = reqText.length;
+  if ((result.scooped || 0) > 0) {
+    return {
+      kind: "replace",
+      updated: result.updated,
+      insertBeforeLine: result.firstLine,
+      lines: [reqText],
+      cursorLine: result.firstLine,
+      cursorCh,
+      originLine,
+      originCh: 0,
+      recordJump: false,
+      notice: cyclerReqToggleFirstReqNotice(result.scooped),
+      createdDrawer: Boolean(result.notesCreated),
+      trailingNewline: false,
+      scaffold: {
+        kind: "req",
+        lineIndex: result.firstLine,
+        emptyText: reqText,
+        originalText: text,
+        expectedEmptyText: result.updated,
+      },
+    };
+  }
+  return openLineInsertPlan({
+    originLine,
+    insertBeforeLine: result.firstLine,
+    lines: [reqText],
+    cursorCh,
+    recordJump: false,
+    scaffoldKind: "req",
+  });
+}
+
 function planOpenLine(contents, lineIndex, direction, today) {
   const text = String(contents == null ? "" : contents);
   const dir = direction === "above" ? "above" : "below";
@@ -456,6 +505,9 @@ function planOpenLine(contents, lineIndex, direction, today) {
       return openLineNewTaskPlan(originLine, section.intakeEnd, "", date, true);
     }
     case "grouped-task": {
+      if (dir === "below") {
+        return openLineHeadlineReqPlan(text, originLine, classified.task);
+      }
       const section = openLineTasksSection(classified.doc);
       const groupLine = openLineEnclosingGroup(classified.doc, originLine);
       const insertBefore = section
@@ -481,14 +533,7 @@ function planOpenLine(contents, lineIndex, direction, today) {
           false,
         );
       }
-      const last = taskBlockLastLineIn(classified.doc, classified.task);
-      return openLineNewTaskPlan(
-        originLine,
-        last + 1,
-        classified.task.indentation,
-        date,
-        false,
-      );
+      return openLineHeadlineReqPlan(text, originLine, classified.task);
     }
     case "nested-task": {
       const indent = classified.task.indentation;
@@ -502,14 +547,7 @@ function planOpenLine(contents, lineIndex, direction, today) {
           scaffoldKind: "task",
         });
       }
-      const last = taskBlockLastLineIn(classified.doc, classified.task);
-      return openLineInsertPlan({
-        originLine,
-        insertBeforeLine: last + 1,
-        lines: [line],
-        cursorCh: openLineTaskCursorCh(indent),
-        scaffoldKind: "task",
-      });
+      return openLineHeadlineReqPlan(text, originLine, classified.task);
     }
     case "req": {
       const indent = taskReqLeadingWhitespace(classified.doc.texts[originLine] || "");
@@ -563,23 +601,19 @@ function planOpenLine(contents, lineIndex, direction, today) {
   }
 }
 
-function planOpenTaskNote(contents, lineIndex) {
-  const text = String(contents == null ? "" : contents);
-  const doc = taskReqDocument(text);
-  const tasks = taskReqNoteTasks(text);
-  const exact = openLineTaskAt(tasks, lineIndex);
-  const task = exact || openLineOwningTask(doc, tasks, lineIndex);
-  return task
-    ? openLineNoteSlotPlan(text, lineIndex, task)
-    : { kind: "refuse", notice: OPEN_LINE_NO_TASK_NOTICE };
-}
-
 function openLineJoin(contents, lines) {
   const ending = taskBlockDocumentLineEnding(contents);
   return lines.join(ending);
 }
 
 function applyOpenLinePlanToLines(lines, plan) {
+  if (plan && plan.kind === "replace") {
+    const updated = String(plan.updated == null ? "" : plan.updated);
+    const ending = updated.includes("\r\n") ? "\r\n" : "\n";
+    const texts = updated.split(ending);
+    if (texts.length && texts[texts.length - 1] === "") texts.pop();
+    return texts;
+  }
   if (!plan || plan.kind !== "insert") return lines.slice();
   const next = lines.slice();
   const insertAt = Math.max(0, Math.min(plan.insertBeforeLine, next.length));

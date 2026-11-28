@@ -285,7 +285,7 @@ class TaskStatusCyclerCommandsMixin {
     if (direction === "above") {
       this.handleVimOpenChildBulletLineAbove(cm);
     } else {
-      this.handleVimOpenChildBulletLineBelow(cm);
+      this.applyOpenNoteKey(cm, view.editor);
     }
     return true;
   }

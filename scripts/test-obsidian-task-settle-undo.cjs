@@ -431,12 +431,14 @@ async function main() {
       throw new Error(`Escape did not leave Vim insert mode: ${normalMode}`);
     }
     const openLineKey = {
-      key: "o",
+      key: "O",
       code: "KeyO",
       windowsVirtualKeyCode: 79,
       nativeVirtualKeyCode: 79,
-      text: "o",
+      text: "O",
       unmodifiedText: "o",
+      modifiers: 8,
+      shiftKey: true,
     };
     const scaffoldBefore = await client.evaluate(
       `(() => window.app.workspace.getLeaf(false).view.editor.getValue())()`,
@@ -452,7 +454,7 @@ async function main() {
         const cm = editor.cm?.cm;
         const plugin = app.plugins.plugins["task-status-cycler"];
         if (!plugin.openLineScaffold || plugin.openLineScaffold.scaffold.kind !== "task") {
-          throw new Error("o did not create a task scaffold: " + JSON.stringify({
+          throw new Error("O did not create a task scaffold: " + JSON.stringify({
             vimMode: plugin.getCurrentVimMode(cm),
             activePath: app.workspace.getActiveFile()?.path || null,
             cursor: cm?.getCursor?.() || null,

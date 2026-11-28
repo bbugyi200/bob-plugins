@@ -1,6 +1,6 @@
 // Structure-settle integration (bob-cli-q4.9.1.3).
 // Promote/demote plans compose with settle in one staged transaction;
-// nonempty o/O scaffolds settle on flush; empty-abandon stays byte-identical.
+// nonempty O task scaffolds settle on flush; empty-abandon stays byte-identical.
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { Cm6MappingEditor } = require("./cm6-mapping-editor.cjs");
@@ -301,22 +301,22 @@ test("stale preimage after a picker snapshot abandons the move", () => {
   assert.equal(ctx.plugin.applyObsidianTaskReplacePlan(ctx.editor, plan, ctx.view), false);
 });
 
-test("empty o abandon stays byte-identical with the provider loaded", () => {
+test("empty O abandon stays byte-identical with the provider loaded", () => {
   const source = areaSource();
   const origin = source.split("\n").findIndex((line) => line.includes("^idea"));
   const ctx = makeHarness(source, { line: origin, ch: 8 });
-  ctx.plugin.applyVimOpenLine(ctx.editor, "below");
+  ctx.plugin.applyVimOpenLine(ctx.editor, "above");
   assert.match(ctx.editor.getValue(), /#task  \[created::/);
   ctx.editor.emit("vim-mode-change", { mode: "normal" });
   assert.equal(ctx.editor.getValue(), source);
   assert.equal(ctx.plugin.flushOpenLineScaffold("blur"), false);
 });
 
-test("nonempty o scaffold settles on insert-leave and ignores a second flush", () => {
+test("nonempty O scaffold settles on insert-leave and ignores a second flush", () => {
   const source = areaSource();
   const origin = source.split("\n").findIndex((line) => line.includes("^idea"));
   const ctx = makeHarness(source, { line: origin, ch: 8 });
-  ctx.plugin.applyVimOpenLine(ctx.editor, "below");
+  ctx.plugin.applyVimOpenLine(ctx.editor, "above");
   const pending = ctx.plugin.openLineScaffold;
   assert.ok(pending && pending.scaffold.kind === "task");
   const empty = pending.scaffold.emptyText;
@@ -357,7 +357,7 @@ test("nonempty O scaffold on a reused editor is dropped", () => {
 test("missing provider leaves a nonempty scaffold un-settled", () => {
   const source = "- [ ] #task Ship";
   const ctx = makeHarness(source, { line: 0, ch: 8 }, "Daily.md", { settle: false });
-  ctx.plugin.applyVimOpenLine(ctx.editor, "below");
+  ctx.plugin.applyVimOpenLine(ctx.editor, "above");
   const pending = ctx.plugin.openLineScaffold;
   const empty = pending.scaffold.emptyText;
   const filled = empty.replace("#task  ", "#task Hello ");
@@ -367,14 +367,39 @@ test("missing provider leaves a nonempty scaffold un-settled", () => {
     { line: pending.scaffold.lineIndex, ch: empty.length },
   );
   assert.equal(ctx.plugin.flushOpenLineScaffold("insert-leave"), false);
-  assert.equal(ctx.editor.getValue(), `${source}\n${filled}`);
+  assert.equal(ctx.editor.getValue(), `${filled}\n${source}`);
+});
+
+test("nonempty o req scaffold commits the first-req scoop", () => {
+  const source = [
+    "- [ ] #task Ship",
+    "\t- a loose note",
+    "\t- another note",
+  ].join("\n");
+  const ctx = makeHarness(source, { line: 0, ch: 8 }, "Daily.md");
+  ctx.plugin.applyVimOpenLine(ctx.editor, "below");
+  const pending = ctx.plugin.openLineScaffold;
+  assert.ok(pending && pending.scaffold.kind === "req");
+  const empty = pending.scaffold.emptyText;
+  const filled = `${empty}done`;
+  ctx.editor.replaceRange(
+    filled,
+    { line: pending.scaffold.lineIndex, ch: 0 },
+    { line: pending.scaffold.lineIndex, ch: empty.length },
+  );
+  assert.equal(ctx.plugin.flushOpenLineScaffold("insert-leave"), false);
+  const after = ctx.editor.getValue();
+  assert.match(after, /- \[ \] done/);
+  assert.match(after, /\*\*Notes\*\*/);
+  assert.match(after, /a loose note/);
+  assert.notEqual(after, source);
 });
 
 test("CRLF nonempty scaffold settle keeps CRLF", () => {
   const source = areaSource().replace(/\n/g, "\r\n");
   const origin = source.split(/\r?\n/).findIndex((line) => line.includes("^idea"));
   const ctx = makeHarness(source, { line: origin, ch: 8 });
-  ctx.plugin.applyVimOpenLine(ctx.editor, "below");
+  ctx.plugin.applyVimOpenLine(ctx.editor, "above");
   const pending = ctx.plugin.openLineScaffold;
   const empty = pending.scaffold.emptyText;
   const filled = empty.replace("#task  ", "#task Hello ");

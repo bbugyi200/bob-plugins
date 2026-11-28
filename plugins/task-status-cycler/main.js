@@ -26688,9 +26688,25 @@ class TaskStatusCyclerOpenLineMixin {
   }
 
   applyOpenLinePlanToCodeMirror(cm, plan) {
-    if (!plan || plan.kind !== "insert" || !cm || typeof cm.replaceRange !== "function") {
+    if (!plan || !cm || typeof cm.replaceRange !== "function") {
       return false;
     }
+    if (plan.kind === "replace") {
+      const last = this.getCodeMirrorLineCount(cm) - 1;
+      const lastText = last >= 0 && typeof cm.getLine === "function" ? cm.getLine(last) || "" : "";
+      cm.replaceRange(String(plan.updated == null ? "" : plan.updated), {
+        line: 0,
+        ch: 0,
+      }, {
+        line: Math.max(last, 0),
+        ch: lastText.length,
+      });
+      if (typeof cm.setCursor === "function") {
+        cm.setCursor(plan.cursorLine, plan.cursorCh);
+      }
+      return true;
+    }
+    if (plan.kind !== "insert") return false;
     const inserted = plan.lines.join("\n");
     const lineCount = this.getCodeMirrorLineCount(cm);
     if (plan.insertBeforeLine >= lineCount) {
@@ -26724,7 +26740,8 @@ class TaskStatusCyclerOpenLineMixin {
 
   armOpenLineScaffold(cm, plan, path, editor) {
     this.disarmOpenLineScaffold();
-    if (!plan || plan.kind !== "insert" || !plan.scaffold) return;
+    if (!plan || !plan.scaffold) return;
+    if (plan.kind !== "insert" && plan.kind !== "replace") return;
     this.openLineScaffold = {
       cm,
       editor: editor || cm,
@@ -26864,6 +26881,7 @@ class TaskStatusCyclerOpenLineMixin {
       return;
     }
     if (!this.applyOpenLinePlanToCodeMirror(cm, plan)) return;
+    if (plan.notice) new Notice(plan.notice);
     const view = this.app && this.app.workspace
       ? this.app.workspace.getActiveViewOfType(MarkdownView)
       : null;
@@ -26871,6 +26889,39 @@ class TaskStatusCyclerOpenLineMixin {
     this.recordOpenLineJump(plan, path);
     this.armOpenLineScaffold(cm, plan, path, view && view.editor);
     this.enterVimInsertMode(cm);
+  }
+
+  applyOpenNoteKey(cm, editor, planned) {
+    if (
+      !cm ||
+      typeof cm.getCursor !== "function" ||
+      typeof cm.getLine !== "function" ||
+      typeof cm.replaceRange !== "function" ||
+      typeof cm.setCursor !== "function"
+    ) {
+      return false;
+    }
+    const cursor = cm.getCursor();
+    if (!cursor || typeof cursor.line !== "number") return false;
+    const plan = planned || planOpenNoteKey(this.getCodeMirrorContents(cm), cursor.line);
+    if (!plan || (plan.kind !== "insert" && plan.kind !== "replace")) {
+      if (plan && plan.notice) new Notice(plan.notice);
+      return false;
+    }
+    if (!this.applyOpenLinePlanToCodeMirror(cm, plan)) return false;
+    if (plan.notice) new Notice(plan.notice);
+    const view = this.app && this.app.workspace
+      ? this.app.workspace.getActiveViewOfType(MarkdownView)
+      : null;
+    const path = (view && view.file && view.file.path)
+      || (editor && editor.file && editor.file.path)
+      || null;
+    this.armOpenLineScaffold(cm, plan, path, editor || (view && view.editor));
+    const mode = typeof this.getCurrentVimMode === "function"
+      ? this.getCurrentVimMode(cm)
+      : "normal";
+    if (mode !== "insert" && mode !== "replace") this.enterVimInsertMode(cm);
+    return true;
   }
 
   handleOpenTaskNoteCommand(checking, editor, view) {
@@ -26891,20 +26942,13 @@ class TaskStatusCyclerOpenLineMixin {
     }
     const cursor = cm.getCursor();
     if (!cursor || !Number.isInteger(cursor.line)) return false;
-    const plan = planOpenTaskNote(this.getCodeMirrorContents(cm), cursor.line);
-    if (!plan || plan.kind !== "insert") {
+    const plan = planOpenNoteKey(this.getCodeMirrorContents(cm), cursor.line);
+    if (!plan || (plan.kind !== "insert" && plan.kind !== "replace")) {
       if (!checking && plan && plan.notice) new Notice(plan.notice);
       return false;
     }
     if (checking) return true;
-    if (!this.applyOpenLinePlanToCodeMirror(cm, plan)) return false;
-    const path = view.file && view.file.path ? view.file.path : null;
-    this.armOpenLineScaffold(cm, plan, path, view.editor);
-    const mode = typeof this.getCurrentVimMode === "function"
-      ? this.getCurrentVimMode(cm)
-      : "normal";
-    if (mode !== "insert" && mode !== "replace") this.enterVimInsertMode(cm);
-    return true;
+    return this.applyOpenNoteKey(cm, view.editor || editor, plan);
   }
 }
 // ---- src/142-plugin-task-settle.js ----
@@ -27956,7 +28000,7 @@ class TaskStatusCyclerCommandsMixin {
     if (direction === "above") {
       this.handleVimOpenChildBulletLineAbove(cm);
     } else {
-      this.handleVimOpenChildBulletLineBelow(cm);
+      this.applyOpenNoteKey(cm, view.editor);
     }
     return true;
   }
@@ -41858,9 +41902,9 @@ class TaskStatusCyclerReqTypingMixin {
 }
 // ---- src/199b-open-line-plan.js ----
 // Pure o / O open-line planner (bob-cli-q4.2). Built on the RQ/RL twins;
-// no Obsidian, no clock, no `this`. Non-task lines keep getOpenLineBelowPrefix
-// bytes. A new Ready task is `{indent}- [ ] #task  [created::YYYY-MM-DD]`
-// with the caret after `#task `.
+// no Obsidian, no clock, no `this`. Headline `o` opens a req; `O` still
+// opens a Ready task `{indent}- [ ] #task  [created::YYYY-MM-DD]` with the
+// caret after `#task `. Non-task lines keep getOpenLineBelowPrefix bytes.
 
 const OPEN_LINE_GROUP_TITLES = Object.freeze([
   "Next & In Progress",
@@ -41868,7 +41912,6 @@ const OPEN_LINE_GROUP_TITLES = Object.freeze([
   "Done & Canceled",
 ]);
 const OPEN_LINE_MANAGED_NOTICE = "Managed line · not a task";
-const OPEN_LINE_NO_TASK_NOTICE = "Put the cursor in a task block to open a task note";
 const OPEN_LINE_PRJ_NO_TASKS_NOTICE = "No ## Tasks section — cannot open a task on ^prj";
 const OPEN_LINE_TASKS_TITLE = "Tasks";
 
@@ -42195,6 +42238,10 @@ function openLineNoteSlotPlan(contents, originLine, task) {
   let workingTask = task;
   let createdDrawer = false;
   let home = taskBlockNoteHome(working, workingTask);
+  if (home.home === "loose") {
+    const drawer = taskBlockNotesDrawer(working, workingTask);
+    if (drawer) home = { home: "notes", drawer };
+  }
   if (home.home === "new-notes") {
     const ensured = taskBlockEnsureNotesDrawer(working, workingTask);
     if (!ensured) {
@@ -42298,6 +42345,52 @@ function openLineNoteSlotPlan(contents, originLine, task) {
   });
 }
 
+function openLineHeadlineReqPlan(contents, originLine, task) {
+  const text = String(contents == null ? "" : contents);
+  const doc = taskReqDocument(text);
+  const preimage = doc.texts[task.lineIndex];
+  const result = taskReqInsert(text, { lineIndex: task.lineIndex, preimage }, ["- [ ] "]);
+  if (!result || result.ok !== true) {
+    return { kind: "refuse", notice: (result && result.message) || OPEN_LINE_MANAGED_NOTICE };
+  }
+  const updatedDoc = taskReqDocument(result.updated);
+  const reqText = updatedDoc.texts[result.firstLine] || openLineReqLine(
+    taskBlockChildIndentIn(doc, task),
+  );
+  const cursorCh = reqText.length;
+  if ((result.scooped || 0) > 0) {
+    return {
+      kind: "replace",
+      updated: result.updated,
+      insertBeforeLine: result.firstLine,
+      lines: [reqText],
+      cursorLine: result.firstLine,
+      cursorCh,
+      originLine,
+      originCh: 0,
+      recordJump: false,
+      notice: cyclerReqToggleFirstReqNotice(result.scooped),
+      createdDrawer: Boolean(result.notesCreated),
+      trailingNewline: false,
+      scaffold: {
+        kind: "req",
+        lineIndex: result.firstLine,
+        emptyText: reqText,
+        originalText: text,
+        expectedEmptyText: result.updated,
+      },
+    };
+  }
+  return openLineInsertPlan({
+    originLine,
+    insertBeforeLine: result.firstLine,
+    lines: [reqText],
+    cursorCh,
+    recordJump: false,
+    scaffoldKind: "req",
+  });
+}
+
 function planOpenLine(contents, lineIndex, direction, today) {
   const text = String(contents == null ? "" : contents);
   const dir = direction === "above" ? "above" : "below";
@@ -42315,6 +42408,9 @@ function planOpenLine(contents, lineIndex, direction, today) {
       return openLineNewTaskPlan(originLine, section.intakeEnd, "", date, true);
     }
     case "grouped-task": {
+      if (dir === "below") {
+        return openLineHeadlineReqPlan(text, originLine, classified.task);
+      }
       const section = openLineTasksSection(classified.doc);
       const groupLine = openLineEnclosingGroup(classified.doc, originLine);
       const insertBefore = section
@@ -42340,14 +42436,7 @@ function planOpenLine(contents, lineIndex, direction, today) {
           false,
         );
       }
-      const last = taskBlockLastLineIn(classified.doc, classified.task);
-      return openLineNewTaskPlan(
-        originLine,
-        last + 1,
-        classified.task.indentation,
-        date,
-        false,
-      );
+      return openLineHeadlineReqPlan(text, originLine, classified.task);
     }
     case "nested-task": {
       const indent = classified.task.indentation;
@@ -42361,14 +42450,7 @@ function planOpenLine(contents, lineIndex, direction, today) {
           scaffoldKind: "task",
         });
       }
-      const last = taskBlockLastLineIn(classified.doc, classified.task);
-      return openLineInsertPlan({
-        originLine,
-        insertBeforeLine: last + 1,
-        lines: [line],
-        cursorCh: openLineTaskCursorCh(indent),
-        scaffoldKind: "task",
-      });
+      return openLineHeadlineReqPlan(text, originLine, classified.task);
     }
     case "req": {
       const indent = taskReqLeadingWhitespace(classified.doc.texts[originLine] || "");
@@ -42422,23 +42504,19 @@ function planOpenLine(contents, lineIndex, direction, today) {
   }
 }
 
-function planOpenTaskNote(contents, lineIndex) {
-  const text = String(contents == null ? "" : contents);
-  const doc = taskReqDocument(text);
-  const tasks = taskReqNoteTasks(text);
-  const exact = openLineTaskAt(tasks, lineIndex);
-  const task = exact || openLineOwningTask(doc, tasks, lineIndex);
-  return task
-    ? openLineNoteSlotPlan(text, lineIndex, task)
-    : { kind: "refuse", notice: OPEN_LINE_NO_TASK_NOTICE };
-}
-
 function openLineJoin(contents, lines) {
   const ending = taskBlockDocumentLineEnding(contents);
   return lines.join(ending);
 }
 
 function applyOpenLinePlanToLines(lines, plan) {
+  if (plan && plan.kind === "replace") {
+    const updated = String(plan.updated == null ? "" : plan.updated);
+    const ending = updated.includes("\r\n") ? "\r\n" : "\n";
+    const texts = updated.split(ending);
+    if (texts.length && texts[texts.length - 1] === "") texts.pop();
+    return texts;
+  }
   if (!plan || plan.kind !== "insert") return lines.slice();
   const next = lines.slice();
   const insertAt = Math.max(0, Math.min(plan.insertBeforeLine, next.length));
@@ -42483,6 +42561,89 @@ function pruneOpenLineScaffold(contents, scaffold) {
     }
   }
   return openLineJoin(contents, next);
+}
+// ---- src/199d-open-note-key-plan.js ----
+// Ctrl+Shift+O note-key planner (bob-cli-q4.12 follow-up). Pure: no Obsidian,
+// no clock, no `this`. Headlines and managed lines use the task note home;
+// req, drawer, and note lines open a child; everything outside a task block
+// keeps getChildBulletOpenLinePrefix bytes on the next line.
+
+function openLineSubtreeBlockEnd(doc, lineIndex) {
+  const end = openLineSubtreeEnd(doc, lineIndex);
+  if (!doc.spans.length) return 0;
+  const span = doc.spans[Math.min(Math.max(end, 0), doc.spans.length - 1)];
+  return span ? span.end : 0;
+}
+
+function openLineChildNotePlan(doc, originLine) {
+  const parentIndent = taskReqLeadingWhitespace(doc.texts[originLine] || "");
+  const indent = taskBlockNestedIndentation(
+    doc,
+    originLine,
+    openLineSubtreeBlockEnd(doc, originLine),
+    parentIndent,
+  );
+  const line = openLineBulletLine(indent);
+  return openLineInsertPlan({
+    originLine,
+    insertBeforeLine: openLineSubtreeEnd(doc, originLine) + 1,
+    lines: [line],
+    cursorCh: line.length,
+    scaffoldKind: "note",
+  });
+}
+
+function openLineDrawerChildNotePlan(contents, originLine, classified) {
+  const drawers = taskBlockDrawers(contents, classified.task);
+  const drawer = drawers.find((entry) => entry.lineIndex === originLine);
+  if (!drawer) return openLineChildNotePlan(classified.doc, originLine);
+  const insertion = taskBlockDrawerInsertion(contents, drawer);
+  const line = openLineBulletLine(insertion.indentation);
+  return openLineInsertPlan({
+    originLine,
+    insertBeforeLine: openLineLineIndexAtOffset(classified.doc, insertion.offset),
+    lines: [line],
+    cursorCh: line.length,
+    scaffoldKind: "note",
+  });
+}
+
+function openLineChildBulletNextPlan(doc, originLine) {
+  const prefix = getChildBulletOpenLinePrefix(doc.texts[originLine] || "");
+  return openLineInsertPlan({
+    originLine,
+    insertBeforeLine: originLine + 1,
+    lines: [prefix],
+    cursorCh: prefix.length,
+    scaffoldKind: "legacy",
+  });
+}
+
+function planOpenNoteKey(contents, lineIndex) {
+  const text = String(contents == null ? "" : contents);
+  const classified = openLineClassify(text, lineIndex);
+  const originLine = lineIndex;
+  switch (classified.kind) {
+    case "root-task":
+    case "nested-task":
+    case "grouped-task":
+    case "prj":
+    case "managed":
+      return openLineNoteSlotPlan(text, originLine, classified.task);
+    case "req":
+    case "note":
+      return openLineChildNotePlan(classified.doc, originLine);
+    case "drawer":
+      return openLineDrawerChildNotePlan(text, originLine, classified);
+    case "plain":
+    case "item":
+    default:
+      return openLineChildBulletNextPlan(classified.doc, originLine);
+  }
+}
+
+function planOpenTaskNote(contents, lineIndex) {
+  return planOpenNoteKey(contents, lineIndex);
 }
 // ---- src/199c-task-drawer-typing.js ----
 // Drawer marker typing (bob-cli-ph.7.1.3): scoped `*` expansion, overtype,
@@ -43574,9 +43735,9 @@ module.exports.helpers = {
   openLineClassify,
   openLineManagedRefuse,
   formatOpenLineTaskLine,
+  planOpenNoteKey,
   planOpenTaskNote,
   OPEN_LINE_MANAGED_NOTICE,
-  OPEN_LINE_NO_TASK_NOTICE,
   OPEN_LINE_PRJ_NO_TASKS_NOTICE,
   hasProjectBlockedResidentTag,
   mapOriginalLineToRemaining,

@@ -34,9 +34,25 @@ class TaskStatusCyclerOpenLineMixin {
   }
 
   applyOpenLinePlanToCodeMirror(cm, plan) {
-    if (!plan || plan.kind !== "insert" || !cm || typeof cm.replaceRange !== "function") {
+    if (!plan || !cm || typeof cm.replaceRange !== "function") {
       return false;
     }
+    if (plan.kind === "replace") {
+      const last = this.getCodeMirrorLineCount(cm) - 1;
+      const lastText = last >= 0 && typeof cm.getLine === "function" ? cm.getLine(last) || "" : "";
+      cm.replaceRange(String(plan.updated == null ? "" : plan.updated), {
+        line: 0,
+        ch: 0,
+      }, {
+        line: Math.max(last, 0),
+        ch: lastText.length,
+      });
+      if (typeof cm.setCursor === "function") {
+        cm.setCursor(plan.cursorLine, plan.cursorCh);
+      }
+      return true;
+    }
+    if (plan.kind !== "insert") return false;
     const inserted = plan.lines.join("\n");
     const lineCount = this.getCodeMirrorLineCount(cm);
     if (plan.insertBeforeLine >= lineCount) {
@@ -70,7 +86,8 @@ class TaskStatusCyclerOpenLineMixin {
 
   armOpenLineScaffold(cm, plan, path, editor) {
     this.disarmOpenLineScaffold();
-    if (!plan || plan.kind !== "insert" || !plan.scaffold) return;
+    if (!plan || !plan.scaffold) return;
+    if (plan.kind !== "insert" && plan.kind !== "replace") return;
     this.openLineScaffold = {
       cm,
       editor: editor || cm,
@@ -210,6 +227,7 @@ class TaskStatusCyclerOpenLineMixin {
       return;
     }
     if (!this.applyOpenLinePlanToCodeMirror(cm, plan)) return;
+    if (plan.notice) new Notice(plan.notice);
     const view = this.app && this.app.workspace
       ? this.app.workspace.getActiveViewOfType(MarkdownView)
       : null;
@@ -217,6 +235,39 @@ class TaskStatusCyclerOpenLineMixin {
     this.recordOpenLineJump(plan, path);
     this.armOpenLineScaffold(cm, plan, path, view && view.editor);
     this.enterVimInsertMode(cm);
+  }
+
+  applyOpenNoteKey(cm, editor, planned) {
+    if (
+      !cm ||
+      typeof cm.getCursor !== "function" ||
+      typeof cm.getLine !== "function" ||
+      typeof cm.replaceRange !== "function" ||
+      typeof cm.setCursor !== "function"
+    ) {
+      return false;
+    }
+    const cursor = cm.getCursor();
+    if (!cursor || typeof cursor.line !== "number") return false;
+    const plan = planned || planOpenNoteKey(this.getCodeMirrorContents(cm), cursor.line);
+    if (!plan || (plan.kind !== "insert" && plan.kind !== "replace")) {
+      if (plan && plan.notice) new Notice(plan.notice);
+      return false;
+    }
+    if (!this.applyOpenLinePlanToCodeMirror(cm, plan)) return false;
+    if (plan.notice) new Notice(plan.notice);
+    const view = this.app && this.app.workspace
+      ? this.app.workspace.getActiveViewOfType(MarkdownView)
+      : null;
+    const path = (view && view.file && view.file.path)
+      || (editor && editor.file && editor.file.path)
+      || null;
+    this.armOpenLineScaffold(cm, plan, path, editor || (view && view.editor));
+    const mode = typeof this.getCurrentVimMode === "function"
+      ? this.getCurrentVimMode(cm)
+      : "normal";
+    if (mode !== "insert" && mode !== "replace") this.enterVimInsertMode(cm);
+    return true;
   }
 
   handleOpenTaskNoteCommand(checking, editor, view) {
@@ -237,19 +288,12 @@ class TaskStatusCyclerOpenLineMixin {
     }
     const cursor = cm.getCursor();
     if (!cursor || !Number.isInteger(cursor.line)) return false;
-    const plan = planOpenTaskNote(this.getCodeMirrorContents(cm), cursor.line);
-    if (!plan || plan.kind !== "insert") {
+    const plan = planOpenNoteKey(this.getCodeMirrorContents(cm), cursor.line);
+    if (!plan || (plan.kind !== "insert" && plan.kind !== "replace")) {
       if (!checking && plan && plan.notice) new Notice(plan.notice);
       return false;
     }
     if (checking) return true;
-    if (!this.applyOpenLinePlanToCodeMirror(cm, plan)) return false;
-    const path = view.file && view.file.path ? view.file.path : null;
-    this.armOpenLineScaffold(cm, plan, path, view.editor);
-    const mode = typeof this.getCurrentVimMode === "function"
-      ? this.getCurrentVimMode(cm)
-      : "normal";
-    if (mode !== "insert" && mode !== "replace") this.enterVimInsertMode(cm);
-    return true;
+    return this.applyOpenNoteKey(cm, view.editor || editor, plan);
   }
 }

@@ -157,7 +157,7 @@ first, then undo the original gesture. Consumers must not assume a join when
 the result reports `false` or `null`.
 
 `scripts/test-obsidian-task-settle-undo.cjs` measures the joined provider, staged
-promotion, nonempty `o` scaffold, and Tasks-backed recurring close in disposable
+promotion, nonempty `O` task scaffold, and Tasks-backed recurring close in disposable
 real Obsidian vaults. The joined provider, promotion, and close each restore the
 original buffer with the first undo and the settled buffer with the first redo.
 The scaffold check verifies that settle is not a separate history event. The

@@ -15,6 +15,7 @@ const {
 
 const {
   planOpenLine,
+  planOpenNoteKey,
   planOpenTaskNote,
   applyOpenLinePlanToLines,
   pruneOpenLineScaffold,
@@ -24,7 +25,6 @@ const {
   drawerTypingEligible,
   drawerTypingExpansion,
   OPEN_LINE_MANAGED_NOTICE,
-  OPEN_LINE_NO_TASK_NOTICE,
   OPEN_LINE_PRJ_NO_TASKS_NOTICE,
 } = helpers;
 
@@ -43,8 +43,49 @@ function lineIndex(text, needle) {
 }
 
 function apply(text, plan) {
+  if (plan && plan.kind === "replace") return plan.updated;
   const ending = text.includes("\r\n") ? "\r\n" : "\n";
   return applyOpenLinePlanToLines(linesOf(text), plan).join(ending);
+}
+
+function screencastBlock(unit) {
+  const t = unit;
+  const t2 = unit + unit;
+  const t3 = unit + unit + unit;
+  return [
+    "- [ ] #task Snoozed tasks ^snoozed-tasks",
+    `${t}- 🧱 **BLOCKS:** [[#^blk|Blk]]`,
+    `${t}- 🪢 **LINKED FROM:** [[#^src|Src]]`,
+    `${t}- **Notes**`,
+    `${t2}- first note`,
+    `${t2}- second note`,
+    `${t}- **The Goal**`,
+    `${t2}- nested goal`,
+    `${t3}- deeper goal`,
+    `${t}- 🛠️ **WORK LOG**`,
+    `${t2}- *2026-01-03 09:00* — 25m`,
+    `${t}- 🥀 **ROTTEN LOG**`,
+    `${t2}- *2026-01-04* — kept`,
+  ].join("\n");
+}
+
+function fireOpenNoteKey(plugin, editor, view) {
+  plugin.handledChildBulletEvents = new WeakSet();
+  plugin.flushPendingTaskSettleBeforeCommand = () => {};
+  plugin.getFocusedMarkdownEditorView = () => view;
+  plugin.resolveNormalModeVimCm = () => editor;
+  const event = {
+    ctrlKey: true,
+    shiftKey: true,
+    altKey: false,
+    metaKey: false,
+    code: "KeyO",
+    key: "O",
+    preventDefault() {},
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+  };
+  return plugin.handleChildBulletPhysicalKeydown(event);
 }
 
 function fullBlock(unit) {
@@ -166,18 +207,19 @@ for (const unit of ["\t", "  "]) {
   test(`headline o/O with every child zone (${label} indent)`, () => {
     const text = fullBlock(unit);
     const origin = 0;
-    const last = linesOf(text).length - 1;
+    const reqLine = `${unit}- [ ] `;
     const below = planOpenLine(text, origin, "below", TODAY);
     assertInsert(below, {
-      insertBeforeLine: last + 1,
-      lines: [NEW_TASK],
-      cursorCh: TASK_CARET,
+      insertBeforeLine: lineIndex(text, "#task Nested"),
+      lines: [reqLine],
+      cursorCh: reqLine.length,
       recordJump: false,
-      scaffoldKind: "task",
+      scaffoldKind: "req",
     });
     const applied = apply(text, below);
-    assert.equal(linesOf(applied)[last + 1], NEW_TASK);
-    assert.equal(linesOf(applied).slice(0, last + 1).join("\n"), text);
+    assert.equal(linesOf(applied)[below.insertBeforeLine], reqLine);
+    assert.ok(applied.includes(`${unit}- 🪢 **LINKS:**`));
+    assert.ok(applied.indexOf(reqLine) > applied.indexOf("**LINKS:**"));
 
     const above = planOpenLine(text, origin, "above", TODAY);
     assertInsert(above, {
@@ -224,9 +266,9 @@ test("nested task, drawer header, and drawer child open siblings after the subtr
   const nested = planOpenLine(text, lineIndex(text, "#task Nested"), "below", TODAY);
   assertInsert(nested, {
     insertBeforeLine: lineIndex(text, "nested-req") + 1,
-    lines: [formatOpenLineTaskLine("\t", TODAY)],
-    cursorCh: "\t- [ ] #task ".length,
-    scaffoldKind: "task",
+    lines: ["\t\t- [ ] "],
+    cursorCh: "\t\t- [ ] ".length,
+    scaffoldKind: "req",
   });
   const nestedAbove = planOpenLine(text, lineIndex(text, "#task Nested"), "above", TODAY);
   assertInsert(nestedAbove, {
@@ -272,7 +314,7 @@ test("o opens a drawer sibling that accepts the drawer star expansion", () => {
   assert.ok(typed.includes("\t- FUTURE WORK\n\t\t- Keep the legacy subtree"));
 });
 
-test("Ctrl+Shift+O uses the zero-req task's loose tail slot", () => {
+test("Ctrl+Shift+O uses the zero-req task's existing Notes drawer", () => {
   const text = [
     "- [ ] #task Ship",
     "\t- **Notes**",
@@ -283,11 +325,11 @@ test("Ctrl+Shift+O uses the zero-req task's loose tail slot", () => {
   const plan = planOpenTaskNote(text, taskLine);
   assertInsert(plan, {
     insertBeforeLine: lineIndex(text, "WORK LOG"),
-    lines: ["\t- "],
+    lines: ["\t\t- "],
     scaffoldKind: "note",
   });
   assert.equal(plan.createdDrawer, false);
-  assert.match(apply(text, plan), /\t- \*\*Notes\*\*\n\t\t- existing note\n\t- \n\t- 🛠️/);
+  assert.match(apply(text, plan), /\t- \*\*Notes\*\*\n\t\t- existing note\n\t\t- \n\t- 🛠️/);
 });
 
 test("Ctrl+Shift+O creates a req owner's Notes drawer with its first note", () => {
@@ -334,14 +376,15 @@ test("Ctrl+Shift+O routes every ^prj note to a column-zero ## Notes section", ()
   assert.equal(pruneOpenLineScaffold(opened, missingPlan.scaffold), missing);
 });
 
-test("Ctrl+Shift+O command opens at the task home and refuses outside tasks", () => {
+test("Ctrl+Shift+O command opens at the task home and still opens outside tasks", () => {
   const plugin = makePlugin("Daily.md");
   const text = "- [ ] #task Ship\n\t- [ ] req";
-  const editor = wrapEditor(text, { line: 1, ch: 5 });
+  const editor = wrapEditor(text, { line: 0, ch: 8 });
   const view = Object.assign(new MarkdownView(), {
     editor,
     file: { path: "Daily.md" },
   });
+  assert.equal(plugin.handleOpenTaskNoteCommand(true, editor, view), true);
   assert.equal(plugin.handleOpenTaskNoteCommand(false, editor, view), true);
   assert.match(editor.getValue(), /\t- \*\*Notes\*\*\n\t\t- $/);
   assert.equal(plugin.flushOpenLineScaffold("blur"), true);
@@ -352,8 +395,11 @@ test("Ctrl+Shift+O command opens at the task home and refuses outside tasks", ()
     editor: outside,
     file: { path: "Daily.md" },
   });
-  assert.equal(plugin.handleOpenTaskNoteCommand(false, outside, outsideView), false);
-  assert.equal(notices.at(-1), OPEN_LINE_NO_TASK_NOTICE);
+  assert.equal(plugin.handleOpenTaskNoteCommand(true, outside, outsideView), true);
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, outside, outsideView), true);
+  assert.equal(outside.getValue(), "plain prose\n\t- ");
+  assert.equal(plugin.flushOpenLineScaffold("blur"), true);
+  assert.equal(outside.getValue(), "plain prose");
 });
 
 test("each managed line redirects to the owner's note slot", () => {
@@ -403,7 +449,7 @@ test("creating a notes drawer before a work-log origin shifts origin by two", ()
   assert.match(applied, /\t- \*\*Notes\*\*\n\t\t- \n\t- 🛠️/);
 });
 
-test("grouped headlines open at ## Tasks intake; O matches o; intake stays after its block", () => {
+test("grouped headlines: o opens a req in the block; O opens at ## Tasks intake", () => {
   const text = groupedNote();
   const grouped = lineIndex(text, "#task Grouped");
   const blocked = lineIndex(text, "#task Blocked one");
@@ -411,32 +457,51 @@ test("grouped headlines open at ## Tasks intake; O matches o; intake stays after
   const below = planOpenLine(text, grouped, "below", TODAY);
   const above = planOpenLine(text, grouped, "above", TODAY);
   assertInsert(below, {
+    insertBeforeLine: lineIndex(text, "grouped req") + 1,
+    lines: ["\t- [ ] "],
+    cursorCh: "\t- [ ] ".length,
+    recordJump: false,
+    scaffoldKind: "req",
+  });
+  assertInsert(above, {
     insertBeforeLine: intakeHeading,
     lines: [NEW_TASK],
     cursorCh: TASK_CARET,
     recordJump: true,
     originLine: grouped + 1,
   });
-  assert.equal(above.insertBeforeLine, below.insertBeforeLine);
-  assert.equal(above.recordJump, true);
   const blockedPlan = planOpenLine(text, blocked, "below", TODAY);
-  assert.equal(blockedPlan.insertBeforeLine, intakeHeading);
+  assertInsert(blockedPlan, {
+    insertBeforeLine: blocked + 1,
+    lines: ["\t- [ ] "],
+    recordJump: false,
+    scaffoldKind: "req",
+  });
 
   const intake = planOpenLine(text, lineIndex(text, "#task Intake"), "below", TODAY);
   assertInsert(intake, {
     insertBeforeLine: lineIndex(text, "intake req") + 1,
+    lines: ["\t- [ ] "],
     recordJump: false,
+    scaffoldKind: "req",
   });
 });
 
-test("grouped headline without ## Tasks still opens above the group", () => {
+test("grouped headline without ## Tasks: o opens a req; O still opens above the group", () => {
   const text = [
     "# Area",
     "### Next & In Progress",
     "- [ ] #task Grouped",
   ].join("\n");
-  const plan = planOpenLine(text, 2, "below", TODAY);
-  assertInsert(plan, {
+  const below = planOpenLine(text, 2, "below", TODAY);
+  assertInsert(below, {
+    insertBeforeLine: 3,
+    lines: ["\t- [ ] "],
+    recordJump: false,
+    scaffoldKind: "req",
+  });
+  const above = planOpenLine(text, 2, "above", TODAY);
+  assertInsert(above, {
     insertBeforeLine: 1,
     lines: [NEW_TASK],
     recordJump: true,
@@ -527,7 +592,7 @@ test("CRLF notes keep CRLF through insert and prune", () => {
   const applied = apply(text, plan);
   assert.ok(applied.includes("\r\n"));
   assert.ok(!applied.replace(/\r\n/g, "").includes("\n") || applied.includes("\r\n"));
-  assert.equal(applied.split("\r\n").pop(), NEW_TASK);
+  assert.equal(applied.split("\r\n")[2], "\t- [ ] ");
   const pruned = pruneOpenLineScaffold(applied, plan.scaffold);
   assert.equal(pruned, text);
 });
@@ -582,8 +647,8 @@ test("Vim o/O apply as one replaceRange and undo restores the original", () => {
   const editor = wrapEditor(text, { line: 0, ch: 8 });
   const original = editor.getValue();
   plugin.applyVimOpenLine(editor, "below");
-  assert.equal(editor.getValue(), `${text}\n${NEW_TASK}`);
-  assert.deepEqual(editor.getCursor(), { line: 3, ch: TASK_CARET });
+  assert.equal(editor.getValue(), "- [ ] #task Ship\n\t- [ ] req\n\t- [ ] \n\t- a note");
+  assert.deepEqual(editor.getCursor(), { line: 2, ch: "\t- [ ] ".length });
   editor.replaceRange(original, { line: 0, ch: 0 }, {
     line: editor.lastLine(),
     ch: editor.getLine(editor.lastLine()).length,
@@ -595,9 +660,10 @@ test("empty-scaffold prune on insert-leave, blur, and editor reuse", () => {
   const plugin = makePlugin("Daily.md");
   plugin.getCreatedDateString = () => TODAY;
   const text = "- [ ] #task Ship";
+  const opened = `${text}\n\t- [ ] `;
   const editor = wrapEditor(text, { line: 0, ch: 8 });
   plugin.applyVimOpenLine(editor, "below");
-  assert.equal(editor.getValue(), `${text}\n${NEW_TASK}`);
+  assert.equal(editor.getValue(), opened);
   editor.emit("vim-mode-change", { mode: "normal" });
   assert.equal(editor.getValue(), text);
   editor.setCursor(0, 8);
@@ -622,10 +688,10 @@ test("empty-scaffold prune on insert-leave, blur, and editor reuse", () => {
   plugin.app.workspace.getLeavesOfType = (type) =>
     type === "markdown" ? [{ view: reusedView }] : [];
   assert.equal(plugin.flushOpenLineScaffold("leaf"), false);
-  assert.equal(editor.getValue(), `${text}\n${NEW_TASK}`);
+  assert.equal(editor.getValue(), opened);
 });
 
-test("grouped o records a <C-o> jump through the nav API", () => {
+test("grouped O records a <C-o> jump through the nav API; grouped o does not", () => {
   const plugin = makePlugin("Daily.md");
   const jumps = [];
   plugin.app.plugins = {
@@ -640,6 +706,11 @@ test("grouped o records a <C-o> jump through the nav API", () => {
   const origin = lineIndex(text, "#task Grouped");
   const editor = wrapEditor(text, { line: origin, ch: 8 });
   plugin.applyVimOpenLine(editor, "below");
+  assert.equal(jumps.length, 0);
+  assert.match(editor.getValue(), /\t- \[ \] grouped req\n\t- \[ \] /);
+
+  const aboveEditor = wrapEditor(text, { line: origin, ch: 8 });
+  plugin.applyVimOpenLine(aboveEditor, "above");
   assert.equal(jumps.length, 1);
   assert.equal(jumps[0].from.path, "Daily.md");
   assert.equal(jumps[0].from.line, origin + 1);
@@ -649,6 +720,302 @@ test("grouped o records a <C-o> jump through the nav API", () => {
 test("folded-block insert still uses the whole document subtree", () => {
   const text = fullBlock("\t");
   const plan = planOpenLine(text, 0, "below", TODAY);
-  assert.equal(plan.insertBeforeLine, linesOf(text).length);
+  assert.equal(plan.insertBeforeLine, lineIndex(text, "#task Nested"));
   assert.equal(openLineClassify(text, 0).kind, "root-task");
+  assert.equal(plan.scaffold.kind, "req");
+});
+
+test("screencast Ctrl+Shift+O files inside Notes through both key paths", () => {
+  const text = screencastBlock("\t");
+  const goal = lineIndex(text, "**The Goal**");
+  const plan = planOpenNoteKey(text, 0);
+  assertInsert(plan, {
+    insertBeforeLine: goal,
+    lines: ["\t\t- "],
+    scaffoldKind: "note",
+  });
+  const applied = apply(text, plan);
+  assert.match(applied, /\t- \*\*Notes\*\*\n\t\t- first note\n\t\t- second note\n\t\t- \n\t- \*\*The Goal\*\*/);
+  assert.equal(pruneOpenLineScaffold(applied, plan.scaffold), text);
+
+  const plugin = makePlugin("bob.md");
+  const editor = wrapEditor(text, { line: 0, ch: 8 });
+  const view = Object.assign(new MarkdownView(), { editor, file: { path: "bob.md" } });
+  assert.equal(fireOpenNoteKey(plugin, editor, view), true);
+  assert.match(editor.getValue(), /\t- \*\*Notes\*\*\n\t\t- first note\n\t\t- second note\n\t\t- \n\t- \*\*The Goal\*\*/);
+  editor.emit("vim-mode-change", { mode: "normal" });
+  assert.equal(editor.getValue(), text);
+
+  const commandEditor = wrapEditor(text, { line: 0, ch: 8 });
+  const commandView = Object.assign(new MarkdownView(), {
+    editor: commandEditor,
+    file: { path: "bob.md" },
+  });
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, commandEditor, commandView), true);
+  assert.match(commandEditor.getValue(), /\t\t- second note\n\t\t- \n\t- \*\*The Goal\*\*/);
+});
+
+test("note-home matrix covers drawers, spelling, logs, ^prj, CRLF, and two-space", () => {
+  const zeroNotes = [
+    "- [ ] #task Ship",
+    "\t- **Notes**",
+    "\t\t- existing",
+    "\t- 🛠️ **WORK LOG**",
+  ].join("\n");
+  assertInsert(planOpenNoteKey(zeroNotes, 0), {
+    insertBeforeLine: lineIndex(zeroNotes, "WORK LOG"),
+    lines: ["\t\t- "],
+  });
+
+  const caps = [
+    "- [ ] #task Ship",
+    "\t- **NOTES**",
+    "\t\t- existing",
+  ].join("\n");
+  const capsPlan = planOpenNoteKey(caps, 0);
+  assert.deepEqual(capsPlan.lines, ["\t\t- "]);
+  assert.match(apply(caps, capsPlan), /\t- \*\*NOTES\*\*\n\t\t- existing\n\t\t- $/);
+
+  const otherDrawers = [
+    "- [ ] #task Ship",
+    "\t- 🧱 **BLOCKS:** [[#^blk|Blk]]",
+    "\t- **The Goal**",
+    "\t\t- a goal",
+    "\t- 🛠️ **WORK LOG**",
+  ].join("\n");
+  const tail = planOpenNoteKey(otherDrawers, 0);
+  assertInsert(tail, {
+    insertBeforeLine: lineIndex(otherDrawers, "WORK LOG"),
+    lines: ["\t- "],
+  });
+
+  const bare = "- [ ] #task Ship";
+  assertInsert(planOpenNoteKey(bare, 0), {
+    insertBeforeLine: 1,
+    lines: ["\t- "],
+  });
+
+  const drawerLog = [
+    "- [ ] #task Ship",
+    "\t- **Notes**",
+    "\t\t- existing",
+    "\t\t- 🛠️ **WORK LOG**",
+    "\t\t\t- *2026-01-01 09:00* — 25m",
+  ].join("\n");
+  assertInsert(planOpenNoteKey(drawerLog, 0), {
+    insertBeforeLine: lineIndex(drawerLog, "WORK LOG"),
+    lines: ["\t\t- "],
+  });
+
+  const reqOwner = "- [ ] #task Ship\n\t- [ ] req";
+  const created = planOpenNoteKey(reqOwner, 0);
+  assert.equal(created.createdDrawer, true);
+  assert.equal(pruneOpenLineScaffold(apply(reqOwner, created), created.scaffold), reqOwner);
+
+  const withNotes = "- [ ] #task Ship\n\t- [ ] req\n\t- **Notes**\n\t\t- filed";
+  assertInsert(planOpenNoteKey(withNotes, 0), {
+    insertBeforeLine: 4,
+    lines: ["\t\t- "],
+  });
+
+  const prjMissing = "- [ ] #task Project ^prj\n\n# Project\n";
+  const prjPlan = planOpenNoteKey(prjMissing, 0);
+  assert.equal(prjPlan.createdDrawer, true);
+  assert.match(apply(prjMissing, prjPlan), /## Notes\n- /);
+
+  const crlf = "- [ ] #task Ship\r\n\t- **Notes**\r\n\t\t- existing";
+  const crlfPlan = planOpenNoteKey(crlf, 0);
+  const crlfApplied = apply(crlf, crlfPlan);
+  assert.ok(crlfApplied.includes("\r\n"));
+  assert.equal(pruneOpenLineScaffold(crlfApplied, crlfPlan.scaffold), crlf);
+
+  const twoSpace = screencastBlock("  ");
+  const twoPlan = planOpenNoteKey(twoSpace, 0);
+  assertInsert(twoPlan, {
+    insertBeforeLine: lineIndex(twoSpace, "**The Goal**"),
+    lines: ["    - "],
+  });
+});
+
+test("managed LINKED FROM and Sub-projects redirect into an existing Notes drawer", () => {
+  const text = [
+    "- [ ] #task Ship",
+    "\t- 🪢 **LINKED FROM:** [[#^src|Src]]",
+    "\t- 🧩 **Sub-projects:** [[#^child|Child]]",
+    "\t- **Notes**",
+    "\t\t- existing",
+  ].join("\n");
+  for (const needle of ["LINKED FROM", "Sub-projects"]) {
+    const origin = lineIndex(text, needle);
+    assert.equal(openLineClassify(text, origin).kind, "managed", needle);
+    const plan = planOpenNoteKey(text, origin);
+    assertInsert(plan, {
+      insertBeforeLine: 5,
+      lines: ["\t\t- "],
+      scaffoldKind: "note",
+    });
+  }
+});
+
+test("other_lines child: req, drawer header, and note open a nested child", () => {
+  const reqLeaf = "- [ ] #task Ship\n\t- [ ] a req";
+  assertInsert(planOpenNoteKey(reqLeaf, 1), {
+    insertBeforeLine: 2,
+    lines: ["\t\t- "],
+    scaffoldKind: "note",
+  });
+
+  const reqTree = "- [ ] #task Ship\n\t- [ ] a req\n\t\t- child of req";
+  assertInsert(planOpenNoteKey(reqTree, 1), {
+    insertBeforeLine: 3,
+    lines: ["\t\t- "],
+  });
+
+  const drawer = [
+    "- [ ] #task Ship",
+    "\t- **The Goal**",
+    "\t\t- goal note",
+    "\t\t- 🛠️ **WORK LOG**",
+    "\t\t\t- *2026-01-01 09:00* — 25m",
+  ].join("\n");
+  assertInsert(planOpenNoteKey(drawer, 1), {
+    insertBeforeLine: lineIndex(drawer, "WORK LOG"),
+    lines: ["\t\t- "],
+  });
+
+  const noteLeaf = "- [ ] #task Ship\n\t- a note";
+  assertInsert(planOpenNoteKey(noteLeaf, 1), {
+    insertBeforeLine: 2,
+    lines: ["\t\t- "],
+  });
+
+  const noteTree = "- [ ] #task Ship\n\t- a note\n\t\t- child";
+  assertInsert(planOpenNoteKey(noteTree, 1), {
+    insertBeforeLine: 3,
+    lines: ["\t\t- "],
+  });
+});
+
+test("outside task blocks both paths insert today's child bullet and prune it", () => {
+  const pomo = [
+    "## Pomodoros",
+    "- [ ] (0900-0930) — CODE",
+    "\t- [[#^abc|Ship]]",
+  ].join("\n");
+  const pomoPlan = planOpenNoteKey(pomo, 1);
+  assertInsert(pomoPlan, {
+    insertBeforeLine: 2,
+    lines: ["\t- "],
+  });
+  const plain = "- a bullet";
+  assertInsert(planOpenNoteKey(plain, 0), {
+    insertBeforeLine: 1,
+    lines: ["\t- "],
+  });
+
+  const plugin = makePlugin("Daily.md");
+  const editor = wrapEditor(pomo, { line: 1, ch: 4 });
+  const view = Object.assign(new MarkdownView(), { editor, file: { path: "Daily.md" } });
+  assert.equal(fireOpenNoteKey(plugin, editor, view), true);
+  assert.equal(editor.getValue(), "## Pomodoros\n- [ ] (0900-0930) — CODE\n\t- \n\t- [[#^abc|Ship]]");
+  editor.emit("vim-mode-change", { mode: "normal" });
+  assert.equal(editor.getValue(), pomo);
+
+  const commandEditor = wrapEditor(plain, { line: 0, ch: 2 });
+  const commandView = Object.assign(new MarkdownView(), {
+    editor: commandEditor,
+    file: { path: "Daily.md" },
+  });
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, commandEditor, commandView), true);
+  assert.equal(commandEditor.getValue(), "- a bullet\n\t- ");
+  assert.equal(plugin.flushOpenLineScaffold("blur"), true);
+  assert.equal(commandEditor.getValue(), plain);
+});
+
+test("o on a zero-req headline with links inserts after LINKED FROM", () => {
+  const text = [
+    "- [ ] #task Ship",
+    "\t- 🧱 **BLOCKS:** [[#^blk|Blk]]",
+    "\t- 🪢 **LINKED FROM:** [[#^src|Src]]",
+    "\t- a leftover note",
+  ].join("\n");
+  const plan = planOpenLine(text, 0, "below", TODAY);
+  assert.equal(plan.kind, "replace");
+  assert.equal(plan.scaffold.kind, "req");
+  assert.match(plan.updated, /\t- \[ \] \n\t- \*\*Notes\*\*\n\t\t- a leftover note/);
+  assert.equal(plan.cursorLine, 3);
+  assert.equal(pruneOpenLineScaffold(plan.updated, plan.scaffold), text);
+  const kept = plan.updated.replace(plan.scaffold.emptyText, `${plan.scaffold.emptyText}done`);
+  assert.equal(pruneOpenLineScaffold(kept, plan.scaffold), null);
+});
+
+test("o on a req owner appends after the last req subtree", () => {
+  const text = [
+    "- [ ] #task Ship",
+    "\t- [ ] top req",
+    "\t\t- [ ] nested req",
+    "\t- **Notes**",
+    "\t\t- filed",
+  ].join("\n");
+  const plan = planOpenLine(text, 0, "below", TODAY);
+  assertInsert(plan, {
+    insertBeforeLine: lineIndex(text, "nested req") + 1,
+    lines: ["\t- [ ] "],
+    scaffoldKind: "req",
+    recordJump: false,
+  });
+});
+
+test("first-req scoop apply is one CodeMirror transaction", () => {
+  const plugin = makePlugin("Daily.md");
+  const text = [
+    "- [ ] #task Ship",
+    "\t- 🪢 **LINKED FROM:** [[#^src|Src]]",
+    "\t- loose a",
+    "\t- loose b",
+  ].join("\n");
+  const editor = wrapEditor(text, { line: 0, ch: 8 });
+  let replacements = 0;
+  const original = editor.replaceRange.bind(editor);
+  editor.replaceRange = (...args) => {
+    replacements += 1;
+    return original(...args);
+  };
+  plugin.applyVimOpenLine(editor, "below");
+  assert.equal(replacements, 1);
+  assert.match(editor.getValue(), /\t- \[ \] \n\t- \*\*Notes\*\*\n\t\t- loose a\n\t\t- loose b/);
+  assert.equal(notices.at(-1), "◇ First requirement · filed 2 notes under NOTES");
+  editor.emit("vim-mode-change", { mode: "normal" });
+  assert.equal(editor.getValue(), text);
+});
+
+test("O on headlines is unchanged, and O on a req opens a req above", () => {
+  const root = "- [ ] #task Ship\n\t- [ ] req";
+  assertInsert(planOpenLine(root, 0, "above", TODAY), {
+    insertBeforeLine: 0,
+    lines: [NEW_TASK],
+  });
+  const nested = fullBlock("\t");
+  assertInsert(planOpenLine(nested, lineIndex(nested, "#task Nested"), "above", TODAY), {
+    insertBeforeLine: lineIndex(nested, "#task Nested"),
+    lines: [formatOpenLineTaskLine("\t", TODAY)],
+  });
+  const grouped = groupedNote();
+  assertInsert(planOpenLine(grouped, lineIndex(grouped, "#task Grouped"), "above", TODAY), {
+    insertBeforeLine: lineIndex(grouped, "### Next & In Progress"),
+    lines: [NEW_TASK],
+    recordJump: true,
+  });
+  const prj = prjNote(true);
+  assertInsert(planOpenLine(prj, 0, "above", TODAY), {
+    insertBeforeLine: lineIndex(prj, "### Next & In Progress"),
+    lines: [NEW_TASK],
+    recordJump: true,
+  });
+  const req = "- [ ] #task Ship\n\t- [ ] a req";
+  assertInsert(planOpenLine(req, 1, "above", TODAY), {
+    insertBeforeLine: 1,
+    lines: ["\t- [ ] "],
+    scaffoldKind: "req",
+  });
 });
