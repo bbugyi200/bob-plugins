@@ -199,6 +199,35 @@ test("retiming an active row keeps struck history for the same identity", () => 
   assert.doesNotMatch(result.plans[0].postimage, /- \*\*1400\*\* \[\[Projects\/job#\^email-dan\]\]/);
 });
 
+test("retiming with consumed live-link notes keeps the active row's notes too", () => {
+  // Mirrors bob-cli upsert_active_row: consumed live notes come first, then
+  // every matching active row's children, so a retime never drops prose.
+  const input = baseInput({
+    day: [
+      "## Pomodoros",
+      "",
+      "- [ ] () — WRITE",
+      "\t- [[Projects/job#^email-dan]]",
+      "\t\t- new live note",
+      "",
+      "## Snoozed",
+      "",
+      "- **1400** [[Projects/job#^email-dan]]",
+      "\t- old snoozed note",
+      "",
+    ].join("\n"),
+    task: { status: "*", line: 1 },
+    when: "1530",
+  });
+  const result = planner.plan(input);
+  assert.equal(result.ok, true);
+  assert.match(
+    result.plans[0].postimage,
+    /- \*\*1530\*\* \[\[Projects\/job#\^email-dan\]\]\n\t- new live note\n\t- old snoozed note\n/,
+  );
+  assert.doesNotMatch(result.plans[0].postimage, /- \*\*1400\*\* \[\[Projects\/job#\^email-dan\]\]/);
+});
+
 test("effective blocking is refused before the BIP target planner is called", () => {
   let calls = 0;
   const input = baseInput({

@@ -327,12 +327,12 @@ function snoozeMutationUpsertRow(source, task, identity, hhmm, notes, input, dai
   const matchingHistory = section.rows.slice().reverse().find((row) => row.kind === "history" && rowMatches(row));
   // Re-snoozing a woken task replaces the last matching struck history row
   // and its subtree. Do not carry those children as notes. Active matches
-  // are retimed and existing history stays.
-  let carried = Array.isArray(notes) ? notes.slice() : [];
-  if (!carried.length) {
-    for (const row of matchingActive) {
-      carried.push(...section.lines.slice(row.lineIndex + 1, row.childrenEnd).map((line) => line.text));
-    }
+  // are retimed and existing history stays. Like bob's upsert_active_row,
+  // a retime keeps every active row's children after any consumed
+  // live-link notes, so prose beneath the old row is never dropped.
+  const carried = Array.isArray(notes) ? notes.slice() : [];
+  for (const row of matchingActive) {
+    carried.push(...section.lines.slice(row.lineIndex + 1, row.childrenEnd).map((line) => line.text));
   }
   const buffer = snoozeMutationBuffer(current);
   if (!matchingActive.length) {
