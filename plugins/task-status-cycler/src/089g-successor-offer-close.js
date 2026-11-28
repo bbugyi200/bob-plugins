@@ -324,7 +324,7 @@ function successorOfferCloseWriterAccepts(line, source, context, capabilities) {
     const cancel = writers.cancel.planCancel(
       source.noteText,
       [{ line: source.line, rawLine: line }],
-      { date: context.today, reason: "" },
+      { date: context.today, stamp: successorOfferCloseStamp(context), reason: "" },
     );
     return !!(cancel && cancel.valid === true && typeof cancel.content === "string");
   } catch (_error) {

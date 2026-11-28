@@ -306,7 +306,7 @@ test("planTargetTaskUpdate prepends a newest-first Schedule Log entry when a mar
     [
       "- [*] #task Ship it ^ship",
       "  - 🗓️ **SCHEDULE LOG**",
-      "    - _2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
+      "    - _2026-08-15 00:00 · 2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
       "    - _2026-08-01 → 2026-08-20_ — waiting on review",
     ].join("\n"),
   );
@@ -325,7 +325,7 @@ test("planTargetTaskUpdate creates the first entry using marker indent plus a ta
     [
       "- [*] #task Ship it ^ship",
       "  - 🗓️ **SCHEDULE LOG**",
-      "  \t- _2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
+      "  \t- _2026-08-15 00:00 · 2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
     ].join("\n"),
   );
 });
@@ -356,7 +356,7 @@ test("planTargetTaskUpdate preserves CRLF line endings, inheriting the marker's 
     [
       "- [*] #task Ship it ^ship",
       "  - 🗓️ **SCHEDULE LOG**",
-      "    - _2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
+      "    - _2026-08-15 00:00 · 2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
       "    - _2026-08-01 → 2026-08-20_ — waiting on review",
     ].join("\r\n"),
   );
@@ -376,7 +376,7 @@ test("planTargetTaskUpdate preserves a missing trailing newline when the log lan
     [
       "- [*] #task Ship it ^ship",
       "  - 🗓️ **SCHEDULE LOG**",
-      "  \t- _2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
+      "  \t- _2026-08-15 00:00 · 2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
     ].join("\n"),
   );
 });
@@ -417,7 +417,7 @@ test("planTargetTaskUpdate keeps a new block ID as the final token after unsched
     [
       "- [*] #task Ship it [priority:: high] ^ship",
       "  - 🗓️ **SCHEDULE LOG**",
-      "  \t- _2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
+      "  \t- _2026-08-15 00:00 · 2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
     ].join("\n"),
   );
 });
@@ -472,7 +472,7 @@ test("existing-ID activation runtime: cross-note guarded write, canonical link, 
     [
       "- [*] #task Ship it ^ship",
       "  - 🗓️ **SCHEDULE LOG**",
-      "    - _2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
+      "    - _2026-08-15 00:00 · 2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
       "    - _2026-08-01 → 2026-08-20_ — waiting on review",
     ].join("\n"),
   );
@@ -524,7 +524,7 @@ test("new-ID activation runtime: cross-note guarded write, appended ID stays fin
     [
       "- [*] #task Ship it [priority:: high] ^ship",
       "  - 🗓️ **SCHEDULE LOG**",
-      "  \t- _2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
+      "  \t- _2026-08-15 00:00 · 2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
     ].join("\n"),
   );
   assert.match(editor.getValue(), /\[\[Tasks#\^ship\]\]/);
@@ -609,7 +609,7 @@ test("same-note activation shifts the Pomodoro source line when the Schedule Log
     [
       "- [*] #task Ship it ^ship",
       "  - 🗓️ **SCHEDULE LOG**",
-      "    - _2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
+      "    - _2026-08-15 00:00 · 2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
       "    - _2026-08-01 → 2026-08-20_ — waiting on review",
       "## Pomodoros",
       "- [ ] Current ()",
@@ -658,7 +658,7 @@ test("same-note activation leaves the Pomodoro source line untouched when the Sc
       "  - [[#^ship]]",
       "- [*] #task Ship it ^ship",
       "  - 🗓️ **SCHEDULE LOG**",
-      "  \t- _2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
+      "  \t- _2026-08-15 00:00 · 2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
     ].join("\n"),
   );
   assert.deepEqual(editor.cursor, {
@@ -832,7 +832,7 @@ test("Pomodoro forceNext stamps the pulled-forward Ready task before its block I
   assert.equal(plan.freshnessChanged, true);
   assert.match(plan.content, /^- \[\*\] #task Ship it \[fresh:: 2026-08-15\] \^ship/m);
   assert.doesNotMatch(plan.content, /scheduled::/);
-  assert.match(plan.content, /_2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro/);
+  assert.match(plan.content, /_2026-08-15 00:00 · 2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro/);
 });
 
 test("planTargetTaskUpdate forceNext never creates a Schedule Log for a task that keeps none", () => {
@@ -868,4 +868,23 @@ test("direct Task Links raise ^prj while never pulling its date forward", () => 
   );
   assert.equal(unscheduled.newStatus, "*");
   assert.equal(unscheduled.content, "- [*] #task #prj Launch the project ^prj");
+});
+
+test("a card committed at 00:01 stamps the new date, not the 23:59 open minute", () => {
+  const now = new Date(2026, 7, 16, 0, 1, 0);
+  const content = [
+    "- [?] #task Ship it [scheduled:: 2026-08-20] ^ship",
+    "  - 🗓️ **SCHEDULE LOG**",
+  ].join("\n");
+  const plan = helpers.planTargetTaskUpdate(content, 0, { activationEligible: true, now });
+  assert.equal(plan.removedFutureSchedule, true);
+  assert.equal(plan.logEntryAdded, true);
+  assert.equal(
+    plan.content,
+    [
+      "- [*] #task Ship it ^ship",
+      "  - 🗓️ **SCHEDULE LOG**",
+      "  \t- _2026-08-16 00:01 · 2026-08-20 → 2026-08-16_ — 🍅 pulled into today's Pomodoro",
+    ].join("\n"),
+  );
 });

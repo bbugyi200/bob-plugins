@@ -763,3 +763,29 @@ test("SV26 drift that lands only on the live re-read still applies", async () =>
   assert.equal(res.offer_closes[0].previous_status_name, "Ready", `receipt reports the live status: ${res.offer_closes[0].message}`);
   assert.match(harness.getSource("Tasks.md"), /\[x\].*\[completion:: 2026-11-05\].*\^keep/);
 });
+
+test("one gesture shares a single Cancel stamp across a multi-target close", async () => {
+  const source = "- [ ] #task A ^a\n- [ ] #task B ^b\n";
+  const { harness, plugin } = setupPlugin({ "Tasks.md": source });
+  const { offersByKey } = offersFor(source);
+  const expected = expectedFor(source, offersByKey);
+  const stamp = "2026-11-05 14:32";
+  const context = {
+    today: TODAY, stamp, dailyBefore: [], dailyAfter: [], dailyPath: "",
+    dependencySnapshotAvailable: true, markUnblockedLine,
+    noteTexts: new Map([["Tasks.md", source]]),
+  };
+  const res = await runQueued(plugin, () => plugin.applyOfferClosesNow({
+    closes: [
+      { key: "Tasks.md#^a", outcome: "cancelled", reason: "obsolete" },
+      { key: "Tasks.md#^b", outcome: "cancelled", reason: "duplicate" },
+    ],
+    offers: [...offersByKey.values()], offersByKey, expectedLines: expected,
+    noteTexts: new Map([["Tasks.md", source]]), context,
+  }));
+  assert.equal(res.offer_close_refused, null);
+  assert.equal(res.offer_closes.length, 2);
+  const final = harness.getSource("Tasks.md");
+  const stamped = final.match(/\*2026-11-05 14:32\* — /g) || [];
+  assert.equal(stamped.length, 2, `both Cancel entries share ${stamp}:\n${final}`);
+});

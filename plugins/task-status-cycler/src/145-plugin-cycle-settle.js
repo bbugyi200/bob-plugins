@@ -20,7 +20,7 @@ class TaskStatusCyclerCycleSettleMixin {
       settlePolicy: TASK_SETTLE_WRITE_POLICY.deferred,
     });
     if (wrote && taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL) {
-      this.applyBlockedStatusRetirementInEditor(editor, taskStatus.line);
+      this.applyBlockedStatusRetirementInEditor(editor, taskStatus.line, this.getTaskLogStamp());
       void this.recoverProjectResidentsAfterPrjUnblock(editor, activePath);
     }
     // A cycle into Done joins the existing recover-and-link pass; a cycle into

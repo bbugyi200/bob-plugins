@@ -148,10 +148,12 @@ into `## Pomodoros` and shows a notice, so an Event Task cannot become a ledger
 entry.
 
 A Blocked `[?]` task cycles to Ready or Cancelled with `Alt+]` / `Alt+[` —
-retiring its own uniquely future `scheduled` date and prepending a `🔓
-unblocked by hand` entry to an existing Schedule Log without ever creating
-one — and recovers the affected Blocked dependents. Blocked dependents with a
-strictly future `scheduled` date stay Blocked.
+retiring its own uniquely future `scheduled` date and prepending a stamped
+`*YYYY-MM-DD HH:MM · FROM → TODAY* — 🔓 unblocked by hand` entry to an
+existing Schedule Log without ever creating one — and recovers the affected
+Blocked dependents. The stamp is the gesture's write minute, shared with any
+other log the gesture writes. Blocked dependents with a strictly future
+`scheduled` date stay Blocked.
 
 ## Status cycling and note settle
 

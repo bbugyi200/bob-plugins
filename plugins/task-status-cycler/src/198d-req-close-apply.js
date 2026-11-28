@@ -95,6 +95,11 @@ class TaskStatusCyclerReqCloseApplyMixin {
     const requests = Array.isArray(input.requests) ? input.requests : [];
     const today = typeof input.today === "string" && input.today ? input.today : formatLocalDate();
     const date = typeof input.date === "string" && input.date ? input.date : today;
+    const stamp = typeof input.stamp === "string" && input.stamp
+      ? input.stamp
+      : (typeof this.getTaskLogStamp === "function"
+        ? this.getTaskLogStamp()
+        : (typeof formatTaskLogStamp === "function" ? formatTaskLogStamp(new Date()) : today));
     const context = input.context && typeof input.context === "object" ? input.context : {};
     const cache = input.cache instanceof Map ? input.cache : new Map();
     const planCarryReq = typeof input.planCarryReq === "function" ? input.planCarryReq : null;
@@ -127,6 +132,7 @@ class TaskStatusCyclerReqCloseApplyMixin {
         sha256Hex,
         today,
         date,
+        stamp,
         planCarryReq,
         pullInPreflight,
       });
@@ -175,6 +181,7 @@ class TaskStatusCyclerReqCloseApplyMixin {
         sha256Hex,
         today,
         date,
+        stamp,
         planCarryReq,
         pullInPreflight,
       });
@@ -332,6 +339,7 @@ class TaskStatusCyclerReqCloseApplyMixin {
         current,
         { lineIndex: node.lineIndex, preimage },
         date,
+        stamp,
         resolved.reason || "",
       );
       if (!written || written.ok !== true) {

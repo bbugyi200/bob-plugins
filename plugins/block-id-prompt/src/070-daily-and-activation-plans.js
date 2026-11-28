@@ -408,6 +408,7 @@ function planTargetTaskUpdate(preimageContent, taskLine, options = {}) {
   const currentStatus = taskMatch[1];
   const isProjectTask = getTrailingBlockId(lineText) === "prj";
   const today = localTodayParts(options.now);
+  const scheduleStampText = formatTaskLogStamp(options.now instanceof Date ? options.now : new Date());
   const futureField = scheduleActivationEligible && !isProjectTask
     ? findSingleFutureScheduledField(lineText, today)
     : null;
@@ -515,6 +516,7 @@ function planTargetTaskUpdate(preimageContent, taskLine, options = {}) {
         marker.marker,
         oldScheduledDate,
         formatCalendarDate(today),
+        scheduleStampText,
       );
       logInsertLine = marker.line + 1;
 

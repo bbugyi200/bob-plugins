@@ -124,7 +124,7 @@ function rejoined(testCase, updated) {
 }
 
 // One RW case in the fixture's `expect` shape (bob-cli `run_write`).
-function runWrite(helpers, testCase, date) {
+function runWrite(helpers, testCase, date, stamp) {
   const contents = sourceOf(testCase);
   const physical = linesOf(contents);
   const target = (key) => {
@@ -135,7 +135,7 @@ function runWrite(helpers, testCase, date) {
     return { lineIndex, preimage };
   };
   let write;
-  if (testCase.op === "drop") write = helpers.taskReqDrop(contents, target("line"), date, testCase.reason || "");
+  if (testCase.op === "drop") write = helpers.taskReqDrop(contents, target("line"), date, stamp, testCase.reason || "");
   else if (testCase.op === "restore") write = helpers.taskReqRestore(contents, target("line"));
   else if (testCase.op === "toggle") write = helpers.taskReqToggle(contents, target("line"));
   else if (testCase.op === "insert") write = helpers.taskReqInsert(contents, target("task"), testCase.blocks);

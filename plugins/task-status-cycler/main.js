@@ -653,8 +653,35 @@ function findScheduleLogEntryIndent(lines, markerLine) {
   return null;
 }
 
-function formatScheduleLogEntry(removedDate, todayDate) {
-  return `${SCHEDULE_LOG_ENTRY_EMPHASIS}${removedDate}${SCHEDULE_LOG_TRANSITION}${todayDate}${SCHEDULE_LOG_ENTRY_EMPHASIS}${SCHEDULE_LOG_SEPARATOR}${SCHEDULE_LOG_UNBLOCKED_REASON}`;
+// Task-log stamps use local wall-clock time, truncated to the minute. See
+// bob-cli `docs/reference/vault-format.md` for the canonical grammar. Strict
+// writers accept only `YYYY-MM-DD HH:MM` so a date-only leftover fails
+// closed instead of landing in a log.
+function isTaskLogStamp(value) {
+  const text = String(value || "");
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(text);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day >= 1 && day <= monthDays[month - 1];
+}
+
+function formatTaskLogStamp(date) {
+  const current = date instanceof Date ? date : new Date();
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${formatLocalDate(current)} ${pad(current.getHours())}:${pad(current.getMinutes())}`;
+}
+
+function formatScheduleLogEntry(removedDate, todayDate, stamp) {
+  const stampText = String(stamp || "");
+  if (!isTaskLogStamp(stampText)) return "";
+  return `${SCHEDULE_LOG_ENTRY_EMPHASIS}${stampText} · ${removedDate}${SCHEDULE_LOG_TRANSITION}${todayDate}${SCHEDULE_LOG_ENTRY_EMPHASIS}${SCHEDULE_LOG_SEPARATOR}${SCHEDULE_LOG_UNBLOCKED_REASON}`;
 }
 
 // Managed "work log" child bullet grammar: `- 🛠️ **WORK LOG**` and the legacy
@@ -740,16 +767,13 @@ function childIndentUnitForIndent(parentIndent) {
   return indent && !indent.includes("\t") ? indent : CHILD_BULLET_INDENT_UNIT;
 }
 
-// Work Log stamps are `YYYY-MM-DD HH:MM` in the writer's local wall-clock
-// time, truncated to the minute (never rounded). See bob-cli
-// `docs/reference/vault-format.md` for the canonical vault grammar. The
-// stamp is the write instant: one clock read per Pomodoro close, formatted
-// once (see getPomodoroWorkLogStamp).
+// Work Log stamps share the generic task-log stamp: `YYYY-MM-DD HH:MM` in the
+// writer's local wall-clock time, truncated to the minute (never rounded).
+// See bob-cli `docs/reference/vault-format.md` for the canonical vault
+// grammar. The stamp is the write instant: one clock read per gesture,
+// formatted once (see getTaskLogStamp).
 function formatWorkLogStamp(date) {
-  const current = date instanceof Date ? date : new Date();
-  const hour = String(current.getHours()).padStart(2, "0");
-  const minute = String(current.getMinutes()).padStart(2, "0");
-  return `${formatLocalDate(current)} ${hour}:${minute}`;
+  return formatTaskLogStamp(date);
 }
 
 function formatWorkLogEntryBody(summary, stampText) {
@@ -876,11 +900,13 @@ function planPomodoroWorkLogGroupInsertion(lines, taskLine, descendantRoots, sta
 // Composes Blocked-status retirement for one task line: when (and only when)
 // it carries exactly one syntactically valid, strictly future `scheduled`
 // field, remove that field and, only if the task already owns a direct-child
-// Schedule Log marker, plan one newest-first entry recording the move from
-// the removed date to today. Never creates a marker. Returns null when
+// Schedule Log marker, plan one newest-first stamped entry recording the move
+// from the removed date to today. Never creates a marker. `stampText` is the
+// gesture's write minute (`YYYY-MM-DD HH:MM`); a missing or date-only stamp
+// plans no insertion so an unconverted caller fails closed. Returns null when
 // nothing applies (no field, an ambiguous/invalid/past field, or the line is
 // not a `#task`).
-function planBlockedStatusRetirement(lines, taskLine, todayDateString) {
+function planBlockedStatusRetirement(lines, taskLine, todayDateString, stampText) {
   if (
     !Array.isArray(lines) ||
     !Number.isInteger(taskLine) ||
@@ -915,12 +941,17 @@ function planBlockedStatusRetirement(lines, taskLine, todayDateString) {
     return { lineText: nextTaskLineText, removedDate, insertion: null };
   }
 
+  const stamp = String(stampText || "");
+  if (!isTaskLogStamp(stamp)) {
+    return { lineText: nextTaskLineText, removedDate, insertion: null };
+  }
+
   const existingIndent = findScheduleLogEntryIndent(lines, marker.line);
   const entryIndent =
     existingIndent !== null
       ? existingIndent
       : `${marker.indent}${CHILD_BULLET_INDENT_UNIT}`;
-  const entryText = `${entryIndent}${marker.marker} ${formatScheduleLogEntry(removedDate, todayDateString)}`;
+  const entryText = `${entryIndent}${marker.marker} ${formatScheduleLogEntry(removedDate, todayDateString, stamp)}`;
 
   return {
     lineText: nextTaskLineText,
@@ -989,11 +1020,11 @@ function sourceTextLineEnding(sourceLines) {
 // field removal and, when planned, the log insertion together, preserving
 // each line's own ending and giving a new entry line the marker line's
 // ending.
-function applyBlockedStatusRetirementToSourceText(sourceText, taskLine, todayDateString) {
+function applyBlockedStatusRetirementToSourceText(sourceText, taskLine, todayDateString, stampText) {
   const text = String(sourceText || "");
   const sourceLines = splitTextByLineEndings(text);
   const lines = sourceLines.map((line) => line.text);
-  const plan = planBlockedStatusRetirement(lines, taskLine, todayDateString);
+  const plan = planBlockedStatusRetirement(lines, taskLine, todayDateString, stampText);
   if (!plan) {
     return null;
   }
@@ -15449,6 +15480,33 @@ function relationSuccessorCopy(input, expected) {
   }
   return Object.freeze(out);
 }
+// ---- src/089l-successor-offer-close-stamp.js ----
+function successorOfferCloseCancelLogOutcome(singleResult) {
+  if (!singleResult || singleResult.valid !== true) return "none";
+  if (Number(singleResult.loggedCount || 0) <= 0) return "none";
+  if (Number(singleResult.fallbackLoggedCount || 0) > 0) return "fallback";
+  if (Number(singleResult.createdLogCount || 0) > 0) return "created";
+  return "written";
+}
+
+// Shared stamp for successor offer-close Cancel writes (bob-cli-rv.7). One
+// clock read per gesture, shared across every Cancel Log entry that gesture
+// writes. Prefers an explicit `context.stamp`; otherwise samples the plugin
+// clock once so an older caller still writes a stamped entry.
+function successorOfferCloseStamp(context) {
+  const candidate = context && typeof context.stamp === "string" ? context.stamp : "";
+  if (typeof isTaskLogStamp === "function" && isTaskLogStamp(candidate)) {
+    return candidate;
+  }
+  try {
+    if (typeof formatTaskLogStamp === "function") {
+      return formatTaskLogStamp(new Date());
+    }
+  } catch (_error) {}
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
 // ---- src/089g-successor-offer-close.js ----
 // Pure successor-card Done/Cancel descriptors and staged-choice normalization.
 // The per-row consequences reuse the ordinary recover-only successor planner;
@@ -15776,7 +15834,7 @@ function successorOfferCloseWriterAccepts(line, source, context, capabilities) {
     const cancel = writers.cancel.planCancel(
       source.noteText,
       [{ line: source.line, rawLine: line }],
-      { date: context.today, reason: "" },
+      { date: context.today, stamp: successorOfferCloseStamp(context), reason: "" },
     );
     return !!(cancel && cancel.valid === true && typeof cancel.content === "string");
   } catch (_error) {
@@ -16248,6 +16306,7 @@ function successorOfferCloseValidateApplyRow(close, offer, expected, noteTexts, 
     }
     const cancel = cancelApi.planCancel(noteText, [{ line, rawLine: current }], {
       date: (context && context.today) || formatLocalDate(),
+      stamp: successorOfferCloseStamp(context),
       reason: "",
     });
     if (!cancel || cancel.valid !== true || typeof cancel.content !== "string") {
@@ -16257,14 +16316,6 @@ function successorOfferCloseValidateApplyRow(close, offer, expected, noteTexts, 
     return { valid: false, key, outcome, refusal: "status", display, status: statusSymbol };
   }
   return { valid: true, key, outcome, path, line, expected: expectedLine, current, task, display, status: statusSymbol };
-}
-
-function successorOfferCloseCancelLogOutcome(singleResult) {
-  if (!singleResult || singleResult.valid !== true) return "none";
-  if (Number(singleResult.loggedCount || 0) <= 0) return "none";
-  if (Number(singleResult.fallbackLoggedCount || 0) > 0) return "fallback";
-  if (Number(singleResult.createdLogCount || 0) > 0) return "created";
-  return "written";
 }
 
 // Pure root planning: per-row stale refusal, same-note Done/Cancel batching
@@ -16366,6 +16417,7 @@ function planOfferCloseRoots(options = {}) {
         try {
           result = planCancel(currentText, [{ line: row.line, rawLine: currentLines[row.line] }], {
             date: today,
+            stamp: successorOfferCloseStamp(context),
             reason: row.reason || "",
             fallbackReason: OFFER_CLOSE_FALLBACK_REASON,
           });
@@ -16755,6 +16807,7 @@ class TaskStatusCyclerOfferCloseApplyMixin {
     const fullContext = {
       ...context,
       today,
+      stamp: successorOfferCloseStamp({ ...context, today }),
       noteTexts: providedNotes,
       dailyBefore: Array.isArray(context.dailyBefore) ? context.dailyBefore : [],
       dailyAfter: Array.isArray(context.dailyAfter) ? context.dailyAfter : (Array.isArray(context.dailyBefore) ? context.dailyBefore : []),
@@ -27676,7 +27729,7 @@ class TaskStatusCyclerCycleSettleMixin {
       settlePolicy: TASK_SETTLE_WRITE_POLICY.deferred,
     });
     if (wrote && taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL) {
-      this.applyBlockedStatusRetirementInEditor(editor, taskStatus.line);
+      this.applyBlockedStatusRetirementInEditor(editor, taskStatus.line, this.getTaskLogStamp());
       void this.recoverProjectResidentsAfterPrjUnblock(editor, activePath);
     }
     // A cycle into Done joins the existing recover-and-link pass; a cycle into
@@ -28345,11 +28398,12 @@ class TaskStatusCyclerCommandsMixin {
     // actually happen: a task's own entry lands inside its child block,
     // which can sit below a nested child task the loop has not visited yet.
     const todayDateString = this.getScheduleLogDateString();
+    const rangeStampText = this.getTaskLogStamp();
     const insertionPositions = [];
     for (let line = startLine; line <= endLine; line += 1) {
       const snapshotTaskStatus = getTaskStatusForLine(String(lines[line] || ""), line);
       if (snapshotTaskStatus && snapshotTaskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL) {
-        const plan = planBlockedStatusRetirement(lines, line, todayDateString);
+        const plan = planBlockedStatusRetirement(lines, line, todayDateString, rangeStampText);
         if (plan && plan.insertion) {
           insertionPositions.push(plan.insertion.line);
         }
@@ -28437,7 +28491,7 @@ class TaskStatusCyclerCommandsMixin {
           changed = true;
           const changedLine = editorLineFor(line);
           if (taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL) {
-            this.applyBlockedStatusRetirementInEditor(editor, editorLineFor(line));
+            this.applyBlockedStatusRetirementInEditor(editor, editorLineFor(line), rangeStampText);
           }
           // Retiring a Blocked schedule rewrites this row (and may insert a
           // Schedule Log line). Snapshot the identity from that post-retire
@@ -29537,11 +29591,13 @@ class TaskStatusCyclerCompletionMixin {
   // acceptable; each re-reads live content, so both are independently
   // idempotent.
   async applyBlockedStatusRetirementToTranscludedTarget(resolvedTarget, context) {
+    const stampText = this.getTaskLogStamp();
     if (this.fileMatchesPath(resolvedTarget.file, context && context.activePath)) {
       if (
         this.applyBlockedStatusRetirementInEditor(
           context && context.editor,
           resolvedTarget.line,
+          stampText,
         )
       ) {
         return true;
@@ -29551,21 +29607,24 @@ class TaskStatusCyclerCompletionMixin {
     return this.applyBlockedStatusRetirementInVault(
       resolvedTarget.file,
       resolvedTarget.line,
+      stampText,
     );
   }
 
-  async applyBlockedStatusRetirementInVault(file, taskLine) {
+  async applyBlockedStatusRetirementInVault(file, taskLine, stampText) {
     if (!this.app.vault) {
       return false;
     }
 
     const todayDateString = this.getScheduleLogDateString();
+    const stamp = String(stampText || "") || this.getTaskLogStamp();
     let changed = false;
     const updateSourceText = (sourceText) => {
       const applied = applyBlockedStatusRetirementToSourceText(
         sourceText,
         taskLine,
         todayDateString,
+        stamp,
       );
       if (!applied) {
         return sourceText;
@@ -32144,16 +32203,18 @@ class TaskStatusCyclerEditorEditsMixin {
   // from stale coordinates): re-reads `taskLine`, re-runs the single-future-
   // field search, and only then removes the span and, when the task already
   // owns a Schedule Log, inserts the roll-forward entry.
-  applyBlockedStatusRetirementInEditor(editor, taskLine) {
+  applyBlockedStatusRetirementInEditor(editor, taskLine, stampText) {
     if (!editor) {
       return false;
     }
 
+    const stamp = String(stampText || "");
     const lines = this.getEditorLineTexts(editor);
     const plan = planBlockedStatusRetirement(
       lines,
       taskLine,
       this.getScheduleLogDateString(),
+      stamp || this.getTaskLogStamp(),
     );
     if (!plan) {
       return false;
@@ -34272,13 +34333,17 @@ class TaskStatusCyclerTargetsMixin {
     return formatLocalDate();
   }
 
-  // The `YYYY-MM-DD HH:MM` stamp on Pomodoro Work Log entries: the write
-  // instant, never the daily note's filename date. Closing yesterday's
-  // forgotten session this morning stamps this morning. Read once per close
-  // by writePomodoroWorkLogNoteGroups; overridable so tests can inject a
-  // fixed instant.
+  // The `YYYY-MM-DD HH:MM` stamp on task log entries: the write instant,
+  // never the daily note's filename date. Closing yesterday's forgotten
+  // session this morning stamps this morning. Read once per gesture and
+  // shared across every log that gesture writes; overridable so tests can
+  // inject a fixed instant.
+  getTaskLogStamp() {
+    return formatTaskLogStamp(new Date());
+  }
+
   getPomodoroWorkLogStamp() {
-    return formatWorkLogStamp(new Date());
+    return this.getTaskLogStamp();
   }
 
   isOpenDoneTaskStatus(taskStatus) {
@@ -35229,17 +35294,28 @@ class TaskStatusCyclerReqDropModal extends Modal {
 }
 
 class TaskStatusCyclerReqDropMixin {
-  cyclerReqLocalDate() {
+  cyclerReqLocalDate(now) {
+    const current = now instanceof Date ? now : new Date();
     try {
       if (typeof formatLocalDate === "function") {
-        return formatLocalDate();
+        return formatLocalDate(current);
       }
     } catch (error) {}
-    const now = new Date();
-    const year = String(now.getFullYear()).padStart(4, "0");
-    const month = String(now.getMonth() + 1).padStart(2, "0");
-    const day = String(now.getDate()).padStart(2, "0");
+    const year = String(current.getFullYear()).padStart(4, "0");
+    const month = String(current.getMonth() + 1).padStart(2, "0");
+    const day = String(current.getDate()).padStart(2, "0");
     return `${year}-${month}-${day}`;
+  }
+
+  cyclerReqLocalStamp(now) {
+    const current = now instanceof Date ? now : new Date();
+    try {
+      if (typeof formatTaskLogStamp === "function") {
+        return formatTaskLogStamp(current);
+      }
+    } catch (error) {}
+    const pad = (value) => String(value).padStart(2, "0");
+    return `${current.getFullYear()}-${pad(current.getMonth() + 1)}-${pad(current.getDate())} ${pad(current.getHours())}:${pad(current.getMinutes())}`;
   }
 
   cyclerReqApplyWholeNote(editor, updated, cursorLine, cursorCh) {
@@ -35315,7 +35391,7 @@ class TaskStatusCyclerReqDropMixin {
     // Dry-run refusal with an empty reason (Already dropped, Already met,
     // Its parent requirement was dropped — restore it first, …).
     try {
-      const dry = taskReqDrop(content, { lineIndex, preimage }, this.cyclerReqLocalDate(), "");
+      const dry = taskReqDrop(content, { lineIndex, preimage }, this.cyclerReqLocalDate(), this.cyclerReqLocalStamp(), "");
       if (dry && dry.ok === false) {
         try {
           new Notice(String(dry.message || CYCLER_REQ_LANE_COPY));
@@ -35363,7 +35439,8 @@ class TaskStatusCyclerReqDropMixin {
       }
       let result = null;
       try {
-        result = taskReqDrop(content, { lineIndex: snapshot.lineIndex, preimage: snapshot.preimage }, this.cyclerReqLocalDate(), String(reason || ""));
+        const now = new Date();
+        result = taskReqDrop(content, { lineIndex: snapshot.lineIndex, preimage: snapshot.preimage }, this.cyclerReqLocalDate(now), this.cyclerReqLocalStamp(now), String(reason || ""));
       } catch (error) {
         return false;
       }
@@ -37526,14 +37603,19 @@ function taskReqWriteJoin(contents, out) {
 
 // `writers::drop_req`: drop a pending req. `[ ]` becomes `[-]` and the
 // reason lands in a Cancel Log as the req's first child, written the way a
-// task cancel writes it (`*YYYY-MM-DD* — reason`, newest first). An empty
-// reason writes no log unless the req already keeps one; then it gets
-// `*YYYY-MM-DD* — 🤷 no reason given`. The owner may already be closed.
-// `date` is a `YYYY-MM-DD` string. Success: `{ok: true, updated,
-// lineIndex, log: "none" | "created" | "prepended", descendants}`.
-function taskReqDrop(contents, target, date, reason, options) {
+// task cancel writes it (`*YYYY-MM-DD HH:MM* — reason`, newest first). An
+// empty reason writes no log unless the req already keeps one; then it gets
+// `*YYYY-MM-DD HH:MM* — 🤷 no reason given`. The owner may already be
+// closed. `date` is the gesture's field date (kept beside `stamp` for
+// callers that split the two); `stamp` is the log lead. Success:
+// `{ok: true, updated, lineIndex, log: "none" | "created" | "prepended",
+// descendants}`.
+function taskReqDrop(contents, target, date, stamp, reason, options) {
   if (!TASK_REQ_WRITE_DATE_RE.test(String(date))) {
     throw new TypeError(`taskReqDrop needs a YYYY-MM-DD date, got ${String(date)}`);
+  }
+  if (typeof isTaskLogStamp === "function" ? !isTaskLogStamp(String(stamp)) : !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(stamp))) {
+    throw new TypeError(`taskReqDrop needs a YYYY-MM-DD HH:MM stamp, got ${String(stamp)}`);
   }
   const text = String(contents == null ? "" : contents);
   const resolved = taskReqOptions(options);
@@ -37577,7 +37659,7 @@ function taskReqDrop(contents, target, date, reason, options) {
       ? taskReqWriteLineIndent(next)
       : `${markerIndent}${unit}`;
     out[log] = taskBlockWithEnding(out[log], ending);
-    out.splice(log + 1, 0, `${entryIndent}- *${date}* — ${entry}${ending}`);
+    out.splice(log + 1, 0, `${entryIndent}- *${stamp}* — ${entry}${ending}`);
     outcome = "prepended";
   } else if (entry !== null) {
     const headerIndent = children.length
@@ -37589,7 +37671,7 @@ function taskReqDrop(contents, target, date, reason, options) {
       head + 1,
       0,
       `${headerIndent}- ${TASK_REQ_WRITE_CANCEL_LOG_MARKER}${ending}`,
-      `${entryIndent}- *${date}* — ${entry}${ending}`,
+      `${entryIndent}- *${stamp}* — ${entry}${ending}`,
     );
     outcome = "created";
   }
@@ -38813,6 +38895,9 @@ function planReqCloseWrites(options) {
   const requests = Array.isArray(input.requests) ? input.requests : [];
   const today = typeof input.today === "string" && input.today ? input.today : "";
   const date = typeof input.date === "string" && input.date ? input.date : today;
+  const stamp = typeof input.stamp === "string" && input.stamp
+    ? input.stamp
+    : (typeof formatTaskLogStamp === "function" ? formatTaskLogStamp(new Date()) : today);
   const planCarryReq = input.planCarryReq;
   const pullInPreflight = input.pullInPreflight;
   const inboxRoute = typeof input.inboxRoute === "string" && input.inboxRoute
@@ -38975,6 +39060,7 @@ function planReqCloseWrites(options) {
       current,
       { lineIndex: node.lineIndex, preimage },
       date,
+      stamp,
       resolved.reason || "",
     );
     if (!written || written.ok !== true) {
@@ -39130,6 +39216,11 @@ class TaskStatusCyclerReqCloseApplyMixin {
     const requests = Array.isArray(input.requests) ? input.requests : [];
     const today = typeof input.today === "string" && input.today ? input.today : formatLocalDate();
     const date = typeof input.date === "string" && input.date ? input.date : today;
+    const stamp = typeof input.stamp === "string" && input.stamp
+      ? input.stamp
+      : (typeof this.getTaskLogStamp === "function"
+        ? this.getTaskLogStamp()
+        : (typeof formatTaskLogStamp === "function" ? formatTaskLogStamp(new Date()) : today));
     const context = input.context && typeof input.context === "object" ? input.context : {};
     const cache = input.cache instanceof Map ? input.cache : new Map();
     const planCarryReq = typeof input.planCarryReq === "function" ? input.planCarryReq : null;
@@ -39162,6 +39253,7 @@ class TaskStatusCyclerReqCloseApplyMixin {
         sha256Hex,
         today,
         date,
+        stamp,
         planCarryReq,
         pullInPreflight,
       });
@@ -39210,6 +39302,7 @@ class TaskStatusCyclerReqCloseApplyMixin {
         sha256Hex,
         today,
         date,
+        stamp,
         planCarryReq,
         pullInPreflight,
       });
@@ -39367,6 +39460,7 @@ class TaskStatusCyclerReqCloseApplyMixin {
         current,
         { lineIndex: node.lineIndex, preimage },
         date,
+        stamp,
         resolved.reason || "",
       );
       if (!written || written.ok !== true) {
@@ -43482,8 +43576,10 @@ module.exports.helpers = {
   formatLocalDate,
   formatPomodoroPlaceholderLine,
   formatScheduleLogEntry,
+  formatTaskLogStamp,
   formatWorkLogEntryBody,
   formatWorkLogStamp,
+  isTaskLogStamp,
   getDailyNoteDateFromPath,
   getPomodoroWorkLogTaskLinkTarget,
   getBlockLineFromCache,

@@ -86,6 +86,7 @@ function planPlacement(testCase, pullInPreflight) {
     requests: input.requests || [],
     today: input.today || "2026-11-22",
     date: input.date || input.today || "2026-11-22",
+    stamp: input.stamp || input.today || "2026-11-22",
     sha256Hex,
     planCarryReq,
     inboxRoute: "inbox.md",
@@ -323,6 +324,7 @@ test("live carry plus preflight applies, then placement links through the apply 
     requests: testCase.input.requests,
     today: "2026-11-22",
     date: "2026-11-22",
+    stamp: "2026-11-22 14:32",
     sha256Hex,
     carryReq: async (request) => {
       const planned = planCarryReq(files, { ...request, today: "2026-11-22", settings: SETTINGS });

@@ -129,6 +129,6 @@ test("nav bundle runs every RL and RW vector through its own twins", () => {
     }
   }
   for (const testCase of writes.cases) {
-    assert.deepEqual(runWrite(navHelpers, testCase, writes.date), testCase.expect, `nav ${testCase.id}`);
+    assert.deepEqual(runWrite(navHelpers, testCase, writes.date, writes.stamp), testCase.expect, `nav ${testCase.id}`);
   }
 });

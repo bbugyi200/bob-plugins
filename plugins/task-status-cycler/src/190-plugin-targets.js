@@ -696,13 +696,17 @@ class TaskStatusCyclerTargetsMixin {
     return formatLocalDate();
   }
 
-  // The `YYYY-MM-DD HH:MM` stamp on Pomodoro Work Log entries: the write
-  // instant, never the daily note's filename date. Closing yesterday's
-  // forgotten session this morning stamps this morning. Read once per close
-  // by writePomodoroWorkLogNoteGroups; overridable so tests can inject a
-  // fixed instant.
+  // The `YYYY-MM-DD HH:MM` stamp on task log entries: the write instant,
+  // never the daily note's filename date. Closing yesterday's forgotten
+  // session this morning stamps this morning. Read once per gesture and
+  // shared across every log that gesture writes; overridable so tests can
+  // inject a fixed instant.
+  getTaskLogStamp() {
+    return formatTaskLogStamp(new Date());
+  }
+
   getPomodoroWorkLogStamp() {
-    return formatWorkLogStamp(new Date());
+    return this.getTaskLogStamp();
   }
 
   isOpenDoneTaskStatus(taskStatus) {

@@ -357,17 +357,28 @@ class TaskStatusCyclerReqDropModal extends Modal {
 }
 
 class TaskStatusCyclerReqDropMixin {
-  cyclerReqLocalDate() {
+  cyclerReqLocalDate(now) {
+    const current = now instanceof Date ? now : new Date();
     try {
       if (typeof formatLocalDate === "function") {
-        return formatLocalDate();
+        return formatLocalDate(current);
       }
     } catch (error) {}
-    const now = new Date();
-    const year = String(now.getFullYear()).padStart(4, "0");
-    const month = String(now.getMonth() + 1).padStart(2, "0");
-    const day = String(now.getDate()).padStart(2, "0");
+    const year = String(current.getFullYear()).padStart(4, "0");
+    const month = String(current.getMonth() + 1).padStart(2, "0");
+    const day = String(current.getDate()).padStart(2, "0");
     return `${year}-${month}-${day}`;
+  }
+
+  cyclerReqLocalStamp(now) {
+    const current = now instanceof Date ? now : new Date();
+    try {
+      if (typeof formatTaskLogStamp === "function") {
+        return formatTaskLogStamp(current);
+      }
+    } catch (error) {}
+    const pad = (value) => String(value).padStart(2, "0");
+    return `${current.getFullYear()}-${pad(current.getMonth() + 1)}-${pad(current.getDate())} ${pad(current.getHours())}:${pad(current.getMinutes())}`;
   }
 
   cyclerReqApplyWholeNote(editor, updated, cursorLine, cursorCh) {
@@ -443,7 +454,7 @@ class TaskStatusCyclerReqDropMixin {
     // Dry-run refusal with an empty reason (Already dropped, Already met,
     // Its parent requirement was dropped — restore it first, …).
     try {
-      const dry = taskReqDrop(content, { lineIndex, preimage }, this.cyclerReqLocalDate(), "");
+      const dry = taskReqDrop(content, { lineIndex, preimage }, this.cyclerReqLocalDate(), this.cyclerReqLocalStamp(), "");
       if (dry && dry.ok === false) {
         try {
           new Notice(String(dry.message || CYCLER_REQ_LANE_COPY));
@@ -491,7 +502,8 @@ class TaskStatusCyclerReqDropMixin {
       }
       let result = null;
       try {
-        result = taskReqDrop(content, { lineIndex: snapshot.lineIndex, preimage: snapshot.preimage }, this.cyclerReqLocalDate(), String(reason || ""));
+        const now = new Date();
+        result = taskReqDrop(content, { lineIndex: snapshot.lineIndex, preimage: snapshot.preimage }, this.cyclerReqLocalDate(now), this.cyclerReqLocalStamp(now), String(reason || ""));
       } catch (error) {
         return false;
       }

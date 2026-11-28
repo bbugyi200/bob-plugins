@@ -4685,12 +4685,26 @@ function normalizeWorkSummary(value) {
     .replace(/\s+/g, " ");
 }
 
-// Work Log stamps are `YYYY-MM-DD HH:MM` in the writer's local wall-clock
-// time, truncated to the minute (never rounded). See bob-cli
-// `docs/reference/vault-format.md` for the canonical vault grammar. The
-// stamp is the write instant: callers read the clock once per gesture, at
-// commit, and format it once.
-function formatWorkLogStamp(date) {
+// Task-log stamps use local wall-clock time, truncated to the minute. See
+// bob-cli `docs/reference/vault-format.md` for the canonical grammar. Strict
+// writers accept only `YYYY-MM-DD HH:MM` so a date-only leftover fails
+// closed instead of landing in a log.
+function isTaskLogStamp(value) {
+  const text = String(value || "");
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(text);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day >= 1 && day <= monthDays[month - 1];
+}
+
+function formatTaskLogStamp(date) {
   const current = date instanceof Date ? date : new Date();
   const pad = (value) => String(value).padStart(2, "0");
   const day = formatCalendarDate({
@@ -4699,6 +4713,13 @@ function formatWorkLogStamp(date) {
     day: current.getDate(),
   });
   return `${day} ${pad(current.getHours())}:${pad(current.getMinutes())}`;
+}
+
+// Work Log stamps share the generic task-log stamp. The stamp is the write
+// instant: callers read the clock once per gesture, at commit, and format
+// it once.
+function formatWorkLogStamp(date) {
+  return formatTaskLogStamp(date);
 }
 
 function formatWorkLogEntry(summary, stampText) {
@@ -5065,8 +5086,10 @@ function findScheduleLogEntryIndent(lines, markerLine) {
   return `${markerIndent}\t`;
 }
 
-function formatScheduleLogEntryLine(indent, marker, oldDateText, newDateText) {
-  return `${indent}${marker} ${SCHEDULE_LOG_ENTRY_EMPHASIS}${oldDateText}${SCHEDULE_LOG_TRANSITION}${newDateText}${SCHEDULE_LOG_ENTRY_EMPHASIS}${SCHEDULE_LOG_SEPARATOR}${SCHEDULE_LOG_POMODORO_REASON}`;
+function formatScheduleLogEntryLine(indent, marker, oldDateText, newDateText, stampText) {
+  const stamp = String(stampText || "");
+  if (!isTaskLogStamp(stamp)) return "";
+  return `${indent}${marker} ${SCHEDULE_LOG_ENTRY_EMPHASIS}${stamp} · ${oldDateText}${SCHEDULE_LOG_TRANSITION}${newDateText}${SCHEDULE_LOG_ENTRY_EMPHASIS}${SCHEDULE_LOG_SEPARATOR}${SCHEDULE_LOG_POMODORO_REASON}`;
 }
 
 function sourcePomodoroContext(source) {
@@ -7067,6 +7090,7 @@ function planTargetTaskUpdate(preimageContent, taskLine, options = {}) {
   const currentStatus = taskMatch[1];
   const isProjectTask = getTrailingBlockId(lineText) === "prj";
   const today = localTodayParts(options.now);
+  const scheduleStampText = formatTaskLogStamp(options.now instanceof Date ? options.now : new Date());
   const futureField = scheduleActivationEligible && !isProjectTask
     ? findSingleFutureScheduledField(lineText, today)
     : null;
@@ -7174,6 +7198,7 @@ function planTargetTaskUpdate(preimageContent, taskLine, options = {}) {
         marker.marker,
         oldScheduledDate,
         formatCalendarDate(today),
+        scheduleStampText,
       );
       logInsertLine = marker.line + 1;
 
@@ -24080,7 +24105,9 @@ module.exports.helpers = {
   formatCalendarDate,
   formatDailyDate,
   formatWorkLogEntry,
+  formatTaskLogStamp,
   formatWorkLogStamp,
+  isTaskLogStamp,
   getCaretCompletionDestination,
   getDailyNotesOptions,
   identityFreshStampLine,

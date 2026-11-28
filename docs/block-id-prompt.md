@@ -72,9 +72,11 @@ v1 is missing, older, or throws, the gesture writes the pre-settle bytes and
 reconcile heals the note on its next tick. A `^^` task-picker link that is the sole
 content of an open Pomodoro sub-bullet pulls a uniquely future-scheduled target
 into today: it removes the target's `scheduled` date, promotes Blocked or Ready
-to Next, and prepends a dated entry to an existing Schedule Log, never creating
-one for a task that keeps none. The `Ctrl+Shift+Enter` flow applies the same
-future-schedule and Schedule Log pull-forward.
+to Next, and prepends a stamped `_YYYY-MM-DD HH:MM · FROM → TODAY_ — 🍅 pulled
+into today's Pomodoro` entry to an existing Schedule Log, never creating one
+for a task that keeps none. The stamp is the gesture's write minute. The
+`Ctrl+Shift+Enter` flow applies the same future-schedule and Schedule Log
+pull-forward.
 
 New Pomodoro Task Links are inserted immediately after the entry's last child,
 before any trailing blank separators. Every Pomodoro link cleanup deletes the

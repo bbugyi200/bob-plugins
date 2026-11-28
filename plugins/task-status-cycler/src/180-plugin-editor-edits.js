@@ -908,16 +908,18 @@ class TaskStatusCyclerEditorEditsMixin {
   // from stale coordinates): re-reads `taskLine`, re-runs the single-future-
   // field search, and only then removes the span and, when the task already
   // owns a Schedule Log, inserts the roll-forward entry.
-  applyBlockedStatusRetirementInEditor(editor, taskLine) {
+  applyBlockedStatusRetirementInEditor(editor, taskLine, stampText) {
     if (!editor) {
       return false;
     }
 
+    const stamp = String(stampText || "");
     const lines = this.getEditorLineTexts(editor);
     const plan = planBlockedStatusRetirement(
       lines,
       taskLine,
       this.getScheduleLogDateString(),
+      stamp || this.getTaskLogStamp(),
     );
     if (!plan) {
       return false;

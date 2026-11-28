@@ -649,7 +649,7 @@ test("a Ready scheduled task sets Next, logs the date, and remembers the theme",
     [
       "- [*] #task Ship it [type:: FIX] ^ship",
       "  - 🗓️ **SCHEDULE LOG**",
-      "  \t- _2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
+      "  \t- _2026-08-15 00:00 · 2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
     ].join("\n"),
   );
   assert.equal(

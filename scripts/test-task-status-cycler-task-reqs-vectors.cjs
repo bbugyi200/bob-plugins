@@ -114,9 +114,10 @@ for (const [section, run] of Object.entries(RL_RUNNERS)) {
   }
 }
 
-test("RW fixture ids are sequential and pin one vector date", () => {
+test("RW fixture ids are sequential and pin one vector date and stamp", () => {
   assert.equal(writes.schema_version, 1);
   assert.match(writes.date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(writes.stamp, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
   writes.cases.forEach((testCase, index) => assert.equal(testCase.id, `RW${index + 1}`));
   assert.deepEqual(
     [...new Set(writes.cases.map((testCase) => testCase.op))].sort(),
@@ -126,7 +127,7 @@ test("RW fixture ids are sequential and pin one vector date", () => {
 
 for (const testCase of writes.cases) {
   test(`${testCase.id} ${testCase.op}: ${testCase.title}`, () => {
-    assert.deepEqual(runWrite(helpers, testCase, writes.date), testCase.expect);
+    assert.deepEqual(runWrite(helpers, testCase, writes.date, writes.stamp), testCase.expect);
   });
 }
 
@@ -281,7 +282,7 @@ const at = (contents, lineIndex) => ({ lineIndex, preimage: linesOf(contents)[li
 test("every writer refuses a stale or missing target line before writing", () => {
   const stale = { lineIndex: 1, preimage: "\t- [ ] Handles supported inputs (edited)" };
   const refusal = { ok: false, code: "req_stale", message: "The line changed — try again" };
-  assert.deepEqual(taskReqDrop(OWNER, stale, "2026-11-21", "why"), refusal);
+  assert.deepEqual(taskReqDrop(OWNER, stale, "2026-11-21", "2026-11-21 14:32", "why"), refusal);
   assert.deepEqual(taskReqRestore(OWNER, stale), refusal);
   assert.deepEqual(taskReqToggle(OWNER, stale), refusal);
   assert.deepEqual(taskReqInsert(OWNER, { lineIndex: 0, preimage: "- [ ] #task Renamed" }, ["- [ ] x"]), refusal);
@@ -291,14 +292,14 @@ test("every writer refuses a stale or missing target line before writing", () =>
 
 test("refusals carry bob-cli's codes and exact copy", () => {
   const refused = (write) => [write.code, write.message];
-  assert.deepEqual(refused(taskReqDrop(OWNER, at(OWNER, 3), "2026-11-21", "")), ["req_dropped", "Already dropped"]);
-  assert.deepEqual(refused(taskReqDrop(OWNER, at(OWNER, 4), "2026-11-21", "")), [
+  assert.deepEqual(refused(taskReqDrop(OWNER, at(OWNER, 3), "2026-11-21", "2026-11-21 14:32", "")), ["req_dropped", "Already dropped"]);
+  assert.deepEqual(refused(taskReqDrop(OWNER, at(OWNER, 4), "2026-11-21", "2026-11-21 14:32", "")), [
     "req_excluded",
     "Its parent requirement was dropped — restore it first",
   ]);
-  assert.deepEqual(refused(taskReqDrop(OWNER, at(OWNER, 5), "2026-11-21", "")), ["req_carried", "Carried — open the linked task"]);
-  assert.deepEqual(refused(taskReqDrop(OWNER, at(OWNER, 6), "2026-11-21", "")), ["req_met", "Already met"]);
-  assert.deepEqual(refused(taskReqDrop(OWNER, at(OWNER, 7), "2026-11-21", "")), ["not_a_req", "This line is not a requirement"]);
+  assert.deepEqual(refused(taskReqDrop(OWNER, at(OWNER, 5), "2026-11-21", "2026-11-21 14:32", "")), ["req_carried", "Carried — open the linked task"]);
+  assert.deepEqual(refused(taskReqDrop(OWNER, at(OWNER, 6), "2026-11-21", "2026-11-21 14:32", "")), ["req_met", "Already met"]);
+  assert.deepEqual(refused(taskReqDrop(OWNER, at(OWNER, 7), "2026-11-21", "2026-11-21 14:32", "")), ["not_a_req", "This line is not a requirement"]);
   assert.deepEqual(refused(taskReqRestore(OWNER, at(OWNER, 1))), [
     "req_not_dropped",
     "Requirements are met when “Ship the exporter” closes — Ctrl+Enter on the task",
@@ -369,37 +370,38 @@ test("the toggle reports firstReq only when a note becomes its owner's first req
 
 test("drop collapses whitespace in the reason and keeps a history without gaps", () => {
   const contents = ["- [ ] #task A ^a", "\t- [ ] req", ""].join("\n");
-  const once = taskReqDrop(contents, at(contents, 1), "2026-11-21", "  not \t needed  ");
+  const once = taskReqDrop(contents, at(contents, 1), "2026-11-21", "2026-11-21 14:32", "  not \t needed  ");
   assert.deepEqual(linesOf(once.updated), [
     "- [ ] #task A ^a",
     "\t- [-] req",
     "\t\t- ❌ **CANCEL LOG**",
-    "\t\t\t- *2026-11-21* — not needed",
+    "\t\t\t- *2026-11-21 14:32* — not needed",
   ]);
   const restored = taskReqRestore(once.updated, at(once.updated, 1));
   assert.deepEqual([restored.ok, restored.log], [true, "none"]);
-  const twice = taskReqDrop(restored.updated, at(restored.updated, 1), "2026-11-22", "");
+  const twice = taskReqDrop(restored.updated, at(restored.updated, 1), "2026-11-22", "2026-11-22 14:32", "");
   assert.equal(twice.log, "prepended");
   assert.deepEqual(linesOf(twice.updated).slice(2), [
     "\t\t- ❌ **CANCEL LOG**",
-    "\t\t\t- *2026-11-22* — 🤷 no reason given",
-    "\t\t\t- *2026-11-21* — not needed",
+    "\t\t\t- *2026-11-22 14:32* — 🤷 no reason given",
+    "\t\t\t- *2026-11-21 14:32* — not needed",
   ]);
-  const silent = taskReqDrop(contents, at(contents, 1), "2026-11-21", " \t ");
+  const silent = taskReqDrop(contents, at(contents, 1), "2026-11-21", "2026-11-21 14:32", " \t ");
   assert.deepEqual([silent.log, linesOf(silent.updated)], ["none", ["- [ ] #task A ^a", "\t- [-] req"]]);
-  assert.throws(() => taskReqDrop(contents, at(contents, 1), "11/21/2026", ""), TypeError);
+  assert.throws(() => taskReqDrop(contents, at(contents, 1), "11/21/2026", "2026-11-21 14:32", ""), TypeError);
+  assert.throws(() => taskReqDrop(contents, at(contents, 1), "2026-11-21", "2026-11-21", ""), TypeError);
 });
 
 test("writers keep a missing final newline and every untouched line ending", () => {
   const bare = "- [ ] #task A ^a\n\t- [ ] req";
-  assert.equal(taskReqDrop(bare, at(bare, 1), "2026-11-21", "why").updated,
-    "- [ ] #task A ^a\n\t- [-] req\n\t\t- ❌ **CANCEL LOG**\n\t\t\t- *2026-11-21* — why");
+  assert.equal(taskReqDrop(bare, at(bare, 1), "2026-11-21", "2026-11-21 14:32", "why").updated,
+    "- [ ] #task A ^a\n\t- [-] req\n\t\t- ❌ **CANCEL LOG**\n\t\t\t- *2026-11-21 14:32* — why");
   assert.equal(taskReqToggle(bare, at(bare, 1)).updated, "- [ ] #task A ^a\n\t- **Notes**\n\t\t- req");
   assert.equal(taskReqInsert(bare, at(bare, 0), ["- [ ] two"]).updated, "- [ ] #task A ^a\n\t- [ ] req\n\t- [ ] two");
   const mixed = "- [ ] #task A ^a\r\n\t- [ ] req\n\t- note\r\n";
-  const dropped = taskReqDrop(mixed, at(mixed, 1), "2026-11-21", "why");
+  const dropped = taskReqDrop(mixed, at(mixed, 1), "2026-11-21", "2026-11-21 14:32", "why");
   assert.equal(dropped.updated,
-    "- [ ] #task A ^a\r\n\t- [-] req\n\t\t- ❌ **CANCEL LOG**\r\n\t\t\t- *2026-11-21* — why\r\n\t- note\r\n");
+    "- [ ] #task A ^a\r\n\t- [-] req\n\t\t- ❌ **CANCEL LOG**\r\n\t\t\t- *2026-11-21 14:32* — why\r\n\t- note\r\n");
 });
 
 test("writers honor a custom global filter and status types", () => {

@@ -446,7 +446,7 @@ test("same-note Pomodoro link runtime: task and ledger edits merge into one tran
     [
       "- [*] #task Ship it ^ship",
       "  - 🗓️ **SCHEDULE LOG**",
-      "  \t- _2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
+      "  \t- _2026-08-15 00:00 · 2026-08-20 → 2026-08-15_ — 🍅 pulled into today's Pomodoro",
       "## Pomodoros",
       "- [ ] Current (10:00-10:25)",
       "\t- [[#^ship]]",

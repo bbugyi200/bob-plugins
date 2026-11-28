@@ -630,11 +630,12 @@ class TaskStatusCyclerCommandsMixin {
     // actually happen: a task's own entry lands inside its child block,
     // which can sit below a nested child task the loop has not visited yet.
     const todayDateString = this.getScheduleLogDateString();
+    const rangeStampText = this.getTaskLogStamp();
     const insertionPositions = [];
     for (let line = startLine; line <= endLine; line += 1) {
       const snapshotTaskStatus = getTaskStatusForLine(String(lines[line] || ""), line);
       if (snapshotTaskStatus && snapshotTaskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL) {
-        const plan = planBlockedStatusRetirement(lines, line, todayDateString);
+        const plan = planBlockedStatusRetirement(lines, line, todayDateString, rangeStampText);
         if (plan && plan.insertion) {
           insertionPositions.push(plan.insertion.line);
         }
@@ -722,7 +723,7 @@ class TaskStatusCyclerCommandsMixin {
           changed = true;
           const changedLine = editorLineFor(line);
           if (taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL) {
-            this.applyBlockedStatusRetirementInEditor(editor, editorLineFor(line));
+            this.applyBlockedStatusRetirementInEditor(editor, editorLineFor(line), rangeStampText);
           }
           // Retiring a Blocked schedule rewrites this row (and may insert a
           // Schedule Log line). Snapshot the identity from that post-retire

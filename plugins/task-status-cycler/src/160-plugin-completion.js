@@ -855,11 +855,13 @@ class TaskStatusCyclerCompletionMixin {
   // acceptable; each re-reads live content, so both are independently
   // idempotent.
   async applyBlockedStatusRetirementToTranscludedTarget(resolvedTarget, context) {
+    const stampText = this.getTaskLogStamp();
     if (this.fileMatchesPath(resolvedTarget.file, context && context.activePath)) {
       if (
         this.applyBlockedStatusRetirementInEditor(
           context && context.editor,
           resolvedTarget.line,
+          stampText,
         )
       ) {
         return true;
@@ -869,21 +871,24 @@ class TaskStatusCyclerCompletionMixin {
     return this.applyBlockedStatusRetirementInVault(
       resolvedTarget.file,
       resolvedTarget.line,
+      stampText,
     );
   }
 
-  async applyBlockedStatusRetirementInVault(file, taskLine) {
+  async applyBlockedStatusRetirementInVault(file, taskLine, stampText) {
     if (!this.app.vault) {
       return false;
     }
 
     const todayDateString = this.getScheduleLogDateString();
+    const stamp = String(stampText || "") || this.getTaskLogStamp();
     let changed = false;
     const updateSourceText = (sourceText) => {
       const applied = applyBlockedStatusRetirementToSourceText(
         sourceText,
         taskLine,
         todayDateString,
+        stamp,
       );
       if (!applied) {
         return sourceText;

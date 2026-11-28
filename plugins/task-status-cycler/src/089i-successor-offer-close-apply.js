@@ -171,6 +171,7 @@ function successorOfferCloseValidateApplyRow(close, offer, expected, noteTexts, 
     }
     const cancel = cancelApi.planCancel(noteText, [{ line, rawLine: current }], {
       date: (context && context.today) || formatLocalDate(),
+      stamp: successorOfferCloseStamp(context),
       reason: "",
     });
     if (!cancel || cancel.valid !== true || typeof cancel.content !== "string") {
@@ -180,14 +181,6 @@ function successorOfferCloseValidateApplyRow(close, offer, expected, noteTexts, 
     return { valid: false, key, outcome, refusal: "status", display, status: statusSymbol };
   }
   return { valid: true, key, outcome, path, line, expected: expectedLine, current, task, display, status: statusSymbol };
-}
-
-function successorOfferCloseCancelLogOutcome(singleResult) {
-  if (!singleResult || singleResult.valid !== true) return "none";
-  if (Number(singleResult.loggedCount || 0) <= 0) return "none";
-  if (Number(singleResult.fallbackLoggedCount || 0) > 0) return "fallback";
-  if (Number(singleResult.createdLogCount || 0) > 0) return "created";
-  return "written";
 }
 
 // Pure root planning: per-row stale refusal, same-note Done/Cancel batching
@@ -289,6 +282,7 @@ function planOfferCloseRoots(options = {}) {
         try {
           result = planCancel(currentText, [{ line: row.line, rawLine: currentLines[row.line] }], {
             date: today,
+            stamp: successorOfferCloseStamp(context),
             reason: row.reason || "",
             fallbackReason: OFFER_CLOSE_FALLBACK_REASON,
           });
@@ -678,6 +672,7 @@ class TaskStatusCyclerOfferCloseApplyMixin {
     const fullContext = {
       ...context,
       today,
+      stamp: successorOfferCloseStamp({ ...context, today }),
       noteTexts: providedNotes,
       dailyBefore: Array.isArray(context.dailyBefore) ? context.dailyBefore : [],
       dailyAfter: Array.isArray(context.dailyAfter) ? context.dailyAfter : (Array.isArray(context.dailyBefore) ? context.dailyBefore : []),

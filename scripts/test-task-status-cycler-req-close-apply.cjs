@@ -63,6 +63,7 @@ function planWrites(testCase) {
     requests: testCase.input.requests || [],
     today: testCase.input.today || "2026-11-22",
     date: testCase.input.date || testCase.input.today || "2026-11-22",
+    stamp: testCase.input.stamp || testCase.input.today || "2026-11-22",
     sha256Hex,
     planCarryReq,
     inboxRoute: "inbox.md",
@@ -106,6 +107,7 @@ test("carry plus pull-in refuses until req_delivery supplies a preflight", () =>
     requests: [request],
     today: "2026-11-22",
     date: "2026-11-22",
+    stamp: "2026-11-22 14:32",
     sha256Hex,
     planCarryReq,
   });
@@ -124,6 +126,7 @@ test("unavailable taskSplit refuses carry and never uses ordinary split", () => 
     requests: testCase.input.requests,
     today: "2026-11-22",
     date: "2026-11-22",
+    stamp: "2026-11-22 14:32",
     sha256Hex,
   });
   assert.equal(planned.ok, false);
@@ -167,6 +170,7 @@ test("applyReqCloseWrites uses the injected planner when no live carry API exist
     requests: testCase.input.requests,
     today: "2026-11-22",
     date: "2026-11-22",
+    stamp: "2026-11-22 14:32",
     sha256Hex,
     planCarryReq,
   });
@@ -188,6 +192,7 @@ test("a dirty editor that no longer matches expectedNotes is stale", async () =>
     expectedNotes: files,
     today: "2026-11-22",
     date: "2026-11-22",
+    stamp: "2026-11-22 14:32",
     sha256Hex,
     planCarryReq,
   });
@@ -211,6 +216,7 @@ test("an edit outside the owner block stays fresh with expectedNotes", async () 
     expectedNotes: files,
     today: "2026-11-22",
     date: "2026-11-22",
+    stamp: "2026-11-22 14:32",
     sha256Hex,
     planCarryReq,
   });
@@ -228,6 +234,7 @@ test("a changed owner-block postimage is stale before any write", async () => {
     requests: testCase.input.requests,
     today: "2026-11-22",
     date: "2026-11-22",
+    stamp: "2026-11-22 14:32",
     sha256Hex,
     planCarryReq,
     expectedOwnerPostimages: { [owners[0].key]: "not the owner block" },
@@ -249,6 +256,7 @@ test("partial live carry reports failures and never claims the unapplied row", a
     requests: testCase.input.requests,
     today: "2026-11-22",
     date: "2026-11-22",
+    stamp: "2026-11-22 14:32",
     sha256Hex,
     carryReq: async (request) => {
       calls += 1;
@@ -305,6 +313,7 @@ test("post-close Done owner still carries an open requirement", () => {
     requests: [{ selector: key, verdict: "carry", reason: null }],
     today: "2026-11-22",
     date: "2026-11-22",
+    stamp: "2026-11-22 14:32",
     sha256Hex,
     planCarryReq,
   });

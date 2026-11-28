@@ -30,6 +30,7 @@
   "089d-successor-relation.js",
   "089e-successor-relation-policy.js",
   "089f-successor-relation-copy.js",
+  "089l-successor-offer-close-stamp.js",
   "089g-successor-offer-close.js",
   "089h-successor-offer-close-copy.js",
   "089i-successor-offer-close-apply.js",

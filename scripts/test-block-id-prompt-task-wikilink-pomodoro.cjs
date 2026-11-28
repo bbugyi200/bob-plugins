@@ -599,7 +599,7 @@ test("Pomodoro commit merges the task type into the Pomodoro, pulls a future sch
   assert.doesNotMatch(h.store["Tasks.md"], /\[type::/);
   assert.match(h.editor.getValue(), /^- \[ \] Current \+ FIX \(09:20-09:50\)$/m);
   assert.doesNotMatch(h.store["Tasks.md"], /scheduled::/);
-  assert.match(h.store["Tasks.md"], /_2026-11-04 → 2026-10-30_ — 🍅 pulled into today's Pomodoro/);
+  assert.match(h.store["Tasks.md"], /_2026-10-30 00:00 · 2026-11-04 → 2026-10-30_ — 🍅 pulled into today's Pomodoro/);
   assert.match(h.editor.getValue(), /\[\[Tasks#\^ship\]\]/);
   assert.match(lastNotice(), /merged FIX/);
   assert.match(lastNotice(), /removed future schedule/);

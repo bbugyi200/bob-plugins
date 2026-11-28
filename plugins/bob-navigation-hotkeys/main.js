@@ -151958,14 +151958,19 @@ function taskReqWriteJoin(contents, out) {
 
 // `writers::drop_req`: drop a pending req. `[ ]` becomes `[-]` and the
 // reason lands in a Cancel Log as the req's first child, written the way a
-// task cancel writes it (`*YYYY-MM-DD* — reason`, newest first). An empty
-// reason writes no log unless the req already keeps one; then it gets
-// `*YYYY-MM-DD* — 🤷 no reason given`. The owner may already be closed.
-// `date` is a `YYYY-MM-DD` string. Success: `{ok: true, updated,
-// lineIndex, log: "none" | "created" | "prepended", descendants}`.
-function taskReqDrop(contents, target, date, reason, options) {
+// task cancel writes it (`*YYYY-MM-DD HH:MM* — reason`, newest first). An
+// empty reason writes no log unless the req already keeps one; then it gets
+// `*YYYY-MM-DD HH:MM* — 🤷 no reason given`. The owner may already be
+// closed. `date` is the gesture's field date (kept beside `stamp` for
+// callers that split the two); `stamp` is the log lead. Success:
+// `{ok: true, updated, lineIndex, log: "none" | "created" | "prepended",
+// descendants}`.
+function taskReqDrop(contents, target, date, stamp, reason, options) {
   if (!TASK_REQ_WRITE_DATE_RE.test(String(date))) {
     throw new TypeError(`taskReqDrop needs a YYYY-MM-DD date, got ${String(date)}`);
+  }
+  if (typeof isTaskLogStamp === "function" ? !isTaskLogStamp(String(stamp)) : !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(stamp))) {
+    throw new TypeError(`taskReqDrop needs a YYYY-MM-DD HH:MM stamp, got ${String(stamp)}`);
   }
   const text = String(contents == null ? "" : contents);
   const resolved = taskReqOptions(options);
@@ -152009,7 +152014,7 @@ function taskReqDrop(contents, target, date, reason, options) {
       ? taskReqWriteLineIndent(next)
       : `${markerIndent}${unit}`;
     out[log] = taskBlockWithEnding(out[log], ending);
-    out.splice(log + 1, 0, `${entryIndent}- *${date}* — ${entry}${ending}`);
+    out.splice(log + 1, 0, `${entryIndent}- *${stamp}* — ${entry}${ending}`);
     outcome = "prepended";
   } else if (entry !== null) {
     const headerIndent = children.length
@@ -152021,7 +152026,7 @@ function taskReqDrop(contents, target, date, reason, options) {
       head + 1,
       0,
       `${headerIndent}- ${TASK_REQ_WRITE_CANCEL_LOG_MARKER}${ending}`,
-      `${entryIndent}- *${date}* — ${entry}${ending}`,
+      `${entryIndent}- *${stamp}* — ${entry}${ending}`,
     );
     outcome = "created";
   }

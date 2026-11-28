@@ -231,6 +231,9 @@ function planReqCloseWrites(options) {
   const requests = Array.isArray(input.requests) ? input.requests : [];
   const today = typeof input.today === "string" && input.today ? input.today : "";
   const date = typeof input.date === "string" && input.date ? input.date : today;
+  const stamp = typeof input.stamp === "string" && input.stamp
+    ? input.stamp
+    : (typeof formatTaskLogStamp === "function" ? formatTaskLogStamp(new Date()) : today);
   const planCarryReq = input.planCarryReq;
   const pullInPreflight = input.pullInPreflight;
   const inboxRoute = typeof input.inboxRoute === "string" && input.inboxRoute
@@ -393,6 +396,7 @@ function planReqCloseWrites(options) {
       current,
       { lineIndex: node.lineIndex, preimage },
       date,
+      stamp,
       resolved.reason || "",
     );
     if (!written || written.ok !== true) {

@@ -248,13 +248,13 @@ test("vault-path retirement preserves CRLF and a missing final newline", () => {
     ["- [?] #task First [scheduled:: 2026-08-20] ^first", "  - 🗓️ **SCHEDULE LOG**"].join(
       "\r\n",
     ) + "\r\n";
-  const crlfResult = helpers.applyBlockedStatusRetirementToSourceText(crlfSource, 0, today);
+  const crlfResult = helpers.applyBlockedStatusRetirementToSourceText(crlfSource, 0, today, "2026-08-17 14:32");
   assert.ok(crlfResult);
   assert.equal(crlfResult.text.includes("\r\n"), true);
   assert.equal(/(?<!\r)\n/.test(crlfResult.text), false);
 
   const noFinalNewline = "- [?] #task Solo [scheduled:: 2026-08-20] ^solo";
-  const soloResult = helpers.applyBlockedStatusRetirementToSourceText(noFinalNewline, 0, today);
+  const soloResult = helpers.applyBlockedStatusRetirementToSourceText(noFinalNewline, 0, today, "2026-08-17 14:32");
   assert.ok(soloResult);
   assert.equal(soloResult.text, "- [?] #task Solo ^solo");
   assert.equal(soloResult.text.endsWith("\n"), false);
@@ -272,7 +272,7 @@ test("Schedule Log insertion recognizes all three marker spellings and lands dir
       `\t${marker}`,
       "\t\t- *2026-08-06 → 2026-08-20* — waiting on the API review",
     ];
-    const plan = helpers.planBlockedStatusRetirement(lines, 0, today);
+    const plan = helpers.planBlockedStatusRetirement(lines, 0, today, "2026-08-17 14:32");
     assert.ok(plan, marker);
     assert.equal(plan.removedDate, "2026-08-20");
     assert.equal(plan.lineText, "- [?] #task Ship it ^ship");
@@ -280,7 +280,7 @@ test("Schedule Log insertion recognizes all three marker spellings and lands dir
     assert.equal(plan.insertion.line, 2);
     assert.equal(
       plan.insertion.text,
-      "\t\t- *2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
+      "\t\t- *2026-08-17 14:32 · 2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
     );
   }
 });
@@ -293,7 +293,7 @@ test("Schedule Log discovery ignores a marker owned by a nested grandchild", () 
     "\t\t- 🗓️ **SCHEDULE LOG**",
     "\t\t\t- *2026-08-06 → 2026-08-20* — waiting",
   ];
-  const plan = helpers.planBlockedStatusRetirement(lines, 0, today);
+  const plan = helpers.planBlockedStatusRetirement(lines, 0, today, "2026-08-17 14:32");
   assert.ok(plan);
   assert.equal(plan.lineText, "- [?] #task Parent ^parent");
   assert.equal(plan.insertion, null);
@@ -305,19 +305,19 @@ test("Schedule Log entry falls back to marker indent plus one tab and reuses the
     "- [?] #task Ship it [scheduled:: 2026-08-20] ^ship",
     "\t- 🗓️ **SCHEDULE LOG**",
   ];
-  const plan = helpers.planBlockedStatusRetirement(noEntries, 0, today);
+  const plan = helpers.planBlockedStatusRetirement(noEntries, 0, today, "2026-08-17 14:32");
   assert.ok(plan.insertion);
   assert.equal(plan.insertion.line, 2);
   assert.equal(
     plan.insertion.text,
-    "\t\t- *2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
+    "\t\t- *2026-08-17 14:32 · 2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
   );
 
   const starMarker = [
     "- [?] #task Ship it [scheduled:: 2026-08-20] ^ship",
     "\t* 🗓️ **SCHEDULE LOG**",
   ];
-  const starPlan = helpers.planBlockedStatusRetirement(starMarker, 0, today);
+  const starPlan = helpers.planBlockedStatusRetirement(starMarker, 0, today, "2026-08-17 14:32");
   assert.match(starPlan.insertion.text, /^\t\t\* /);
 
   const existingEntries = [
@@ -325,11 +325,11 @@ test("Schedule Log entry falls back to marker indent plus one tab and reuses the
     "\t- 🗓️ **SCHEDULE LOG**",
     "\t\t\t- *2026-08-06 → 2026-08-20* — waiting on the API review",
   ];
-  const existingPlan = helpers.planBlockedStatusRetirement(existingEntries, 0, today);
+  const existingPlan = helpers.planBlockedStatusRetirement(existingEntries, 0, today, "2026-08-17 14:32");
   assert.equal(existingPlan.insertion.line, 2);
   assert.equal(
     existingPlan.insertion.text,
-    "\t\t\t- *2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
+    "\t\t\t- *2026-08-17 14:32 · 2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
   );
 });
 
@@ -339,6 +339,7 @@ test("a task with no Schedule Log gets its field retired without any insertion o
     ["- [?] #task Solo [scheduled:: 2026-08-20] ^solo"],
     0,
     today,
+    "2026-08-17 14:32",
   );
   assert.ok(plan);
   assert.equal(plan.lineText, "- [?] #task Solo ^solo");
@@ -346,8 +347,8 @@ test("a task with no Schedule Log gets its field retired without any insertion o
 });
 
 test("Schedule Log entry uses the canonical arrow, dash, and lock bytes", () => {
-  const entry = helpers.formatScheduleLogEntry("2026-08-20", "2026-08-17");
-  assert.equal(entry, "*2026-08-20 → 2026-08-17* — 🔓 unblocked by hand");
+  const entry = helpers.formatScheduleLogEntry("2026-08-20", "2026-08-17", "2026-08-17 14:32");
+  assert.equal(entry, "*2026-08-17 14:32 · 2026-08-20 → 2026-08-17* — 🔓 unblocked by hand");
   assert.equal(entry.includes("→"), true);
   assert.equal(entry.includes("—"), true);
   assert.equal(entry.includes("\u{1F513}"), true);
@@ -364,9 +365,9 @@ test("retirement stays a no-op for shapes that are not proof of a blocking date"
     "- [?] Not a task at all [scheduled:: 2026-08-20] ^bare",
   ];
   for (const line of cases) {
-    assert.equal(helpers.planBlockedStatusRetirement([line], 0, today), null, line);
+    assert.equal(helpers.planBlockedStatusRetirement([line], 0, today, "2026-08-17 14:32"), null, line);
     assert.equal(
-      helpers.applyBlockedStatusRetirementToSourceText(line, 0, today),
+      helpers.applyBlockedStatusRetirementToSourceText(line, 0, today, "2026-08-17 14:32"),
       null,
       line,
     );
@@ -383,6 +384,7 @@ test("cycling Blocked backward to Cancelled retires the date and logs, matching 
   const plugin = new TaskStatusCyclerPlugin();
   plugin.app = { commands: { commands: {}, executeCommandById: () => false } };
   plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
   const view = Object.assign(new MarkdownView(), { editor, file: { path: "Tasks.md" } });
 
   assert.equal(plugin.handleCycleCommand(false, editor, view, -1), true);
@@ -391,7 +393,7 @@ test("cycling Blocked backward to Cancelled retires the date and logs, matching 
     [
       "- [-] #task Ship it ^ship",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
+      "\t\t- *2026-08-17 14:32 · 2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
     ].join("\n"),
   );
 });
@@ -405,6 +407,7 @@ test("single-press Blocked retirement matches with and without an existing Sched
     const plugin = new TaskStatusCyclerPlugin();
     plugin.app = { commands: { commands: {}, executeCommandById: () => false } };
     plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
     const view = Object.assign(new MarkdownView(), { editor, file: { path: "Tasks.md" } });
 
     assert.equal(plugin.handleCycleCommand(false, editor, view, 1), true);
@@ -422,6 +425,7 @@ test("single-press Blocked retirement matches with and without an existing Sched
     const plugin = new TaskStatusCyclerPlugin();
     plugin.app = { commands: { commands: {}, executeCommandById: () => false } };
     plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
     const view = Object.assign(new MarkdownView(), { editor, file: { path: "Tasks.md" } });
 
     assert.equal(plugin.handleCycleCommand(false, editor, view, 1), true);
@@ -430,7 +434,7 @@ test("single-press Blocked retirement matches with and without an existing Sched
       [
         "- [ ] #task Ship it ^ship",
         "\t- 🗓️ **SCHEDULE LOG**",
-        "\t\t- *2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
+        "\t\t- *2026-08-17 14:32 · 2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
       ].join("\n"),
     );
   }
@@ -459,6 +463,7 @@ test("single-press Blocked retirement matches with and without an existing Sched
       },
     };
     plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
     const view = Object.assign(new MarkdownView(), { editor, file: { path: "Tasks.md" } });
 
     assert.equal(plugin.handleCycleCommand(false, editor, view, 1), true);
@@ -467,7 +472,7 @@ test("single-press Blocked retirement matches with and without an existing Sched
       [
         "- [ ] #task Ship it ^ship",
         "\t- 🗓️ **SCHEDULE LOG**",
-        "\t\t- *2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
+        "\t\t- *2026-08-17 14:32 · 2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
       ].join("\n"),
     );
   }
@@ -486,6 +491,7 @@ test("counted range cycling maps editor coordinates through Schedule Log inserti
   const plugin = new TaskStatusCyclerPlugin();
   plugin.app = { commands: { commands: {}, executeCommandById: () => false } };
   plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
 
   const changed = await plugin.cycleTaskStatusRange(editor, { path: "Tasks.md" }, 1, 3);
   assert.equal(changed, true);
@@ -495,7 +501,7 @@ test("counted range cycling maps editor coordinates through Schedule Log inserti
       "- [ ] #task Parent ^parent",
       "\t- [/] #task Nested child ^child",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
+      "\t\t- *2026-08-17 14:32 · 2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
       "- [/] #task Sibling ^sibling",
     ].join("\n"),
   );
@@ -550,6 +556,7 @@ test("transcluded Blocked cycling retires the target's schedule and logs it, in 
     const plugin = new TaskStatusCyclerPlugin();
     plugin.app = harness.app;
     plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
 
     const wrote = await plugin.cycleResolvedTranscludedTaskLink(
       getEmbeddedTarget("![[Tasks#^blocked]]"),
@@ -562,7 +569,7 @@ test("transcluded Blocked cycling retires the target's schedule and logs it, in 
       [
         "- [ ] #task Blocked one ^blocked",
         "\t- 🗓️ **SCHEDULE LOG**",
-        "\t\t- *2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
+        "\t\t- *2026-08-17 14:32 · 2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
       ].join("\n"),
     );
   }
@@ -579,6 +586,7 @@ test("transcluded Blocked cycling retires the target's schedule and logs it, in 
     const plugin = new TaskStatusCyclerPlugin();
     plugin.app = harness.app;
     plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
 
     const wrote = await plugin.cycleResolvedTranscludedTaskLink(
       getEmbeddedTarget("![[#^blocked]]"),
@@ -592,7 +600,7 @@ test("transcluded Blocked cycling retires the target's schedule and logs it, in 
         "- ![[#^blocked]]",
         "- [ ] #task Blocked two ^blocked",
         "\t- 🗓️ **SCHEDULE LOG**",
-        "\t\t- *2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
+        "\t\t- *2026-08-17 14:32 · 2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
       ].join("\n"),
     );
   }
@@ -603,13 +611,14 @@ test("pressing again after Blocked retirement performs an ordinary transition wi
     [
       "- [ ] #task Ship it ^ship",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
+      "\t\t- *2026-08-17 14:32 · 2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
     ].join("\n"),
     { line: 0, ch: 4 },
   );
   const plugin = new TaskStatusCyclerPlugin();
   plugin.app = { commands: { commands: {}, executeCommandById: () => false } };
   plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
   const view = Object.assign(new MarkdownView(), { editor, file: { path: "Tasks.md" } });
 
   assert.equal(plugin.handleCycleCommand(false, editor, view, 1), true);
@@ -618,7 +627,7 @@ test("pressing again after Blocked retirement performs an ordinary transition wi
     [
       "- [/] #task Ship it ^ship",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
+      "\t\t- *2026-08-17 14:32 · 2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
     ].join("\n"),
   );
 });
@@ -643,6 +652,7 @@ test("Alt+] on a date-blocked ^prj recovers open residents in step", async () =>
   const editor = createTextEditor(source, { line: 4, ch: 4 });
   const plugin = new TaskStatusCyclerPlugin();
   plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
   const { view } = attachActiveMarkdownView(
     plugin,
     harness,
@@ -686,6 +696,7 @@ test("Alt+] on a ^prj keeps residents tagged while an open Depends-On target rem
   const editor = createTextEditor(source, { line: 4, ch: 4 });
   const plugin = new TaskStatusCyclerPlugin();
   plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
   const { view } = attachActiveMarkdownView(
     plugin,
     harness,
@@ -747,6 +758,7 @@ test("Alt+] on a ^prj recovers residents when the remaining Depends-On target is
   const editor = createTextEditor(source, { line: 4, ch: 4 });
   const plugin = new TaskStatusCyclerPlugin();
   plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
   const { view } = attachActiveMarkdownView(
     plugin,
     harness,
@@ -781,6 +793,7 @@ test("Alt+] recovers a resident whose own closed cross-note prerequisite was the
   const editor = createTextEditor(source, { line: 4, ch: 4 });
   const plugin = new TaskStatusCyclerPlugin();
   plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
   const { view } = attachActiveMarkdownView(
     plugin,
     harness,
@@ -814,6 +827,7 @@ test("Alt+[ on a [?] ^prj to Cancelled recovers tagged residents", async () => {
   const editor = createTextEditor(source, { line: 4, ch: 4 });
   const plugin = new TaskStatusCyclerPlugin();
   plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
   const { view } = attachActiveMarkdownView(
     plugin,
     harness,
@@ -852,6 +866,7 @@ test("cycling a transcluded ^prj recovers residents in the source note", async (
   const plugin = new TaskStatusCyclerPlugin();
   plugin.app = harness.app;
   plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
 
   const wrote = await plugin.cycleResolvedTranscludedTaskLink(
     getEmbeddedTarget("![[launch#^prj]]"),
@@ -865,3 +880,29 @@ test("cycling a transcluded ^prj recovers residents in the source note", async (
   assert.doesNotMatch(text.split("\n").find((line) => line.includes("^resident")), /\[unblocked::/);
 });
 
+
+test("Schedule entry writer rejects a date-only stamp so an unconverted caller fails closed", () => {
+  assert.equal(helpers.formatScheduleLogEntry("2026-08-20", "2026-08-17", "2026-08-17"), "");
+  assert.equal(helpers.formatScheduleLogEntry("2026-08-20", "2026-08-17", ""), "");
+  const lines = [
+    "- [?] #task Ship it [scheduled:: 2026-08-20] ^ship",
+    "\t- 🗓️ **SCHEDULE LOG**",
+  ];
+  const plan = helpers.planBlockedStatusRetirement(lines, 0, "2026-08-17", "2026-08-17");
+  assert.ok(plan);
+  assert.equal(plan.insertion, null, "date-only stamp plans no insertion");
+  assert.equal(plan.lineText, "- [?] #task Ship it ^ship", "the field is still retired");
+});
+
+test("a card committed at 00:01 stamps the new date, not the 23:59 open minute", () => {
+  const lines = [
+    "- [?] #task Ship it [scheduled:: 2026-08-20] ^ship",
+    "\t- 🗓️ **SCHEDULE LOG**",
+  ];
+  const plan = helpers.planBlockedStatusRetirement(lines, 0, "2026-08-16", "2026-08-16 00:01");
+  assert.ok(plan);
+  assert.equal(
+    plan.insertion.text,
+    "\t\t- *2026-08-16 00:01 · 2026-08-20 → 2026-08-16* — 🔓 unblocked by hand",
+  );
+});

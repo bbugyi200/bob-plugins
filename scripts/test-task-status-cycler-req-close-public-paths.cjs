@@ -98,6 +98,7 @@ function makePlugin(harness, editor, path) {
   plugin.getCompletionDateString = () => TODAY;
   plugin.getCreatedDateString = () => TODAY;
   plugin.getPomodoroWorkLogStamp = () => `${TODAY} 12:00`;
+  plugin.getTaskLogStamp = () => `${TODAY} 12:10`;
   plugin.scheduleCenterEditorLineInView = () => {};
   plugin.retireClosedTaskReferencesNow = async () => ({ retired: 0, failures: [] });
   attachActiveMarkdownView(plugin, harness, editor, path);
@@ -270,7 +271,7 @@ test("1. Ctrl+Enter Drop with a reason writes drop bytes and keeps the owner Don
   assert.doesNotMatch(text, /\[unblocked::/);
   assert.match(text, /- \[-\] Handles empty input/);
   assert.match(text, /❌ \*\*CANCEL LOG\*\*/);
-  assert.match(text, new RegExp(`\\*${TODAY}\\* — duplicate effort`));
+  assert.match(text, new RegExp(`\\*${TODAY} 12:10\\* — duplicate effort`));
   assert.equal(shown.length, 1);
   assert.ok((shown[0].req_outcomes || []).some((row) => row.verdict === "drop"));
   assert.match(JSON.stringify(shown[0]), /⊘ Dropped/);
@@ -698,7 +699,7 @@ test("8a. project frontmatter writes during the card preserve Carry, Drop, and p
   assert.match(project, /- \[>\] \[\[#\^carry-deep-req\|Carry this deep req\]\]/);
   assert.match(project, /- \[-\] Drop this req/);
   assert.match(project, /❌ \*\*CANCEL LOG\*\*/);
-  assert.match(project, new RegExp(`\\*${TODAY}\\* — obsolete`));
+  assert.match(project, new RegExp(`\\*${TODAY} 12:10\\* — obsolete`));
   assert.match(project, /^- \[\*\] #task Carry this deep req/m);
   assert.match(project, /\^carry-deep-req/);
   assert.match(harness.getSource(DAILY_PATH), /\[\[Project#\^carry-deep-req\]\]/);

@@ -230,8 +230,35 @@ function findScheduleLogEntryIndent(lines, markerLine) {
   return null;
 }
 
-function formatScheduleLogEntry(removedDate, todayDate) {
-  return `${SCHEDULE_LOG_ENTRY_EMPHASIS}${removedDate}${SCHEDULE_LOG_TRANSITION}${todayDate}${SCHEDULE_LOG_ENTRY_EMPHASIS}${SCHEDULE_LOG_SEPARATOR}${SCHEDULE_LOG_UNBLOCKED_REASON}`;
+// Task-log stamps use local wall-clock time, truncated to the minute. See
+// bob-cli `docs/reference/vault-format.md` for the canonical grammar. Strict
+// writers accept only `YYYY-MM-DD HH:MM` so a date-only leftover fails
+// closed instead of landing in a log.
+function isTaskLogStamp(value) {
+  const text = String(value || "");
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(text);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day >= 1 && day <= monthDays[month - 1];
+}
+
+function formatTaskLogStamp(date) {
+  const current = date instanceof Date ? date : new Date();
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${formatLocalDate(current)} ${pad(current.getHours())}:${pad(current.getMinutes())}`;
+}
+
+function formatScheduleLogEntry(removedDate, todayDate, stamp) {
+  const stampText = String(stamp || "");
+  if (!isTaskLogStamp(stampText)) return "";
+  return `${SCHEDULE_LOG_ENTRY_EMPHASIS}${stampText} · ${removedDate}${SCHEDULE_LOG_TRANSITION}${todayDate}${SCHEDULE_LOG_ENTRY_EMPHASIS}${SCHEDULE_LOG_SEPARATOR}${SCHEDULE_LOG_UNBLOCKED_REASON}`;
 }
 
 // Managed "work log" child bullet grammar: `- 🛠️ **WORK LOG**` and the legacy
@@ -317,16 +344,13 @@ function childIndentUnitForIndent(parentIndent) {
   return indent && !indent.includes("\t") ? indent : CHILD_BULLET_INDENT_UNIT;
 }
 
-// Work Log stamps are `YYYY-MM-DD HH:MM` in the writer's local wall-clock
-// time, truncated to the minute (never rounded). See bob-cli
-// `docs/reference/vault-format.md` for the canonical vault grammar. The
-// stamp is the write instant: one clock read per Pomodoro close, formatted
-// once (see getPomodoroWorkLogStamp).
+// Work Log stamps share the generic task-log stamp: `YYYY-MM-DD HH:MM` in the
+// writer's local wall-clock time, truncated to the minute (never rounded).
+// See bob-cli `docs/reference/vault-format.md` for the canonical vault
+// grammar. The stamp is the write instant: one clock read per gesture,
+// formatted once (see getTaskLogStamp).
 function formatWorkLogStamp(date) {
-  const current = date instanceof Date ? date : new Date();
-  const hour = String(current.getHours()).padStart(2, "0");
-  const minute = String(current.getMinutes()).padStart(2, "0");
-  return `${formatLocalDate(current)} ${hour}:${minute}`;
+  return formatTaskLogStamp(date);
 }
 
 function formatWorkLogEntryBody(summary, stampText) {
@@ -453,11 +477,13 @@ function planPomodoroWorkLogGroupInsertion(lines, taskLine, descendantRoots, sta
 // Composes Blocked-status retirement for one task line: when (and only when)
 // it carries exactly one syntactically valid, strictly future `scheduled`
 // field, remove that field and, only if the task already owns a direct-child
-// Schedule Log marker, plan one newest-first entry recording the move from
-// the removed date to today. Never creates a marker. Returns null when
+// Schedule Log marker, plan one newest-first stamped entry recording the move
+// from the removed date to today. Never creates a marker. `stampText` is the
+// gesture's write minute (`YYYY-MM-DD HH:MM`); a missing or date-only stamp
+// plans no insertion so an unconverted caller fails closed. Returns null when
 // nothing applies (no field, an ambiguous/invalid/past field, or the line is
 // not a `#task`).
-function planBlockedStatusRetirement(lines, taskLine, todayDateString) {
+function planBlockedStatusRetirement(lines, taskLine, todayDateString, stampText) {
   if (
     !Array.isArray(lines) ||
     !Number.isInteger(taskLine) ||
@@ -492,12 +518,17 @@ function planBlockedStatusRetirement(lines, taskLine, todayDateString) {
     return { lineText: nextTaskLineText, removedDate, insertion: null };
   }
 
+  const stamp = String(stampText || "");
+  if (!isTaskLogStamp(stamp)) {
+    return { lineText: nextTaskLineText, removedDate, insertion: null };
+  }
+
   const existingIndent = findScheduleLogEntryIndent(lines, marker.line);
   const entryIndent =
     existingIndent !== null
       ? existingIndent
       : `${marker.indent}${CHILD_BULLET_INDENT_UNIT}`;
-  const entryText = `${entryIndent}${marker.marker} ${formatScheduleLogEntry(removedDate, todayDateString)}`;
+  const entryText = `${entryIndent}${marker.marker} ${formatScheduleLogEntry(removedDate, todayDateString, stamp)}`;
 
   return {
     lineText: nextTaskLineText,
@@ -566,11 +597,11 @@ function sourceTextLineEnding(sourceLines) {
 // field removal and, when planned, the log insertion together, preserving
 // each line's own ending and giving a new entry line the marker line's
 // ending.
-function applyBlockedStatusRetirementToSourceText(sourceText, taskLine, todayDateString) {
+function applyBlockedStatusRetirementToSourceText(sourceText, taskLine, todayDateString, stampText) {
   const text = String(sourceText || "");
   const sourceLines = splitTextByLineEndings(text);
   const lines = sourceLines.map((line) => line.text);
-  const plan = planBlockedStatusRetirement(lines, taskLine, todayDateString);
+  const plan = planBlockedStatusRetirement(lines, taskLine, todayDateString, stampText);
   if (!plan) {
     return null;
   }
