@@ -21,6 +21,7 @@ const h = Plugin.helpers;
 const ledger = require("../plugins/bob-ledger-tools/main.js").helpers;
 Module._load = originalLoad;
 const DATE = "2026-10-23";
+const STAMP = "2026-10-23 14:32";
 const RAW = "- [ ] #task Read primer #ref [fresh:: 2026-10-14] [keeps:: 2] ^primer";
 const keep = (raw, date, options) => ledger.freshnessKeepLine(raw, date, options).line;
 const stamp = (raw, date) => ledger.freshnessStampLine(raw, date).line;
@@ -169,7 +170,7 @@ test("due WIP keep asks why and logs a WIP entry with the stamp in one undo", as
   assert.equal(f.editor.transactions.length, 1);
   assert.match(f.editor.content, /\[fresh:: 2026-10-23\]/);
   assert.match(f.editor.content, /\[keeps:: 3\]/);
-  assert.match(f.editor.content, /\*2026-10-23\* — still in progress · kept 3× in WIP/);
+  assert.match(f.editor.content, /\*2026-10-23 14:32\* — still in progress · kept 3× in WIP/);
   assert.doesNotMatch(f.editor.content, /WORK LOG/);
   f.editor.undo(); assert.equal(f.editor.content, raw);
 });
@@ -279,8 +280,8 @@ test("counted mixed sessions use one Rotten prompt and log each rung tail", asyn
   assert.equal(await pending, true);
   assert.equal(f.editor.transactions.length, 1);
   assert.doesNotMatch(f.editor.content, /WORK LOG/);
-  assert.match(f.editor.content, /\*2026-10-23\* — still going · kept 1× in WIP/);
-  assert.match(f.editor.content, /\*2026-10-23\* — still going · kept 3× in Ready/);
+  assert.match(f.editor.content, /\*2026-10-23 14:32\* — still going · kept 1× in WIP/);
+  assert.match(f.editor.content, /\*2026-10-23 14:32\* — still going · kept 3× in Ready/);
   assert.deepEqual(f.recall.noted, [["rotten", "still going"]]);
 });
 
@@ -338,7 +339,7 @@ test("combined planner inserts nested targets bottom-up and preserves CRLF", () 
   const child = "  " + RAW.replace("primer", "child");
   const content = [RAW, child, "    - existing child", "- [/] #task Pending", ""].join("\r\n");
   const plan = h.planFreshStampBatchWithLogs(content, [0, 1, 3].map((line) => ({ line, counted: line !== 3 })), keep, DATE,
-    { rottenTargets: [{ line: 0, rung: "Ready" }, { line: 1, rung: "Ready" }], keepReason: "still useful" });
+    { stampText: STAMP, rottenTargets: [{ line: 0, rung: "Ready" }, { line: 1, rung: "Ready" }], keepReason: "still useful" });
   assert.equal(plan.ok, true); assert.equal(plan.rottenLogWrittenCount, 2); assert.equal(plan.workLogWrittenCount, 0);
   assert.equal(h.readRottenLog(plan.content, 0).entries.length, 1);
   assert.equal(h.readRottenLog(plan.content, 1).entries.length, 1);
@@ -351,31 +352,31 @@ test("lane keeps always log with their rung tail and refuse ambiguous markers", 
   const next = "- [*] #task Next task [fresh:: 2026-10-14] [keeps:: 2]";
   for (const reason of ["", "still needed"]) {
     const planned = h.planFreshStampBatchWithLogs(next, [{ line: 0, counted: true }], keep, DATE,
-      { laneTargets: [{ line: 0, rung: "Next" }], keepReason: reason });
+      { stampText: STAMP, laneTargets: [{ line: 0, rung: "Next" }], keepReason: reason });
     assert.equal(planned.ok, true);
     assert.equal(planned.rottenLogWrittenCount, 1);
     assert.match(planned.content, reason
-      ? /\*2026-10-23\* — still needed · kept 3× in Next/
-      : /\*2026-10-23\* — 🤷 no reason given · kept 3× in Next/);
+      ? /\*2026-10-23 14:32\* — still needed · kept 3× in Next/
+      : /\*2026-10-23 14:32\* — 🤷 no reason given · kept 3× in Next/);
     assert.match(planned.content, /\[keeps:: 3\]/);
   }
   const logged = h.planFreshStampBatchWithLogs(next, [{ line: 0, counted: true }], keep, DATE,
-    { laneTargets: [{ line: 0, rung: "Next" }], keepReason: "still needed" });
+    { stampText: STAMP, laneTargets: [{ line: 0, rung: "Next" }], keepReason: "still needed" });
   assert.deepEqual(h.readRottenLog(logged.content, 0).entries[0], {
-    indent: "\t\t", marker: "-", date: "2026-10-23", time: null, reason: "still needed",
+    indent: "\t\t", marker: "-", date: "2026-10-23", time: "14:32", reason: "still needed",
     keeps: 3, rung: "Next", lane: "next", kind: "kept",
   });
 
   const existing = next + "\n\t- 🥀 **ROTTEN LOG**\n\t\t- *2026-10-16* — old · kept 1×";
   const reused = h.planFreshStampBatchWithLogs(existing, [{ line: 0, counted: true }], keep, DATE,
-    { laneTargets: [{ line: 0, rung: "Next" }], keepReason: "still useful" });
+    { stampText: STAMP, laneTargets: [{ line: 0, rung: "Next" }], keepReason: "still useful" });
   assert.equal(reused.ok, true);
   assert.equal((reused.content.match(/🥀 \*\*ROTTEN LOG\*\*/g) || []).length, 1);
-  assert.match(reused.content, /\*2026-10-23\* — still useful · kept 3× in Next/);
+  assert.match(reused.content, /\*2026-10-23 14:32\* — still useful · kept 3× in Next/);
 
   const ambiguous = next + "\n\t- 🥀 **ROTTEN LOG**\n\t- 🥀 **ROTTEN LOG**";
   const refused = h.planFreshStampBatchWithLogs(ambiguous, [{ line: 0, counted: true }], keep, DATE,
-    { laneTargets: [{ line: 0, rung: "Next" }], keepReason: "still useful" });
+    { stampText: STAMP, laneTargets: [{ line: 0, rung: "Next" }], keepReason: "still useful" });
   assert.equal(refused.ok, false);
   assert.equal(refused.refusal, "rotten-log-ambiguous");
   assert.equal(refused.rottenLogWrittenCount, 0);
@@ -424,15 +425,15 @@ test("P-level keep classification, prompt, and batch log use configured labels",
   assert.equal(classified.rung, "P1");
 
   const prompt = h.buildRottenKeepPromptModel({
-    raw, entry, dateText: DATE, keepsBefore: 0, keepsAfter: 1,
+    raw, entry, dateText: DATE, stampText: STAMP, keepsBefore: 0, keepsAfter: 1,
     rung: classified.rung, allowance: 2,
   });
   assert.equal(prompt.title, "Why keep it at P1?");
-  assert.equal(prompt.previewEntryText, "*2026-10-23* — 🤷 no reason given · kept 1× at P1");
+  assert.equal(prompt.previewEntryText, "*2026-10-23 14:32* — 🤷 no reason given · kept 1× at P1");
 
   const batch = h.planFreshStampBatchWithLogs(
     raw, [{ line: 0, counted: true }], keep, DATE,
-    { rottenLines: [0], keepReason: "still needed", priorityProperty: bryanPriority },
+    { stampText: STAMP, rottenLines: [0], keepReason: "still needed", priorityProperty: bryanPriority },
   );
   assert.equal(batch.ok, true);
   assert.match(batch.content, /still needed · kept 1× at P1/);
@@ -455,14 +456,14 @@ test("decay card Rotten Log bodies use configured P-level labels", () => {
 });
 
 test("prompt copy shows the rung question, allowance, and tallies", () => {
-  const base = { raw: RAW, entry: row(), dateText: DATE, keepsBefore: 2, keepsAfter: 3, rung: "Ready", allowance: 2 };
+  const base = { raw: RAW, entry: row(), dateText: DATE, stampText: STAMP, keepsBefore: 2, keepsAfter: 3, rung: "Ready", allowance: 2 };
   const empty = h.buildRottenKeepPromptModel(base);
   assert.equal(empty.title, "Why keep it in Ready?");
   assert.match(empty.subtitleLines[0], /ROTTEN · 9d/);
   assert.equal(empty.subtitleLines[1], "keep 3 of 2 in Ready · the next due keep opens the decay card · none logged yet");
   assert.equal(empty.placeholder, "Why keep it in Ready? (optional · ↵ logs 🤷)");
   assert.match(empty.destinationText, /last child/);
-  assert.equal(empty.previewEntryText, h.formatRottenLogEntryText({ date: DATE, reason: "", keeps: 3, rung: "Ready" }));
+  assert.equal(empty.previewEntryText, h.formatRottenLogEntryText({ stamp: STAMP, reason: "", keeps: 3, rung: "Ready" }));
   assert.equal(empty.enterHint, "Keep & log");
   const entry = { date: "2026-10-16", reason: "🤷 no reason given", keeps: 2, rung: "Ready", lane: null, kind: "kept" };
   const one = h.buildRottenKeepPromptModel({ ...base, keepsBefore: 0, keepsAfter: 1, allowance: 3, history: { status: "ok", entries: [entry] } });
@@ -479,7 +480,7 @@ test("prompt copy shows the rung question, allowance, and tallies", () => {
 test("Next keep model always logs with its rung tail and gates unreadable history", () => {
   const base = {
     raw: "- [*] #task Keep next [fresh:: 2026-10-14] [keeps:: 2]",
-    rung: "Next", allowance: 2, dateText: DATE, keepsBefore: 2,
+    rung: "Next", allowance: 2, dateText: DATE, stampText: STAMP, keepsBefore: 2,
     entry: { fresh: "2026-10-14", ageDays: 9, tierLabel: "NEXT" },
     history: { status: "missing", entries: [] },
   };
@@ -488,12 +489,12 @@ test("Next keep model always logs with its rung tail and gates unreadable histor
   assert.match(blank.subtitleLines[0], /NEXT · 9d/);
   assert.equal(blank.subtitleLines[1], "keep 3 of 2 in Next · the next due keep opens the decay card · none logged yet");
   assert.equal(blank.placeholder, "Why keep it in Next? (optional · ↵ logs 🤷)");
-  assert.equal(blank.previewTitle, "*2026-10-23* — 🤷 no reason given · kept 3× in Next");
+  assert.equal(blank.previewTitle, "*2026-10-23 14:32* — 🤷 no reason given · kept 3× in Next");
   assert.equal(blank.enterHint, "Keep & log");
   assert.equal(h.buildRottenKeepPromptModel({ ...base, advance: true }).enterHint, "Keep, log & next");
 
   const typed = h.buildRottenKeepPromptModel({ ...base, reason: "still needed", keepsAfter: 3 });
-  assert.equal(typed.previewEntryText, "*2026-10-23* — still needed · kept 3× in Next");
+  assert.equal(typed.previewEntryText, "*2026-10-23 14:32* — still needed · kept 3× in Next");
   assert.equal(typed.enterHint, "Keep & log");
   assert.equal(h.buildRottenKeepPromptModel({ ...base, reason: "still needed", advance: true }).enterHint, "Keep, log & next");
 

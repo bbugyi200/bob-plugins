@@ -612,15 +612,6 @@ function planFreshStampBatch(content, targetLines, stamper, dateText) {
   });
 }
 
-// Backwards-compatible freshness refresh plan: the legacy `summary`
-// argument is ignored — freshness gestures never write the Work Log
-// (`docs/freshness.md` §2a). Every target is stamped through the shared
-// planner, preserving its all-or-nothing refusal behavior.
-function planFreshStampBatchWithWorkLogs(content, targetLines, stamper, dateText, summary, options = {}) {
-  void summary;
-  return planFreshStampBatchWithLogs(content, targetLines, stamper, dateText, { ...(options && typeof options === "object" ? options : {}) });
-}
-
 // True when the line already carries today's stamp (re-stamping it repairs
 // placement at most and does not grow the "refreshed today" count).
 function freshStampLineHasToday(rawLine, dateText) {

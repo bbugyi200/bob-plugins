@@ -244,15 +244,15 @@ class BobNavigationHotkeysProjectSubtreeWritersMixin {
       ? normalizeSchedulingWorkSummary(schedulingWorkLogInput.summary)
       : "";
     const commitNow = options.now instanceof Date ? options.now : new Date();
-    const fallbackStamp =
-      options.stampText || options.workLogStampText || undefined;
-    const workLogStampText = wantsWorkLog
-      ? resolveSchedulingWorkLogStampText(
-          schedulingWorkLogInput,
-          fallbackStamp,
-          commitNow,
-        )
-      : "";
+    const stampText = options.stampText || options.workLogStampText ||
+      (options.scheduleLog && options.scheduleLog.stamp) ||
+      options.decayRottenLogStampText ||
+      (schedulingWorkLogInput && schedulingWorkLogInput.stampText) ||
+      formatTaskLogStamp(commitNow);
+    const workLogStampText = wantsWorkLog ? stampText : "";
+    const scheduleLogDetails = options.scheduleLog
+      ? { ...options.scheduleLog, stamp: stampText }
+      : null;
     let preplannedScheduleLog = null;
     if (foldedDailyContent !== null) {
       const linesRemovedBeforeCursor = deferredCleanupRemovedLinesBefore(
@@ -264,7 +264,7 @@ class BobNavigationHotkeysProjectSubtreeWritersMixin {
         preplannedScheduleLog = planScheduleLogEntry(
           foldedDailyContent,
           effectiveCursorLine,
-          options.scheduleLog,
+          scheduleLogDetails,
         );
       }
     } else if (wantsScheduleLog) {
@@ -276,7 +276,7 @@ class BobNavigationHotkeysProjectSubtreeWritersMixin {
       preplannedScheduleLog = planScheduleLogEntry(
         postLines.join(original.lineEnding),
         effectiveCursorLine,
-        options.scheduleLog,
+        scheduleLogDetails,
       );
     }
     const finalCursor = {
@@ -319,7 +319,7 @@ class BobNavigationHotkeysProjectSubtreeWritersMixin {
       const inserted = appendFreshnessDecayRottenLogEntry(
         mutable.join(source.lineEnding),
         effectiveCursorLine,
-        options.decayRottenLogDateText,
+        stampText,
         decayRottenLogBody,
       );
       if (!inserted.ok) {

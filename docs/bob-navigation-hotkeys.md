@@ -308,12 +308,13 @@ overlapping selections refuse with a teaching notice.
 ## Task properties, dependencies, and moves
 
 `Ctrl+Shift+P` edits scheduled, dependency, and priority properties. Priority
-levels roll scheduled dates, show the ISO date/span and distance from today,
-and offer date-picker rerolls. Choosing `scheduled` opens combined Reason/Work
+levels roll dates; previews show ISO date, span, distance, and rerolls. Choosing `scheduled` opens combined Reason/Work
 review; its optional reason becomes a nested Schedule Log entry. A blank reason
 logs `🤷 no reason given` when a task has a log, otherwise leaves it untouched.
-Priority choices and pinned rolls write immediately with deterministic reasons;
-a strictly future date removes live links from today's open Pomodoros.
+Both logs use local `YYYY-MM-DD HH:MM` stamps; Schedule transitions stay in
+the italic lead.
+Priority rolls write deterministic reasons; future dates unlink today's open
+Pomodoros.
 `N<Ctrl+Shift+P>` edits the current and next N real tasks (or a Task Link's
 linked task in its own note); counted sessions never open album Schema Card.
 

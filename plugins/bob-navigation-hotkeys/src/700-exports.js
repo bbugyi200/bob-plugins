@@ -434,7 +434,7 @@ module.exports.helpers = {
   groupLinkPickerTargetsByNote,
   getLinkPickerSessionSubtitle,
   normalizeLaneWorkSummary,
-  formatWorkLogStamp, formatLaneWorkLogEntry,
+  formatTaskLogStamp, formatWorkLogStamp, formatLaneWorkLogEntry,
   findLaneWorkLogParent,
   insertLaneWorkLogEntry,
   isSchedulingWorkLogStatus, isSchedulingWorkLogRawLine,

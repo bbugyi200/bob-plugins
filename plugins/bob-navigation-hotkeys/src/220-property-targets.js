@@ -559,10 +559,24 @@ function normalizeLaneWorkSummary(value) {
     .replace(/\s+/g, " ");
 }
 
-function formatWorkLogStamp(date) {
-  // Work Log stamps are `YYYY-MM-DD HH:MM` in the writer's local wall-clock
-  // time, truncated to the minute. See bob-cli `docs/reference/vault-format.md`
-  // for the canonical vault grammar.
+function isTaskLogStamp(value) {
+  const text = String(value || "");
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(text);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day >= 1 && day <= monthDays[month - 1];
+}
+
+function formatTaskLogStamp(date) {
+  // Task-log stamps use local wall-clock time, truncated to the minute.
+  // See bob-cli `docs/reference/vault-format.md` for the canonical grammar.
   const current = date instanceof Date ? date : new Date();
   const pad = (value) => String(value).padStart(2, "0");
   const year = current.getFullYear();
@@ -571,6 +585,10 @@ function formatWorkLogStamp(date) {
   const hour = pad(current.getHours());
   const minute = pad(current.getMinutes());
   return `${year}-${month}-${day} ${hour}:${minute}`;
+}
+
+function formatWorkLogStamp(date) {
+  return formatTaskLogStamp(date);
 }
 
 function formatLaneWorkLogEntry(summary, stampText) {

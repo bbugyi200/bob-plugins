@@ -78,6 +78,7 @@ class BobNavigationHotkeysDecayCancelMixin {
             check.live,
             lessOften.beforeDays,
             days,
+            new Date(),
           );
         } catch (error) {
           new Notice("Could not update task; no tasks were updated");
@@ -110,8 +111,9 @@ class BobNavigationHotkeysDecayCancelMixin {
   // Reword (E): stamp and clear, then put the cursor at the end of the
   // task body before metadata for editing. Stays on this task even for
   // Ctrl+Alt+F — no walk advance.
-  async applyFreshnessDecayCardReword(cardCtx, live) {
+  async applyFreshnessDecayCardReword(cardCtx, live, now) {
     try {
+      const stampText = formatTaskLogStamp(now instanceof Date ? now : new Date());
       const stamper = this.getFreshnessStampLine();
       if (typeof stamper !== "function") {
         new Notice(REVIEW_FRESHNESS_API_REQUIRED_NOTICE);
@@ -132,6 +134,7 @@ class BobNavigationHotkeysDecayCancelMixin {
         return false;
       }
       const logPlan = planScheduleLogEntry(live.content, cardCtx.line, {
+        stamp: stampText,
         from: cardCtx.currentScheduled,
         to: cardCtx.currentScheduled,
         reason,
@@ -174,8 +177,9 @@ class BobNavigationHotkeysDecayCancelMixin {
   // Drop (D): the existing guarded cancel writer and side effects, with
   // the dated `dropped after N keeps` Cancel Log reason. History stays
   // on the closed line; no stamp runs on a cancel row.
-  async applyFreshnessDecayCardDrop(cardCtx, live) {
+  async applyFreshnessDecayCardDrop(cardCtx, live, now) {
     try {
+      const commitNow = now instanceof Date ? now : new Date();
       const reason = cardCtx.plan.drop ? cardCtx.plan.drop.reason : "";
       if (!reason) {
         new Notice("Could not update task; no tasks were updated");
@@ -187,7 +191,7 @@ class BobNavigationHotkeysDecayCancelMixin {
           cursor: { line: cardCtx.line, ch: 0 },
           filePath: cardCtx.filePath,
           lineText: cardCtx.rawLine,
-          valueBaseDate: getLocalDateStart(new Date()),
+          valueBaseDate: getLocalDateStart(commitNow),
         },
         {
           reason,
@@ -196,6 +200,8 @@ class BobNavigationHotkeysDecayCancelMixin {
             rung: cardCtx.rung,
             keeps: cardCtx.keeps,
           }),
+          now: commitNow,
+          rottenLogStampText: formatTaskLogStamp(commitNow),
         },
       );
       if (!ok) {
@@ -213,8 +219,9 @@ class BobNavigationHotkeysDecayCancelMixin {
   // Keep (Alt+F): the in-card reason stage commits the stamp, the
   // counted increment, and one Rotten Log entry in a single editor
   // transaction. The next due review asks again.
-  async applyFreshnessDecayCardKeep(cardCtx, live, reason = "") {
+  async applyFreshnessDecayCardKeep(cardCtx, live, reason = "", now) {
     try {
+      const stampText = formatTaskLogStamp(now instanceof Date ? now : new Date());
       const api = getReviewFreshnessApi(this.app);
       if (!freshnessSupportsKeeps(api)) {
         new Notice(REVIEW_FRESHNESS_KEEP_REQUIRED_NOTICE);
@@ -245,6 +252,7 @@ class BobNavigationHotkeysDecayCancelMixin {
         cardCtx.dateText,
         {
           keepReason,
+          stampText,
           rottenLines: [cardCtx.line],
           priorityProperty: cardCtx.property,
         },
@@ -745,6 +753,8 @@ class BobNavigationHotkeysDecayCancelMixin {
       baseDate,
       dateText,
       rottenLogBody: String(options.rottenLogBody || "").trim(),
+      now: options.now,
+      rottenLogStampText: options.rottenLogStampText,
     };
     let applied = false;
     if (
@@ -856,7 +866,7 @@ class BobNavigationHotkeysDecayCancelMixin {
         ? appendFreshnessDecayRottenLogEntry(
             finalContent,
             target.originalLine,
-            cancel.dateText,
+            cancel.rottenLogStampText || formatTaskLogStamp(cancel.now || new Date()),
             cancel.rottenLogBody,
           )
         : { ok: false, refusal: "rotten-log-invalid" };

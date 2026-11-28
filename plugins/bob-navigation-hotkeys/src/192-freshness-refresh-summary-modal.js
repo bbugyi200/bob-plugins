@@ -193,7 +193,7 @@ class FreshnessRefreshSummaryModal extends Modal {
         });
         text.createDiv({
           cls: "bob-cnp-row-meta",
-          text: formatRottenLogEntryText({ date: this.options.dateText, reason, keeps, rung }),
+          text: formatRottenLogEntryText({ stamp: formatTaskLogStamp(new Date()), reason, keeps, rung }),
         });
       }
       const destination = this.keepPreviewEl.createDiv({

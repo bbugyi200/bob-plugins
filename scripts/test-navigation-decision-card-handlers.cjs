@@ -638,12 +638,13 @@ test("Keep with a reason logs that reason in the Rotten Log entry", async () => 
   const cardCtx = plugin.openedCards[0];
   const ok = await plugin.applyFreshnessDecayCardChoice(cardCtx, "keep", {
     reason: "still the primer",
+    now: new Date(2026, 9, 20, 14, 32),
   });
   assert.equal(ok, true);
   assert.match(editor.state.lines[2], /\[keeps:: 4\]/);
   assert.match(
     editor.state.lines.join("\n"),
-    /\*2026-10-20\* — still the primer · kept 4×/,
+    /\*2026-10-20 14:32\* — still the primer · kept 4× in Ready/,
   );
   assert.match(
     notices.join("\n"),
@@ -736,7 +737,9 @@ test("Ready Step writes priority, Schedule Log, and Rotten Log in one transactio
   const cardCtx = plugin.openedCards[0];
   const step = cardCtx.plan.step;
   assert.equal(step.available, true);
-  const ok = await plugin.applyFreshnessDecayCardChoice(cardCtx, "step");
+  const ok = await plugin.applyFreshnessDecayCardChoice(cardCtx, "step", {
+    now: new Date(2026, 9, 20, 14, 32),
+  });
   assert.equal(ok, true);
   assert.equal(editor.state.transactions.length, 1);
   const content = editor.state.lines.join("\n");
@@ -745,12 +748,27 @@ test("Ready Step writes priority, Schedule Log, and Rotten Log in one transactio
   assert.doesNotMatch(editor.state.lines[2], /keeps::/);
   assert.match(content, /SCHEDULE LOG/);
   assert.match(content, /ROTTEN LOG/);
-  assert.match(content, /🎲 P0 → P2 decay · .*kept 3× in Ready/);
+  const scheduleStamp = content.match(/\*(2026-10-20 14:32) · [0-9]{4}-[0-9]{2}-[0-9]{2}\* — 🎲 P0 → P2 decay · .*kept 3× in Ready/);
+  assert.ok(scheduleStamp, content);
   const history = helpers.readRottenLog(content, 2);
   assert.equal(history.entries.length, 1);
   assert.equal(history.entries[0].kind, "step");
   assert.equal(history.entries[0].reason, "🍂 Ready → P2");
   assert.equal(history.entries[0].keeps, 3);
+  assert.equal(`${history.entries[0].date} ${history.entries[0].time}`, scheduleStamp[1]);
+});
+
+test("decay card uses the commit stamp after a 23:59 open", async () => {
+  const { editor, plugin } = singleAtLimitFixture();
+  await plugin.refreshTaskFreshness(editor, { dateText: DATE });
+  const cardCtx = plugin.openedCards[0];
+  const commitNow = new Date(2026, 9, 21, 0, 1);
+  const ok = await plugin.applyFreshnessDecayCardChoice(cardCtx, "step", { now: commitNow });
+  assert.equal(ok, true);
+  const content = editor.state.lines.join("\n");
+  assert.match(content, /\*2026-10-21 00:01 · [0-9]{4}-[0-9]{2}-[0-9]{2}\* — 🎲 P0 → P2 decay/);
+  const history = helpers.readRottenLog(content, 2);
+  assert.equal(`${history.entries[0].date} ${history.entries[0].time}`, "2026-10-21 00:01");
 });
 
 test("Keep carries the logged history and preview keeps in its context", async () => {

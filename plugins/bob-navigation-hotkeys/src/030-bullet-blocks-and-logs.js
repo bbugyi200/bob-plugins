@@ -100,21 +100,6 @@ function formatScheduleLogParentBullet(indent, marker) {
   return `${indent}${marker} ${SCHEDULE_LOG_MARKER_TEXT}`;
 }
 
-// The text of one schedule-log entry without its indentation or list marker:
-// `*<from> → <to>* — <reason>`, or `*<to>* — <reason>` when there was no
-// previous value. Split out from formatScheduleLogEntryBullet so the modal
-// preview renders the exact text the writers insert instead of duplicating the
-// format inline.
-function formatScheduleLogEntryText({ from, to, reason }) {
-  const emphasis = SCHEDULE_LOG_ENTRY_EMPHASIS;
-  const fromText = from ? `${from}${SCHEDULE_LOG_TRANSITION}` : "";
-  return `${emphasis}${fromText}${to}${emphasis}${SCHEDULE_LOG_SEPARATOR}${reason}`;
-}
-
-function formatScheduleLogEntryBullet(indent, marker, fields) {
-  return `${indent}${marker} ${formatScheduleLogEntryText(fields)}`;
-}
-
 // Parse a managed task-log marker bullet of any kind. Mirrors bob-cli's
 // parse_managed_task_log_marker(): a present emoji must agree with the label,
 // so `🗓️ **WORK LOG**` is not a marker. The Cancel Log is plugin-only.
@@ -386,102 +371,6 @@ function getScheduleLogEntryIndent(lines, parentLine) {
   }
 
   return `${markerIndent}${SCHEDULE_LOG_INDENT_UNIT}`;
-}
-
-// Plan the schedule-log write for one task: either prepend a new entry above
-// an existing marker's entries, or append a fresh marker + entry as the last
-// direct child. Guards (never throws) on an out-of-range line, a non-list-item
-// line, or an empty/whitespace-only reason.
-function planScheduleLogEntry(content, taskLine, details = {}) {
-  const lines = String(content || "").split(/\r?\n/);
-  const taskIndex = Math.floor(numericOrDefault(taskLine, Number.NaN));
-  const guard = (reason) =>
-    Object.freeze({
-      valid: false,
-      reason,
-      changed: false,
-      createdParent: false,
-      usedFallback: false,
-      insertLine: null,
-      lineTexts: Object.freeze([]),
-      lineText: null,
-    });
-
-  if (!Number.isFinite(taskIndex) || taskIndex < 0 || taskIndex >= lines.length) {
-    return guard("task-out-of-range");
-  }
-
-  if (!isBulletLine(String(lines[taskIndex] || ""))) {
-    return guard("not-list-item");
-  }
-
-  const normalized = normalizeScheduleReasonText(details.reason);
-  const fallback = normalizeScheduleReasonText(details.fallbackReason);
-  // An empty reason falls back only on a task that already keeps a log; a task
-  // with no marker is still left completely untouched, which is the documented
-  // escape hatch for "I do not want a log on this one".
-  const usedFallback = normalized.empty && !fallback.empty;
-  const reasonText = usedFallback ? fallback.reason : normalized.reason;
-  if (!reasonText) {
-    return guard("empty-reason");
-  }
-
-  const entryFields = {
-    from: normalizeBulletPropertyValue(details.from),
-    to: normalizeBulletPropertyValue(details.to),
-    reason: reasonText,
-  };
-
-  const existingParent = findScheduleLogParent(lines, taskIndex);
-  if (usedFallback) {
-    if (!existingParent) {
-      return guard("no-schedule-log");
-    }
-    // Generated text never claims a change that did not happen — the same rule
-    // shouldWriteAutomaticScheduleLog applies to a rolled date's reason. A typed
-    // reason on an unchanged date is a human decision and is still written.
-    if (!shouldWriteAutomaticScheduleLog(entryFields.from, entryFields.to)) {
-      return guard("unchanged-date");
-    }
-  }
-  if (existingParent) {
-    const entryIndent = getScheduleLogEntryIndent(lines, existingParent.line);
-    const lineText = formatScheduleLogEntryBullet(
-      entryIndent,
-      existingParent.marker,
-      entryFields,
-    );
-    return Object.freeze({
-      valid: true,
-      reason: null,
-      changed: true,
-      createdParent: false,
-      usedFallback,
-      insertLine: existingParent.line + 1,
-      lineTexts: Object.freeze([lineText]),
-      lineText,
-    });
-  }
-
-  const block = findCurrentBulletChildBlock(lines, taskIndex);
-  const markerIndent = getDependencyChildIndent(lines, taskIndex);
-  // The entry is a grandchild of the task: one Obsidian Tab level deeper than
-  // the marker it belongs to, matching getScheduleLogEntryIndent's fallback for
-  // a marker that exists but has no entries yet.
-  const entryIndent = `${markerIndent}${SCHEDULE_LOG_INDENT_UNIT}`;
-  const lineTexts = Object.freeze([
-    formatScheduleLogParentBullet(markerIndent, "-"),
-    formatScheduleLogEntryBullet(entryIndent, "-", entryFields),
-  ]);
-  return Object.freeze({
-    valid: true,
-    reason: null,
-    changed: true,
-    createdParent: true,
-    insertLine: block.endLineExclusive,
-    lineTexts,
-    lineText: lineTexts.join("\n"),
-  });
 }
 
 // Render the managed cancel-log marker bullet, e.g. `  - ❌ **CANCEL LOG**`,

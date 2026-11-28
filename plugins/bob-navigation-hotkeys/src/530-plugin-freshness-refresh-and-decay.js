@@ -581,12 +581,13 @@ class BobNavigationHotkeysFreshnessDecayMixin {
         return false;
       }
       const key = String(action || "");
+      const commitNow = options.now instanceof Date ? options.now : new Date();
       let applied = false;
       if (key === "step") {
-        applied = await this.applyFreshnessDecayCardStep(cardCtx, check.live);
+        applied = await this.applyFreshnessDecayCardStep(cardCtx, check.live, commitNow);
       } else if (key === "stay") {
         const reason = options && typeof options.reason === "string" ? options.reason : "";
-        applied = await this.applyFreshnessDecayCardStay(cardCtx, check.live, reason);
+        applied = await this.applyFreshnessDecayCardStay(cardCtx, check.live, reason, commitNow);
       } else if (key === "notNow") {
         applied = await this.applyFreshnessDecayCardDeferral(
           cardCtx,
@@ -603,11 +604,11 @@ class BobNavigationHotkeysFreshnessDecayMixin {
       } else if (key === "lessOften") {
         // The picker form has not committed yet. The eventual writer records
         // lessOften only after its editor transaction succeeds.
-        return await this.applyFreshnessDecayCardLessOften(cardCtx, check.live);
+        return await this.applyFreshnessDecayCardLessOften(cardCtx, check.live, commitNow);
       } else if (key === "reword") {
-        applied = await this.applyFreshnessDecayCardReword(cardCtx, check.live);
+        applied = await this.applyFreshnessDecayCardReword(cardCtx, check.live, commitNow);
       } else if (key === "drop") {
-        applied = await this.applyFreshnessDecayCardDrop(cardCtx, check.live);
+        applied = await this.applyFreshnessDecayCardDrop(cardCtx, check.live, commitNow);
       } else if (key === "keep") {
         const reason =
           options && typeof options.reason === "string" ? options.reason : "";
@@ -615,6 +616,7 @@ class BobNavigationHotkeysFreshnessDecayMixin {
           cardCtx,
           check.live,
           reason,
+          commitNow,
         );
       }
       if (applied) {
@@ -749,7 +751,7 @@ class BobNavigationHotkeysFreshnessDecayMixin {
   // Log entry. At 90+ the existing custom refresh picker takes over,
   // constrained to a longer value ≤365; at 365 the row is unavailable.
   // One source-note decision is one undo step.
-  async applyFreshnessDecayCardLessOften(cardCtx, live) {
+  async applyFreshnessDecayCardLessOften(cardCtx, live, now) {
     try {
       const lessOften = cardCtx.plan.lessOften;
       if (!lessOften || lessOften.available !== true) {
@@ -769,6 +771,7 @@ class BobNavigationHotkeysFreshnessDecayMixin {
         live,
         lessOften.beforeDays,
         lessOften.afterDays,
+        now,
       );
     } catch (error) {
       new Notice("Could not update task; no tasks were updated");
@@ -778,7 +781,7 @@ class BobNavigationHotkeysFreshnessDecayMixin {
 
   // Commit a Less often interval: refresh-set (which stamps and clears)
   // plus the dated review-reason entry in one editor transaction.
-  async applyFreshnessDecayLessOftenDays(cardCtx, live, beforeDays, days) {
+  async applyFreshnessDecayLessOftenDays(cardCtx, live, beforeDays, days, now) {
     try {
       if (
         !Number.isInteger(days) ||
@@ -819,7 +822,9 @@ class BobNavigationHotkeysFreshnessDecayMixin {
         new Notice("Refresh unchanged; nothing was written");
         return false;
       }
+      const stampText = formatTaskLogStamp(now instanceof Date ? now : new Date());
       const logPlan = planScheduleLogEntry(live.content, cardCtx.line, {
+        stamp: stampText,
         from: cardCtx.currentScheduled,
         to: cardCtx.currentScheduled,
         reason,

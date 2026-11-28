@@ -4,75 +4,75 @@
   "format": [
     {
       "input": {
-        "date": "2026-11-04",
+        "stamp": "2026-11-04 14:32",
         "reason": "still mid-refactor",
         "keeps": 1,
         "rung": "WIP"
       },
-      "text": "*2026-11-04* — still mid-refactor · kept 1× in WIP"
+      "text": "*2026-11-04 14:32* — still mid-refactor · kept 1× in WIP"
     },
     {
       "input": {
-        "date": "2026-11-08",
+        "stamp": "2026-11-08 14:32",
         "reason": "waiting on Alice's review",
         "keeps": 1,
         "rung": "Next"
       },
-      "text": "*2026-11-08* — waiting on Alice's review · kept 1× in Next"
+      "text": "*2026-11-08 14:32* — waiting on Alice's review · kept 1× in Next"
     },
     {
       "input": {
-        "date": "2026-11-02",
+        "stamp": "2026-11-02 14:32",
         "reason": "still the primer",
         "keeps": 3,
         "rung": "Ready"
       },
-      "text": "*2026-11-02* — still the primer · kept 3× in Ready"
+      "text": "*2026-11-02 14:32* — still the primer · kept 3× in Ready"
     },
     {
       "input": {
-        "date": "2026-11-07",
+        "stamp": "2026-11-07 14:32",
         "reason": "defer a week",
         "keeps": 1,
         "rung": "P2"
       },
-      "text": "*2026-11-07* — defer a week · kept 1× at P2"
+      "text": "*2026-11-07 14:32* — defer a week · kept 1× at P2"
     },
     {
       "input": {
-        "date": "2026-11-08",
+        "stamp": "2026-11-08 14:32",
         "reason": "",
         "keeps": 2,
         "rung": "WIP"
       },
-      "text": "*2026-11-08* — 🤷 no reason given · kept 2× in WIP"
+      "text": "*2026-11-08 14:32* — 🤷 no reason given · kept 2× in WIP"
     },
     {
       "input": {
-        "date": "2026-11-08",
+        "stamp": "2026-11-08 14:32",
         "reason": "",
         "keeps": 2,
         "rung": "Next"
       },
-      "text": "*2026-11-08* — 🤷 no reason given · kept 2× in Next"
+      "text": "*2026-11-08 14:32* — 🤷 no reason given · kept 2× in Next"
     },
     {
       "input": {
-        "date": "2026-11-02",
+        "stamp": "2026-11-02 14:32",
         "reason": "",
         "keeps": 3,
         "rung": "Ready"
       },
-      "text": "*2026-11-02* — 🤷 no reason given · kept 3× in Ready"
+      "text": "*2026-11-02 14:32* — 🤷 no reason given · kept 3× in Ready"
     },
     {
       "input": {
-        "date": "2026-11-07",
+        "stamp": "2026-11-07 14:32",
         "reason": "",
         "keeps": 2,
         "rung": "P4"
       },
-      "text": "*2026-11-07* — 🤷 no reason given · kept 2× at P4"
+      "text": "*2026-11-07 14:32* — 🤷 no reason given · kept 2× at P4"
     }
   ],
   "parse": [

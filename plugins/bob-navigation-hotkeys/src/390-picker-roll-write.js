@@ -452,22 +452,13 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
         : `set ${recommendation.level || "priority"}`,
     };
     const rollWrite = async () => {
-      // Work Log clock sampled here, inside the eventual write callback
-      // (after any inbox route wait). One shared stamp; explicit stamp wins.
+      // Sample after routing, then share one stamp with Schedule and Work logs.
       let writeSchedulingWorkLog = schedulingWorkLog;
+      const writeNow = options.now instanceof Date ? options.now : this.fixedWorkLogNow instanceof Date ? this.fixedWorkLogNow : new Date();
+      const explicit = options.stampText || writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
+      const stampText = explicit || formatTaskLogStamp(writeNow);
       if (writeSchedulingWorkLog && writeSchedulingWorkLog.summary) {
-        const explicit =
-          typeof writeSchedulingWorkLog.stampText === "string" && writeSchedulingWorkLog.stampText
-            ? writeSchedulingWorkLog.stampText
-            : null;
-        const writeNow =
-          this.fixedWorkLogNow instanceof Date
-            ? this.fixedWorkLogNow
-            : new Date();
-        writeSchedulingWorkLog = {
-          summary: writeSchedulingWorkLog.summary,
-          stampText: explicit || formatWorkLogStamp(writeNow),
-        };
+        writeSchedulingWorkLog = { summary: writeSchedulingWorkLog.summary, stampText };
       }
       const nextHint = planNextPriorityRollHint(property, recommendation);
       const rollOption = {
@@ -496,6 +487,8 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
           filePath: this.filePath,
           expectedLine: this.lineText,
           today: this.valueBaseDate,
+          now: writeNow,
+          stampText,
           scheduleLog: buildPriorityRollScheduleLog({
             source: "scheduled",
             level: recommendation.level,
@@ -557,19 +550,11 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
     };
     const decayWrite = async () => {
       let writeSchedulingWorkLog = schedulingWorkLog;
+      const writeNow = options.now instanceof Date ? options.now : this.fixedWorkLogNow instanceof Date ? this.fixedWorkLogNow : new Date();
+      const explicit = options.stampText || writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
+      const stampText = explicit || formatTaskLogStamp(writeNow);
       if (writeSchedulingWorkLog && writeSchedulingWorkLog.summary) {
-        const explicit =
-          typeof writeSchedulingWorkLog.stampText === "string" && writeSchedulingWorkLog.stampText
-            ? writeSchedulingWorkLog.stampText
-            : null;
-        const writeNow =
-          this.fixedWorkLogNow instanceof Date
-            ? this.fixedWorkLogNow
-            : new Date();
-        writeSchedulingWorkLog = {
-          summary: writeSchedulingWorkLog.summary,
-          stampText: explicit || formatWorkLogStamp(writeNow),
-        };
+        writeSchedulingWorkLog = { summary: writeSchedulingWorkLog.summary, stampText };
       }
       return await this.plugin.setBulletPriorityValue(
         this.editor,
@@ -581,6 +566,8 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
         {
           propertyContext: liveContext,
           baseDate: this.valueBaseDate,
+          now: writeNow,
+          stampText,
           random: this.priorityRandom,
           precomputedRoll: {
             date: recommendation.date,
@@ -626,19 +613,11 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
     };
     const assignWrite = async () => {
       let writeSchedulingWorkLog = schedulingWorkLog;
+      const writeNow = options.now instanceof Date ? options.now : this.fixedWorkLogNow instanceof Date ? this.fixedWorkLogNow : new Date();
+      const explicit = options.stampText || writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
+      const stampText = explicit || formatTaskLogStamp(writeNow);
       if (writeSchedulingWorkLog && writeSchedulingWorkLog.summary) {
-        const explicit =
-          typeof writeSchedulingWorkLog.stampText === "string" && writeSchedulingWorkLog.stampText
-            ? writeSchedulingWorkLog.stampText
-            : null;
-        const writeNow =
-          this.fixedWorkLogNow instanceof Date
-            ? this.fixedWorkLogNow
-            : new Date();
-        writeSchedulingWorkLog = {
-          summary: writeSchedulingWorkLog.summary,
-          stampText: explicit || formatWorkLogStamp(writeNow),
-        };
+        writeSchedulingWorkLog = { summary: writeSchedulingWorkLog.summary, stampText };
       }
       return await this.plugin.setBulletPriorityValue(
         this.editor,
@@ -650,6 +629,8 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
         {
           propertyContext: liveContext,
           baseDate: this.valueBaseDate,
+          now: writeNow,
+          stampText,
           random: this.priorityRandom,
           precomputedRoll: {
             date: recommendation.date,

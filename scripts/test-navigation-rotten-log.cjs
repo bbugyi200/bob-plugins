@@ -91,8 +91,11 @@ test("shared grammar fixture round-trips format and parse vectors", () => {
     assert.equal(h.parseRottenLogEntryBullet(line), null, "rejects: " + line);
   }
   assert.equal(h.formatRottenLogEntryText({
-    date: "2026-10-16", reason: "  ", lane: "next",
+    stamp: "2026-10-16 14:32", reason: "  ", lane: "next",
   }), "", "a blank legacy Next reason does not create a log entry");
+  assert.equal(h.formatRottenLogEntryText({
+    stamp: "2026-10-16", reason: "reason", keeps: 1, rung: "Ready",
+  }), "", "writers reject legacy date-only stamps");
 });
 
 test("entry parsing accepts legacy entries and per-rung tallies", () => {

@@ -11,6 +11,8 @@ const {
   createPriorityPickerConfig,
   choosePriorityLevel,
 } = require("./navigation-hotkeys-harness.cjs");
+const STAMP = "2026-08-01 09:05";
+const NOW = new Date(2026, 7, 1, 9, 5);
 
 test("formatPriorityRollScheduleReason covers all four shapes", () => {
   const level = { label: "P2", minDays: 8, maxDays: 30 };
@@ -204,6 +206,7 @@ test("a typed reason on an unchanged date is still written", async () => {
       filePath: file.path,
       expectedLine: lineText,
       today: new Date(2026, 7, 1),
+      now: NOW,
       scheduleLog: {
         from: "2026-08-13",
         to: "2026-08-13",
@@ -217,7 +220,7 @@ test("a typed reason on an unchanged date is still written", async () => {
     [
       "- [?] #task Ship the thing [scheduled:: 2026-08-13] ^ship",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-08-13 → 2026-08-13* — still the right call",
+      `\t\t- *${STAMP} · 2026-08-13 → 2026-08-13* — still the right call`,
     ].join("\n"),
   );
 });
@@ -256,24 +259,26 @@ test("schedule log bullet formatting and parsing round-trip with and without a p
   assert.equal(helpers.parseScheduleLogParentBullet("plain text"), null);
 
   const entryWithFrom = helpers.formatScheduleLogEntryBullet("\t\t", "-", {
+    stamp: STAMP,
     from: "2026-08-13",
     to: "2026-08-20",
     reason: "waiting on the API review to land",
   });
   assert.equal(
     entryWithFrom,
-    "\t\t- *2026-08-13 → 2026-08-20* — waiting on the API review to land",
+    `\t\t- *${STAMP} · 2026-08-13 → 2026-08-20* — waiting on the API review to land`,
   );
   assert.deepEqual(helpers.parseScheduleLogEntryBullet(entryWithFrom), {
     indent: "\t\t",
     marker: "-",
-    stamp: "",
+    stamp: STAMP,
     from: "2026-08-13",
     to: "2026-08-20",
     reason: "waiting on the API review to land",
   });
 
   const entryWithMarkdownReason = helpers.formatScheduleLogEntryBullet("\t\t", "-", {
+    stamp: STAMP,
     from: "2026-08-13",
     to: "2026-09-02",
     reason: "🎲 P1 → P2 · in **30** (8–30) days",
@@ -281,22 +286,23 @@ test("schedule log bullet formatting and parsing round-trip with and without a p
   assert.deepEqual(helpers.parseScheduleLogEntryBullet(entryWithMarkdownReason), {
     indent: "\t\t",
     marker: "-",
-    stamp: "",
+    stamp: STAMP,
     from: "2026-08-13",
     to: "2026-09-02",
     reason: "🎲 P1 → P2 · in **30** (8–30) days",
   });
 
   const entryWithoutFrom = helpers.formatScheduleLogEntryBullet("  ", "+", {
+    stamp: STAMP,
     from: "",
     to: "2026-08-20",
     reason: "was out sick",
   });
-  assert.equal(entryWithoutFrom, "  + *2026-08-20* — was out sick");
+  assert.equal(entryWithoutFrom, `  + *${STAMP} · 2026-08-20* — was out sick`);
   assert.deepEqual(helpers.parseScheduleLogEntryBullet(entryWithoutFrom), {
     indent: "  ",
     marker: "+",
-    stamp: "",
+    stamp: STAMP,
     from: "",
     to: "2026-08-20",
     reason: "was out sick",
@@ -322,19 +328,21 @@ test("schedule log bullet formatting and parsing round-trip with and without a p
 test("formatScheduleLogEntryText renders entry text without indent or marker", () => {
   assert.equal(
     helpers.formatScheduleLogEntryText({
+      stamp: STAMP,
       from: "2026-08-13",
       to: "2026-08-20",
       reason: "waiting on the API review to land",
     }),
-    "*2026-08-13 → 2026-08-20* — waiting on the API review to land",
+    `*${STAMP} · 2026-08-13 → 2026-08-20* — waiting on the API review to land`,
   );
   assert.equal(
     helpers.formatScheduleLogEntryText({
+      stamp: STAMP,
       from: "",
       to: "2026-08-20",
       reason: "was out sick",
     }),
-    "*2026-08-20* — was out sick",
+    `*${STAMP} · 2026-08-20* — was out sick`,
   );
 });
 
@@ -407,6 +415,7 @@ test("getScheduleLogEntryIndent reuses an existing entry indent or falls back to
 test("planScheduleLogEntry creates, prepends, guards, and preserves blockquote context", () => {
   const fresh = "- [ ] #task Ship the thing [scheduled:: 2026-08-20] ^ship";
   const created = helpers.planScheduleLogEntry(fresh, 0, {
+    stamp: STAMP,
     from: "2026-08-13",
     to: "2026-08-20",
     reason: "waiting on the API review to land",
@@ -417,7 +426,7 @@ test("planScheduleLogEntry creates, prepends, guards, and preserves blockquote c
   assert.equal(created.insertLine, 1);
   assert.deepEqual(created.lineTexts, [
     "\t- 🗓️ **SCHEDULE LOG**",
-    "\t\t- *2026-08-13 → 2026-08-20* — waiting on the API review to land",
+    `\t\t- *${STAMP} · 2026-08-13 → 2026-08-20* — waiting on the API review to land`,
   ]);
 
   // Regression guard: the entry must always be one indent unit deeper than
@@ -436,13 +445,14 @@ test("planScheduleLogEntry creates, prepends, guards, and preserves blockquote c
     "  - some existing note",
   ].join("\n");
   const createdAfterNote = helpers.planScheduleLogEntry(withOtherChild, 0, {
+    stamp: STAMP,
     to: "2026-08-20",
     reason: "kickoff",
   });
   assert.equal(createdAfterNote.insertLine, 2);
   assert.deepEqual(createdAfterNote.lineTexts, [
     "  - 🗓️ **SCHEDULE LOG**",
-    "  \t- *2026-08-20* — kickoff",
+    `  \t- *${STAMP} · 2026-08-20* — kickoff`,
   ]);
 
   // Prepends a new entry above an existing one (newest first), reusing the
@@ -453,6 +463,7 @@ test("planScheduleLogEntry creates, prepends, guards, and preserves blockquote c
     "    * *2026-08-06 → 2026-08-13* — was out sick",
   ].join("\n");
   const prepended = helpers.planScheduleLogEntry(existing, 0, {
+    stamp: STAMP,
     from: "2026-08-13",
     to: "2026-08-20",
     reason: "back from sick leave",
@@ -461,7 +472,7 @@ test("planScheduleLogEntry creates, prepends, guards, and preserves blockquote c
   assert.equal(prepended.createdParent, false);
   assert.equal(prepended.insertLine, 2);
   assert.deepEqual(prepended.lineTexts, [
-    "    * *2026-08-13 → 2026-08-20* — back from sick leave",
+    `    * *${STAMP} · 2026-08-13 → 2026-08-20* — back from sick leave`,
   ]);
 
   // Guards never throw.
@@ -477,6 +488,9 @@ test("planScheduleLogEntry creates, prepends, guards, and preserves blockquote c
     helpers.planScheduleLogEntry(fresh, 0, { to: "x", reason: "   " }).reason,
     "empty-reason",
   );
+  assert.equal(helpers.planScheduleLogEntry(fresh, 0, {
+    stamp: "2026-08-01", to: "2026-08-20", reason: "typed",
+  }).reason, "invalid-stamp");
   assert.equal(
     helpers.planScheduleLogEntry(fresh, 99, { to: "x", reason: "y" }).reason,
     "task-out-of-range",
@@ -496,6 +510,7 @@ test("planScheduleLogEntry creates, prepends, guards, and preserves blockquote c
   // Last line of file, no trailing newline: still inserts past the end.
   const lastLine = "- [ ] #task Only ^only";
   const atEnd = helpers.planScheduleLogEntry(lastLine, 0, {
+    stamp: STAMP,
     to: "2026-08-20",
     reason: "first pass",
   });
@@ -505,12 +520,13 @@ test("planScheduleLogEntry creates, prepends, guards, and preserves blockquote c
   // A blockquoted task keeps its log inside the same quote context.
   const quoted = "> - [ ] #task Quoted [scheduled:: 2026-08-20] ^quoted";
   const inQuote = helpers.planScheduleLogEntry(quoted, 0, {
+    stamp: STAMP,
     to: "2026-08-20",
     reason: "quoted context",
   });
   assert.deepEqual(inQuote.lineTexts, [
     "> \t- 🗓️ **SCHEDULE LOG**",
-    "> \t\t- *2026-08-20* — quoted context",
+    `> \t\t- *${STAMP} · 2026-08-20* — quoted context`,
   ]);
 });
 
@@ -529,6 +545,7 @@ test("planScheduleLogEntry extends a legacy on-disk log whose one existing entry
     "\t- **2026-08-09 → 2026-09-06** — Because I like it.",
   ].join("\n");
   const next = helpers.planScheduleLogEntry(legacy, 0, {
+    stamp: STAMP,
     from: "2026-09-06",
     to: "2026-09-20",
     reason: "slipped again",
@@ -536,7 +553,7 @@ test("planScheduleLogEntry extends a legacy on-disk log whose one existing entry
   assert.equal(next.createdParent, false);
   assert.equal(next.insertLine, 2);
   assert.deepEqual(next.lineTexts, [
-    "\t\t- *2026-09-06 → 2026-09-20* — slipped again",
+    `\t\t- *${STAMP} · 2026-09-06 → 2026-09-20* — slipped again`,
   ]);
 });
 
@@ -547,6 +564,7 @@ test("planScheduleLogEntry uses the fallback only when a marker exists", () => {
     "    - *2026-08-13 → 2026-08-20* — waiting on the API review to land",
   ].join("\n");
   const marked = helpers.planScheduleLogEntry(withMarker, 0, {
+    stamp: STAMP,
     from: "2026-08-13",
     to: "2026-08-20",
     reason: "",
@@ -556,7 +574,7 @@ test("planScheduleLogEntry uses the fallback only when a marker exists", () => {
   assert.equal(marked.usedFallback, true);
   assert.equal(marked.createdParent, false);
   assert.deepEqual(marked.lineTexts, [
-    "    - *2026-08-13 → 2026-08-20* — 🤷 no reason given",
+    `    - *${STAMP} · 2026-08-13 → 2026-08-20* — 🤷 no reason given`,
   ]);
 
   const withoutMarker = "- [ ] #task Ship the thing [scheduled:: 2026-08-20] ^ship";
@@ -578,6 +596,7 @@ test("a typed reason wins over the fallback", () => {
     "    - *2026-08-13 → 2026-08-20* — waiting on the API review to land",
   ].join("\n");
   const plan = helpers.planScheduleLogEntry(withMarker, 0, {
+    stamp: STAMP,
     from: "2026-08-13",
     to: "2026-08-20",
     reason: "back from sick leave",
@@ -586,7 +605,7 @@ test("a typed reason wins over the fallback", () => {
   assert.equal(plan.valid, true);
   assert.equal(plan.usedFallback, false);
   assert.deepEqual(plan.lineTexts, [
-    "    - *2026-08-13 → 2026-08-20* — back from sick leave",
+    `    - *${STAMP} · 2026-08-13 → 2026-08-20* — back from sick leave`,
   ]);
 });
 
@@ -672,6 +691,7 @@ test("counted scheduled reason logs one entry per changed task, prepends above a
     {
       operation: "set",
       today: new Date(2026, 7, 1),
+      now: NOW,
       scheduleLog: { reason: "sprint replan" },
     },
   );
@@ -686,12 +706,12 @@ test("counted scheduled reason logs one entry per changed task, prepends above a
     [
       "- [ ] #task Alpha [scheduled:: 2026-07-10] ^alpha",
       "  - 🗓️ **SCHEDULE LOG**",
-      "    - *2026-07-01 → 2026-07-10* — sprint replan",
+      `    - *${STAMP} · 2026-07-01 → 2026-07-10* — sprint replan`,
       "    - *2026-06-20 → 2026-07-01* — first push",
       "- [ ] #task Beta [scheduled:: 2026-07-10] ^beta",
       "- [ ] #task Gamma [scheduled:: 2026-07-10] ^gamma",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-07-05 → 2026-07-10* — sprint replan",
+      `\t\t- *${STAMP} · 2026-07-05 → 2026-07-10* — sprint replan`,
     ].join("\n"),
   );
 });
@@ -717,6 +737,7 @@ test("empty reason through the counted planner writes no schedule log entries", 
     {
       operation: "set",
       today: new Date(2026, 7, 1),
+      now: NOW,
       scheduleLog: { reason: "   " },
     },
   );
@@ -734,6 +755,7 @@ test("empty reason through the counted planner writes no schedule log entries", 
     {
       operation: "set",
       today: new Date(2026, 7, 1),
+      now: NOW,
       scheduleLog: { reason: "   ", fallbackReason: "🤷 no reason given" },
     },
   );
@@ -760,6 +782,7 @@ test("a counted scheduled session logs only the tasks that already keep a log", 
     {
       operation: "set",
       today: new Date(2026, 7, 1),
+      now: NOW,
       scheduleLog: { reason: "   ", fallbackReason: "🤷 no reason given" },
     },
   );
@@ -773,7 +796,7 @@ test("a counted scheduled session logs only the tasks that already keep a log", 
     [
       "- [ ] #task Alpha [scheduled:: 2026-07-20] ^alpha",
       "  - 🗓️ **SCHEDULE LOG**",
-      "    - *2026-07-01 → 2026-07-20* — 🤷 no reason given",
+      `    - *${STAMP} · 2026-07-01 → 2026-07-20* — 🤷 no reason given`,
       "    - *2026-06-20 → 2026-07-01* — first push",
       "- [ ] #task Beta [scheduled:: 2026-07-20] ^beta",
       "- [ ] #task Gamma [scheduled:: 2026-07-20] ^gamma",
@@ -851,6 +874,7 @@ test("setBulletPropertyValue writes an inline scheduled date plus a schedule log
       filePath: file.path,
       expectedLine: lines[0],
       today: new Date(2026, 7, 1),
+      now: NOW,
       scheduleLog: {
         from: "2026-08-13",
         to: "2026-08-20",
@@ -865,7 +889,7 @@ test("setBulletPropertyValue writes an inline scheduled date plus a schedule log
       "- [?] #task Ship the thing [scheduled:: 2026-08-20] ^ship",
       "  - some existing note",
       "  - 🗓️ **SCHEDULE LOG**",
-      "  \t- *2026-08-13 → 2026-08-20* — waiting on the API review to land",
+      `  \t- *${STAMP} · 2026-08-13 → 2026-08-20* — waiting on the API review to land`,
     ].join("\n"),
   );
   assert.match(notices.at(-1), /; created schedule log/);
@@ -895,6 +919,7 @@ test("setProjectNoteScheduledValue writes a schedule log entry under the ^prj ta
     "2026-08-20",
     {
       today: new Date(2026, 7, 1),
+      now: NOW,
       scheduleLog: {
         from: "2026-08-13",
         to: "2026-08-20",
@@ -907,7 +932,7 @@ test("setProjectNoteScheduledValue writes a schedule log entry under the ^prj ta
   assert.match(editor.content, /#task Ship \[scheduled:: 2026-08-20\] #hide \^prj/);
   assert.match(
     editor.content,
-    /- \[\?\] #task Ship .*\[scheduled:: 2026-08-20\].*\^prj\n\t- 🗓️ \*\*SCHEDULE LOG\*\*\n\t\t- \*2026-08-13 → 2026-08-20\* — waiting on the API review to land/,
+    new RegExp(`- \\[\\?\\] #task Ship .*\\[scheduled:: 2026-08-20\\].*\\^prj\\n\\t- 🗓️ \\*\\*SCHEDULE LOG\\*\\*\\n\\t\\t- \\*${STAMP} · 2026-08-13 → 2026-08-20\\* — waiting on the API review to land`),
   );
   assert.match(notices.at(-1), /logged reason/);
 });

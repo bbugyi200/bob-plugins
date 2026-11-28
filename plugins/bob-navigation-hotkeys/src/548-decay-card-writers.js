@@ -10,7 +10,7 @@ class BobNavigationHotkeysDecayCardWriterMixin {
     });
   }
 
-  appendFreshnessDecayCardLog(content, cardCtx, kind, reason, toRung) {
+  appendFreshnessDecayCardLog(content, cardCtx, kind, reason, toRung, stampText) {
     const body = formatFreshnessDecayRottenLogBody({
       kind,
       rung: cardCtx.rung,
@@ -21,7 +21,7 @@ class BobNavigationHotkeysDecayCardWriterMixin {
     return appendFreshnessDecayRottenLogEntry(
       content,
       cardCtx.line,
-      cardCtx.dateText,
+      stampText,
       body,
     );
   }
@@ -60,13 +60,15 @@ class BobNavigationHotkeysDecayCardWriterMixin {
     }
   }
 
-  async applyFreshnessDecayCardStep(cardCtx, live) {
+  async applyFreshnessDecayCardStep(cardCtx, live, now) {
     try {
       const step = cardCtx && cardCtx.plan ? cardCtx.plan.step : null;
       if (!step || step.available !== true) {
         new Notice(`${step && step.unavailableReason ? step.unavailableReason : "Step unavailable"}; nothing was written`);
         return false;
       }
+      const commitNow = now instanceof Date ? now : new Date();
+      const stampText = formatTaskLogStamp(commitNow);
       const session = this.freshnessDecayCardWriteSession(cardCtx, live);
       const stampLine = this.getFreshnessStampLine();
       const common = {
@@ -88,6 +90,7 @@ class BobNavigationHotkeysDecayCardWriterMixin {
           "step",
           "",
           step.toLabel,
+          stampText,
         );
         if (!logged.ok) {
           new Notice(freshStampRefusalNotice(logged.refusal));
@@ -203,7 +206,9 @@ class BobNavigationHotkeysDecayCardWriterMixin {
         property,
         level,
         {
-          baseDate: getLocalDateStart(new Date()),
+          baseDate: getLocalDateStart(commitNow),
+          now: commitNow,
+          stampText,
           precomputedRoll: { date: step.date, offset: step.offset },
           scheduleReasonOverride: step.reason,
           decayRottenLogBody: this.appendFreshnessDecayCardLogBody(
@@ -212,7 +217,7 @@ class BobNavigationHotkeysDecayCardWriterMixin {
             "",
             step.toLabel,
           ),
-          decayRottenLogDateText: cardCtx.dateText,
+          decayRottenLogStampText: stampText,
           noticeOverride: noticeText,
           settleNav: true,
           settleNavIdentity: cardCtx.advance !== true,
@@ -239,8 +244,9 @@ class BobNavigationHotkeysDecayCardWriterMixin {
     });
   }
 
-  async applyFreshnessDecayCardStay(cardCtx, live, reason = "") {
+  async applyFreshnessDecayCardStay(cardCtx, live, reason = "", now) {
     try {
+      const stampText = formatTaskLogStamp(now instanceof Date ? now : new Date());
       const stamper = this.getFreshnessStampLine();
       if (typeof stamper !== "function") {
         new Notice(REVIEW_FRESHNESS_API_REQUIRED_NOTICE);
@@ -262,6 +268,7 @@ class BobNavigationHotkeysDecayCardWriterMixin {
         "stay",
         reason,
         "",
+        stampText,
       );
       if (!logged.ok) {
         new Notice(freshStampRefusalNotice(logged.refusal));

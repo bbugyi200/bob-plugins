@@ -734,7 +734,8 @@ class BobNavigationHotkeysCancelPropertyMixin {
       new Notice(writeContext.error);
       return false;
     }
-    const today = new Date();
+    const commitNow = options.now instanceof Date ? options.now : new Date();
+    const today = commitNow;
     let recoveryByLine = null;
     if (
       normalizeBulletPropertyName(name) === "scheduled" &&
@@ -776,6 +777,8 @@ class BobNavigationHotkeysCancelPropertyMixin {
       {
         operation: "set",
         today,
+        now: commitNow,
+        stampText: options.stampText || formatTaskLogStamp(commitNow),
         recoveryByLine,
         scheduleLog: options.scheduleLog,
         schedulingWorkLog: options.schedulingWorkLog || options.workLog,

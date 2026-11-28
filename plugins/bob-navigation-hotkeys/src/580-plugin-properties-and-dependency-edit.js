@@ -238,6 +238,8 @@ class BobNavigationHotkeysPropertyDependencyMixin {
         {
           inlineEdits: [{ name: property.name, value: level.value }],
           today: baseDate,
+          now: context.now,
+          stampText: context.stampText,
           scheduleLog: context.scheduleReasonOverride
             ? buildPriorityDecayScheduleLogPayload(
                 expectedScheduledValue,
@@ -253,7 +255,7 @@ class BobNavigationHotkeysPropertyDependencyMixin {
                 to: rolledValue,
               }),
           decayRottenLogBody: context.decayRottenLogBody,
-          decayRottenLogDateText: context.decayRottenLogDateText,
+          decayRottenLogStampText: context.decayRottenLogStampText,
           settleNav: context.settleNav === true,
           settleNavIdentity: context.settleNavIdentity,
           noticeOverride: context.noticeOverride,
@@ -293,6 +295,8 @@ class BobNavigationHotkeysPropertyDependencyMixin {
         filePath,
         expectedLine: lineText,
         today: baseDate,
+        now: context.now,
+        stampText: context.stampText,
         scheduleLog: context.scheduleReasonOverride
           ? buildPriorityDecayScheduleLogPayload(
               (findBulletPropertyField(currentLine, property.schedules) || {}).value || "",
@@ -308,7 +312,7 @@ class BobNavigationHotkeysPropertyDependencyMixin {
               to: rolledValue,
             }),
         decayRottenLogBody: context.decayRottenLogBody,
-        decayRottenLogDateText: context.decayRottenLogDateText,
+        decayRottenLogStampText: context.decayRottenLogStampText,
         settleNav: context.settleNav === true,
         settleNavIdentity: context.settleNavIdentity,
         noticeOverride: context.noticeOverride,

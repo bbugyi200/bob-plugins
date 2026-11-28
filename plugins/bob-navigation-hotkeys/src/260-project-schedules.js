@@ -639,6 +639,17 @@ function planCountedBulletPropertyBatch(
   let scheduleLogCreatedParentCount = 0;
   let scheduleLogFallbackTaskCount = 0;
   const appliedScheduleInserts = [];
+  const schedulingWorkLogInput =
+    options.schedulingWorkLog && typeof options.schedulingWorkLog === "object"
+      ? options.schedulingWorkLog
+      : options.workLog && typeof options.workLog === "object"
+        ? options.workLog
+        : null;
+  const commitNow = options.now instanceof Date ? options.now : new Date();
+  const stampText = options.stampText || options.workLogStampText ||
+    (options.scheduleLog && options.scheduleLog.stamp) ||
+    (schedulingWorkLogInput && schedulingWorkLogInput.stampText) ||
+    formatTaskLogStamp(commitNow);
   const scheduleLogOptions =
     options.scheduleLog && (isPriorityOperation || (operation === "set" && propertyName === "scheduled"))
       ? options.scheduleLog
@@ -670,6 +681,7 @@ function planCountedBulletPropertyBatch(
           return null;
         }
         return planScheduleLogEntry(source.lines.join(source.lineEnding), detail.line, {
+          stamp: stampText,
           from,
           to,
           reason: normalizedReason.reason,
@@ -698,12 +710,6 @@ function planCountedBulletPropertyBatch(
 
   const isSchedulingWorkLogOperation =
     isPriorityOperation || (operation === "set" && propertyName === "scheduled");
-  const schedulingWorkLogInput =
-    options.schedulingWorkLog && typeof options.schedulingWorkLog === "object"
-      ? options.schedulingWorkLog
-      : options.workLog && typeof options.workLog === "object"
-        ? options.workLog
-        : null;
   let schedulingWorkLogWrittenCount = 0;
   let schedulingWorkLogEligibleCount = 0;
   if (isSchedulingWorkLogOperation && hasSchedulingWorkLogInput(schedulingWorkLogInput)) {
@@ -734,20 +740,12 @@ function planCountedBulletPropertyBatch(
           }
         }
       }
-      const commitNow = options.now instanceof Date ? options.now : new Date();
-      const fallbackStamp =
-        options.stampText || options.workLogStampText || undefined;
-      const workLogStampText = resolveSchedulingWorkLogStampText(
-        schedulingWorkLogInput,
-        fallbackStamp,
-        commitNow,
-      );
       schedulingWorkLogWrittenCount = applySchedulingWorkLogsToLines(
         source.lines,
         mappedByOriginal,
         eligibleOriginalLines,
         schedulingWorkLogInput.summary,
-        workLogStampText,
+        stampText,
       );
     }
   }

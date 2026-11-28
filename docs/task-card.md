@@ -164,7 +164,8 @@ writes. Other date properties opened from More use the strict parser: ISO,
 A blank reason records `🤷 no reason given` only when the target
 already has a Schedule Log. A blank Work summary writes no Work Log. Priority
 picks keep their deterministic 🎲 reason and offer a Work summary only for
-an eligible Next or Pending target.
+an eligible Next or Pending target. Schedule Log entries put the local write
+stamp (`YYYY-MM-DD HH:MM`) before the date transition.
 
 ## Links in reasons
 

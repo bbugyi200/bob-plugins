@@ -152,6 +152,9 @@ class BulletPropertyPickerScheduleWorkLogMixin extends FilteredPickerModal {
 
   renderScheduleReviewPreview(item, rowEl, query) {
     const pending = this.pendingScheduleReview;
+    const stampText = formatTaskLogStamp(
+      this.fixedWorkLogNow instanceof Date ? this.fixedWorkLogNow : new Date(),
+    );
     addElementClasses(rowEl, "bob-cnp-schedule-reason-row", "bob-task-card-review-preview");
     const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text" });
     const titleEl = textEl.createDiv({ cls: "bob-cnp-row-title" });
@@ -165,6 +168,7 @@ class BulletPropertyPickerScheduleWorkLogMixin extends FilteredPickerModal {
       appendHighlighted(
         titleEl,
         formatScheduleLogEntryText({
+          stamp: stampText,
           from: pending ? pending.from : "",
           to: pending ? pending.to : "",
           reason: item && item.reason,
@@ -192,11 +196,7 @@ class BulletPropertyPickerScheduleWorkLogMixin extends FilteredPickerModal {
           cls: "bob-cnp-schedule-work-log-effects",
           text: formatLaneWorkLogEntry(
             item.summary,
-            formatWorkLogStamp(
-              this.fixedWorkLogNow instanceof Date
-                ? this.fixedWorkLogNow
-                : new Date(),
-            ),
+            stampText,
           ),
         });
       }

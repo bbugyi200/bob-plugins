@@ -96,7 +96,7 @@ class BobNavigationHotkeysLaneReviewMixin {
         : options.workLogNow instanceof Date
           ? options.workLogNow
           : new Date();
-    const stampText = options.stampText || formatWorkLogStamp(commitNow);
+    const stampText = options.stampText || formatTaskLogStamp(commitNow);
     const planned = [];
     for (const group of groups) {
       const plan = planTaskLaneBatch(group.content, group.session, {
@@ -845,6 +845,8 @@ class BobNavigationHotkeysLaneReviewMixin {
       );
       return false;
     }
+    const commitNow = options.now instanceof Date ? options.now : new Date();
+    const stampText = options.stampText || options.workLogStampText || formatTaskLogStamp(commitNow);
     const plan = planFreshStampBatchWithLogs(
       content,
       keepTargets,
@@ -852,6 +854,7 @@ class BobNavigationHotkeysLaneReviewMixin {
       options.dateText,
       {
         keepReason,
+        stampText,
         rottenTargets: rottenTargets.map((item) => ({ line: item.target.line, rung: item.keep.rung })),
         laneTargets: laneTargets.map((item) => ({ line: item.target.line, rung: item.keep.rung })),
         priorityProperty,

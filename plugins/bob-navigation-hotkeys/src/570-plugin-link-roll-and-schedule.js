@@ -51,8 +51,6 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
         ? getLocalDateStart(picker.valueBaseDate)
         : getLocalDateStart(new Date());
     const dateText = formatBulletPropertyDate(baseDate);
-    const workLogNow = options.now instanceof Date ? options.now : new Date();
-    const workLogStamp = formatWorkLogStamp(workLogNow);
     const groups = await this.linkSessionGroups(linkSession.resolved);
     if (groups.length === 0) {
       new Notice("Could not update task; no tasks were updated");
@@ -69,6 +67,8 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
         return false;
       }
     }
+    const workLogNow = options.now instanceof Date ? options.now : new Date();
+    const workLogStamp = options.stampText || formatTaskLogStamp(workLogNow);
     const planned = [];
     for (const group of groups) {
       const summary = planPriorityRollRecommendationsForTargets(
@@ -688,6 +688,17 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
       return false;
     }
 
+    const commitNow = options.now instanceof Date ? options.now : new Date();
+    const projectSchedulingWorkLogInput =
+      options.schedulingWorkLog && typeof options.schedulingWorkLog === "object"
+        ? options.schedulingWorkLog
+        : options.workLog && typeof options.workLog === "object"
+          ? options.workLog
+          : null;
+    const stampText = options.stampText || options.workLogStampText ||
+      (options.scheduleLog && options.scheduleLog.stamp) ||
+      (projectSchedulingWorkLogInput && projectSchedulingWorkLogInput.stampText) ||
+      formatTaskLogStamp(commitNow);
     const plannedSource = splitMarkdownContent(plan.content);
     let finalLine = plannedSource.lines[plan.cursorLine] || "";
     const inlineResult = applyBulletPropertyEdits(
@@ -717,7 +728,7 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
       const scheduleLogPlan = planScheduleLogEntry(
         plannedSource.lines.join(plannedSource.lineEnding),
         plan.cursorLine,
-        options.scheduleLog,
+        { ...options.scheduleLog, stamp: stampText },
       );
       scheduleLogOutcome = getScheduleLogWriteOutcome(
         scheduleLogPlan,
@@ -725,12 +736,6 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
       );
     }
 
-    const projectSchedulingWorkLogInput =
-      options.schedulingWorkLog && typeof options.schedulingWorkLog === "object"
-        ? options.schedulingWorkLog
-        : options.workLog && typeof options.workLog === "object"
-          ? options.workLog
-          : null;
     let projectWorkLogWritten = false;
     if (hasSchedulingWorkLogInput(projectSchedulingWorkLogInput)) {
       const eligibilityLine = String(expectedLine || "");
@@ -739,15 +744,6 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
           projectSchedulingWorkLogInput.summary,
         );
         if (summary) {
-          const commitNow =
-            options.now instanceof Date ? options.now : new Date();
-          const fallbackStamp =
-            options.stampText || options.workLogStampText || undefined;
-          const stampText = resolveSchedulingWorkLogStampText(
-            projectSchedulingWorkLogInput,
-            fallbackStamp,
-            commitNow,
-          );
           if (
             insertLaneWorkLogEntry(
               plannedSource.lines,

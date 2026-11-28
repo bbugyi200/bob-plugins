@@ -247,6 +247,8 @@ async function refreshTaskFreshnessOnLinks(cm, cursor, content, options = {}) {
         }
       }
     }
+    const commitNow = options.now instanceof Date ? options.now : new Date();
+    const stampText = options.stampText || formatTaskLogStamp(commitNow);
     const planned = [];
     const refs = [];
     const stampedAll = [];
@@ -267,6 +269,7 @@ async function refreshTaskFreshnessOnLinks(cm, cursor, content, options = {}) {
         options.dateText,
         {
           keepReason,
+          stampText,
           rottenTargets: groupRottenTargets,
           laneTargets: groupLaneTargets,
           priorityProperty,

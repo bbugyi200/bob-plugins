@@ -2984,21 +2984,6 @@ function formatScheduleLogParentBullet(indent, marker) {
   return `${indent}${marker} ${SCHEDULE_LOG_MARKER_TEXT}`;
 }
 
-// The text of one schedule-log entry without its indentation or list marker:
-// `*<from> → <to>* — <reason>`, or `*<to>* — <reason>` when there was no
-// previous value. Split out from formatScheduleLogEntryBullet so the modal
-// preview renders the exact text the writers insert instead of duplicating the
-// format inline.
-function formatScheduleLogEntryText({ from, to, reason }) {
-  const emphasis = SCHEDULE_LOG_ENTRY_EMPHASIS;
-  const fromText = from ? `${from}${SCHEDULE_LOG_TRANSITION}` : "";
-  return `${emphasis}${fromText}${to}${emphasis}${SCHEDULE_LOG_SEPARATOR}${reason}`;
-}
-
-function formatScheduleLogEntryBullet(indent, marker, fields) {
-  return `${indent}${marker} ${formatScheduleLogEntryText(fields)}`;
-}
-
 // Parse a managed task-log marker bullet of any kind. Mirrors bob-cli's
 // parse_managed_task_log_marker(): a present emoji must agree with the label,
 // so `🗓️ **WORK LOG**` is not a marker. The Cancel Log is plugin-only.
@@ -3270,102 +3255,6 @@ function getScheduleLogEntryIndent(lines, parentLine) {
   }
 
   return `${markerIndent}${SCHEDULE_LOG_INDENT_UNIT}`;
-}
-
-// Plan the schedule-log write for one task: either prepend a new entry above
-// an existing marker's entries, or append a fresh marker + entry as the last
-// direct child. Guards (never throws) on an out-of-range line, a non-list-item
-// line, or an empty/whitespace-only reason.
-function planScheduleLogEntry(content, taskLine, details = {}) {
-  const lines = String(content || "").split(/\r?\n/);
-  const taskIndex = Math.floor(numericOrDefault(taskLine, Number.NaN));
-  const guard = (reason) =>
-    Object.freeze({
-      valid: false,
-      reason,
-      changed: false,
-      createdParent: false,
-      usedFallback: false,
-      insertLine: null,
-      lineTexts: Object.freeze([]),
-      lineText: null,
-    });
-
-  if (!Number.isFinite(taskIndex) || taskIndex < 0 || taskIndex >= lines.length) {
-    return guard("task-out-of-range");
-  }
-
-  if (!isBulletLine(String(lines[taskIndex] || ""))) {
-    return guard("not-list-item");
-  }
-
-  const normalized = normalizeScheduleReasonText(details.reason);
-  const fallback = normalizeScheduleReasonText(details.fallbackReason);
-  // An empty reason falls back only on a task that already keeps a log; a task
-  // with no marker is still left completely untouched, which is the documented
-  // escape hatch for "I do not want a log on this one".
-  const usedFallback = normalized.empty && !fallback.empty;
-  const reasonText = usedFallback ? fallback.reason : normalized.reason;
-  if (!reasonText) {
-    return guard("empty-reason");
-  }
-
-  const entryFields = {
-    from: normalizeBulletPropertyValue(details.from),
-    to: normalizeBulletPropertyValue(details.to),
-    reason: reasonText,
-  };
-
-  const existingParent = findScheduleLogParent(lines, taskIndex);
-  if (usedFallback) {
-    if (!existingParent) {
-      return guard("no-schedule-log");
-    }
-    // Generated text never claims a change that did not happen — the same rule
-    // shouldWriteAutomaticScheduleLog applies to a rolled date's reason. A typed
-    // reason on an unchanged date is a human decision and is still written.
-    if (!shouldWriteAutomaticScheduleLog(entryFields.from, entryFields.to)) {
-      return guard("unchanged-date");
-    }
-  }
-  if (existingParent) {
-    const entryIndent = getScheduleLogEntryIndent(lines, existingParent.line);
-    const lineText = formatScheduleLogEntryBullet(
-      entryIndent,
-      existingParent.marker,
-      entryFields,
-    );
-    return Object.freeze({
-      valid: true,
-      reason: null,
-      changed: true,
-      createdParent: false,
-      usedFallback,
-      insertLine: existingParent.line + 1,
-      lineTexts: Object.freeze([lineText]),
-      lineText,
-    });
-  }
-
-  const block = findCurrentBulletChildBlock(lines, taskIndex);
-  const markerIndent = getDependencyChildIndent(lines, taskIndex);
-  // The entry is a grandchild of the task: one Obsidian Tab level deeper than
-  // the marker it belongs to, matching getScheduleLogEntryIndent's fallback for
-  // a marker that exists but has no entries yet.
-  const entryIndent = `${markerIndent}${SCHEDULE_LOG_INDENT_UNIT}`;
-  const lineTexts = Object.freeze([
-    formatScheduleLogParentBullet(markerIndent, "-"),
-    formatScheduleLogEntryBullet(entryIndent, "-", entryFields),
-  ]);
-  return Object.freeze({
-    valid: true,
-    reason: null,
-    changed: true,
-    createdParent: true,
-    insertLine: block.endLineExclusive,
-    lineTexts,
-    lineText: lineTexts.join("\n"),
-  });
 }
 
 // Render the managed cancel-log marker bullet, e.g. `  - ❌ **CANCEL LOG**`,
@@ -3877,6 +3766,90 @@ function formatPriorityDecayCancelReason(details = {}) {
 // when there is no recommendation (no priority property, or the current value is
 // not a configured level). A cancel on a recurring task is `unavailable`:
 // nothing may be written, so no date is rolled.
+// ---- src/035-schedule-log-writer.js ----
+// The text of one Schedule Log entry without its indentation or list marker.
+// New entries put the write stamp and transition in the italic lead; the
+// unstamped branch remains for precomputed legacy plans.
+function formatScheduleLogEntryText({ stamp, from, to, reason }) {
+  const emphasis = SCHEDULE_LOG_ENTRY_EMPHASIS;
+  const fromText = from ? `${from}${SCHEDULE_LOG_TRANSITION}` : "";
+  const transition = `${fromText}${to}`;
+  const stampText = stamp === null || stamp === undefined || stamp === ""
+    ? ""
+    : String(stamp);
+  if (stampText && !isTaskLogStamp(stampText)) return "";
+  const lead = stampText
+    ? transition ? `${stampText} · ${transition}` : stampText
+    : transition;
+  if (!lead) return "";
+  return `${emphasis}${lead}${emphasis}${SCHEDULE_LOG_SEPARATOR}${reason}`;
+}
+
+function formatScheduleLogEntryBullet(indent, marker, fields) {
+  return `${indent}${marker} ${formatScheduleLogEntryText(fields)}`;
+}
+
+// Plan one Schedule Log insertion. Missing stamps preserve legacy planner
+// vectors; supplied stamps must use the strict minute grammar.
+function planScheduleLogEntry(content, taskLine, details = {}) {
+  const lines = String(content || "").split(/\r?\n/);
+  const taskIndex = Math.floor(numericOrDefault(taskLine, Number.NaN));
+  const guard = (reason) => Object.freeze({
+    valid: false, reason, changed: false, createdParent: false,
+    usedFallback: false, insertLine: null, lineTexts: Object.freeze([]),
+    lineText: null,
+  });
+  if (!Number.isFinite(taskIndex) || taskIndex < 0 || taskIndex >= lines.length) {
+    return guard("task-out-of-range");
+  }
+  if (!isBulletLine(String(lines[taskIndex] || ""))) return guard("not-list-item");
+
+  const normalized = normalizeScheduleReasonText(details.reason);
+  const fallback = normalizeScheduleReasonText(details.fallbackReason);
+  const usedFallback = normalized.empty && !fallback.empty;
+  const reasonText = usedFallback ? fallback.reason : normalized.reason;
+  if (!reasonText) return guard("empty-reason");
+
+  const stampText = details.stamp === null || details.stamp === undefined
+    ? ""
+    : String(details.stamp);
+  if (stampText && !isTaskLogStamp(stampText)) return guard("invalid-stamp");
+  const entryFields = {
+    stamp: stampText,
+    from: normalizeBulletPropertyValue(details.from),
+    to: normalizeBulletPropertyValue(details.to),
+    reason: reasonText,
+  };
+  const existingParent = findScheduleLogParent(lines, taskIndex);
+  if (usedFallback) {
+    if (!existingParent) return guard("no-schedule-log");
+    if (!shouldWriteAutomaticScheduleLog(entryFields.from, entryFields.to)) {
+      return guard("unchanged-date");
+    }
+  }
+  if (existingParent) {
+    const entryIndent = getScheduleLogEntryIndent(lines, existingParent.line);
+    const lineText = formatScheduleLogEntryBullet(entryIndent, existingParent.marker, entryFields);
+    return Object.freeze({
+      valid: true, reason: null, changed: true, createdParent: false,
+      usedFallback, insertLine: existingParent.line + 1,
+      lineTexts: Object.freeze([lineText]), lineText,
+    });
+  }
+
+  const block = findCurrentBulletChildBlock(lines, taskIndex);
+  const markerIndent = getDependencyChildIndent(lines, taskIndex);
+  const entryIndent = `${markerIndent}${SCHEDULE_LOG_INDENT_UNIT}`;
+  const lineTexts = Object.freeze([
+    formatScheduleLogParentBullet(markerIndent, "-"),
+    formatScheduleLogEntryBullet(entryIndent, "-", entryFields),
+  ]);
+  return Object.freeze({
+    valid: true, reason: null, changed: true, createdParent: true,
+    usedFallback, insertLine: block.endLineExclusive, lineTexts,
+    lineText: lineTexts.join("\n"),
+  });
+}
 // ---- src/040-priority-roll.js ----
 function planPriorityRollRecommendation(options = {}) {
   const property = options.property;
@@ -37290,7 +37263,7 @@ class FreshnessRefreshSummaryModal extends Modal {
         });
         text.createDiv({
           cls: "bob-cnp-row-meta",
-          text: formatRottenLogEntryText({ date: this.options.dateText, reason, keeps, rung }),
+          text: formatRottenLogEntryText({ stamp: formatTaskLogStamp(new Date()), reason, keeps, rung }),
         });
       }
       const destination = this.keepPreviewEl.createDiv({
@@ -37509,9 +37482,9 @@ function classifyRottenKeepTarget({ match, raw, stamper, dateText, isToday, prio
 
 // Stamps and child entries form a single plan. No caller can commit a stamp
 // when its predicted keep cannot be logged. Line coordinates are pre-write.
-function formatRottenLogEntryText({ date, reason, keeps, lane, rung }) {
-  const day = String(date || "");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return "";
+function formatRottenLogEntryText({ stamp, reason, keeps, lane, rung }) {
+  const stampText = String(stamp || "");
+  if (!isTaskLogStamp(stampText)) return "";
   const normalized = normalizeScheduleReasonText(reason);
   const targetRung = rung || (lane === "next" ? "Next" : null);
   if (targetRung) {
@@ -37520,18 +37493,18 @@ function formatRottenLogEntryText({ date, reason, keeps, lane, rung }) {
     const safeReason = normalized.empty ? SCHEDULE_LOG_SKIPPED_REASON_TEXT : normalized.reason;
     const count = Math.floor(numericOrDefault(keeps, 0));
     if (count < 1 || count > 999) return "";
-    return "*" + day + "*" + SCHEDULE_LOG_SEPARATOR + safeReason +
+    return "*" + stampText + "*" + SCHEDULE_LOG_SEPARATOR + safeReason +
       " · kept " + count + "× " + rottenKeepRungPreposition(targetRung) + " " + targetRung;
   }
   if (lane === "next") {
     // Legacy uncounted Next form, kept for old callers only.
     if (normalized.empty) return "";
-    return "*" + day + "*" + SCHEDULE_LOG_SEPARATOR + normalized.reason + " · kept in Next";
+    return "*" + stampText + "*" + SCHEDULE_LOG_SEPARATOR + normalized.reason + " · kept in Next";
   }
   const safeReason = normalized.empty ? SCHEDULE_LOG_SKIPPED_REASON_TEXT : normalized.reason;
   const count = Math.floor(numericOrDefault(keeps, 0));
   if (count < 1 || count > 999) return "";
-  return "*" + day + "*" + SCHEDULE_LOG_SEPARATOR + safeReason + " · kept " + count + "×";
+  return "*" + stampText + "*" + SCHEDULE_LOG_SEPARATOR + safeReason + " · kept " + count + "×";
 }
 
 // Rung-changing card answers are task-local Rotten Log events. A Stay uses
@@ -37564,14 +37537,14 @@ function formatFreshnessDecayRottenLogBody({ kind, rung, toRung, keeps, reason }
 
 // Compose one validated card event beneath the task's Rotten Log marker.
 // Duplicate/ambiguous markers refuse the entire caller transaction.
-function appendFreshnessDecayRottenLogEntry(content, taskLine, dateText, body) {
-  const day = String(dateText || "");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+function appendFreshnessDecayRottenLogEntry(content, taskLine, stampText, body) {
+  const stamp = String(stampText || "");
+  if (!isTaskLogStamp(stamp)) {
     return Object.freeze({ ok: false, refusal: "rotten-log-invalid", content: String(content || "") });
   }
   const insertion = planManagedTaskLogEntry(content, taskLine, {
     kind: MANAGED_TASK_LOG_KIND_ROTTEN,
-    entryText: `*${day}*${SCHEDULE_LOG_SEPARATOR}${String(body || "").trim()}`,
+    entryText: `*${stamp}*${SCHEDULE_LOG_SEPARATOR}${String(body || "").trim()}`,
   });
   if (!insertion.valid) {
     return Object.freeze({
@@ -37755,9 +37728,10 @@ function planFreshStampBatchWithLogs(content, targets, stamper, dateText, option
     if (seen.has(entry.line)) continue;
     seen.add(entry.line);
     if (!rungForLine.has(entry.line)) continue;
+    if (!isTaskLogStamp(options.stampText)) return refuse("rotten-log-invalid");
     const insertion = planManagedTaskLogEntry(lines.join(lineEnding), entry.line, {
       kind: MANAGED_TASK_LOG_KIND_ROTTEN,
-      entryText: formatRottenLogEntryText({ date: dateText, reason: options.keepReason,
+      entryText: formatRottenLogEntryText({ stamp: options.stampText, reason: options.keepReason,
         keeps: parseKeepsCount(entry.after), rung: rungForLine.get(entry.line) }),
     });
     if (!insertion.valid) return refuse(insertion.reason === "ambiguous-markers"
@@ -37846,6 +37820,7 @@ function buildRottenKeepPromptModel(options = {}) {
     rottenKeepRungForTarget(options.raw || "", entry, options.priorityProperty) || "Ready";
   const prep = rottenKeepRungPreposition(rung);
   const decayCard = options.decayCard === true;
+  const previewStamp = options.stampText || formatTaskLogStamp(new Date());
   const subtitle = [cleanTaskDisplayText(options.raw || entry.originalMarkdown || entry.text || ""),
     String(entry.tierLabel || entry.tier || rung).toUpperCase(),
     age === null ? "" : `${age}d`].filter(Boolean).join(" · ");
@@ -37859,8 +37834,8 @@ function buildRottenKeepPromptModel(options = {}) {
     ? formatFreshnessDecayRottenLogBody({ kind: "stay", rung, keeps: keepsBefore, reason })
     : "";
   const previewEntryText = decayCard
-    ? `*${String(options.dateText || "")}* ${SCHEDULE_LOG_SEPARATOR} ${previewBody}`
-    : formatRottenLogEntryText({ date: options.dateText, reason,
+    ? `*${previewStamp}* ${SCHEDULE_LOG_SEPARATOR} ${previewBody}`
+    : formatRottenLogEntryText({ stamp: previewStamp, reason,
       keeps: keepsAfter, rung });
   return {
     title: decayCard ? `Stay ${prep} ${rung}?` : `Why keep it ${prep} ${rung}?`,
@@ -54175,15 +54150,15 @@ class BobNavigationHotkeysProjectSubtreeWritersMixin {
       ? normalizeSchedulingWorkSummary(schedulingWorkLogInput.summary)
       : "";
     const commitNow = options.now instanceof Date ? options.now : new Date();
-    const fallbackStamp =
-      options.stampText || options.workLogStampText || undefined;
-    const workLogStampText = wantsWorkLog
-      ? resolveSchedulingWorkLogStampText(
-          schedulingWorkLogInput,
-          fallbackStamp,
-          commitNow,
-        )
-      : "";
+    const stampText = options.stampText || options.workLogStampText ||
+      (options.scheduleLog && options.scheduleLog.stamp) ||
+      options.decayRottenLogStampText ||
+      (schedulingWorkLogInput && schedulingWorkLogInput.stampText) ||
+      formatTaskLogStamp(commitNow);
+    const workLogStampText = wantsWorkLog ? stampText : "";
+    const scheduleLogDetails = options.scheduleLog
+      ? { ...options.scheduleLog, stamp: stampText }
+      : null;
     let preplannedScheduleLog = null;
     if (foldedDailyContent !== null) {
       const linesRemovedBeforeCursor = deferredCleanupRemovedLinesBefore(
@@ -54195,7 +54170,7 @@ class BobNavigationHotkeysProjectSubtreeWritersMixin {
         preplannedScheduleLog = planScheduleLogEntry(
           foldedDailyContent,
           effectiveCursorLine,
-          options.scheduleLog,
+          scheduleLogDetails,
         );
       }
     } else if (wantsScheduleLog) {
@@ -54207,7 +54182,7 @@ class BobNavigationHotkeysProjectSubtreeWritersMixin {
       preplannedScheduleLog = planScheduleLogEntry(
         postLines.join(original.lineEnding),
         effectiveCursorLine,
-        options.scheduleLog,
+        scheduleLogDetails,
       );
     }
     const finalCursor = {
@@ -54250,7 +54225,7 @@ class BobNavigationHotkeysProjectSubtreeWritersMixin {
       const inserted = appendFreshnessDecayRottenLogEntry(
         mutable.join(source.lineEnding),
         effectiveCursorLine,
-        options.decayRottenLogDateText,
+        stampText,
         decayRottenLogBody,
       );
       if (!inserted.ok) {
@@ -55290,10 +55265,24 @@ function normalizeLaneWorkSummary(value) {
     .replace(/\s+/g, " ");
 }
 
-function formatWorkLogStamp(date) {
-  // Work Log stamps are `YYYY-MM-DD HH:MM` in the writer's local wall-clock
-  // time, truncated to the minute. See bob-cli `docs/reference/vault-format.md`
-  // for the canonical vault grammar.
+function isTaskLogStamp(value) {
+  const text = String(value || "");
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(text);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day >= 1 && day <= monthDays[month - 1];
+}
+
+function formatTaskLogStamp(date) {
+  // Task-log stamps use local wall-clock time, truncated to the minute.
+  // See bob-cli `docs/reference/vault-format.md` for the canonical grammar.
   const current = date instanceof Date ? date : new Date();
   const pad = (value) => String(value).padStart(2, "0");
   const year = current.getFullYear();
@@ -55302,6 +55291,10 @@ function formatWorkLogStamp(date) {
   const hour = pad(current.getHours());
   const minute = pad(current.getMinutes());
   return `${year}-${month}-${day} ${hour}:${minute}`;
+}
+
+function formatWorkLogStamp(date) {
+  return formatTaskLogStamp(date);
 }
 
 function formatLaneWorkLogEntry(summary, stampText) {
@@ -62736,6 +62729,16 @@ function planCountedBulletPropertyBatch(
   let scheduleLogCreatedParentCount = 0;
   let scheduleLogFallbackTaskCount = 0;
   const appliedScheduleInserts = [];
+  const schedulingWorkLogInput =
+    options.schedulingWorkLog && typeof options.schedulingWorkLog === "object"
+      ? options.schedulingWorkLog
+      : options.workLog && typeof options.workLog === "object"
+        ? options.workLog
+        : null;
+  const commitNow = options.now instanceof Date ? options.now : new Date();
+  const stampText = options.stampText || options.workLogStampText ||
+    (schedulingWorkLogInput && schedulingWorkLogInput.stampText) ||
+    formatTaskLogStamp(commitNow);
   const scheduleLogOptions =
     options.scheduleLog && (isPriorityOperation || (operation === "set" && propertyName === "scheduled"))
       ? options.scheduleLog
@@ -62767,6 +62770,7 @@ function planCountedBulletPropertyBatch(
           return null;
         }
         return planScheduleLogEntry(source.lines.join(source.lineEnding), detail.line, {
+          stamp: stampText,
           from,
           to,
           reason: normalizedReason.reason,
@@ -62795,12 +62799,6 @@ function planCountedBulletPropertyBatch(
 
   const isSchedulingWorkLogOperation =
     isPriorityOperation || (operation === "set" && propertyName === "scheduled");
-  const schedulingWorkLogInput =
-    options.schedulingWorkLog && typeof options.schedulingWorkLog === "object"
-      ? options.schedulingWorkLog
-      : options.workLog && typeof options.workLog === "object"
-        ? options.workLog
-        : null;
   let schedulingWorkLogWrittenCount = 0;
   let schedulingWorkLogEligibleCount = 0;
   if (isSchedulingWorkLogOperation && hasSchedulingWorkLogInput(schedulingWorkLogInput)) {
@@ -62831,20 +62829,12 @@ function planCountedBulletPropertyBatch(
           }
         }
       }
-      const commitNow = options.now instanceof Date ? options.now : new Date();
-      const fallbackStamp =
-        options.stampText || options.workLogStampText || undefined;
-      const workLogStampText = resolveSchedulingWorkLogStampText(
-        schedulingWorkLogInput,
-        fallbackStamp,
-        commitNow,
-      );
       schedulingWorkLogWrittenCount = applySchedulingWorkLogsToLines(
         source.lines,
         mappedByOriginal,
         eligibleOriginalLines,
         schedulingWorkLogInput.summary,
-        workLogStampText,
+        stampText,
       );
     }
   }
@@ -81613,6 +81603,9 @@ class BulletPropertyPickerScheduleWorkLogMixin extends FilteredPickerModal {
 
   renderScheduleReviewPreview(item, rowEl, query) {
     const pending = this.pendingScheduleReview;
+    const stampText = formatTaskLogStamp(
+      this.fixedWorkLogNow instanceof Date ? this.fixedWorkLogNow : new Date(),
+    );
     addElementClasses(rowEl, "bob-cnp-schedule-reason-row", "bob-task-card-review-preview");
     const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text" });
     const titleEl = textEl.createDiv({ cls: "bob-cnp-row-title" });
@@ -81626,6 +81619,7 @@ class BulletPropertyPickerScheduleWorkLogMixin extends FilteredPickerModal {
       appendHighlighted(
         titleEl,
         formatScheduleLogEntryText({
+          stamp: stampText,
           from: pending ? pending.from : "",
           to: pending ? pending.to : "",
           reason: item && item.reason,
@@ -81653,11 +81647,7 @@ class BulletPropertyPickerScheduleWorkLogMixin extends FilteredPickerModal {
           cls: "bob-cnp-schedule-work-log-effects",
           text: formatLaneWorkLogEntry(
             item.summary,
-            formatWorkLogStamp(
-              this.fixedWorkLogNow instanceof Date
-                ? this.fixedWorkLogNow
-                : new Date(),
-            ),
+            stampText,
           ),
         });
       }
@@ -83012,22 +83002,13 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
         : `set ${recommendation.level || "priority"}`,
     };
     const rollWrite = async () => {
-      // Work Log clock sampled here, inside the eventual write callback
-      // (after any inbox route wait). One shared stamp; explicit stamp wins.
+      // Sample after routing, then share one stamp with Schedule and Work logs.
       let writeSchedulingWorkLog = schedulingWorkLog;
+      const writeNow = this.fixedWorkLogNow instanceof Date ? this.fixedWorkLogNow : new Date();
+      const explicit = writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
+      const stampText = explicit || formatTaskLogStamp(writeNow);
       if (writeSchedulingWorkLog && writeSchedulingWorkLog.summary) {
-        const explicit =
-          typeof writeSchedulingWorkLog.stampText === "string" && writeSchedulingWorkLog.stampText
-            ? writeSchedulingWorkLog.stampText
-            : null;
-        const writeNow =
-          this.fixedWorkLogNow instanceof Date
-            ? this.fixedWorkLogNow
-            : new Date();
-        writeSchedulingWorkLog = {
-          summary: writeSchedulingWorkLog.summary,
-          stampText: explicit || formatWorkLogStamp(writeNow),
-        };
+        writeSchedulingWorkLog = { summary: writeSchedulingWorkLog.summary, stampText };
       }
       const nextHint = planNextPriorityRollHint(property, recommendation);
       const rollOption = {
@@ -83056,6 +83037,8 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
           filePath: this.filePath,
           expectedLine: this.lineText,
           today: this.valueBaseDate,
+          now: writeNow,
+          stampText,
           scheduleLog: buildPriorityRollScheduleLog({
             source: "scheduled",
             level: recommendation.level,
@@ -83117,19 +83100,11 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
     };
     const decayWrite = async () => {
       let writeSchedulingWorkLog = schedulingWorkLog;
+      const writeNow = this.fixedWorkLogNow instanceof Date ? this.fixedWorkLogNow : new Date();
+      const explicit = writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
+      const stampText = explicit || formatTaskLogStamp(writeNow);
       if (writeSchedulingWorkLog && writeSchedulingWorkLog.summary) {
-        const explicit =
-          typeof writeSchedulingWorkLog.stampText === "string" && writeSchedulingWorkLog.stampText
-            ? writeSchedulingWorkLog.stampText
-            : null;
-        const writeNow =
-          this.fixedWorkLogNow instanceof Date
-            ? this.fixedWorkLogNow
-            : new Date();
-        writeSchedulingWorkLog = {
-          summary: writeSchedulingWorkLog.summary,
-          stampText: explicit || formatWorkLogStamp(writeNow),
-        };
+        writeSchedulingWorkLog = { summary: writeSchedulingWorkLog.summary, stampText };
       }
       return await this.plugin.setBulletPriorityValue(
         this.editor,
@@ -83141,6 +83116,8 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
         {
           propertyContext: liveContext,
           baseDate: this.valueBaseDate,
+          now: writeNow,
+          stampText,
           random: this.priorityRandom,
           precomputedRoll: {
             date: recommendation.date,
@@ -83186,19 +83163,11 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
     };
     const assignWrite = async () => {
       let writeSchedulingWorkLog = schedulingWorkLog;
+      const writeNow = this.fixedWorkLogNow instanceof Date ? this.fixedWorkLogNow : new Date();
+      const explicit = writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
+      const stampText = explicit || formatTaskLogStamp(writeNow);
       if (writeSchedulingWorkLog && writeSchedulingWorkLog.summary) {
-        const explicit =
-          typeof writeSchedulingWorkLog.stampText === "string" && writeSchedulingWorkLog.stampText
-            ? writeSchedulingWorkLog.stampText
-            : null;
-        const writeNow =
-          this.fixedWorkLogNow instanceof Date
-            ? this.fixedWorkLogNow
-            : new Date();
-        writeSchedulingWorkLog = {
-          summary: writeSchedulingWorkLog.summary,
-          stampText: explicit || formatWorkLogStamp(writeNow),
-        };
+        writeSchedulingWorkLog = { summary: writeSchedulingWorkLog.summary, stampText };
       }
       return await this.plugin.setBulletPriorityValue(
         this.editor,
@@ -83210,6 +83179,8 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
         {
           propertyContext: liveContext,
           baseDate: this.valueBaseDate,
+          now: writeNow,
+          stampText,
           random: this.priorityRandom,
           precomputedRoll: {
             date: recommendation.date,
@@ -98831,15 +98802,6 @@ function planFreshStampBatch(content, targetLines, stamper, dateText) {
   });
 }
 
-// Backwards-compatible freshness refresh plan: the legacy `summary`
-// argument is ignored — freshness gestures never write the Work Log
-// (`docs/freshness.md` §2a). Every target is stamped through the shared
-// planner, preserving its all-or-nothing refusal behavior.
-function planFreshStampBatchWithWorkLogs(content, targetLines, stamper, dateText, summary, options = {}) {
-  void summary;
-  return planFreshStampBatchWithLogs(content, targetLines, stamper, dateText, { ...(options && typeof options === "object" ? options : {}) });
-}
-
 // True when the line already carries today's stamp (re-stamping it repairs
 // placement at most and does not grow the "refreshed today" count).
 function freshStampLineHasToday(rawLine, dateText) {
@@ -99214,6 +99176,20 @@ function createDependencyNavApi(plugin) {
         return false;
       }
     },
+  });
+}
+// ---- src/480b-fresh-stamp-work-log-api.js ----
+// Backwards-compatible freshness refresh plan. `summary` is ignored because
+// freshness gestures never write the Work Log; the optional stamp seam keeps
+// the old API additive while defaulting to one current write minute.
+function planFreshStampBatchWithWorkLogs(content, targetLines, stamper, dateText, summary, options = {}) {
+  void summary;
+  const input = options && typeof options === "object" ? options : {};
+  const now = input.now instanceof Date ? input.now : new Date();
+  const stampText = input.stampText || formatTaskLogStamp(now);
+  return planFreshStampBatchWithLogs(content, targetLines, stamper, dateText, {
+    ...input,
+    stampText,
   });
 }
 // ---- src/480a-task-scope-api.js ----
@@ -103087,7 +103063,7 @@ class BobNavigationHotkeysLaneReviewMixin {
         : options.workLogNow instanceof Date
           ? options.workLogNow
           : new Date();
-    const stampText = options.stampText || formatWorkLogStamp(commitNow);
+    const stampText = options.stampText || formatTaskLogStamp(commitNow);
     const planned = [];
     for (const group of groups) {
       const plan = planTaskLaneBatch(group.content, group.session, {
@@ -103843,6 +103819,7 @@ class BobNavigationHotkeysLaneReviewMixin {
       options.dateText,
       {
         keepReason,
+        stampText,
         rottenTargets: rottenTargets.map((item) => ({ line: item.target.line, rung: item.keep.rung })),
         laneTargets: laneTargets.map((item) => ({ line: item.target.line, rung: item.keep.rung })),
         priorityProperty,
@@ -105114,7 +105091,9 @@ class BobNavigationHotkeysFreshnessDecayMixin {
         new Notice("Refresh unchanged; nothing was written");
         return false;
       }
+      const stampText = formatTaskLogStamp(cardCtx.now instanceof Date ? cardCtx.now : new Date());
       const logPlan = planScheduleLogEntry(live.content, cardCtx.line, {
+        stamp: stampText,
         from: cardCtx.currentScheduled,
         to: cardCtx.currentScheduled,
         reason,
@@ -105401,6 +105380,8 @@ async function refreshTaskFreshnessOnLinks(cm, cursor, content, options = {}) {
         }
       }
     }
+    const commitNow = options.now instanceof Date ? options.now : new Date();
+    const stampText = options.stampText || formatTaskLogStamp(commitNow);
     const planned = [];
     const refs = [];
     const stampedAll = [];
@@ -105421,6 +105402,7 @@ async function refreshTaskFreshnessOnLinks(cm, cursor, content, options = {}) {
         options.dateText,
         {
           keepReason,
+          stampText,
           rottenTargets: groupRottenTargets,
           laneTargets: groupLaneTargets,
           priorityProperty,
@@ -110598,6 +110580,7 @@ class BobNavigationHotkeysDecayCancelMixin {
   // Ctrl+Alt+F — no walk advance.
   async applyFreshnessDecayCardReword(cardCtx, live) {
     try {
+      const stampText = formatTaskLogStamp(cardCtx.now instanceof Date ? cardCtx.now : new Date());
       const stamper = this.getFreshnessStampLine();
       if (typeof stamper !== "function") {
         new Notice(REVIEW_FRESHNESS_API_REQUIRED_NOTICE);
@@ -110618,6 +110601,7 @@ class BobNavigationHotkeysDecayCancelMixin {
         return false;
       }
       const logPlan = planScheduleLogEntry(live.content, cardCtx.line, {
+        stamp: stampText,
         from: cardCtx.currentScheduled,
         to: cardCtx.currentScheduled,
         reason,
@@ -110662,6 +110646,7 @@ class BobNavigationHotkeysDecayCancelMixin {
   // on the closed line; no stamp runs on a cancel row.
   async applyFreshnessDecayCardDrop(cardCtx, live) {
     try {
+      const commitNow = cardCtx.now instanceof Date ? cardCtx.now : new Date();
       const reason = cardCtx.plan.drop ? cardCtx.plan.drop.reason : "";
       if (!reason) {
         new Notice("Could not update task; no tasks were updated");
@@ -110673,7 +110658,7 @@ class BobNavigationHotkeysDecayCancelMixin {
           cursor: { line: cardCtx.line, ch: 0 },
           filePath: cardCtx.filePath,
           lineText: cardCtx.rawLine,
-          valueBaseDate: getLocalDateStart(new Date()),
+          valueBaseDate: getLocalDateStart(commitNow),
         },
         {
           reason,
@@ -110682,6 +110667,8 @@ class BobNavigationHotkeysDecayCancelMixin {
             rung: cardCtx.rung,
             keeps: cardCtx.keeps,
           }),
+          now: commitNow,
+          rottenLogStampText: formatTaskLogStamp(commitNow),
         },
       );
       if (!ok) {
@@ -110701,6 +110688,7 @@ class BobNavigationHotkeysDecayCancelMixin {
   // transaction. The next due review asks again.
   async applyFreshnessDecayCardKeep(cardCtx, live, reason = "") {
     try {
+      const stampText = formatTaskLogStamp(cardCtx.now instanceof Date ? cardCtx.now : new Date());
       const api = getReviewFreshnessApi(this.app);
       if (!freshnessSupportsKeeps(api)) {
         new Notice(REVIEW_FRESHNESS_KEEP_REQUIRED_NOTICE);
@@ -110731,6 +110719,7 @@ class BobNavigationHotkeysDecayCancelMixin {
         cardCtx.dateText,
         {
           keepReason,
+          stampText,
           rottenLines: [cardCtx.line],
           priorityProperty: cardCtx.property,
         },
@@ -111231,6 +111220,8 @@ class BobNavigationHotkeysDecayCancelMixin {
       baseDate,
       dateText,
       rottenLogBody: String(options.rottenLogBody || "").trim(),
+      now: options.now,
+      rottenLogStampText: options.rottenLogStampText,
     };
     let applied = false;
     if (
@@ -111342,7 +111333,7 @@ class BobNavigationHotkeysDecayCancelMixin {
         ? appendFreshnessDecayRottenLogEntry(
             finalContent,
             target.originalLine,
-            cancel.dateText,
+            cancel.rottenLogStampText || formatTaskLogStamp(cancel.now || new Date()),
             cancel.rottenLogBody,
           )
         : { ok: false, refusal: "rotten-log-invalid" };
@@ -111487,7 +111478,7 @@ class BobNavigationHotkeysDecayCardWriterMixin {
     });
   }
 
-  appendFreshnessDecayCardLog(content, cardCtx, kind, reason, toRung) {
+  appendFreshnessDecayCardLog(content, cardCtx, kind, reason, toRung, stampText) {
     const body = formatFreshnessDecayRottenLogBody({
       kind,
       rung: cardCtx.rung,
@@ -111498,7 +111489,7 @@ class BobNavigationHotkeysDecayCardWriterMixin {
     return appendFreshnessDecayRottenLogEntry(
       content,
       cardCtx.line,
-      cardCtx.dateText,
+      stampText,
       body,
     );
   }
@@ -111544,6 +111535,8 @@ class BobNavigationHotkeysDecayCardWriterMixin {
         new Notice(`${step && step.unavailableReason ? step.unavailableReason : "Step unavailable"}; nothing was written`);
         return false;
       }
+      const commitNow = cardCtx.now instanceof Date ? cardCtx.now : new Date();
+      const stampText = formatTaskLogStamp(commitNow);
       const session = this.freshnessDecayCardWriteSession(cardCtx, live);
       const stampLine = this.getFreshnessStampLine();
       const common = {
@@ -111565,6 +111558,7 @@ class BobNavigationHotkeysDecayCardWriterMixin {
           "step",
           "",
           step.toLabel,
+          stampText,
         );
         if (!logged.ok) {
           new Notice(freshStampRefusalNotice(logged.refusal));
@@ -111680,7 +111674,9 @@ class BobNavigationHotkeysDecayCardWriterMixin {
         property,
         level,
         {
-          baseDate: getLocalDateStart(new Date()),
+          baseDate: getLocalDateStart(commitNow),
+          now: commitNow,
+          stampText,
           precomputedRoll: { date: step.date, offset: step.offset },
           scheduleReasonOverride: step.reason,
           decayRottenLogBody: this.appendFreshnessDecayCardLogBody(
@@ -111689,7 +111685,7 @@ class BobNavigationHotkeysDecayCardWriterMixin {
             "",
             step.toLabel,
           ),
-          decayRottenLogDateText: cardCtx.dateText,
+          decayRottenLogStampText: stampText,
           noticeOverride: noticeText,
           settleNav: true,
           settleNavIdentity: cardCtx.advance !== true,
@@ -111718,6 +111714,7 @@ class BobNavigationHotkeysDecayCardWriterMixin {
 
   async applyFreshnessDecayCardStay(cardCtx, live, reason = "") {
     try {
+      const stampText = formatTaskLogStamp(cardCtx.now instanceof Date ? cardCtx.now : new Date());
       const stamper = this.getFreshnessStampLine();
       if (typeof stamper !== "function") {
         new Notice(REVIEW_FRESHNESS_API_REQUIRED_NOTICE);
@@ -111739,6 +111736,7 @@ class BobNavigationHotkeysDecayCardWriterMixin {
         "stay",
         reason,
         "",
+        stampText,
       );
       if (!logged.ok) {
         new Notice(freshStampRefusalNotice(logged.refusal));
@@ -114432,7 +114430,8 @@ class BobNavigationHotkeysCancelPropertyMixin {
       new Notice(writeContext.error);
       return false;
     }
-    const today = new Date();
+    const commitNow = options.now instanceof Date ? options.now : new Date();
+    const today = commitNow;
     let recoveryByLine = null;
     if (
       normalizeBulletPropertyName(name) === "scheduled" &&
@@ -114474,6 +114473,8 @@ class BobNavigationHotkeysCancelPropertyMixin {
       {
         operation: "set",
         today,
+        now: commitNow,
+        stampText: options.stampText || formatTaskLogStamp(commitNow),
         recoveryByLine,
         scheduleLog: options.scheduleLog,
         schedulingWorkLog: options.schedulingWorkLog || options.workLog,
@@ -115656,8 +115657,6 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
         ? getLocalDateStart(picker.valueBaseDate)
         : getLocalDateStart(new Date());
     const dateText = formatBulletPropertyDate(baseDate);
-    const workLogNow = options.now instanceof Date ? options.now : new Date();
-    const workLogStamp = formatWorkLogStamp(workLogNow);
     const groups = await this.linkSessionGroups(linkSession.resolved);
     if (groups.length === 0) {
       new Notice("Could not update task; no tasks were updated");
@@ -115674,6 +115673,8 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
         return false;
       }
     }
+    const workLogNow = options.now instanceof Date ? options.now : new Date();
+    const workLogStamp = options.stampText || formatTaskLogStamp(workLogNow);
     const planned = [];
     for (const group of groups) {
       const summary = planPriorityRollRecommendationsForTargets(
@@ -116293,6 +116294,16 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
       return false;
     }
 
+    const commitNow = options.now instanceof Date ? options.now : new Date();
+    const projectSchedulingWorkLogInput =
+      options.schedulingWorkLog && typeof options.schedulingWorkLog === "object"
+        ? options.schedulingWorkLog
+        : options.workLog && typeof options.workLog === "object"
+          ? options.workLog
+          : null;
+    const stampText = options.stampText || options.workLogStampText ||
+      (projectSchedulingWorkLogInput && projectSchedulingWorkLogInput.stampText) ||
+      formatTaskLogStamp(commitNow);
     const plannedSource = splitMarkdownContent(plan.content);
     let finalLine = plannedSource.lines[plan.cursorLine] || "";
     const inlineResult = applyBulletPropertyEdits(
@@ -116322,7 +116333,7 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
       const scheduleLogPlan = planScheduleLogEntry(
         plannedSource.lines.join(plannedSource.lineEnding),
         plan.cursorLine,
-        options.scheduleLog,
+        { ...options.scheduleLog, stamp: stampText },
       );
       scheduleLogOutcome = getScheduleLogWriteOutcome(
         scheduleLogPlan,
@@ -116330,12 +116341,6 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
       );
     }
 
-    const projectSchedulingWorkLogInput =
-      options.schedulingWorkLog && typeof options.schedulingWorkLog === "object"
-        ? options.schedulingWorkLog
-        : options.workLog && typeof options.workLog === "object"
-          ? options.workLog
-          : null;
     let projectWorkLogWritten = false;
     if (hasSchedulingWorkLogInput(projectSchedulingWorkLogInput)) {
       const eligibilityLine = String(expectedLine || "");
@@ -116344,15 +116349,6 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
           projectSchedulingWorkLogInput.summary,
         );
         if (summary) {
-          const commitNow =
-            options.now instanceof Date ? options.now : new Date();
-          const fallbackStamp =
-            options.stampText || options.workLogStampText || undefined;
-          const stampText = resolveSchedulingWorkLogStampText(
-            projectSchedulingWorkLogInput,
-            fallbackStamp,
-            commitNow,
-          );
           if (
             insertLaneWorkLogEntry(
               plannedSource.lines,
@@ -116824,6 +116820,8 @@ class BobNavigationHotkeysPropertyDependencyMixin {
         {
           inlineEdits: [{ name: property.name, value: level.value }],
           today: baseDate,
+          now: context.now,
+          stampText: context.stampText,
           scheduleLog: context.scheduleReasonOverride
             ? buildPriorityDecayScheduleLogPayload(
                 expectedScheduledValue,
@@ -116839,7 +116837,7 @@ class BobNavigationHotkeysPropertyDependencyMixin {
                 to: rolledValue,
               }),
           decayRottenLogBody: context.decayRottenLogBody,
-          decayRottenLogDateText: context.decayRottenLogDateText,
+          decayRottenLogStampText: context.decayRottenLogStampText,
           settleNav: context.settleNav === true,
           settleNavIdentity: context.settleNavIdentity,
           noticeOverride: context.noticeOverride,
@@ -116879,6 +116877,8 @@ class BobNavigationHotkeysPropertyDependencyMixin {
         filePath,
         expectedLine: lineText,
         today: baseDate,
+        now: context.now,
+        stampText: context.stampText,
         scheduleLog: context.scheduleReasonOverride
           ? buildPriorityDecayScheduleLogPayload(
               (findBulletPropertyField(currentLine, property.schedules) || {}).value || "",
@@ -116894,7 +116894,7 @@ class BobNavigationHotkeysPropertyDependencyMixin {
               to: rolledValue,
             }),
         decayRottenLogBody: context.decayRottenLogBody,
-        decayRottenLogDateText: context.decayRottenLogDateText,
+        decayRottenLogStampText: context.decayRottenLogStampText,
         settleNav: context.settleNav === true,
         settleNavIdentity: context.settleNavIdentity,
         noticeOverride: context.noticeOverride,
@@ -153308,7 +153308,7 @@ module.exports.helpers = {
   groupLinkPickerTargetsByNote,
   getLinkPickerSessionSubtitle,
   normalizeLaneWorkSummary,
-  formatWorkLogStamp, formatLaneWorkLogEntry,
+  formatTaskLogStamp, formatWorkLogStamp, formatLaneWorkLogEntry,
   findLaneWorkLogParent,
   insertLaneWorkLogEntry,
   isSchedulingWorkLogStatus, isSchedulingWorkLogRawLine,

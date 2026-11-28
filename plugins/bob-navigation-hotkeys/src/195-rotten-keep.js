@@ -127,9 +127,9 @@ function classifyRottenKeepTarget({ match, raw, stamper, dateText, isToday, prio
 
 // Stamps and child entries form a single plan. No caller can commit a stamp
 // when its predicted keep cannot be logged. Line coordinates are pre-write.
-function formatRottenLogEntryText({ date, reason, keeps, lane, rung }) {
-  const day = String(date || "");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return "";
+function formatRottenLogEntryText({ stamp, reason, keeps, lane, rung }) {
+  const stampText = String(stamp || "");
+  if (!isTaskLogStamp(stampText)) return "";
   const normalized = normalizeScheduleReasonText(reason);
   const targetRung = rung || (lane === "next" ? "Next" : null);
   if (targetRung) {
@@ -138,18 +138,18 @@ function formatRottenLogEntryText({ date, reason, keeps, lane, rung }) {
     const safeReason = normalized.empty ? SCHEDULE_LOG_SKIPPED_REASON_TEXT : normalized.reason;
     const count = Math.floor(numericOrDefault(keeps, 0));
     if (count < 1 || count > 999) return "";
-    return "*" + day + "*" + SCHEDULE_LOG_SEPARATOR + safeReason +
+    return "*" + stampText + "*" + SCHEDULE_LOG_SEPARATOR + safeReason +
       " · kept " + count + "× " + rottenKeepRungPreposition(targetRung) + " " + targetRung;
   }
   if (lane === "next") {
     // Legacy uncounted Next form, kept for old callers only.
     if (normalized.empty) return "";
-    return "*" + day + "*" + SCHEDULE_LOG_SEPARATOR + normalized.reason + " · kept in Next";
+    return "*" + stampText + "*" + SCHEDULE_LOG_SEPARATOR + normalized.reason + " · kept in Next";
   }
   const safeReason = normalized.empty ? SCHEDULE_LOG_SKIPPED_REASON_TEXT : normalized.reason;
   const count = Math.floor(numericOrDefault(keeps, 0));
   if (count < 1 || count > 999) return "";
-  return "*" + day + "*" + SCHEDULE_LOG_SEPARATOR + safeReason + " · kept " + count + "×";
+  return "*" + stampText + "*" + SCHEDULE_LOG_SEPARATOR + safeReason + " · kept " + count + "×";
 }
 
 // Rung-changing card answers are task-local Rotten Log events. A Stay uses
@@ -182,14 +182,14 @@ function formatFreshnessDecayRottenLogBody({ kind, rung, toRung, keeps, reason }
 
 // Compose one validated card event beneath the task's Rotten Log marker.
 // Duplicate/ambiguous markers refuse the entire caller transaction.
-function appendFreshnessDecayRottenLogEntry(content, taskLine, dateText, body) {
-  const day = String(dateText || "");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+function appendFreshnessDecayRottenLogEntry(content, taskLine, stampText, body) {
+  const stamp = String(stampText || "");
+  if (!isTaskLogStamp(stamp)) {
     return Object.freeze({ ok: false, refusal: "rotten-log-invalid", content: String(content || "") });
   }
   const insertion = planManagedTaskLogEntry(content, taskLine, {
     kind: MANAGED_TASK_LOG_KIND_ROTTEN,
-    entryText: `*${day}*${SCHEDULE_LOG_SEPARATOR}${String(body || "").trim()}`,
+    entryText: `*${stamp}*${SCHEDULE_LOG_SEPARATOR}${String(body || "").trim()}`,
   });
   if (!insertion.valid) {
     return Object.freeze({
@@ -373,9 +373,10 @@ function planFreshStampBatchWithLogs(content, targets, stamper, dateText, option
     if (seen.has(entry.line)) continue;
     seen.add(entry.line);
     if (!rungForLine.has(entry.line)) continue;
+    if (!isTaskLogStamp(options.stampText)) return refuse("rotten-log-invalid");
     const insertion = planManagedTaskLogEntry(lines.join(lineEnding), entry.line, {
       kind: MANAGED_TASK_LOG_KIND_ROTTEN,
-      entryText: formatRottenLogEntryText({ date: dateText, reason: options.keepReason,
+      entryText: formatRottenLogEntryText({ stamp: options.stampText, reason: options.keepReason,
         keeps: parseKeepsCount(entry.after), rung: rungForLine.get(entry.line) }),
     });
     if (!insertion.valid) return refuse(insertion.reason === "ambiguous-markers"
@@ -464,6 +465,7 @@ function buildRottenKeepPromptModel(options = {}) {
     rottenKeepRungForTarget(options.raw || "", entry, options.priorityProperty) || "Ready";
   const prep = rottenKeepRungPreposition(rung);
   const decayCard = options.decayCard === true;
+  const previewStamp = options.stampText || formatTaskLogStamp(new Date());
   const subtitle = [cleanTaskDisplayText(options.raw || entry.originalMarkdown || entry.text || ""),
     String(entry.tierLabel || entry.tier || rung).toUpperCase(),
     age === null ? "" : `${age}d`].filter(Boolean).join(" · ");
@@ -477,8 +479,8 @@ function buildRottenKeepPromptModel(options = {}) {
     ? formatFreshnessDecayRottenLogBody({ kind: "stay", rung, keeps: keepsBefore, reason })
     : "";
   const previewEntryText = decayCard
-    ? `*${String(options.dateText || "")}* ${SCHEDULE_LOG_SEPARATOR} ${previewBody}`
-    : formatRottenLogEntryText({ date: options.dateText, reason,
+    ? `*${previewStamp}* ${SCHEDULE_LOG_SEPARATOR} ${previewBody}`
+    : formatRottenLogEntryText({ stamp: previewStamp, reason,
       keeps: keepsAfter, rung });
   return {
     title: decayCard ? `Stay ${prep} ${rung}?` : `Why keep it ${prep} ${rung}?`,
