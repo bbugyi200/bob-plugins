@@ -116,6 +116,11 @@ class BobNavigationHotkeysCountedRollMixin {
         }),
       ]),
     );
+    const commitNow = options.now instanceof Date ? options.now : new Date();
+    const schedulingWorkLog = options.schedulingWorkLog || options.workLog;
+    const stampText = options.stampText ||
+      (schedulingWorkLog && schedulingWorkLog.stampText) ||
+      formatTaskLogStamp(commitNow);
 
     const plan = planCountedBulletPropertyBatch(
       writeContext.content,
@@ -128,9 +133,15 @@ class BobNavigationHotkeysCountedRollMixin {
         scheduledPropertyName: property.schedules,
         scheduledValueByLine,
         today: baseDate,
+        now: commitNow,
+        stampText,
         recoveryByLine,
-        scheduleLog: { automatic: true, reasonByLine: scheduleLogReasonByLine },
-        schedulingWorkLog: options.schedulingWorkLog || options.workLog,
+        scheduleLog: {
+          automatic: true,
+          reasonByLine: scheduleLogReasonByLine,
+          stamp: stampText,
+        },
+        schedulingWorkLog,
         stampLine: this.getFreshnessStampLine(),
         freshDateText: this.getFreshnessDateText(),
         markUnblockedLine: navFreshnessMarkUnblockedLine(
@@ -399,6 +410,19 @@ class BobNavigationHotkeysCountedRollMixin {
         return false;
       }
     }
+    const commitNow = options.now instanceof Date
+      ? options.now
+      : picker.fixedWorkLogNow instanceof Date
+        ? picker.fixedWorkLogNow
+        : new Date();
+    const schedulingWorkLog = options.schedulingWorkLog || options.workLog;
+    const stampText = options.stampText ||
+      (schedulingWorkLog && schedulingWorkLog.stampText) ||
+      formatTaskLogStamp(commitNow);
+    const writeSchedulingWorkLog =
+      schedulingWorkLog && schedulingWorkLog.summary
+        ? { ...schedulingWorkLog, stampText }
+        : schedulingWorkLog;
     const plan = planRecommendedRollBatch(
       writeContext.content,
       session,
@@ -408,7 +432,9 @@ class BobNavigationHotkeysCountedRollMixin {
         dateText,
         baseDate,
         recoveryByLine,
-        schedulingWorkLog: options.schedulingWorkLog || options.workLog,
+        now: commitNow,
+        stampText,
+        schedulingWorkLog: writeSchedulingWorkLog,
         stampLine: this.getFreshnessStampLine(),
         freshDateText: this.getFreshnessDateText(),
         markUnblockedLine: navFreshnessMarkUnblockedLine(

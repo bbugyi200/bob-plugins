@@ -63,7 +63,7 @@ test("choosing a priority level does not enter the schedule review", async () =>
     [
       "- [?] #task Ship the thing [priority:: high] [scheduled:: 2026-08-05] ^ship",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-08-05* — 🎲 P0 → P1 · in **2** (2–7) days",
+      "\t\t- *2026-10-02 14:32 · 2026-08-05* — 🎲 P0 → P1 · in **2** (2–7) days",
     ].join("\n"),
   );
 });
@@ -95,7 +95,7 @@ test("confirming an empty reason on a task with an existing schedule log appends
     [
       `- [ ] #task Ship the thing [scheduled:: ${dateValue}] ^ship`,
       "  - 🗓️ **SCHEDULE LOG**",
-      `    - *2026-08-13 → ${dateValue}* — 🤷 no reason given`,
+      `    - *2026-10-02 14:32 · 2026-08-13 → ${dateValue}* — 🤷 no reason given`,
       "    - *2026-08-06 → 2026-08-13* — was out sick",
     ].join("\n"),
   );

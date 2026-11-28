@@ -3770,13 +3770,12 @@ function formatPriorityDecayCancelReason(details = {}) {
 // The text of one Schedule Log entry without its indentation or list marker.
 // New entries put the write stamp and transition in the italic lead; the
 // unstamped branch remains for precomputed legacy plans.
-function formatScheduleLogEntryText({ stamp, from, to, reason }) {
+function formatScheduleLogEntryText(fields) {
+  const { stamp, from, to, reason } = fields || {};
   const emphasis = SCHEDULE_LOG_ENTRY_EMPHASIS;
   const fromText = from ? `${from}${SCHEDULE_LOG_TRANSITION}` : "";
   const transition = `${fromText}${to}`;
-  const stampText = stamp === null || stamp === undefined || stamp === ""
-    ? ""
-    : String(stamp);
+  const stampText = stamp === null || stamp === undefined ? "" : String(stamp);
   if (stampText && !isTaskLogStamp(stampText)) return "";
   const lead = stampText
     ? transition ? `${stampText} · ${transition}` : stampText
@@ -3810,10 +3809,11 @@ function planScheduleLogEntry(content, taskLine, details = {}) {
   const reasonText = usedFallback ? fallback.reason : normalized.reason;
   if (!reasonText) return guard("empty-reason");
 
+  const hasStamp = Object.prototype.hasOwnProperty.call(details, "stamp");
   const stampText = details.stamp === null || details.stamp === undefined
     ? ""
     : String(details.stamp);
-  if (stampText && !isTaskLogStamp(stampText)) return guard("invalid-stamp");
+  if (hasStamp && !isTaskLogStamp(stampText)) return guard("invalid-stamp");
   const entryFields = {
     stamp: stampText,
     from: normalizeBulletPropertyValue(details.from),
@@ -62735,10 +62735,11 @@ function planCountedBulletPropertyBatch(
       : options.workLog && typeof options.workLog === "object"
         ? options.workLog
         : null;
-  const commitNow = options.now instanceof Date ? options.now : new Date();
+  const commitNow = options.now instanceof Date ? options.now : null;
   const stampText = options.stampText || options.workLogStampText ||
+    (options.scheduleLog && options.scheduleLog.stamp) ||
     (schedulingWorkLogInput && schedulingWorkLogInput.stampText) ||
-    formatTaskLogStamp(commitNow);
+    (commitNow ? formatTaskLogStamp(commitNow) : "");
   const scheduleLogOptions =
     options.scheduleLog && (isPriorityOperation || (operation === "set" && propertyName === "scheduled"))
       ? options.scheduleLog
@@ -62770,7 +62771,7 @@ function planCountedBulletPropertyBatch(
           return null;
         }
         return planScheduleLogEntry(source.lines.join(source.lineEnding), detail.line, {
-          stamp: stampText,
+          ...(stampText ? { stamp: stampText } : {}),
           from,
           to,
           reason: normalizedReason.reason,
@@ -82936,6 +82937,15 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
     );
     // Project scheduling uses the same inline field and adds resident effects.
     if (scheduledTarget.kind === "project-inline") {
+      const writeNow = this.fixedWorkLogNow instanceof Date
+        ? this.fixedWorkLogNow
+        : new Date();
+      const explicitStamp = schedulingWorkLog && schedulingWorkLog.stampText;
+      const stampText = explicitStamp || formatTaskLogStamp(writeNow);
+      const writeSchedulingWorkLog =
+        schedulingWorkLog && schedulingWorkLog.summary
+          ? { ...schedulingWorkLog, stampText }
+          : schedulingWorkLog;
       const liveScheduledField = findBulletPropertyField(
         liveLine,
         recommendation.schedulesName,
@@ -82966,14 +82976,19 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
         {
           settleNav: true,
           today: this.valueBaseDate,
-          scheduleLog: buildPriorityRollScheduleLog({
-            source: "scheduled",
-            level: recommendation.level,
-            rolledDays: recommendation.offset,
-            from: liveScheduledDirect,
-            to: recommendation.date,
-          }),
-          schedulingWorkLog,
+          now: writeNow,
+          stampText,
+          scheduleLog: {
+            ...buildPriorityRollScheduleLog({
+              source: "scheduled",
+              level: recommendation.level,
+              rolledDays: recommendation.offset,
+              from: liveScheduledDirect,
+              to: recommendation.date,
+            }),
+            stamp: stampText,
+          },
+          schedulingWorkLog: writeSchedulingWorkLog,
           buildNotice: (outcome) =>
             buildPriorityNoticeModel({
               property,
@@ -83004,7 +83019,9 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
     const rollWrite = async () => {
       // Sample after routing, then share one stamp with Schedule and Work logs.
       let writeSchedulingWorkLog = schedulingWorkLog;
-      const writeNow = this.fixedWorkLogNow instanceof Date ? this.fixedWorkLogNow : new Date();
+      const writeNow = this.fixedWorkLogNow instanceof Date
+        ? this.fixedWorkLogNow
+        : new Date();
       const explicit = writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
       const stampText = explicit || formatTaskLogStamp(writeNow);
       if (writeSchedulingWorkLog && writeSchedulingWorkLog.summary) {
@@ -83100,7 +83117,9 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
     };
     const decayWrite = async () => {
       let writeSchedulingWorkLog = schedulingWorkLog;
-      const writeNow = this.fixedWorkLogNow instanceof Date ? this.fixedWorkLogNow : new Date();
+      const writeNow = this.fixedWorkLogNow instanceof Date
+        ? this.fixedWorkLogNow
+        : new Date();
       const explicit = writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
       const stampText = explicit || formatTaskLogStamp(writeNow);
       if (writeSchedulingWorkLog && writeSchedulingWorkLog.summary) {
@@ -83163,7 +83182,9 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
     };
     const assignWrite = async () => {
       let writeSchedulingWorkLog = schedulingWorkLog;
-      const writeNow = this.fixedWorkLogNow instanceof Date ? this.fixedWorkLogNow : new Date();
+      const writeNow = this.fixedWorkLogNow instanceof Date
+        ? this.fixedWorkLogNow
+        : new Date();
       const explicit = writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
       const stampText = explicit || formatTaskLogStamp(writeNow);
       if (writeSchedulingWorkLog && writeSchedulingWorkLog.summary) {
@@ -93564,6 +93585,21 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
       }
       const schedulingWorkLogDirect =
         options.schedulingWorkLog || options.workLog || null;
+      const writeNow = this.fixedWorkLogNow instanceof Date
+        ? this.fixedWorkLogNow
+        : new Date();
+      const explicitStamp =
+        options.stampText ||
+        (options.scheduleLog && options.scheduleLog.stamp) ||
+        (schedulingWorkLogDirect && schedulingWorkLogDirect.stampText);
+      const stampText = explicitStamp || formatTaskLogStamp(writeNow);
+      const writeSchedulingWorkLog =
+        schedulingWorkLogDirect && schedulingWorkLogDirect.summary
+          ? { ...schedulingWorkLogDirect, stampText }
+          : schedulingWorkLogDirect;
+      const scheduleLog = options.scheduleLog
+        ? { ...options.scheduleLog, stamp: stampText }
+        : null;
       if (this.selectedPropertyItem.property.values === "priority") {
         return await this.plugin.setBulletPriorityValue(
           this.editor,
@@ -93576,8 +93612,10 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
             settleNav: true,
             propertyContext: this.propertyContext,
             baseDate: this.valueBaseDate,
+            now: writeNow,
+            stampText,
             random: this.priorityRandom,
-            schedulingWorkLog: schedulingWorkLogDirect,
+            schedulingWorkLog: writeSchedulingWorkLog,
             precomputedRoll: options.precomputedRoll,
           },
         );
@@ -93589,7 +93627,13 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
         this.lineText,
         this.selectedPropertyItem.currentValue,
         item.value,
-        { settleNav: true, scheduleLog: options.scheduleLog, schedulingWorkLog: schedulingWorkLogDirect },
+        {
+          settleNav: true,
+          now: writeNow,
+          stampText,
+          scheduleLog,
+          schedulingWorkLog: writeSchedulingWorkLog,
+        },
       );
     }
 
@@ -93624,18 +93668,23 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
       // (after any inbox route wait). One shared stamp per gesture; explicit
       // stampText (tests) wins.
       let writeSchedulingWorkLog = schedulingWorkLog;
+      const writeNow = this.fixedWorkLogNow instanceof Date
+        ? this.fixedWorkLogNow
+        : new Date();
+      const explicitStamp =
+        options.stampText ||
+        (options.scheduleLog && options.scheduleLog.stamp) ||
+        (writeSchedulingWorkLog && writeSchedulingWorkLog.stampText);
+      const stampText = explicitStamp || formatTaskLogStamp(writeNow);
       if (writeSchedulingWorkLog && typeof writeSchedulingWorkLog.summary === "string" && writeSchedulingWorkLog.summary.trim()) {
-        const explicitStamp =
-          typeof writeSchedulingWorkLog.stampText === "string" && writeSchedulingWorkLog.stampText
-            ? writeSchedulingWorkLog.stampText
-            : null;
-        const writeNow =
-          this.fixedWorkLogNow instanceof Date
-            ? this.fixedWorkLogNow
-            : new Date();
-        const writeStamp = explicitStamp || formatWorkLogStamp(writeNow);
-        writeSchedulingWorkLog = { summary: writeSchedulingWorkLog.summary, stampText: writeStamp };
+        writeSchedulingWorkLog = {
+          summary: writeSchedulingWorkLog.summary,
+          stampText,
+        };
       }
+      const scheduleLog = options.scheduleLog
+        ? { ...options.scheduleLog, stamp: stampText }
+        : null;
       if (this.isCountedSession()) {
         if (this.selectedPropertyItem.property.values === "priority") {
           return await this.plugin.setCountedBulletPriorityValue(
@@ -93647,6 +93696,8 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
             item.priorityLevel,
             {
               settleNav: true,
+              now: writeNow,
+              stampText,
               baseDate: this.valueBaseDate,
               random: this.priorityRandom,
               schedulingWorkLog: writeSchedulingWorkLog,
@@ -93665,7 +93716,13 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
           this.taskSession,
           this.selectedPropertyItem.property.name,
           item.value,
-          { settleNav: true, scheduleLog: options.scheduleLog, schedulingWorkLog: writeSchedulingWorkLog },
+          {
+            settleNav: true,
+            now: writeNow,
+            stampText,
+            scheduleLog,
+            schedulingWorkLog: writeSchedulingWorkLog,
+          },
         );
       }
 
@@ -93681,6 +93738,8 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
             settleNav: true,
             propertyContext: this.propertyContext,
             baseDate: this.valueBaseDate,
+            now: writeNow,
+            stampText,
             random: this.priorityRandom,
             schedulingWorkLog: writeSchedulingWorkLog,
             precomputedRoll: options.precomputedRoll,
@@ -93696,7 +93755,13 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
           this.lineText,
           this.selectedPropertyItem.currentValue,
           item.value,
-          { settleNav: true, scheduleLog: options.scheduleLog, schedulingWorkLog: writeSchedulingWorkLog },
+          {
+            settleNav: true,
+            now: writeNow,
+            stampText,
+            scheduleLog,
+            schedulingWorkLog: writeSchedulingWorkLog,
+          },
         );
       }
 
@@ -93709,7 +93774,9 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
           settleNav: true,
           filePath: this.filePath,
           expectedLine: this.lineText,
-          scheduleLog: options.scheduleLog,
+          now: writeNow,
+          stampText,
+          scheduleLog,
           schedulingWorkLog: writeSchedulingWorkLog,
         },
       );
@@ -103812,6 +103879,8 @@ class BobNavigationHotkeysLaneReviewMixin {
       );
       return false;
     }
+    const commitNow = options.now instanceof Date ? options.now : new Date();
+    const stampText = options.stampText || options.workLogStampText || formatTaskLogStamp(commitNow);
     const plan = planFreshStampBatchWithLogs(
       content,
       keepTargets,
@@ -104853,12 +104922,13 @@ class BobNavigationHotkeysFreshnessDecayMixin {
         return false;
       }
       const key = String(action || "");
+      const commitNow = options.now instanceof Date ? options.now : new Date();
       let applied = false;
       if (key === "step") {
-        applied = await this.applyFreshnessDecayCardStep(cardCtx, check.live);
+        applied = await this.applyFreshnessDecayCardStep(cardCtx, check.live, commitNow);
       } else if (key === "stay") {
         const reason = options && typeof options.reason === "string" ? options.reason : "";
-        applied = await this.applyFreshnessDecayCardStay(cardCtx, check.live, reason);
+        applied = await this.applyFreshnessDecayCardStay(cardCtx, check.live, reason, commitNow);
       } else if (key === "notNow") {
         applied = await this.applyFreshnessDecayCardDeferral(
           cardCtx,
@@ -104875,11 +104945,11 @@ class BobNavigationHotkeysFreshnessDecayMixin {
       } else if (key === "lessOften") {
         // The picker form has not committed yet. The eventual writer records
         // lessOften only after its editor transaction succeeds.
-        return await this.applyFreshnessDecayCardLessOften(cardCtx, check.live);
+        return await this.applyFreshnessDecayCardLessOften(cardCtx, check.live, commitNow);
       } else if (key === "reword") {
-        applied = await this.applyFreshnessDecayCardReword(cardCtx, check.live);
+        applied = await this.applyFreshnessDecayCardReword(cardCtx, check.live, commitNow);
       } else if (key === "drop") {
-        applied = await this.applyFreshnessDecayCardDrop(cardCtx, check.live);
+        applied = await this.applyFreshnessDecayCardDrop(cardCtx, check.live, commitNow);
       } else if (key === "keep") {
         const reason =
           options && typeof options.reason === "string" ? options.reason : "";
@@ -104887,6 +104957,7 @@ class BobNavigationHotkeysFreshnessDecayMixin {
           cardCtx,
           check.live,
           reason,
+          commitNow,
         );
       }
       if (applied) {
@@ -105021,7 +105092,7 @@ class BobNavigationHotkeysFreshnessDecayMixin {
   // Log entry. At 90+ the existing custom refresh picker takes over,
   // constrained to a longer value ≤365; at 365 the row is unavailable.
   // One source-note decision is one undo step.
-  async applyFreshnessDecayCardLessOften(cardCtx, live) {
+  async applyFreshnessDecayCardLessOften(cardCtx, live, now) {
     try {
       const lessOften = cardCtx.plan.lessOften;
       if (!lessOften || lessOften.available !== true) {
@@ -105041,6 +105112,7 @@ class BobNavigationHotkeysFreshnessDecayMixin {
         live,
         lessOften.beforeDays,
         lessOften.afterDays,
+        now,
       );
     } catch (error) {
       new Notice("Could not update task; no tasks were updated");
@@ -105050,7 +105122,7 @@ class BobNavigationHotkeysFreshnessDecayMixin {
 
   // Commit a Less often interval: refresh-set (which stamps and clears)
   // plus the dated review-reason entry in one editor transaction.
-  async applyFreshnessDecayLessOftenDays(cardCtx, live, beforeDays, days) {
+  async applyFreshnessDecayLessOftenDays(cardCtx, live, beforeDays, days, now) {
     try {
       if (
         !Number.isInteger(days) ||
@@ -105091,7 +105163,7 @@ class BobNavigationHotkeysFreshnessDecayMixin {
         new Notice("Refresh unchanged; nothing was written");
         return false;
       }
-      const stampText = formatTaskLogStamp(cardCtx.now instanceof Date ? cardCtx.now : new Date());
+      const stampText = formatTaskLogStamp(now instanceof Date ? now : new Date());
       const logPlan = planScheduleLogEntry(live.content, cardCtx.line, {
         stamp: stampText,
         from: cardCtx.currentScheduled,
@@ -110546,6 +110618,7 @@ class BobNavigationHotkeysDecayCancelMixin {
             check.live,
             lessOften.beforeDays,
             days,
+            new Date(),
           );
         } catch (error) {
           new Notice("Could not update task; no tasks were updated");
@@ -110578,9 +110651,9 @@ class BobNavigationHotkeysDecayCancelMixin {
   // Reword (E): stamp and clear, then put the cursor at the end of the
   // task body before metadata for editing. Stays on this task even for
   // Ctrl+Alt+F — no walk advance.
-  async applyFreshnessDecayCardReword(cardCtx, live) {
+  async applyFreshnessDecayCardReword(cardCtx, live, now) {
     try {
-      const stampText = formatTaskLogStamp(cardCtx.now instanceof Date ? cardCtx.now : new Date());
+      const stampText = formatTaskLogStamp(now instanceof Date ? now : new Date());
       const stamper = this.getFreshnessStampLine();
       if (typeof stamper !== "function") {
         new Notice(REVIEW_FRESHNESS_API_REQUIRED_NOTICE);
@@ -110644,9 +110717,9 @@ class BobNavigationHotkeysDecayCancelMixin {
   // Drop (D): the existing guarded cancel writer and side effects, with
   // the dated `dropped after N keeps` Cancel Log reason. History stays
   // on the closed line; no stamp runs on a cancel row.
-  async applyFreshnessDecayCardDrop(cardCtx, live) {
+  async applyFreshnessDecayCardDrop(cardCtx, live, now) {
     try {
-      const commitNow = cardCtx.now instanceof Date ? cardCtx.now : new Date();
+      const commitNow = now instanceof Date ? now : new Date();
       const reason = cardCtx.plan.drop ? cardCtx.plan.drop.reason : "";
       if (!reason) {
         new Notice("Could not update task; no tasks were updated");
@@ -110686,9 +110759,9 @@ class BobNavigationHotkeysDecayCancelMixin {
   // Keep (Alt+F): the in-card reason stage commits the stamp, the
   // counted increment, and one Rotten Log entry in a single editor
   // transaction. The next due review asks again.
-  async applyFreshnessDecayCardKeep(cardCtx, live, reason = "") {
+  async applyFreshnessDecayCardKeep(cardCtx, live, reason = "", now) {
     try {
-      const stampText = formatTaskLogStamp(cardCtx.now instanceof Date ? cardCtx.now : new Date());
+      const stampText = formatTaskLogStamp(now instanceof Date ? now : new Date());
       const api = getReviewFreshnessApi(this.app);
       if (!freshnessSupportsKeeps(api)) {
         new Notice(REVIEW_FRESHNESS_KEEP_REQUIRED_NOTICE);
@@ -111528,14 +111601,14 @@ class BobNavigationHotkeysDecayCardWriterMixin {
     }
   }
 
-  async applyFreshnessDecayCardStep(cardCtx, live) {
+  async applyFreshnessDecayCardStep(cardCtx, live, now) {
     try {
       const step = cardCtx && cardCtx.plan ? cardCtx.plan.step : null;
       if (!step || step.available !== true) {
         new Notice(`${step && step.unavailableReason ? step.unavailableReason : "Step unavailable"}; nothing was written`);
         return false;
       }
-      const commitNow = cardCtx.now instanceof Date ? cardCtx.now : new Date();
+      const commitNow = now instanceof Date ? now : new Date();
       const stampText = formatTaskLogStamp(commitNow);
       const session = this.freshnessDecayCardWriteSession(cardCtx, live);
       const stampLine = this.getFreshnessStampLine();
@@ -111712,9 +111785,9 @@ class BobNavigationHotkeysDecayCardWriterMixin {
     });
   }
 
-  async applyFreshnessDecayCardStay(cardCtx, live, reason = "") {
+  async applyFreshnessDecayCardStay(cardCtx, live, reason = "", now) {
     try {
-      const stampText = formatTaskLogStamp(cardCtx.now instanceof Date ? cardCtx.now : new Date());
+      const stampText = formatTaskLogStamp(now instanceof Date ? now : new Date());
       const stamper = this.getFreshnessStampLine();
       if (typeof stamper !== "function") {
         new Notice(REVIEW_FRESHNESS_API_REQUIRED_NOTICE);
@@ -114431,6 +114504,7 @@ class BobNavigationHotkeysCancelPropertyMixin {
       return false;
     }
     const commitNow = options.now instanceof Date ? options.now : new Date();
+    const schedulingWorkLogInput = options.schedulingWorkLog || options.workLog;
     const today = commitNow;
     let recoveryByLine = null;
     if (
@@ -114474,7 +114548,10 @@ class BobNavigationHotkeysCancelPropertyMixin {
         operation: "set",
         today,
         now: commitNow,
-        stampText: options.stampText || formatTaskLogStamp(commitNow),
+        stampText: options.stampText ||
+          (options.scheduleLog && options.scheduleLog.stamp) ||
+          (schedulingWorkLogInput && schedulingWorkLogInput.stampText) ||
+          formatTaskLogStamp(commitNow),
         recoveryByLine,
         scheduleLog: options.scheduleLog,
         schedulingWorkLog: options.schedulingWorkLog || options.workLog,
@@ -115046,6 +115123,11 @@ class BobNavigationHotkeysCountedRollMixin {
         }),
       ]),
     );
+    const commitNow = options.now instanceof Date ? options.now : new Date();
+    const schedulingWorkLog = options.schedulingWorkLog || options.workLog;
+    const stampText = options.stampText ||
+      (schedulingWorkLog && schedulingWorkLog.stampText) ||
+      formatTaskLogStamp(commitNow);
 
     const plan = planCountedBulletPropertyBatch(
       writeContext.content,
@@ -115058,9 +115140,15 @@ class BobNavigationHotkeysCountedRollMixin {
         scheduledPropertyName: property.schedules,
         scheduledValueByLine,
         today: baseDate,
+        now: commitNow,
+        stampText,
         recoveryByLine,
-        scheduleLog: { automatic: true, reasonByLine: scheduleLogReasonByLine },
-        schedulingWorkLog: options.schedulingWorkLog || options.workLog,
+        scheduleLog: {
+          automatic: true,
+          reasonByLine: scheduleLogReasonByLine,
+          stamp: stampText,
+        },
+        schedulingWorkLog,
         stampLine: this.getFreshnessStampLine(),
         freshDateText: this.getFreshnessDateText(),
         markUnblockedLine: navFreshnessMarkUnblockedLine(
@@ -115329,6 +115417,19 @@ class BobNavigationHotkeysCountedRollMixin {
         return false;
       }
     }
+    const commitNow = options.now instanceof Date
+      ? options.now
+      : picker.fixedWorkLogNow instanceof Date
+        ? picker.fixedWorkLogNow
+        : new Date();
+    const schedulingWorkLog = options.schedulingWorkLog || options.workLog;
+    const stampText = options.stampText ||
+      (schedulingWorkLog && schedulingWorkLog.stampText) ||
+      formatTaskLogStamp(commitNow);
+    const writeSchedulingWorkLog =
+      schedulingWorkLog && schedulingWorkLog.summary
+        ? { ...schedulingWorkLog, stampText }
+        : schedulingWorkLog;
     const plan = planRecommendedRollBatch(
       writeContext.content,
       session,
@@ -115338,7 +115439,9 @@ class BobNavigationHotkeysCountedRollMixin {
         dateText,
         baseDate,
         recoveryByLine,
-        schedulingWorkLog: options.schedulingWorkLog || options.workLog,
+        now: commitNow,
+        stampText,
+        schedulingWorkLog: writeSchedulingWorkLog,
         stampLine: this.getFreshnessStampLine(),
         freshDateText: this.getFreshnessDateText(),
         markUnblockedLine: navFreshnessMarkUnblockedLine(
@@ -116302,6 +116405,7 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
           ? options.workLog
           : null;
     const stampText = options.stampText || options.workLogStampText ||
+      (options.scheduleLog && options.scheduleLog.stamp) ||
       (projectSchedulingWorkLogInput && projectSchedulingWorkLogInput.stampText) ||
       formatTaskLogStamp(commitNow);
     const plannedSource = splitMarkdownContent(plan.content);

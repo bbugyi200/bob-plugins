@@ -2166,6 +2166,7 @@ function createRollPickerHarness(harnessOptions = {}) {
     plugin.openBulletPropertyPicker(editor, {
       config,
       baseDate: new Date(2026, 8, 30),
+      now: new Date(2026, 9, 2, 14, 32),
       random: () => 0,
       ...options,
     });
@@ -2229,7 +2230,7 @@ test("picker-single Ctrl+Enter rolls a P2 task in one undo group", async () => {
     [
       "- [?] #task A [priority:: medium] [scheduled:: 2026-10-08] ^a",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-10-01 → 2026-10-08* — 🎲 P2 roll · in **8** (8–30) days",
+      "\t\t- *2026-10-02 14:32 · 2026-10-01 → 2026-10-08* — 🎲 P2 roll · in **8** (8–30) days",
     ].join("\n"),
   );
 });
@@ -2255,7 +2256,7 @@ test("picker-single opens on scheduled so Ctrl+Enter rolls with no navigation", 
     [
       "- [?] #task A [priority:: medium] [scheduled:: 2026-10-08] ^a",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-10-01 → 2026-10-08* — 🎲 P2 roll · in **8** (8–30) days",
+      "\t\t- *2026-10-02 14:32 · 2026-10-01 → 2026-10-08* — 🎲 P2 roll · in **8** (8–30) days",
     ].join("\n"),
   );
 });
@@ -2377,7 +2378,7 @@ test("picker-single Ctrl+Enter decays a P2 task in one undo group", async () => 
     [
       "- [?] #task B [priority:: low] [scheduled:: 2026-10-31] ^b",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-10-01 → 2026-10-31* — 🎲 P2 → P3 decay · in **31** (31–90) days",
+      "\t\t- *2026-10-02 14:32 · 2026-10-01 → 2026-10-31* — 🎲 P2 → P3 decay · in **31** (31–90) days",
       "\t\t- *2026-10-01* — 🎲 P2 roll · in **17** (8–30) days",
     ].join("\n"),
   );
@@ -2707,10 +2708,10 @@ test("picker-counted Ctrl+Enter applies a mixed roll/decay/cancel batch in one u
     [
       "- [?] #task A [priority:: medium] [scheduled:: 2026-10-08] ^a",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-10-01 → 2026-10-08* — 🎲 P2 roll · in **8** (8–30) days",
+      "\t\t- *2026-10-02 14:32 · 2026-10-01 → 2026-10-08* — 🎲 P2 roll · in **8** (8–30) days",
       "- [?] #task B [priority:: low] [scheduled:: 2026-10-31] ^b",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-10-01 → 2026-10-31* — 🎲 P2 → P3 decay · in **31** (31–90) days",
+      "\t\t- *2026-10-02 14:32 · 2026-10-01 → 2026-10-31* — 🎲 P2 → P3 decay · in **31** (31–90) days",
       `\t\t- *2026-10-01* — ${rollP2}`,
       "- [-] #task C [priority:: lowest] [scheduled:: 2026-10-01] [cancelled:: 2026-09-30] ^c",
       "\t- ❌ **CANCEL LOG**",

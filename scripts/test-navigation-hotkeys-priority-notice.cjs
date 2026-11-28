@@ -594,7 +594,7 @@ test("priority picker writes lowest priority with a wide rolled schedule", async
     [
       "- [?] #task One [priority:: lowest] [scheduled:: 2026-11-02] ^one",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-11-02* — 🎲 P0 → P4 · in **91** (91–365) days",
+      "\t\t- *2026-10-02 14:32 · 2026-11-02* — 🎲 P0 → P4 · in **91** (91–365) days",
     ].join("\n"),
   );
   assert.deepEqual(notices, [
@@ -625,7 +625,7 @@ test("priority picker replaces both existing values without duplicating fields",
     [
       "- [?] #task One [priority:: high] [scheduled:: 2026-08-08] ^one",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-09-01 → 2026-08-08* — 🎲 P2 → P1 · in **5** (2–7) days",
+      "\t\t- *2026-10-02 14:32 · 2026-09-01 → 2026-08-08* — 🎲 P2 → P1 · in **5** (2–7) days",
     ].join("\n"),
   );
 });
@@ -646,7 +646,7 @@ test("counted priority writes keep the rolled date right of the priority", async
     [
       "- [?] #task One [id:: one] [priority:: high] [scheduled:: 2026-08-08] ^one",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-09-01 → 2026-08-08* — 🎲 P0 → P1 · in **5** (2–7) days",
+      "\t\t- *2026-10-02 14:32 · 2026-09-01 → 2026-08-08* — 🎲 P0 → P1 · in **5** (2–7) days",
     ].join("\n"),
   );
 });
@@ -718,9 +718,9 @@ test("counted priority picker rolls an independent schedule for every task", asy
   assert.deepEqual(
     lines.filter((line) => line.includes("🎲")),
     [
-      "\t\t- *2026-08-05* — 🎲 P0 → P1 · in **2** (2–7) days",
-      "\t\t- *2026-08-08* — 🎲 P0 → P1 · in **5** (2–7) days",
-      "\t\t- *2026-08-10* — 🎲 P0 → P1 · in **7** (2–7) days",
+      "\t\t- *2026-10-02 14:32 · 2026-08-05* — 🎲 P0 → P1 · in **2** (2–7) days",
+      "\t\t- *2026-10-02 14:32 · 2026-08-08* — 🎲 P0 → P1 · in **5** (2–7) days",
+      "\t\t- *2026-10-02 14:32 · 2026-08-10* — 🎲 P0 → P1 · in **7** (2–7) days",
     ],
   );
   assert.deepEqual(notices, [

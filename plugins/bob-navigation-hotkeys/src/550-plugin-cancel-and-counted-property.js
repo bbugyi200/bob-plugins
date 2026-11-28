@@ -735,6 +735,7 @@ class BobNavigationHotkeysCancelPropertyMixin {
       return false;
     }
     const commitNow = options.now instanceof Date ? options.now : new Date();
+    const schedulingWorkLogInput = options.schedulingWorkLog || options.workLog;
     const today = commitNow;
     let recoveryByLine = null;
     if (
@@ -778,7 +779,10 @@ class BobNavigationHotkeysCancelPropertyMixin {
         operation: "set",
         today,
         now: commitNow,
-        stampText: options.stampText || formatTaskLogStamp(commitNow),
+        stampText: options.stampText ||
+          (options.scheduleLog && options.scheduleLog.stamp) ||
+          (schedulingWorkLogInput && schedulingWorkLogInput.stampText) ||
+          formatTaskLogStamp(commitNow),
         recoveryByLine,
         scheduleLog: options.scheduleLog,
         schedulingWorkLog: options.schedulingWorkLog || options.workLog,

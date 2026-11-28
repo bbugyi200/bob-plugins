@@ -6,9 +6,8 @@ function formatScheduleLogEntryText(fields) {
   const emphasis = SCHEDULE_LOG_ENTRY_EMPHASIS;
   const fromText = from ? `${from}${SCHEDULE_LOG_TRANSITION}` : "";
   const transition = `${fromText}${to}`;
-  const hasStamp = Boolean(fields) && Object.prototype.hasOwnProperty.call(fields, "stamp");
   const stampText = stamp === null || stamp === undefined ? "" : String(stamp);
-  if (hasStamp && !isTaskLogStamp(stampText)) return "";
+  if (stampText && !isTaskLogStamp(stampText)) return "";
   const lead = stampText
     ? transition ? `${stampText} · ${transition}` : stampText
     : transition;

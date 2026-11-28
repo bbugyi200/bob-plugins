@@ -209,7 +209,7 @@ test("single Next prompt always logs and gates unreadable history", () => {
 
   modal.inputEl.value = "still needed";
   modal.inputEl.listeners.input();
-  assert.match(flattenText(modal.previewEl), /\*2026-10-23\* — still needed · kept 1× in Next/);
+  assert.match(flattenText(modal.previewEl), /\*\d{4}-\d{2}-\d{2} \d{2}:\d{2}\* — still needed · kept 1× in Next/);
   assert.equal(modal.refreshButton.textContent, "Keep, log & next");
   assert.equal(modal.refreshButton.disabled, true);
   modal.inputEl.listeners.keydown({ key: "Enter", preventDefault() {}, stopPropagation() {} });

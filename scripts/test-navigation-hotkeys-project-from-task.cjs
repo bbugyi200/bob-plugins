@@ -394,26 +394,26 @@ test("Rotten Log markers, history reading, formatting, and generic insertion", (
   }
   assert.equal(helpers.parseManagedTaskLogParentBullet("\t- 🛠️ **ROTTEN LOG**"), null);
   assert.equal(
-    helpers.formatRottenLogEntryText({ date: "2026-10-23", reason: "  kept\nfor weekend ", keeps: 3 }),
-    "*2026-10-23* — kept for weekend · kept 3×",
+    helpers.formatRottenLogEntryText({ stamp: "2026-10-23 14:32", reason: "  kept\nfor weekend ", keeps: 3 }),
+    "*2026-10-23 14:32* — kept for weekend · kept 3×",
   );
 
   const task = "- [ ] #task Reading ^a";
-  const content = `${task}\n\t- Child note\n\t- 🥀 **ROTTEN LOG**\n\t\t- *2026-10-16* — 🤷 no reason given · kept 2×\n\t\t- extra nested note`;
+  const content = `${task}\n\t- Child note\n\t- 🥀 **ROTTEN LOG**\n\t\t- *2026-10-16 09:15* — 🤷 no reason given · kept 2×\n\t\t- extra nested note`;
   const history = helpers.readRottenLog(content, 0);
   assert.equal(history.status, "ok");
   assert.deepEqual(history.entries.map(({ date, keeps }) => ({ date, keeps })), [
     { date: "2026-10-16", keeps: 2 },
   ]);
 
-  const entry = helpers.formatRottenLogEntryText({ date: "2026-10-23", reason: "weekend", keeps: 3 });
+  const entry = helpers.formatRottenLogEntryText({ stamp: "2026-10-23 14:32", reason: "weekend", keeps: 3 });
   const plan = helpers.planManagedTaskLogEntry(content, 0, {
     kind: helpers.MANAGED_TASK_LOG_KIND_ROTTEN,
     entryText: entry,
   });
   assert.equal(plan.valid, true);
   assert.equal(plan.createdParent, false);
-  assert.deepEqual(plan.lineTexts, ["\t\t- *2026-10-23* — weekend · kept 3×"]);
+  assert.deepEqual(plan.lineTexts, ["\t\t- *2026-10-23 14:32* — weekend · kept 3×"]);
   const ambiguous = helpers.readRottenLog(`${content}\n\t- **ROTTEN LOG**`, 0);
   assert.equal(ambiguous.status, "unknown");
 
@@ -424,7 +424,7 @@ test("Rotten Log markers, history reading, formatting, and generic insertion", (
   assert.equal(newPlan.createdParent, true);
   assert.deepEqual(newPlan.lineTexts, [
     "\t- 🥀 **ROTTEN LOG**",
-    "\t\t- *2026-10-23* — weekend · kept 3×",
+    "\t\t- *2026-10-23 14:32* — weekend · kept 3×",
   ]);
 });
 

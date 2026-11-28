@@ -218,7 +218,7 @@ test("Ctrl+R replaces only the pinned priority roll and keeps it selected", asyn
     [
       `- [${status}] #task One [priority:: high] [scheduled:: ${rolledDate}] ^one`,
       "\t- 🗓️ **SCHEDULE LOG**",
-      `\t\t- *${rolledDate}* — 🎲 P1 roll · in **7** (2–7) days`,
+      `\t\t- *2026-10-02 14:32 · ${rolledDate}* — 🎲 P1 roll · in **7** (2–7) days`,
     ].join("\n"),
   );
 });
@@ -245,7 +245,7 @@ test("choosing a priority roll writes immediately with a deterministic reason in
     [
       `- [${rolledStatus}] #task One [priority:: high] [scheduled:: 2026-08-05] ^one`,
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-08-05* — 🎲 P1 roll · in **2** (2–7) days",
+      "\t\t- *2026-10-02 14:32 · 2026-08-05* — 🎲 P1 roll · in **2** (2–7) days",
     ].join("\n"),
   );
 

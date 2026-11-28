@@ -91,7 +91,7 @@ test("single Pending explicit date opens one review and writes both logs", async
   await confirmScheduleReasonStage(picker, "replan", "Did the thing");
   assert.match(harness.editor.content, /\[scheduled:: 2026-10-05\]/);
   assert.match(harness.editor.content, /🗓️ \*\*SCHEDULE LOG\*\*/);
-  assert.match(harness.editor.content, /\*2026-10-02 14:32 · 2026-10-02 → 2026-10-05\* — replan/);
+  assert.match(harness.editor.content, /\*2026-10-02 14:32 · 2026-10-05\* — replan/);
   assert.match(harness.editor.content, /\*2026-10-02 14:32\* — Did the thing/);
   assert.match(harness.editor.content, /🛠️ \*\*WORK LOG\*\*/);
   assert.match(notices.at(-1), /1 Work Log/);
@@ -210,8 +210,8 @@ test("counted mixed statuses share one summary only on Pending and Next", async 
   assert.equal(harness.editor.undoGroups, beforeUndo + 1);
   const after = harness.editor.content;
   assert.equal((after.match(/\*2026-10-02 14:32\* — Shared work/g) || []).length, 2);
-  assert.ok(after.includes("- [/] #task Pending one"));
-  assert.ok(after.includes("- [*] #task Next two"));
+  assert.ok(after.includes("- [?] #task Pending one"));
+  assert.ok(after.includes("- [?] #task Next two"));
   assert.doesNotMatch(after, /Ready three[^]*🛠️ \*\*WORK LOG\*\*/);
 });
 
@@ -361,7 +361,7 @@ test("nav-stamp: prompt opened at 23:59 commits at 00:01 with the new date", asy
   picker.fixedWorkLogNow = new Date(2026, 9, 3, 0, 1);
   await confirmScheduleReasonStage(picker, "replan", "Late work");
   assert.match(harness.editor.content, /\*2026-10-03 00:01\* — Late work/);
-  assert.match(harness.editor.content, /\*2026-10-03 00:01 · 2026-10-02 → 2026-10-05\* — replan/);
+  assert.match(harness.editor.content, /\*2026-10-03 00:01 · 2026-10-05\* — replan/);
 });
 function makeWorkLogPhrases(texts) {
   return texts.map((text, index) => ({

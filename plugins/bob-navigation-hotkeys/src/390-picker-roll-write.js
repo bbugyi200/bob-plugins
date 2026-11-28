@@ -386,6 +386,15 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
     );
     // Project scheduling uses the same inline field and adds resident effects.
     if (scheduledTarget.kind === "project-inline") {
+      const writeNow = this.fixedWorkLogNow instanceof Date
+        ? this.fixedWorkLogNow
+        : new Date();
+      const explicitStamp = schedulingWorkLog && schedulingWorkLog.stampText;
+      const stampText = explicitStamp || formatTaskLogStamp(writeNow);
+      const writeSchedulingWorkLog =
+        schedulingWorkLog && schedulingWorkLog.summary
+          ? { ...schedulingWorkLog, stampText }
+          : schedulingWorkLog;
       const liveScheduledField = findBulletPropertyField(
         liveLine,
         recommendation.schedulesName,
@@ -416,14 +425,19 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
         {
           settleNav: true,
           today: this.valueBaseDate,
-          scheduleLog: buildPriorityRollScheduleLog({
-            source: "scheduled",
-            level: recommendation.level,
-            rolledDays: recommendation.offset,
-            from: liveScheduledDirect,
-            to: recommendation.date,
-          }),
-          schedulingWorkLog,
+          now: writeNow,
+          stampText,
+          scheduleLog: {
+            ...buildPriorityRollScheduleLog({
+              source: "scheduled",
+              level: recommendation.level,
+              rolledDays: recommendation.offset,
+              from: liveScheduledDirect,
+              to: recommendation.date,
+            }),
+            stamp: stampText,
+          },
+          schedulingWorkLog: writeSchedulingWorkLog,
           buildNotice: (outcome) =>
             buildPriorityNoticeModel({
               property,
@@ -454,8 +468,10 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
     const rollWrite = async () => {
       // Sample after routing, then share one stamp with Schedule and Work logs.
       let writeSchedulingWorkLog = schedulingWorkLog;
-      const writeNow = options.now instanceof Date ? options.now : this.fixedWorkLogNow instanceof Date ? this.fixedWorkLogNow : new Date();
-      const explicit = options.stampText || writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
+      const writeNow = this.fixedWorkLogNow instanceof Date
+        ? this.fixedWorkLogNow
+        : new Date();
+      const explicit = writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
       const stampText = explicit || formatTaskLogStamp(writeNow);
       if (writeSchedulingWorkLog && writeSchedulingWorkLog.summary) {
         writeSchedulingWorkLog = { summary: writeSchedulingWorkLog.summary, stampText };
@@ -550,8 +566,10 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
     };
     const decayWrite = async () => {
       let writeSchedulingWorkLog = schedulingWorkLog;
-      const writeNow = options.now instanceof Date ? options.now : this.fixedWorkLogNow instanceof Date ? this.fixedWorkLogNow : new Date();
-      const explicit = options.stampText || writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
+      const writeNow = this.fixedWorkLogNow instanceof Date
+        ? this.fixedWorkLogNow
+        : new Date();
+      const explicit = writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
       const stampText = explicit || formatTaskLogStamp(writeNow);
       if (writeSchedulingWorkLog && writeSchedulingWorkLog.summary) {
         writeSchedulingWorkLog = { summary: writeSchedulingWorkLog.summary, stampText };
@@ -613,8 +631,10 @@ class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
     };
     const assignWrite = async () => {
       let writeSchedulingWorkLog = schedulingWorkLog;
-      const writeNow = options.now instanceof Date ? options.now : this.fixedWorkLogNow instanceof Date ? this.fixedWorkLogNow : new Date();
-      const explicit = options.stampText || writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
+      const writeNow = this.fixedWorkLogNow instanceof Date
+        ? this.fixedWorkLogNow
+        : new Date();
+      const explicit = writeSchedulingWorkLog && writeSchedulingWorkLog.stampText;
       const stampText = explicit || formatTaskLogStamp(writeNow);
       if (writeSchedulingWorkLog && writeSchedulingWorkLog.summary) {
         writeSchedulingWorkLog = { summary: writeSchedulingWorkLog.summary, stampText };

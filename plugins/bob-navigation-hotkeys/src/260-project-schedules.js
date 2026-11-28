@@ -645,11 +645,11 @@ function planCountedBulletPropertyBatch(
       : options.workLog && typeof options.workLog === "object"
         ? options.workLog
         : null;
-  const commitNow = options.now instanceof Date ? options.now : new Date();
+  const commitNow = options.now instanceof Date ? options.now : null;
   const stampText = options.stampText || options.workLogStampText ||
     (options.scheduleLog && options.scheduleLog.stamp) ||
     (schedulingWorkLogInput && schedulingWorkLogInput.stampText) ||
-    formatTaskLogStamp(commitNow);
+    (commitNow ? formatTaskLogStamp(commitNow) : "");
   const scheduleLogOptions =
     options.scheduleLog && (isPriorityOperation || (operation === "set" && propertyName === "scheduled"))
       ? options.scheduleLog
@@ -681,7 +681,7 @@ function planCountedBulletPropertyBatch(
           return null;
         }
         return planScheduleLogEntry(source.lines.join(source.lineEnding), detail.line, {
-          stamp: stampText,
+          ...(stampText ? { stamp: stampText } : {}),
           from,
           to,
           reason: normalizedReason.reason,

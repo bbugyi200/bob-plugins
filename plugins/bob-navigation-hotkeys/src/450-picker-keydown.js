@@ -606,6 +606,21 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
       }
       const schedulingWorkLogDirect =
         options.schedulingWorkLog || options.workLog || null;
+      const writeNow = this.fixedWorkLogNow instanceof Date
+        ? this.fixedWorkLogNow
+        : new Date();
+      const explicitStamp =
+        options.stampText ||
+        (options.scheduleLog && options.scheduleLog.stamp) ||
+        (schedulingWorkLogDirect && schedulingWorkLogDirect.stampText);
+      const stampText = explicitStamp || formatTaskLogStamp(writeNow);
+      const writeSchedulingWorkLog =
+        schedulingWorkLogDirect && schedulingWorkLogDirect.summary
+          ? { ...schedulingWorkLogDirect, stampText }
+          : schedulingWorkLogDirect;
+      const scheduleLog = options.scheduleLog
+        ? { ...options.scheduleLog, stamp: stampText }
+        : null;
       if (this.selectedPropertyItem.property.values === "priority") {
         return await this.plugin.setBulletPriorityValue(
           this.editor,
@@ -618,8 +633,10 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
             settleNav: true,
             propertyContext: this.propertyContext,
             baseDate: this.valueBaseDate,
+            now: writeNow,
+            stampText,
             random: this.priorityRandom,
-            schedulingWorkLog: schedulingWorkLogDirect,
+            schedulingWorkLog: writeSchedulingWorkLog,
             precomputedRoll: options.precomputedRoll,
           },
         );
@@ -631,7 +648,13 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
         this.lineText,
         this.selectedPropertyItem.currentValue,
         item.value,
-        { settleNav: true, scheduleLog: options.scheduleLog, schedulingWorkLog: schedulingWorkLogDirect },
+        {
+          settleNav: true,
+          now: writeNow,
+          stampText,
+          scheduleLog,
+          schedulingWorkLog: writeSchedulingWorkLog,
+        },
       );
     }
 
@@ -666,18 +689,23 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
       // (after any inbox route wait). One shared stamp per gesture; explicit
       // stampText (tests) wins.
       let writeSchedulingWorkLog = schedulingWorkLog;
+      const writeNow = this.fixedWorkLogNow instanceof Date
+        ? this.fixedWorkLogNow
+        : new Date();
+      const explicitStamp =
+        options.stampText ||
+        (options.scheduleLog && options.scheduleLog.stamp) ||
+        (writeSchedulingWorkLog && writeSchedulingWorkLog.stampText);
+      const stampText = explicitStamp || formatTaskLogStamp(writeNow);
       if (writeSchedulingWorkLog && typeof writeSchedulingWorkLog.summary === "string" && writeSchedulingWorkLog.summary.trim()) {
-        const explicitStamp =
-          typeof writeSchedulingWorkLog.stampText === "string" && writeSchedulingWorkLog.stampText
-            ? writeSchedulingWorkLog.stampText
-            : null;
-        const writeNow =
-          this.fixedWorkLogNow instanceof Date
-            ? this.fixedWorkLogNow
-            : new Date();
-        const writeStamp = explicitStamp || formatWorkLogStamp(writeNow);
-        writeSchedulingWorkLog = { summary: writeSchedulingWorkLog.summary, stampText: writeStamp };
+        writeSchedulingWorkLog = {
+          summary: writeSchedulingWorkLog.summary,
+          stampText,
+        };
       }
+      const scheduleLog = options.scheduleLog
+        ? { ...options.scheduleLog, stamp: stampText }
+        : null;
       if (this.isCountedSession()) {
         if (this.selectedPropertyItem.property.values === "priority") {
           return await this.plugin.setCountedBulletPriorityValue(
@@ -689,6 +717,8 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
             item.priorityLevel,
             {
               settleNav: true,
+              now: writeNow,
+              stampText,
               baseDate: this.valueBaseDate,
               random: this.priorityRandom,
               schedulingWorkLog: writeSchedulingWorkLog,
@@ -707,7 +737,13 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
           this.taskSession,
           this.selectedPropertyItem.property.name,
           item.value,
-          { settleNav: true, scheduleLog: options.scheduleLog, schedulingWorkLog: writeSchedulingWorkLog },
+          {
+            settleNav: true,
+            now: writeNow,
+            stampText,
+            scheduleLog,
+            schedulingWorkLog: writeSchedulingWorkLog,
+          },
         );
       }
 
@@ -723,6 +759,8 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
             settleNav: true,
             propertyContext: this.propertyContext,
             baseDate: this.valueBaseDate,
+            now: writeNow,
+            stampText,
             random: this.priorityRandom,
             schedulingWorkLog: writeSchedulingWorkLog,
             precomputedRoll: options.precomputedRoll,
@@ -738,7 +776,13 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
           this.lineText,
           this.selectedPropertyItem.currentValue,
           item.value,
-          { settleNav: true, scheduleLog: options.scheduleLog, schedulingWorkLog: writeSchedulingWorkLog },
+          {
+            settleNav: true,
+            now: writeNow,
+            stampText,
+            scheduleLog,
+            schedulingWorkLog: writeSchedulingWorkLog,
+          },
         );
       }
 
@@ -751,7 +795,9 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
           settleNav: true,
           filePath: this.filePath,
           expectedLine: this.lineText,
-          scheduleLog: options.scheduleLog,
+          now: writeNow,
+          stampText,
+          scheduleLog,
           schedulingWorkLog: writeSchedulingWorkLog,
         },
       );

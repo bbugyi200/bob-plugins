@@ -384,7 +384,10 @@ function createBulletPropertyPickerHarness(harnessOptions = {}) {
       config,
       random: options.random || harnessOptions.random,
       baseDate: options.baseDate || harnessOptions.baseDate,
-      now: options.now || harnessOptions.now,
+      now:
+        options.now ||
+        harnessOptions.now ||
+        new Date(2026, 9, 2, 14, 32),
       ...options,
     });
   return { config, editor, file, open, plugin };

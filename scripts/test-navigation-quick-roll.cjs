@@ -21,6 +21,7 @@ function createTaskHarness(content, options = {}) {
     file: options.file || { path: "Tasks.md", basename: "Tasks", extension: "md" },
     config: options.config || createPriorityPickerConfig(),
     baseDate: BASE_DATE,
+    now: options.now || new Date(2026, 9, 2, 14, 32),
     random: fixedRandom,
   });
 }
@@ -29,6 +30,7 @@ function rollOptions(harness, options = {}) {
   return {
     config: harness.config,
     baseDate: BASE_DATE,
+    now: options.now || new Date(2026, 9, 2, 14, 32),
     random: fixedRandom,
     ...options,
   };
@@ -119,6 +121,7 @@ async function runLinkAction(mode, options = {}) {
   const actionOptions = {
     config: harness.config,
     baseDate: BASE_DATE,
+    now: options.now || new Date(2026, 9, 2, 14, 32),
     random: fixedRandom,
     ...(options.session || {}),
   };

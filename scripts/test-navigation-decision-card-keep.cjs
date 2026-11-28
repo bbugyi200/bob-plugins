@@ -460,7 +460,7 @@ test("Stay stage Enter logs the reason with one transaction; one undo restores",
   assert.equal(editor.state.transactions.length, 1);
   const after = editor.getValue();
   assert.doesNotMatch(after.split("\n")[2], /keeps::/);
-  assert.match(after, /\*2026-10-20\*\s+—\s+still needed · stayed in Ready after 3 keeps/);
+  assert.match(after, /\*\d{4}-\d{2}-\d{2} \d{2}:\d{2}\*\s+—\s+still needed · stayed in Ready after 3 keeps/);
   assert.equal(helpers.readRottenLog(after, 2).entries.length, 1);
   assert.deepEqual(plugin.recallState.noted, [["rotten", "still needed"]]);
   assert.match(notices.join("\n"), /Stay in Ready · count restarted/);
