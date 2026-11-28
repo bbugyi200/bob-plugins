@@ -517,7 +517,7 @@ function runSelfTest() {
     const log = bank.readArgvLog(shimDir);
     if (!log.length || log[0].argv[1] !== "list") throw new Error("shim did not log argv");
     const source = fs.readFileSync(__filename, "utf8");
-    for (const token of ["toggle-bank-marks", "bank-open-today", "cycle-task-status-forward", "window-open", "xvfb-run", "never $0.00", ".math", "bob-bank-category-modal", "bob-bank-category-card", "walk-ctrl-enter-c", "walk-note", "walk-note-suggest", "walk-note-suggest.png", "walk-card.png", "walk-real-key-swallowed", "Input.dispatchKeyEvent", "walk-learn-coffee", "walk-learn-accept"]) {
+    for (const token of ["toggle-bank-marks", "bank-open-today", "cycle-task-status-forward", "window-open", "xvfb-run", "never $0.00", ".math", "bob-bank-category-modal", "bob-bank-category-card", "walk-ctrl-enter-c", "walk-note", "walk-note-suggest", "walk-note-suggest.png", "walk-note-suggest-cold", "walk-note-suggest-cold.png", "walk-card.png", "walk-real-key-swallowed", "Input.dispatchKeyEvent", "walk-learn-coffee", "walk-learn-accept"]) {
       if (!source.includes(token) && token !== "never $0.00") {
         if (token === "never $0.00") continue;
         throw new Error(`e2e source missing ${token}`);
@@ -1490,6 +1490,86 @@ async function runE2e(parsed) {
     record("walk-note-suggest-save", Boolean(noteSuggestSaved &&
       noteSuggestSaved.value === "Ask Kelly?" &&
       /Amazon Reta\* Ue4v4 — Ask Kelly\?$/.test(String(noteSuggestSaved.line || ""))), jsonDetail(noteSuggestSaved));
+
+    const noteSuggestCold = await client.evaluate(`(() => (async () => {
+      const path = "bank/2025-11.md";
+      const body = [
+        "---",
+        'parent: "[[bank]]"',
+        'type: "[[bank_month]]"',
+        "month: 2025-11",
+        "---",
+        "",
+        "# Bank November 2025",
+        "",
+        "## Thu Nov 27",
+        "- [x] $13.00 Amazon Reta* Pd4tc — Ask Kelly?",
+        "- [x] $13.00 Amazon Reta* Re4tc — Ask Kelly?",
+        "- [x] $13.00 Amazon Reta* Xe4tc — Ask Kelly?",
+        "- [x] $13.00 Amazon Reta* Ue4v4 — Ask Kelly?",
+        "- [ ] $147.52 Total Wine 304 Dig",
+        "",
+      ].join("\\n");
+      const existing = window.app.vault.getAbstractFileByPath(path);
+      if (existing) await window.app.vault.modify(existing, body);
+      else await window.app.vault.create(path, body);
+      const abstract = window.app.vault.getAbstractFileByPath(path);
+      const leaf = window.app.workspace.getLeaf(false);
+      await leaf.openFile(abstract);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const ledger = window.app.plugins.plugins["bob-ledger-tools"];
+      const view = window.app.workspace.activeLeaf && window.app.workspace.activeLeaf.view;
+      const editor = view && view.editor;
+      const cats = [
+        { key: "groceries", label: "Groceries", emoji: "🛒", hotkey: "g", group: "Everyday", hidden: false },
+        { key: "coffee", label: "Coffee", emoji: "☕", hotkey: "c", group: "Everyday", hidden: false },
+      ];
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      if (!ledger || !editor || !ledger.api?.bank?.claimRowClose) return { error: "bank card API unavailable" };
+      const prior = ledger.bankCategoryModal;
+      if (prior && prior.closed !== true) prior.close();
+      const line = editor.getValue().split("\\n").findIndex((text) => text.includes("Total Wine 304 Dig"));
+      if (line < 0) return { error: "waiting Total Wine row missing" };
+      editor.setCursor({ line, ch: 8 });
+      await ledger.api.bank.claimRowClose(editor, view);
+      await sleep(350);
+      const modal = ledger.bankCategoryModal;
+      if (!modal) return { error: "Category card did not open" };
+      modal.setReport({ categories: cats, days: [] });
+      await modal.onKeyDown({ key: " ", preventDefault() {}, stopPropagation() {} });
+      const field = modal.contentEl.querySelector("input[data-bank-note-input]");
+      const options = Array.from(modal.contentEl.querySelectorAll('[role="option"]'))
+        .map((option) => option.textContent);
+      return {
+        opened: Boolean(modal.noteStage),
+        value: field ? field.value : null,
+        placeholder: field ? field.getAttribute("placeholder") : null,
+        ghost: modal.contentEl.querySelector(".bob-bank-category-note-ghost-tail")?.textContent || "",
+        options,
+        payee: modal.context?.cardRow?.payee || null,
+      };
+    })())()`, 30000).catch((error) => ({ error: String(error) }));
+    const noteSuggestColdShot = path.join(outDir, "walk-note-suggest-cold.png");
+    await captureCategoryModal(client, noteSuggestColdShot);
+    report.screenshots.push(noteSuggestColdShot);
+    const noteSuggestColdTyped = await client.evaluate(`(() => (async () => {
+      const ledger = window.app.plugins.plugins["bob-ledger-tools"];
+      const modal = ledger && ledger.bankCategoryModal;
+      if (!modal || !modal.noteStage) return { error: "note stage was not open" };
+      await modal.setNoteDraft("a");
+      return {
+        value: modal.noteStageInput ? modal.noteStageInput.value : null,
+        options: Array.from(modal.contentEl.querySelectorAll('[role="option"]'))
+          .map((option) => option.textContent),
+      };
+    })())()`, 30000).catch((error) => ({ error: String(error) }));
+    record("walk-note-suggest-cold", Boolean(noteSuggestCold && noteSuggestCold.opened &&
+      noteSuggestCold.value === "" &&
+      noteSuggestCold.placeholder === "What was this for?" &&
+      noteSuggestCold.ghost === "" &&
+      noteSuggestCold.options?.some((text) => text.includes("Ask Kelly?") && /Amazon Reta/.test(text)) &&
+      noteSuggestColdTyped?.options?.some((text) => text.includes("Ask Kelly?")) &&
+      /Total Wine/.test(String(noteSuggestCold.payee || ""))), jsonDetail({ empty: noteSuggestCold, typed: noteSuggestColdTyped }));
 
     const learnOpen = await client.evaluate(`(() => (async () => {
       const path = "bank/2026-12.md";

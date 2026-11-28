@@ -139,7 +139,7 @@ On a waiting bank row, Task Status Cycler routes Ctrl+Enter to
 `api.bank` v2 `claimRowClose` in Category. Enter accepts; hotkeys choose
 another; `-` files without one (Delete too in set mode); Space notes; `+`
 opens Emoji Slot; Escape backs out. Completion uses live row notes: this
-payee's notes appear first even when empty; others appear after two characters.
+payee's notes lead; others fill empty fields and match from character one.
 Tab completes the ⇥ row; → takes end ghost text; Ctrl+N/P or ↓/↑ selects; Enter
 saves exactly. `/` searches subscriptions by title/needle; arrows or Ctrl+N/P
 move, Enter links, Escape returns. Resolution ranks record, needle, amount

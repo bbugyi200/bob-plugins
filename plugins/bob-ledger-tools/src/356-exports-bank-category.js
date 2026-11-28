@@ -49,7 +49,6 @@ try {
       bankNoteStagePreview,
       BANK_NOTE_SUGGEST_LIMIT,
       BANK_NOTE_SUGGEST_HALF_LIFE_DAYS,
-      BANK_NOTE_SUGGEST_GLOBAL_MIN,
       bankNoteFold,
       bankNoteMerchantKey,
       bankNoteMerchantLabel,

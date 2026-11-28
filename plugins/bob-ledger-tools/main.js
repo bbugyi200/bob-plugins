@@ -100698,7 +100698,6 @@ function bankNoteStagePreview(input = {}) {
 
 const BANK_NOTE_SUGGEST_LIMIT = 4;
 const BANK_NOTE_SUGGEST_HALF_LIFE_DAYS = 30;
-const BANK_NOTE_SUGGEST_GLOBAL_MIN = 2;
 
 function bankNoteFold(value) {
   return String(value === null || value === undefined ? "" : value)
@@ -100876,8 +100875,7 @@ function bankNoteSuggest({ library, query, row, limit } = {}) {
     const affineUses = merchantKey ? uses.filter((use) => use.merchantKey === merchantKey) : [];
     const affine = affineUses.length > 0;
     const matchClass = empty ? 0 : bankNoteQueryMatch(key, foldedQuery);
-    if (empty ? !affine : matchClass === null) continue;
-    if (!empty && !affine && Array.from(foldedQuery.trim()).length < BANK_NOTE_SUGGEST_GLOBAL_MIN) continue;
+    if (!empty && matchClass === null) continue;
     const displayUse = bankNoteLatest(uses);
     const metaUses = affine ? affineUses : uses;
     const recentMetaUse = bankNoteLatest(metaUses);
@@ -100913,8 +100911,14 @@ function bankNoteSuggest({ library, query, row, limit } = {}) {
   }
   candidates.sort((left, right) => {
     if (empty) {
-      if (left.affinityScore !== right.affinityScore) return right.affinityScore - left.affinityScore;
-      const dateOrder = bankNoteUseOrder(left.lastAffineUse, right.lastAffineUse);
+      if (left.affine !== right.affine) return left.affine ? -1 : 1;
+      if (left.affine) {
+        if (left.affinityScore !== right.affinityScore) return right.affinityScore - left.affinityScore;
+        const dateOrder = bankNoteUseOrder(left.lastAffineUse, right.lastAffineUse);
+        return dateOrder || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
+      }
+      if (left.score !== right.score) return right.score - left.score;
+      const dateOrder = bankNoteUseOrder(left.lastUse, right.lastUse);
       return dateOrder || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
     }
     if (left.matchClass !== right.matchClass) return left.matchClass - right.matchClass;
@@ -100941,6 +100945,7 @@ function bankNoteSuggestGhost({ rows, value, selectedKey, selectionStart, select
   const top = Array.isArray(rows) ? rows[0] : null;
   const field = String(value === null || value === undefined ? "" : value);
   if (!top || top.matchClass !== 0 || typeof top.text !== "string") return null;
+  if (!field && top.affine !== true) return null;
   if (top.text.slice(0, field.length).toLowerCase() !== field.toLowerCase()) return null;
   if (typeof selectionStart === "number" && selectionStart !== field.length) return null;
   if (typeof selectionEnd === "number" && selectionEnd !== field.length) return null;
@@ -219868,7 +219873,6 @@ try {
       bankNoteStagePreview,
       BANK_NOTE_SUGGEST_LIMIT,
       BANK_NOTE_SUGGEST_HALF_LIFE_DAYS,
-      BANK_NOTE_SUGGEST_GLOBAL_MIN,
       bankNoteFold,
       bankNoteMerchantKey,
       bankNoteMerchantLabel,

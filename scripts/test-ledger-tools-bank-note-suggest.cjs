@@ -89,26 +89,61 @@ test("dedupe keeps the spelling from the newest use and drops the card row itsel
   assert.deepEqual(h.bankNoteSuggest({ library: onlySelf, query: "", row }), []);
 });
 
-test("empty query shows only affine notes and frecency beats a newer one-off", () => {
+test("empty query leads with affine notes then fills remaining slots from other payees", () => {
   const entries = [
     entry("Ask Kelly?", "2026-11-22", "Amazon Reta* Pd4tc", "bank/2026-10.md", 11),
     entry("Ask Kelly?", "2026-11-23", "Amazon Reta* Re4tc", "bank/2026-10.md", 12),
     entry("Ask Kelly?", "2026-11-24", "AMAZON RETA*BV5NH", "bank/2026-11.md", 2),
     entry("Ask Kelly?", "2026-11-24", "Amazon Reta* Xe4tc", "bank/2026-11.md", 3),
     entry("Ask Karen", "2026-11-25", "Amazon Reta* Be4tc", "bank/2026-11.md", 4),
-    entry("Cafe lunch", "2026-11-25", "Corner Cafe", "bank/2026-11.md", 5),
+    entry("Cafe lunch", "2026-11-20", "Corner Cafe", "bank/2026-11.md", 5),
+    entry("Cafe lunch", "2026-11-25", "Corner Cafe", "bank/2026-11.md", 6),
+    entry("Tie late", "2026-11-24", "Other Shop", "bank/2026-11.md", 20),
+    entry("Tie early", "2026-11-24", "Other Shop", "bank/2026-11.md", 10),
+    entry("Ancient", "2026-11-01", "Other Shop", "bank/2026-11.md", 1),
   ];
   const rows = h.bankNoteSuggest({
     library: library(entries),
     query: "",
     row: { path: "bank/2026-11.md", line: 99, date: "2026-11-25", payee: "Amazon Reta* Ue4v4" },
   });
-  assert.deepEqual(rows.map((row) => row.text), ["Ask Kelly?", "Ask Karen"]);
+  assert.deepEqual(rows.map((row) => row.text), ["Ask Kelly?", "Ask Karen", "Cafe lunch", "Tie late"]);
   assert.equal(rows[0].affine, true);
   assert.equal(rows[0].meta, "4× · Nov 24");
+  assert.equal(rows[1].affine, true);
+  assert.equal(rows[2].affine, false);
+  assert.equal(rows[3].affine, false);
+  assert.equal(rows.length, 4);
 });
 
-test("query classes, affinity, exact match, two-character global minimum, and four-row limit", () => {
+test("empty query on a cold payee fills with other payees' notes, capped at 4", () => {
+  const row = { path: "bank/2026-11.md", line: 40, date: "2026-11-27", payee: "Total Wine 304 Dig" };
+  const entries = [
+    entry("Ask Kelly?", "2026-11-22", "Amazon Reta* Pd4tc", "bank/2026-11.md", 10),
+    entry("Ask Kelly?", "2026-11-23", "Amazon Reta* Re4tc", "bank/2026-11.md", 11),
+    entry("Ask Kelly?", "2026-11-24", "Amazon Reta* Xe4tc", "bank/2026-11.md", 12),
+    entry("Ask Kelly?", "2026-11-25", "Amazon Reta* Ue4v4", "bank/2026-11.md", 13),
+    entry("Aligator toy for Lenard!", "2026-11-27", "Amazon Mark", "bank/2026-11.md", 20),
+    entry("Great Tacos!", "2026-11-23", "La Malinche Restau", "bank/2026-11.md", 21),
+    entry("Binoculars for Abby", "2026-11-23", "Amazon Reta* Pd4tc", "bank/2026-11.md", 22),
+    entry("Kelly sent me an email", "2026-11-20", "Amazon Reta* Pd4tc", "bank/2026-11.md", 23),
+    entry("Own wine note", "2026-11-27", row.payee, row.path, row.line),
+  ];
+  const rows = h.bankNoteSuggest({ library: library(entries), query: "", row });
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0].text, "Ask Kelly?");
+  assert.equal(rows[0].meta, "Amazon Reta · 4× · Nov 25");
+  assert.equal(rows[0].affine, false);
+  assert.deepEqual(rows.slice(1).map((item) => item.text), [
+    "Aligator toy for Lenard!",
+    "Binoculars for Abby",
+    "Great Tacos!",
+  ]);
+  assert.ok(rows.every((item) => item.affine === false));
+  assert.ok(!rows.some((item) => item.text === "Own wine note"));
+});
+
+test("query classes, affinity, exact match, one-character global matches, and four-row limit", () => {
   const entries = [
     entry("Ask Kelly?", "2026-11-24", "Amazon Reta* Pd4tc", "bank/2026-11.md", 1),
     entry("Ask dinner", "2026-11-24", "Amazon Reta* Re4tc", "bank/2026-11.md", 2),
@@ -122,8 +157,10 @@ test("query classes, affinity, exact match, two-character global minimum, and fo
   ];
   const row = { path: "bank/2026-11.md", line: 99, date: "2026-11-25", payee: "Amazon Reta* Ue4v4" };
   const oneCharacter = h.bankNoteSuggest({ library: library(entries), query: "a", row });
-  assert.ok(oneCharacter.every((item) => item.affine));
-  assert.ok(!oneCharacter.some((item) => item.text === "Abby gift"));
+  assert.ok(oneCharacter.some((item) => item.text === "Abby gift"));
+  const firstNonAffine = oneCharacter.findIndex((item) => !item.affine);
+  assert.ok(firstNonAffine > 0);
+  assert.ok(oneCharacter.slice(0, firstNonAffine).every((item) => item.affine));
   const trailing = h.bankNoteSuggest({ library: library(entries), query: "Ask ", row });
   assert.deepEqual(trailing.slice(0, 2).map((item) => item.text), ["Ask dinner", "Ask Kelly?"]);
   assert.deepEqual(trailing.slice(0, 2).map((item) => item.affine), [true, true]);
@@ -155,13 +192,17 @@ test("word-boundary matches follow prefix matches and affine rows lead each clas
 });
 
 test("ghost obeys prefix, class, selection, caret, and overflow rules", () => {
-  const rows = [{ key: "ask kelly?", text: "Ask Kelly?", matchClass: 0 }];
+  const rows = [{ key: "ask kelly?", text: "Ask Kelly?", matchClass: 0, affine: true }];
+  const otherTop = [{ key: "ask kelly?", text: "Ask Kelly?", matchClass: 0, affine: false }];
   assert.equal(h.bankNoteSuggestGhost({ rows, value: "Ask", selectionStart: 3, selectionEnd: 3 }).text, " Kelly?");
   assert.equal(h.bankNoteSuggestGhost({ rows, value: "ask", selectionStart: 3, selectionEnd: 3 }).text, " Kelly?");
   assert.equal(h.bankNoteSuggestGhost({ rows: [{ ...rows[0], matchClass: 1 }], value: "Ask" }), null);
   assert.equal(h.bankNoteSuggestGhost({ rows, value: "Ask", selectedKey: rows[0].key }), null);
   assert.equal(h.bankNoteSuggestGhost({ rows, value: "Ask", selectionStart: 1, selectionEnd: 1 }), null);
   assert.equal(h.bankNoteSuggestGhost({ rows, value: "Ask", scrollWidth: 101, clientWidth: 100 }), null);
+  assert.equal(h.bankNoteSuggestGhost({ rows: otherTop, value: "" }), null);
+  assert.equal(h.bankNoteSuggestGhost({ rows, value: "", selectionStart: 0, selectionEnd: 0 }).text, "Ask Kelly?");
+  assert.equal(h.bankNoteSuggestGhost({ rows: otherTop, value: "Ask", selectionStart: 3, selectionEnd: 3 }).text, " Kelly?");
 });
 
 test("selection steps by key, wraps through the typed query, and restarts from that query", () => {

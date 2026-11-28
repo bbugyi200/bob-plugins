@@ -271,7 +271,7 @@ test("past-note options, ghost, Tab completion, ARIA, and Enter save the visible
   assert.equal(field.getAttribute("aria-autocomplete"), "list");
   assert.equal(field.getAttribute("aria-expanded"), "true");
   assert.equal(field.getAttribute("aria-controls"), "bob-bank-category-note-options");
-  assert.equal(card.content.querySelectorAll('[role="option"]').length, 2);
+  assert.equal(card.content.querySelectorAll('[role="option"]').length, 3);
   assert.equal(field.getAttribute("aria-activedescendant"), null);
   assert.equal(field.getAttribute("placeholder"), "");
   assert.equal(card.content.querySelector(".bob-bank-category-note-ghost-tail").textContent, "Ask Kelly?");
@@ -343,6 +343,28 @@ test("right accepts the ghost only at the end and stays native in the middle", a
   await middle.modal.onKeyDown(native);
   assert.equal(native.defaultPrevented, false);
   assert.equal(middle.modal.noteStage.query, "Ask");
+});
+
+test("a cold payee shows other payees' notes without a ghost", async () => {
+  const card = cardOn(4);
+  await card.modal.onKeyDown(keyEvent(" "));
+  const field = input(card);
+  const options = card.content.querySelectorAll('[role="option"]');
+  assert.ok(options.length > 0);
+  const merchants = card.content.querySelectorAll(".bob-bank-category-note-option-merchant")
+    .map((node) => node.textContent);
+  assert.ok(merchants.includes("Amazon Reta"));
+  assert.equal(merchants.length, options.length, "every filled row names its merchant");
+  assert.equal(field.getAttribute("placeholder"), "What was this for?");
+  assert.equal(card.content.querySelector(".bob-bank-category-note-ghost-tail"), null);
+  assert.equal(card.content.querySelector(".bob-bank-category-keys").textContent,
+    "⇥ complete · ⌃N/⌃P choose · ↵ back · esc back");
+  const tab = keyEvent("Tab", { target: field });
+  await card.modal.onKeyDown(tab);
+  assert.equal(tab.defaultPrevented, true);
+  assert.equal(field.value, "Ask Kelly?");
+  assert.equal(card.editor.replacements.length, 0, "Tab completes without saving");
+  assert.ok(card.modal.noteStage);
 });
 
 test("click completes a row without saving and an empty library preserves today's copy", async () => {
