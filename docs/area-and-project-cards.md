@@ -81,12 +81,15 @@ its lifecycle line visible.
 ## Child catalog cabinets
 
 Child catalogs render as [cabinets](cabinets.md) above the Properties
-cabinet: Areas, Projects, Notebooks, and Albums, each starting closed with an
-honest summary. Projects leads with the open count (`4 open · 4 closed`);
-Areas, Notebooks, and Albums keep `N <noun>s · K nested`. `_` with one extra
-toggles it at once; with two or more it arms the numbered pick. The stored
-callouts stay in the note and show in Source mode and every fail-open
-context. See [Cabinets](cabinets.md) for order, defaults, the pick, and
+cabinet: Areas, Projects, Notebooks, Albums, and Prose, each starting closed
+with an honest summary. Projects leads with the open count
+(`4 open · 4 closed`); Areas, Notebooks, and Albums keep `N <noun>s · K
+nested`; Prose leads with `1 prose note` or `N prose notes`. `_` with one
+extra toggles it at once; with two or more it arms the numbered pick. A card
+whose only extra is Prose toggles it with a single `_`. The stored callouts
+stay in the note and show in Source mode and every fail-open context; Prose
+has no stored callout and hides nothing. See [Cabinets](cabinets.md) for
+order, defaults, the pick, and
 absorption.
 
 ## Link-walk rail

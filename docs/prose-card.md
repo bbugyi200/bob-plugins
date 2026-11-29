@@ -42,6 +42,9 @@ findings. Outline rows show Bob's number only when numbering is on, the
 de-numbered title, and `≈ words` or `to write`. A jump checks Bob's saved line
 against the current buffer heading, then pairs by order with metadata-cache
 headings if the line no longer matches. Findings jump to their reported lines.
+The derived Prose [cabinet](cabinets.md) lists direct child prose notes above
+the Outline cabinet when any exist; it has no stored section and hides
+nothing.
 
 The card never computes counts, numbers, or stubs, starts Bob, or writes the vault.
 
@@ -49,7 +52,10 @@ The card never computes counts, numbers, or stubs, starts Bob, or writes the vau
 
 In Live Preview Vim normal mode, `=` focuses `title` (Add mode prefilled
 when missing), `+` opens the Property Editor, `-` toggles the Properties
-cabinet, and `_` toggles the Outline cabinet. The card owns only the inline title: every body
+cabinet, and `_` toggles the Outline cabinet — or arms the numbered pick when
+child prose notes add a Prose cabinet, with `1` and `__` still toggling
+Outline and `2` toggling Prose. A lone Prose cabinet toggles with a single
+`_`. The card owns only the inline title: every body
 heading is a numbered section and stays visible. Painting never spawns bob
 and never writes the vault. Source mode, embeds, hover, canvas, print,
 mobile, uncertain evidence, failed mounts, and unload keep or restore

@@ -24,6 +24,7 @@ family:
 | Projects | Projects | content | Area and Project cards |
 | Notebooks | Notebooks | content | Area and Project cards |
 | Albums | Albums | content | Area and Project cards |
+| Prose | Prose | content | Area, Project, and Prose cards |
 | Records | Records | content | Album cards |
 | Outline | Outline | content | Prose cards |
 | Schema | Schema | config | Album cards |
@@ -87,8 +88,9 @@ cabinets:
 Card-type keys are the property-card kinds (`album`, `record`, `day`,
 `week`, `quarter`, `year`, `bank`, `area`, `project`, `notebook`, `prose`,
 `ref`) plus `all`, with `article` as an alias of `prose`. Cabinet keys are
-`areas`, `projects`, `notebooks`, `albums`, `records`, `outline`, `schema`,
-`setup`, `properties`, plus `all`. Values are `open`, `closed`, or a mapping
+`areas`, `projects`, `notebooks`, `albums`, `prose`, `records`, `outline`,
+`schema`, `setup`, `properties`, plus `all`. `cabinets.prose.prose` means
+the Prose cabinet on prose cards. Values are `open`, `closed`, or a mapping
 with exactly one `open_up_to` key. Other mappings, bare numbers, quoted
 numbers, floats, negative numbers, and extra keys are invalid. Precedence,
 first match wins: (type, cabinet), then (type, `all`), then (`all`, cabinet),
@@ -130,7 +132,10 @@ callout stays in the Markdown, byte-for-byte bob's; only its rendered section
 mounted. Recognition mirrors `region.rs`: a malformed, duplicated, or
 ambiguous region is never absorbed, and a row that no longer looks
 machine-owned keeps the source visible. Every claim is fingerprinted and
-released on unmount, file change, mode change, and unload.
+released on unmount, file change, mode change, and unload. Prose is a derived
+cabinet with no stored catalog: it lists direct child prose notes from the
+tree index and stands in for no callout, so never generate a `## Prose`
+section for it.
 
 Fail-open is total: Source mode, embeds, hover previews, canvas, print,
 mobile, a failed mount, uncertain evidence, and any denied context show the

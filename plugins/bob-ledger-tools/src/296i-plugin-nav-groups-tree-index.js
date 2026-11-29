@@ -14,6 +14,7 @@ class BobLedgerToolsNavGroupsTreeMixin {
     if (typeof this.navGroupsTreeGeneration !== "number") this.navGroupsTreeGeneration = 0;
     this.navGroupsTreeTables = null;
     this.navGroupsTreeListeners = new Set();
+    this.navGroupsTreeBuiltListeners = new Set();
     this.navGroupsTreeWarmScheduled = false;
     const bump = () => {
       try {
@@ -67,6 +68,11 @@ class BobLedgerToolsNavGroupsTreeMixin {
         this.navGroupsTreeListeners.clear();
       }
     } catch (_) {}
+    try {
+      if (this.navGroupsTreeBuiltListeners && typeof this.navGroupsTreeBuiltListeners.clear === "function") {
+        this.navGroupsTreeBuiltListeners.clear();
+      }
+    } catch (_) {}
   }
 
   navGroupsTreeBumpGeneration() {
@@ -97,6 +103,35 @@ class BobLedgerToolsNavGroupsTreeMixin {
       return () => {
         try {
           this.navGroupsTreeListeners.delete(listener);
+        } catch (_) {}
+      };
+    } catch (_) {
+      return () => {};
+    }
+  }
+
+  navGroupsTreeNotifyBuilt() {
+    try {
+      const listeners = this.navGroupsTreeBuiltListeners;
+      if (!listeners || typeof listeners.forEach !== "function") return;
+      listeners.forEach((listener) => {
+        try {
+          if (typeof listener === "function") listener(this.navGroupsTreeGeneration);
+        } catch (_) {}
+      });
+    } catch (_) {}
+  }
+
+  navGroupsTreeOnBuilt(listener) {
+    try {
+      if (typeof listener !== "function") return () => {};
+      if (!this.navGroupsTreeBuiltListeners || typeof this.navGroupsTreeBuiltListeners.add !== "function") {
+        this.navGroupsTreeBuiltListeners = new Set();
+      }
+      this.navGroupsTreeBuiltListeners.add(listener);
+      return () => {
+        try {
+          this.navGroupsTreeBuiltListeners.delete(listener);
         } catch (_) {}
       };
     } catch (_) {
@@ -180,9 +215,80 @@ class BobLedgerToolsNavGroupsTreeMixin {
         tours: built.tours,
         builtGeneration: this.navGroupsTreeGeneration,
       };
+      try {
+        if (typeof this.navGroupsTreeNotifyBuilt === "function") this.navGroupsTreeNotifyBuilt();
+      } catch (_) {}
       return this.navGroupsTreeTables;
     } catch (_) {
       return { nodes: new Map(), rings: new Map(), tours: new Map(), builtGeneration: 0 };
+    }
+  }
+
+  // Read-only child accessor for the derived Prose cabinet. When the index
+  // is cold or stale, schedule a warm and return null (no cabinet, no flash).
+  // Otherwise return a frozen snapshot of the ring for (kind, parentPath) as
+  // { path, label } rows, or a frozen empty array. Reuses the index's parent
+  // resolution, exclusions, list-parent and cycle rejection, and ring order.
+  // Synchronous, never throws, never writes, never spawns.
+  navGroupsTreeChildrenOf(kind, parentPath) {
+    try {
+      if (typeof navGroupsTreeIsKind === "function" && !navGroupsTreeIsKind(kind)) {
+        return Object.freeze([]);
+      }
+      let fresh = false;
+      try {
+        fresh = typeof this.navGroupsTreeTablesFresh === "function"
+          ? this.navGroupsTreeTablesFresh() === true
+          : false;
+      } catch (_) {
+        fresh = false;
+      }
+      if (!fresh) {
+        try {
+          if (typeof this.navGroupsTreeScheduleWarm === "function") this.navGroupsTreeScheduleWarm();
+        } catch (_) {}
+        return null;
+      }
+      let normalized = "";
+      try {
+        normalized = typeof navGroupsNormalizePath === "function"
+          ? navGroupsNormalizePath(parentPath)
+          : String(parentPath || "");
+      } catch (_) {
+        normalized = "";
+      }
+      if (!normalized) return Object.freeze([]);
+      const tables = this.navGroupsTreeTables;
+      const rings = tables && tables.rings;
+      if (!rings || typeof rings.get !== "function") return Object.freeze([]);
+      let key = "";
+      try {
+        key = typeof navGroupsTreeRingKey === "function"
+          ? navGroupsTreeRingKey(kind, null, normalized)
+          : "";
+      } catch (_) {
+        key = "";
+      }
+      if (!key) return Object.freeze([]);
+      const ring = rings.get(key) || [];
+      const rows = [];
+      for (const member of ring) {
+        try {
+          if (!member || typeof member.path !== "string" || !member.path) continue;
+          let label = "";
+          try {
+            label = typeof member.label === "string" && member.label
+              ? member.label
+              : (typeof navGroupsTreeStem === "function" ? navGroupsTreeStem(member.path) : member.path);
+          } catch (_) {
+            label = member.path;
+          }
+          rows.push(Object.freeze({ path: member.path, label: String(label) }));
+        } catch (_) {}
+      }
+      return Object.freeze(rows);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -334,6 +440,9 @@ class BobLedgerToolsNavGroupsTreeMixin {
       tables.tours = navGroupsTreeBuildTours(tables.nodes, tables.rings);
       this.navGroupsTreeBumpGeneration();
       tables.builtGeneration = this.navGroupsTreeGeneration;
+      try {
+        if (typeof this.navGroupsTreeNotifyBuilt === "function") this.navGroupsTreeNotifyBuilt();
+      } catch (_) {}
     } catch (_) {}
   }
 }

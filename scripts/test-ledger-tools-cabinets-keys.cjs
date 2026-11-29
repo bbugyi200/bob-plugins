@@ -348,3 +348,68 @@ test("pick disarms on release and leaves no overlay or scope behind", () => {
   H.propertyCardCabinetStateResetForTests();
   H.propertyCardCabinetPickResetForTests();
 });
+
+test("outline routes through the delegated prose fold, whatever its role", () => {
+  H.propertyCardCabinetStateResetForTests();
+  H.propertyCardCabinetProvidersResetForTests();
+  H.propertyCardCabinetPickResetForTests();
+  H.propertyCardCabinetPickSetDelayForTests(0);
+  let folds = 0;
+  const unregister = H.propertyCardRegisterFoldKind({}, "prose", { toggle: () => { folds += 1; return true; } });
+  const { view, stack } = pickView([panelRow("outline", "Prose/note.md")], null, "Prose/note.md");
+  const plugin = fakePlugin();
+  const unmount = H.propertyCardCabinetRegisterMount(plugin, view, "Prose/note.md", stack, () => true);
+  assert.equal(H.propertyCardCabinetToggle(view, "outline"), true);
+  assert.equal(folds, 1);
+  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  assert.equal(folds, 2);
+  assert.equal(H.propertyCardCabinetPickActive(), false);
+  unmount();
+  unregister();
+  H.propertyCardCabinetProvidersReleasePlugin(plugin);
+  H.propertyCardCabinetStateResetForTests();
+  H.propertyCardCabinetPickResetForTests();
+});
+
+test("prose card pick: 1 and __ toggle Outline, 2 toggles Prose", () => {
+  H.propertyCardCabinetStateResetForTests();
+  H.propertyCardCabinetProvidersResetForTests();
+  H.propertyCardCabinetPickResetForTests();
+  H.propertyCardCabinetPickSetDelayForTests(0);
+  let folds = 0;
+  const unregister = H.propertyCardRegisterFoldKind({}, "prose", { toggle: () => { folds += 1; return true; } });
+  const rows = [panelRow("prose", "Prose/note.md"), panelRow("outline", "Prose/note.md")];
+  const { view, stack } = pickView(rows, null, "Prose/note.md");
+  const plugin = fakePlugin();
+  H.propertyCardRegisterCabinetProvider(plugin, "prose", { applies: () => ({ summary: "1" }), buildBody() {}, paintKey: () => "prose" });
+  const unmount = H.propertyCardCabinetRegisterMount(plugin, view, "Prose/note.md", stack, () => true);
+  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  assert.equal(H.propertyCardCabinetPickActive(), true);
+  const snap = H.propertyCardCabinetPickSnapshotForTests();
+  assert.deepEqual(snap.snapshot.map((row) => row.kind).sort(), ["outline", "prose"]);
+  const byKind = new Map(snap.snapshot.map((row) => [row.kind, row.number]));
+  assert.equal(byKind.get("outline"), 1);
+  assert.equal(byKind.get("prose"), 2);
+  H.propertyCardCabinetPickOnCaptureKey(keyEvent("1"));
+  assert.equal(folds, 1);
+  assert.equal(rows[1].button.clicks, 0);
+  assert.equal(rows[0].button.clicks, 0);
+  assert.equal(H.propertyCardCabinetPickActive(), false);
+
+  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  H.propertyCardCabinetPickOnCaptureKey(keyEvent("2"));
+  assert.equal(rows[0].button.clicks, 1);
+  assert.equal(folds, 1);
+  assert.equal(H.propertyCardCabinetPickActive(), false);
+
+  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  H.propertyCardCabinetPickOnCaptureKey(keyEvent("_"));
+  assert.equal(folds, 2);
+  assert.equal(H.propertyCardCabinetPickActive(), false);
+
+  unmount();
+  unregister();
+  H.propertyCardCabinetProvidersReleasePlugin(plugin);
+  H.propertyCardCabinetStateResetForTests();
+  H.propertyCardCabinetPickResetForTests();
+});

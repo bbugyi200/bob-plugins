@@ -1,0 +1,491 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const Module = require("node:module");
+const test = require("node:test");
+
+class TestPlugin {
+  constructor(app) { this.app = app; }
+}
+
+const originalLoad = Module._load;
+Module._load = function loadObsidianStubs(request, parent, isMain) {
+  if (request === "obsidian") {
+    return {
+      MarkdownRenderChild: class {},
+      MarkdownView: class {},
+      Modal: class {},
+      Notice: class { constructor() {} },
+      Plugin: TestPlugin,
+      Platform: { isDesktopApp: true },
+      normalizePath: (value) => value,
+      parseYaml: () => ({}),
+    };
+  }
+  if (request === "@codemirror/state") return { Prec: { highest: (value) => value } };
+  if (request === "@codemirror/view") return { EditorView: class {}, keymap: { of: (value) => value } };
+  if (request === "@codemirror/language") return { syntaxTree: () => ({ resolveInner: () => null }) };
+  return originalLoad.call(this, request, parent, isMain);
+};
+
+let LedgerToolsPlugin;
+try {
+  LedgerToolsPlugin = require("../plugins/bob-ledger-tools/main.js");
+} finally {
+  Module._load = originalLoad;
+}
+
+const { helpers: H } = LedgerToolsPlugin;
+
+const TODAY = "2026-11-21";
+
+function areaNote(parent) {
+  return { frontmatter: { type: "[[area]]", ...(parent === undefined ? {} : { parent }) } };
+}
+
+function projectNote(parent, task = " ") {
+  return {
+    frontmatter: { type: "[[project]]", ...(parent === undefined ? {} : { parent }) },
+    blocks: { prj: { position: { start: { line: 0 } } } },
+    listItems: [{ position: { start: { line: 0 } }, task }],
+  };
+}
+
+function proseNote(parent, { title = null, alias = null, summary = null } = {}) {
+  return {
+    frontmatter: {
+      type: "[[prose]]",
+      ...(parent === undefined ? {} : { parent }),
+      ...(title === null ? {} : { title }),
+      ...(alias === null ? {} : { aliases: [alias] }),
+      ...(summary === null ? {} : { summary }),
+    },
+  };
+}
+
+function articleNote(parent, opts = {}) {
+  const note = proseNote(parent, opts);
+  note.frontmatter.type = "[[article]]";
+  return note;
+}
+
+function notebookNote(parent) {
+  return { frontmatter: { type: "[[notebook]]", ...(parent === undefined ? {} : { parent }) } };
+}
+
+function makeHarness(fixtures, { today = TODAY } = {}) {
+  const files = new Set();
+  const caches = new Map();
+  for (const [path, spec] of Object.entries(fixtures)) {
+    files.add(path);
+    caches.set(path, {
+      frontmatter: spec && spec.frontmatter ? spec.frontmatter : {},
+      headings: spec && Array.isArray(spec.headings) ? spec.headings : [],
+      blocks: spec && spec.blocks ? spec.blocks : {},
+      listItems: spec && Array.isArray(spec.listItems) ? spec.listItems : [],
+    });
+  }
+  const vaultHandlers = {};
+  const metaHandlers = {};
+  const layoutCallbacks = [];
+  const onList = (table) => (event, callback) => {
+    table[event] = table[event] || [];
+    table[event].push(callback);
+    return { event, callback };
+  };
+  const fireAll = (table) => (event, ...args) => {
+    for (const callback of table[event] || []) callback(...args);
+  };
+  function resolveLink(target, sourcePath) {
+    const clean = String(target || "").replace(/\.md$/i, "");
+    const dir = String(sourcePath || "").split("/").slice(0, -1).join("/");
+    const direct = [];
+    if (dir) direct.push(dir + "/" + clean + ".md");
+    direct.push(clean + ".md");
+    for (const candidate of direct) {
+      if (files.has(candidate)) return { path: candidate };
+    }
+    const base = (clean.split("/").pop() || "") + ".md";
+    const hits = [...files].filter((path) => path === base || path.endsWith("/" + base)).sort();
+    return hits.length > 0 ? { path: hits[0] } : null;
+  }
+  const app = {
+    workspace: { onLayoutReady(callback) { layoutCallbacks.push(callback); } },
+    vault: {
+      getAbstractFileByPath: (path) => (files.has(path) ? { path } : null),
+      getMarkdownFiles: () => [...files].map((path) => ({ path })),
+      on: onList(vaultHandlers),
+    },
+    metadataCache: {
+      getFileCache: (file) => {
+        const path = file && typeof file.path === "string" ? file.path : "";
+        return caches.get(path) || null;
+      },
+      getFirstLinkpathDest: (target, sourcePath) => resolveLink(target, sourcePath),
+      on: onList(metaHandlers),
+    },
+  };
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  plugin.app = app;
+  plugin.addCommand = () => {};
+  plugin.registerEvent = (reference) => reference;
+  plugin.navGroupsTodayOverride = today;
+  plugin.setupNavGroups();
+  return {
+    plugin, app, files, caches,
+    fireLayoutReady() { for (const callback of layoutCallbacks.splice(0)) callback(); },
+    fireVault: fireAll(vaultHandlers),
+    fireMetaChanged: fireAll(metaHandlers),
+    setCache(path, spec) {
+      caches.set(path, {
+        frontmatter: spec && spec.frontmatter ? spec.frontmatter : {},
+        headings: spec && Array.isArray(spec.headings) ? spec.headings : [],
+        blocks: spec && spec.blocks ? spec.blocks : {},
+        listItems: spec && Array.isArray(spec.listItems) ? spec.listItems : [],
+      });
+    },
+    addFile(path, spec) {
+      files.add(path);
+      caches.set(path, {
+        frontmatter: spec && spec.frontmatter ? spec.frontmatter : {},
+        headings: spec && Array.isArray(spec.headings) ? spec.headings : [],
+        blocks: spec && spec.blocks ? spec.blocks : {},
+        listItems: spec && Array.isArray(spec.listItems) ? spec.listItems : [],
+      });
+    },
+  };
+}
+
+function resetProse() {
+  H.propertyCardCabinetProvidersResetForTests();
+  H.propertyCardCabinetStateResetForTests();
+  H.cabinetProseResetForTests();
+}
+
+function registerProse(plugin) {
+  const release = H.cabinetProseRegisterProvider(plugin);
+  assert.equal(typeof release, "function");
+  return release;
+}
+
+function warm(plugin) {
+  plugin.navGroupsTreeEnsureBuilt();
+}
+
+test("prose kind sits at rank 45 and keeps fold mapping", () => {
+  assert.equal(H.PROPERTY_CARD_CABINET_KINDS.prose.rank, 45);
+  assert.equal(H.PROPERTY_CARD_CABINET_KINDS.prose.noun, "Prose");
+  assert.equal(H.PROPERTY_CARD_CABINET_KINDS.prose.role, "content");
+  assert.deepEqual(H.propertyCardCabinetOrder(["outline", "prose", "records", "albums"]), ["albums", "prose", "records", "outline"]);
+  assert.equal(H.propertyCardCabinetKindForFold("prose"), "outline");
+});
+
+test("childrenOf returns direct children only, never grandchildren", () => {
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "kid-a.md": proseNote("[[Areas/work]]", { title: "Kid A" }),
+    "kid-b.md": proseNote("[[Areas/work]]", { title: "Kid B" }),
+    "grand.md": proseNote("[[kid-a]]", { title: "Grand" }),
+  });
+  warm(h.plugin);
+  const rows = h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md");
+  assert.ok(Array.isArray(rows));
+  assert.deepEqual(rows.map((row) => row.path).sort(), ["kid-a.md", "kid-b.md"]);
+  assert.equal(Object.isFrozen(rows), true);
+  const kids = h.plugin.navGroupsTreeChildrenOf("prose", "kid-a.md");
+  assert.deepEqual(kids.map((row) => row.path), ["grand.md"]);
+});
+
+test("legacy article children count as prose", () => {
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "old.md": articleNote("[[Areas/work]]", { title: "Old" }),
+  });
+  warm(h.plugin);
+  const rows = h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md");
+  assert.deepEqual(rows.map((row) => row.path), ["old.md"]);
+});
+
+test("duplicate basenames both appear", () => {
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "a/note.md": proseNote("[[Areas/work]]", { title: "Note A" }),
+    "b/note.md": proseNote("[[Areas/work]]", { title: "Note B" }),
+  });
+  warm(h.plugin);
+  const rows = h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md");
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((row) => row.path).sort(), ["a/note.md", "b/note.md"]);
+});
+
+test("missing, list, self, and cyclic parents never join a ring", () => {
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "orphan.md": proseNote("[[missing-parent]]", { title: "Orphan" }),
+    "listed.md": { frontmatter: { type: "[[prose]]", parent: ["[[Areas/work]]", "[[other]]"] } },
+    "self.md": proseNote("[[self]]", { title: "Self" }),
+    "y.md": proseNote("[[z]]", { title: "Y" }),
+    "z.md": proseNote("[[y]]", { title: "Z" }),
+    "other.md": areaNote("[[area]]"),
+  });
+  warm(h.plugin);
+  const rows = h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md");
+  assert.deepEqual(rows, []);
+  assert.deepEqual(h.plugin.navGroupsTreeChildrenOf("prose", "missing-parent.md"), []);
+  assert.deepEqual(h.plugin.navGroupsTreeChildrenOf("prose", "self.md"), []);
+});
+
+test("done and _templates children are excluded", () => {
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "done/kid.md": proseNote("[[Areas/work]]", { title: "Done Kid" }),
+    "_templates/kid.md": proseNote("[[Areas/work]]", { title: "Template Kid" }),
+    "real.md": proseNote("[[Areas/work]]", { title: "Real" }),
+  });
+  warm(h.plugin);
+  const rows = h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md");
+  assert.deepEqual(rows.map((row) => row.path), ["real.md"]);
+});
+
+test("children follow ring order (folded label, then path)", () => {
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "z.md": proseNote("[[Areas/work]]", { title: "apple" }),
+    "a.md": proseNote("[[Areas/work]]", { title: "Zebra" }),
+    "m.md": proseNote("[[Areas/work]]", { title: "mango" }),
+  });
+  warm(h.plugin);
+  const rows = h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md");
+  assert.deepEqual(rows.map((row) => row.path), ["z.md", "m.md", "a.md"]);
+});
+
+test("labels follow the prose title rule and snapshots are frozen", () => {
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "titled.md": proseNote("[[Areas/work]]", { title: "Explicit" }),
+    "aliased.md": proseNote("[[Areas/work]]", { alias: "Alias Name" }),
+    "stemmed.md": proseNote("[[Areas/work]]"),
+  });
+  warm(h.plugin);
+  const rows = h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md");
+  const byPath = new Map(rows.map((row) => [row.path, row.label]));
+  assert.equal(byPath.get("titled.md"), "Explicit");
+  assert.equal(byPath.get("aliased.md"), "Alias Name");
+  assert.equal(byPath.get("stemmed.md"), "stemmed");
+  for (const row of rows) assert.equal(Object.isFrozen(row), true);
+});
+
+test("empty ring and cold index give no cabinet, then the cabinet mounts after warm", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "kid.md": proseNote("[[Areas/work]]", { title: "Kid" }),
+  });
+  registerProse(h.plugin);
+  const cold = h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md");
+  assert.equal(cold, null);
+  const coldApplies = H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" });
+  assert.equal(coldApplies, null);
+  warm(h.plugin);
+  const applies = H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" });
+  assert.ok(applies);
+  assert.equal(applies.summary, "1 prose note");
+  assert.equal(applies.count, 1);
+  const key = H.cabinetProsePaintKeyFor(h.plugin, "Areas/work.md");
+  assert.match(key, /kid\.md/);
+  resetProse();
+});
+
+test("species gating: no cabinet on notebook, ref, or day cards", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "Notes/parent.md": notebookNote("[[area]]"),
+    "kid.md": proseNote("[[Notes/parent]]", { title: "Kid" }),
+  });
+  warm(h.plugin);
+  registerProse(h.plugin);
+  assert.equal(H.cabinetProseAppliesFor(h.plugin, { path: "Notes/parent.md", species: "notebook" }), null);
+  assert.equal(H.cabinetProseAppliesFor(h.plugin, { path: "Notes/parent.md", species: "ref" }), null);
+  assert.equal(H.cabinetProseAppliesFor(h.plugin, { path: "Notes/parent.md", species: "day" }), null);
+  assert.equal(H.cabinetProseAppliesFor(h.plugin, { path: "", species: "area" }), null);
+  resetProse();
+});
+
+test("applies counts direct children on area, project, and prose hosts", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "Projects/p.md": projectNote("[[Areas/work]]"),
+    "Prose/parent.md": proseNote("[[Areas/work]]", { title: "Parent" }),
+    "a.md": proseNote("[[Areas/work]]", { title: "A" }),
+    "b.md": proseNote("[[Areas/work]]", { title: "B" }),
+    "c.md": proseNote("[[Projects/p]]", { title: "C" }),
+    "d.md": proseNote("[[Prose/parent]]", { title: "D" }),
+  });
+  warm(h.plugin);
+  registerProse(h.plugin);
+  const areaApplies = H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" });
+  assert.equal(areaApplies.count, 3);
+  assert.equal(areaApplies.summary, "3 prose notes");
+  const projectApplies = H.cabinetProseAppliesFor(h.plugin, { path: "Projects/p.md", species: "project" });
+  assert.equal(projectApplies.count, 1);
+  const proseApplies = H.cabinetProseAppliesFor(h.plugin, { path: "Prose/parent.md", species: "prose" });
+  assert.equal(proseApplies.count, 1);
+  resetProse();
+});
+
+test("paintKey tracks the child digest so membership changes rebuild", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "a.md": proseNote("[[Areas/work]]", { title: "A" }),
+  });
+  warm(h.plugin);
+  registerProse(h.plugin);
+  H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" });
+  const before = H.cabinetProsePaintKeyFor(h.plugin, "Areas/work.md");
+  h.addFile("b.md", proseNote("[[Areas/work]]", { title: "B" }));
+  h.plugin.navGroupsTreeHandleChanged({ path: "b.md" }, h.caches.get("b.md"));
+  h.plugin.navGroupsTreeEnsureBuilt();
+  const afterChildren = h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md");
+  assert.equal(afterChildren.length, 2);
+  H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" });
+  const after = H.cabinetProsePaintKeyFor(h.plugin, "Areas/work.md");
+  assert.notEqual(before, after);
+  resetProse();
+});
+
+test("reparenting repaints both parent cards", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/a.md": areaNote("[[area]]"),
+    "Areas/b.md": areaNote("[[area]]"),
+    "kid.md": proseNote("[[Areas/a]]", { title: "Kid" }),
+  });
+  warm(h.plugin);
+  registerProse(h.plugin);
+  H.cabinetProseAppliesFor(h.plugin, { path: "Areas/a.md", species: "area" });
+  H.cabinetProseAppliesFor(h.plugin, { path: "Areas/b.md", species: "area" });
+  const repaints = [];
+  const fakeView = (name) => ({ name, dom: {} });
+  const viewA = fakeView("a");
+  const viewB = fakeView("b");
+  const stackA = { isConnected: true, dispatchEvent: () => true, ownerDocument: { defaultView: {} } };
+  const stackB = { isConnected: true, dispatchEvent: () => true, ownerDocument: { defaultView: {} } };
+  H.propertyCardCabinetRegisterMount(h.plugin, viewA, "Areas/a.md", stackA, () => { repaints.push("a"); return true; });
+  H.propertyCardCabinetRegisterMount(h.plugin, viewB, "Areas/b.md", stackB, () => { repaints.push("b"); return true; });
+  h.setCache("kid.md", proseNote("[[Areas/b]]", { title: "Kid" }));
+  h.plugin.navGroupsTreeHandleChanged({ path: "kid.md" }, h.caches.get("kid.md"));
+  h.plugin.navGroupsTreeEnsureBuilt();
+  assert.deepEqual(repaints.sort(), ["a", "b"]);
+  const requested = H.cabinetProseHandleBuilt(h.plugin);
+  assert.equal(requested, 0);
+  const afterA = H.cabinetProseAppliesFor(h.plugin, { path: "Areas/a.md", species: "area" });
+  const afterB = H.cabinetProseAppliesFor(h.plugin, { path: "Areas/b.md", species: "area" });
+  assert.equal(afterA, null);
+  assert.equal(afterB.count, 1);
+  resetProse();
+});
+
+test("count feeds the latch: open_up_to 5 stays open after a sixth arrives", () => {
+  resetProse();
+  H.resetPropertyCardCabinetDefaultsCache();
+  let stat = { mtimeMs: 1, size: 10 };
+  const parsed = { cabinets: { area: { prose: { open_up_to: 5 } } } };
+  const options = (count) => ({
+    configPath: "/tmp/cabinet-prose-latch/config.yml",
+    fsModule: { readFileSync: () => "dummy", statSync: () => ({ ...stat }) },
+    parseYaml: () => parsed,
+    species: "area",
+    count,
+  });
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/latch.md", "prose", options(3)), true);
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/latch.md", "prose", options(6)), true,
+    "a count change alone never re-folds the cabinet");
+  H.propertyCardCabinetSetOpen("Areas/latch.md", "prose", false);
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/latch.md", "prose", options(3)), false,
+    "an explicit session choice wins over the latch");
+  resetProse();
+  H.resetPropertyCardCabinetDefaultsCache();
+});
+
+test("buildBody renders one row per child with links and deks", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "b.md": proseNote("[[Areas/work]]", { title: "Bee", summary: "A dek" }),
+    "a.md": proseNote("[[Areas/work]]", { title: "Ay" }),
+  });
+  warm(h.plugin);
+  registerProse(h.plugin);
+  const applies = H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" });
+  assert.equal(applies.count, 2);
+  const doc = {
+    createElement: (tag) => new FakeNode(tag, doc),
+    createTextNode: (text) => ({ nodeType: 3, textContent: String(text), parentNode: null }),
+  };
+  const container = new FakeNode("div", doc);
+  H.cabinetProseBuildBody(h.plugin, { doc, path: "Areas/work.md", container });
+  const items = container.children.filter((node) => node.tag === "ul")[0]?.children || [];
+  assert.equal(items.length, 2);
+  const byHref = new Map();
+  for (const item of items) {
+    const link = item.children.find((node) => node.tag === "a");
+    byHref.set(link.attrs["data-href"], item);
+  }
+  assert.deepEqual([...byHref.keys()].sort(), ["a.md", "b.md"]);
+  const beeRow = byHref.get("b.md");
+  const beeLink = beeRow.children.find((node) => node.tag === "a");
+  assert.match(beeLink.textContent, /Bee/);
+  const dek = beeRow.children.find((node) => node.tag === "span");
+  assert.ok(dek);
+  assert.match(dek.textContent, /A dek/);
+  resetProse();
+});
+
+class FakeNode {
+  constructor(tag, doc) {
+    this.tag = tag;
+    this.ownerDocument = doc;
+    this.children = [];
+    this.attrs = {};
+    this.parentNode = null;
+    this.firstChild = null;
+    this.isConnected = true;
+    this.nodeType = 1;
+  }
+  get textContent() {
+    return this.children.map((child) => child.textContent || "").join("");
+  }
+  set textContent(value) {
+    this.children = [{ nodeType: 3, textContent: String(value), parentNode: this }];
+    this.firstChild = this.children[0];
+  }
+  setAttribute(name, value) { this.attrs[String(name)] = String(value); }
+  getAttribute(name) { return this.attrs[String(name)] ?? null; }
+  appendChild(child) {
+    child.parentNode = this;
+    this.children.push(child);
+    this.firstChild = this.children[0];
+    return child;
+  }
+  removeChild(child) {
+    const index = this.children.indexOf(child);
+    if (index >= 0) this.children.splice(index, 1);
+    this.firstChild = this.children[0] || null;
+    return child;
+  }
+  addEventListener() {}
+  querySelectorAll(selector) {
+    const out = [];
+    const visit = (node) => {
+      for (const child of node.children || []) {
+        if (selector === "a.internal-link" && child.tag === "a") out.push(child);
+        visit(child);
+      }
+    };
+    visit(this);
+    return out;
+  }
+}

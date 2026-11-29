@@ -12,10 +12,13 @@ function propertyCardCabinetToggle(view, kind) {
     const extra = collected.extras.find((row) => row.kind === kind);
     const spec = PROPERTY_CARD_CABINET_KINDS[kind];
     if (!extra || !spec) return false;
-    if (spec.role === "config") {
-      const foldKind = Object.keys(PROPERTY_CARD_CABINET_FOLD_KINDS)
-        .find((candidate) => PROPERTY_CARD_CABINET_FOLD_KINDS[candidate] === kind);
-      const registration = foldKind ? propertyCardFoldKinds.get(foldKind) : null;
+    // Any delegated fold routes through its fold registration whatever its
+    // cabinet role, so Outline (content-role, fold-owned) toggles the prose
+    // fold instead of falling through to the provider check below.
+    const foldKind = Object.keys(PROPERTY_CARD_CABINET_FOLD_KINDS)
+      .find((candidate) => PROPERTY_CARD_CABINET_FOLD_KINDS[candidate] === kind);
+    if (foldKind) {
+      const registration = propertyCardFoldKinds.get(foldKind);
       if (typeof registration?.toggle !== "function") return false;
       if (extra.open) propertyCardCabinetFocusHeadOnClose?.(extra.element, extra.element?.closest?.("[data-cabinet-kind]")?.querySelector?.(".bob-cabinet-drawer"));
       try {
