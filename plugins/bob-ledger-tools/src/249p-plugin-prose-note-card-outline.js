@@ -76,7 +76,10 @@ function proseNoteCardSectionLine(section, index, sourceText, headings) {
 
 function proseNoteCardFindView(plugin, path) {
   try {
-    const leaves = plugin?.app?.workspace?.getLeavesOfType?.("markdown") || [];
+    const workspace = plugin?.app?.workspace;
+    const activeView = workspace?.activeLeaf?.view || null;
+    if (activeView?.file?.path === path && activeView.editor) return activeView;
+    const leaves = workspace?.getLeavesOfType?.("markdown") || [];
     for (const leaf of leaves) {
       const view = leaf?.view;
       if (view?.file?.path === path && view.editor) return view;

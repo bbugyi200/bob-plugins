@@ -1979,12 +1979,15 @@ async function run(args) {
     const recordsScroll = await setActiveViewScroll(client, "bottom");
     const recordsTarget = await settleEvaluate(client, `(() => {
       const view = app.workspace.activeLeaf?.view;
-      const root = view?.previewMode?.containerEl || view?.containerEl;
-      const link = Array.from(root?.querySelectorAll?.("a.internal-link") || []).find((node) =>
-        (node.getAttribute("href") || "").includes("#Records") && String(node.textContent || "").includes("Jump to Records"));
+      const roots = [view?.previewMode?.containerEl, view?.containerEl, view?.contentEl, document].filter(Boolean);
+      const links = Array.from(new Set(roots.flatMap((root) => Array.from(root.querySelectorAll?.("a.internal-link, a[data-href]") || []))));
+      const link = links.find((node) => {
+        const href = node.getAttribute("data-href") || node.getAttribute("href") || "";
+        return href.toLowerCase().includes("#records") && String(node.textContent || "").includes("Jump to Records");
+      });
       if (!link) return null;
       const rect = link.getBoundingClientRect();
-      return { href: link.getAttribute("href"), text: String(link.textContent || "").trim(),
+      return { href: link.getAttribute("data-href") || link.getAttribute("href"), text: String(link.textContent || "").trim(),
         x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width, height: rect.height };
     })()`, (value) => Boolean(value && value.width > 0 && value.height > 0), 8_000);
     await client.evaluate(`(() => {

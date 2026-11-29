@@ -665,10 +665,13 @@ function propertyCardCabinetHostRevealNavigation(plugin, event) {
     // obsolete element even while it still reports a successful claim.
     const mode = active?.getMode?.() === "preview" ? "reading"
       : active?.getState?.().source ? "source" : "live";
-    const root = mode === "reading" ? (active?.previewMode?.containerEl || active?.containerEl)
-      : (active?.contentEl || active?.containerEl);
-    const panel = root?.querySelector?.(`.${PROPERTY_CARD_CABINET_STACK_CLASS} [data-cabinet-kind="${kind}"][data-cabinet-source="${activePath}"]`)
-      || root?.querySelector?.(`[data-cabinet-kind="${kind}"][data-cabinet-source="${activePath}"]`);
+    const roots = mode === "reading"
+      ? [active?.previewMode?.containerEl, active?.containerEl, active?.contentEl]
+      : [active?.contentEl, active?.containerEl, active?.editor?.cm?.dom];
+    const selector = `.${PROPERTY_CARD_CABINET_STACK_CLASS} [data-cabinet-kind="${kind}"][data-cabinet-source="${activePath}"], [data-cabinet-kind="${kind}"][data-cabinet-source="${activePath}"]`;
+    const panel = Array.from(new Set(roots.filter(Boolean)))
+      .map((root) => root?.querySelector?.(selector) || null)
+      .find((candidate) => candidate && candidate.isConnected !== false) || null;
     // A closed, lazy cabinet may not have claimed its stored section yet. A
     // same-note heading link still targets the mounted cabinet, so open it
     // before Obsidian scrolls to the now-redundant stored heading.

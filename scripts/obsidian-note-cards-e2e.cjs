@@ -937,7 +937,16 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
       target.row.click();
       await new Promise((resolve) => setTimeout(resolve, 600));
       const after = view?.editor?.getCursor?.() || null;
-      return { ok: true, before, after, target: { title: target.title, line: target.line } };
+      const path = view?.file?.path || "";
+      const matchingViews = (app.workspace.getLeavesOfType?.("markdown") || [])
+        .filter((leaf) => leaf?.view?.file?.path === path)
+        .map((leaf) => ({ active: leaf === app.workspace.activeLeaf,
+          cursor: leaf.view?.editor?.getCursor?.() || null }));
+      const snapshot = app.plugins.plugins["bob-articles"]?.api?.prose?.snapshot?.(path) || null;
+      const sectionLines = Array.isArray(snapshot?.outline?.sections)
+        ? snapshot.outline.sections.map((section) => ({ title: section?.title || "", line: section?.line ?? null })) : [];
+      return { ok: true, before, after, target: { title: target.title, line: target.line, sourceLine: target.line + 1 },
+        path, matchingViews, sectionLines };
     })()`, 15000).catch((error) => ({ ok: false, reason: String(error?.message || error) }));
     const jumpMissing = [];
     if (!jumpOk?.ok) jumpMissing.push("eval-failed:" + JSON.stringify(jumpOk));
