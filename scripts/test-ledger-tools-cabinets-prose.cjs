@@ -522,6 +522,73 @@ test("buildBody renders one row per child with links and deks", () => {
   resetProse();
 });
 
+test("card signatures gain the derived Prose key once a cold first paint's index warms", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "Prose/parent.md": proseNote("[[Areas/work]]", { title: "Parent" }),
+    "kid.md": proseNote("[[Prose/parent]]", { title: "Kid" }),
+  });
+  registerProse(h.plugin);
+  // Cold first paint: no cabinet, and both card signatures record the empty key.
+  assert.equal(H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" }), null);
+  const coldDerived = H.propertyCardCabinetDerivedDigest(h.plugin, "Areas/work.md");
+  assert.match(coldDerived, /prose-empty/);
+  const coldHome = h.plugin.homeCardFootExtra("Areas/work.md", null).cabinetDigest;
+  const coldProse = h.plugin.proseNoteCardFootExtra("Prose/parent.md", null).cabinetDigest;
+  warm(h.plugin);
+  // The OnBuilt repaint recomputes the signature; it must differ, or the card
+  // reuses the header painted without the Prose cabinet.
+  const warmDerived = H.propertyCardCabinetDerivedDigest(h.plugin, "Areas/work.md");
+  assert.match(warmDerived, /Prose\/parent\.md/);
+  assert.notEqual(h.plugin.homeCardFootExtra("Areas/work.md", null).cabinetDigest, coldHome);
+  assert.notEqual(h.plugin.proseNoteCardFootExtra("Prose/parent.md", null).cabinetDigest, coldProse);
+  assert.equal(H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" }).count, 1);
+  resetProse();
+});
+
+test("the derived digest covers only derived providers of the calling plugin", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "kid.md": proseNote("[[Areas/work]]", { title: "Kid" }),
+  });
+  warm(h.plugin);
+  registerProse(h.plugin);
+  H.propertyCardRegisterCabinetProvider(h.plugin, "albums", {
+    applies: () => null, buildBody: () => {}, paintKey: () => "stored-albums",
+  });
+  const digest = H.propertyCardCabinetDerivedDigest(h.plugin, "Areas/work.md");
+  assert.doesNotMatch(digest, /stored-albums/);
+  assert.match(digest, /kid\.md/);
+  assert.equal(H.propertyCardCabinetDerivedDigest({ other: true }, "Areas/work.md"), "");
+  assert.equal(H.propertyCardCabinetDerivedDigest(h.plugin, ""), "");
+  resetProse();
+});
+
+test("a cold window after an index invalidation keeps the last warm children", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "kid.md": proseNote("[[Areas/work]]", { title: "Kid" }),
+  });
+  warm(h.plugin);
+  registerProse(h.plugin);
+  const warmApplies = H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" });
+  const warmKey = H.cabinetProsePaintKeyFor(h.plugin, "Areas/work.md");
+  h.plugin.navGroupsTreeBumpGeneration();
+  assert.equal(h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md"), null);
+  // A repaint in the cold window keeps the cabinet and its signature: no flash.
+  assert.deepEqual(H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" }), warmApplies);
+  assert.equal(H.cabinetProsePaintKeyFor(h.plugin, "Areas/work.md"), warmKey);
+  // A host never seen warm still gets no cabinet while cold.
+  assert.equal(H.cabinetProseAppliesFor(h.plugin, { path: "kid.md", species: "prose" }), null);
+  // Releasing the provider forgets every snapshot.
+  h.plugin.cabinetProseUnregister();
+  assert.equal(H.cabinetProseReadChildren(h.plugin, "Areas/work.md"), null);
+  resetProse();
+});
+
 class FakeNode {
   constructor(tag, doc) {
     this.tag = tag;

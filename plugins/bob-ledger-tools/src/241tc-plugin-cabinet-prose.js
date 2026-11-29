@@ -13,6 +13,14 @@ const CABINET_PROSE_ELIGIBLE_SPECIES = Object.freeze(["area", "project", "prose"
 // host counts as empty.
 const cabinetProseLastDigests = new Map();
 
+// Last warm child snapshot per host path. Any vault change invalidates the
+// tree index until its next build; during that cold window a card that
+// repaints (its own edit, a report refresh) keeps the children it last saw
+// instead of dropping the cabinet and flashing it back after the build. A
+// host never seen warm still gets no cabinet. Bounded; cleared on release.
+const cabinetProseWarmChildren = new Map();
+const CABINET_PROSE_WARM_LIMIT = 512;
+
 function cabinetProseDigestOf(children) {
   try {
     if (!Array.isArray(children) || children.length === 0) return "";
@@ -34,7 +42,17 @@ function cabinetProseReadChildren(plugin, path) {
     if (!plugin || typeof plugin.navGroupsTreeChildrenOf !== "function") return null;
     if (typeof path !== "string" || !path) return null;
     const children = plugin.navGroupsTreeChildrenOf(CABINET_PROSE_KIND, path);
-    if (!Array.isArray(children)) return null;
+    if (!Array.isArray(children)) {
+      const snapshot = cabinetProseWarmChildren.get(path);
+      return Array.isArray(snapshot) ? snapshot : null;
+    }
+    try {
+      cabinetProseWarmChildren.delete(path);
+      cabinetProseWarmChildren.set(path, children);
+      while (cabinetProseWarmChildren.size > CABINET_PROSE_WARM_LIMIT) {
+        cabinetProseWarmChildren.delete(cabinetProseWarmChildren.keys().next().value);
+      }
+    } catch (_) {}
     return children;
   } catch (_) {
     return null;
@@ -52,8 +70,9 @@ function cabinetProseSummaryFor(count) {
 }
 
 // The provider applies result for one host card, or null when no cabinet
-// applies. Synchronous over the warmed index only: a cold index (null) or an
-// empty ring returns null (no cabinet, no flash, nothing latched).
+// applies. Synchronous over the warmed index only: a host never seen warm
+// (cold index, no snapshot) or an empty ring returns null (no cabinet, no
+// flash, nothing latched). A later cold window reuses the last warm snapshot.
 function cabinetProseAppliesFor(plugin, context = {}) {
   try {
     const path = typeof context.path === "string" ? context.path : "";
@@ -71,19 +90,16 @@ function cabinetProseAppliesFor(plugin, context = {}) {
   }
 }
 
+// The paint key reflects the children `applies` and `buildBody` would use
+// right now (warm ring, else the last warm snapshot), so it also serves as
+// the card-signature digest for this derived cabinet. Pure: it records no
+// painted digest; `applies` and `buildBody` do.
 function cabinetProsePaintKeyFor(plugin, path) {
   try {
     const key = typeof path === "string" ? path : "";
     if (!key) return "prose-empty";
-    const stored = cabinetProseLastDigests.get(key);
-    if (typeof stored === "string" && stored) return `prose:${stored.length}:${stored}`;
-    const current = cabinetProseReadChildren(plugin, key);
-    const digest = cabinetProseDigestOf(current);
-    if (digest) {
-      cabinetProseLastDigests.set(key, digest);
-      return `prose:${digest.length}:${digest}`;
-    }
-    return "prose-empty";
+    const digest = cabinetProseDigestOf(cabinetProseReadChildren(plugin, key));
+    return digest ? `prose:${digest.length}:${digest}` : "prose-empty";
   } catch (_) {
     return "prose-empty";
   }
@@ -272,6 +288,7 @@ function cabinetProseScheduleMountedReconcile(plugin) {
 
 function cabinetProseClearLastDigests() {
   try { cabinetProseLastDigests.clear(); } catch (_) {}
+  try { cabinetProseWarmChildren.clear(); } catch (_) {}
   return true;
 }
 
@@ -288,6 +305,9 @@ function cabinetProseRegisterProvider(plugin) {
     if (typeof propertyCardRegisterCabinetProvider !== "function") return () => false;
     if (typeof plugin.cabinetProseUnregister === "function") return plugin.cabinetProseUnregister;
     const provider = {
+      // Derived: no stored catalog backs this cabinet, so card signatures
+      // fold in its paint key (propertyCardCabinetDerivedDigest).
+      derived: true,
       applies: (context) => cabinetProseAppliesFor(plugin, context || {}),
       paintKey: (path) => cabinetProsePaintKeyFor(plugin, path),
       // The tree can finish its first build while a card is being assembled,

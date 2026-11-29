@@ -135,7 +135,10 @@ machine-owned keeps the source visible. Every claim is fingerprinted and
 released on unmount, file change, mode change, and unload. Prose is a derived
 cabinet with no stored catalog: it lists direct child prose notes from the
 tree index and stands in for no callout, so never generate a `## Prose`
-section for it.
+section for it. A card painted before the index first warms gains its Prose
+cabinet once the index builds. While a vault change has the index rebuilding,
+a repainted card keeps the children it last saw rather than flashing the
+cabinet away.
 
 Fail-open is total: Source mode, embeds, hover previews, canvas, print,
 mobile, a failed mount, uncertain evidence, and any denied context show the

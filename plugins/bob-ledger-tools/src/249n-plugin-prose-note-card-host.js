@@ -336,6 +336,7 @@ class BobLedgerToolsProseNoteCardMixin {
       return JSON.stringify([
         model,
         extra?.footDigest || "",
+        extra?.cabinetDigest || "",
         extra?.footOpen === true,
         options?.expanded === true,
         options?.keyLive === true,

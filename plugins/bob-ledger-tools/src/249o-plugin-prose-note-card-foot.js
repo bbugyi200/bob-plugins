@@ -101,7 +101,13 @@ class BobLedgerToolsProseNoteCardFootMixin {
   proseNoteCardFootExtra(path, model) {
     const spec = this.proseNoteCardFootSpec(path, model)
       || { path: proseNoteCardPath(path), inventory: propertyCardFootAdapterPendingInventory(), stamp: null };
-    return propertyCardFootAdapterExtra(path, spec, "prose");
+    const extra = propertyCardFootAdapterExtra(path, spec, "prose");
+    // The derived Prose cabinet changes with the tree index, not the source;
+    // its paint key joins the card signature so a warmed index rebuilds.
+    try {
+      extra.cabinetDigest = propertyCardCabinetDerivedDigest?.(this, proseNoteCardPath(path)) || "";
+    } catch (_) { extra.cabinetDigest = ""; }
+    return extra;
   }
 
   proseNoteCardFootHandlers(path) {

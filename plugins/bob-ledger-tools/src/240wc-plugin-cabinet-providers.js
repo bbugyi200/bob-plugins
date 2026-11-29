@@ -58,6 +58,30 @@ function propertyCardCabinetProvidersNotifyStackMounted(plugin, context = {}) {
   }
 }
 
+// A derived provider (`derived: true`, no stored catalog) can change what a
+// card shows with no change to the card's source or host reports. Card
+// signatures fold in this digest of the derived providers' paint keys, so a
+// warmed index or a membership change rebuilds the card instead of reusing
+// one painted without the cabinet. Synchronous and never throws.
+function propertyCardCabinetDerivedDigest(plugin, path) {
+  try {
+    if (typeof path !== "string" || !path) return "";
+    const parts = [];
+    for (const entry of propertyCardCabinetProviders.values()) {
+      if (!entry || entry.provider?.derived !== true) continue;
+      if (plugin && entry.plugin !== plugin) continue;
+      let key = "";
+      try { key = String(entry.provider.paintKey(path) || ""); } catch (_) { key = ""; }
+      parts.push([entry.kind, key]);
+    }
+    if (!parts.length) return "";
+    parts.sort((left, right) => (left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0));
+    return JSON.stringify(parts);
+  } catch (_) {
+    return "";
+  }
+}
+
 function propertyCardCabinetProviderApplies(kind, context = {}) {
   const provider = propertyCardCabinetProviderFor(kind);
   if (!provider) return null;

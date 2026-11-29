@@ -966,28 +966,34 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   check("threshold-development-album-records-open-at-one", developmentRecords?.expanded === true
     && developmentRecords?.appliedCount === 1, developmentRecords || probes.get("development-album"));
   const bobSpec = lib.THRESHOLD_CASES.find((row) => row.key === "bob");
-  await openAndSettleExpectedCard(client, bobSpec, "live", "bob project card before closed-fold check");
-  const bobClosedFoldSource = `(() => {
+  await openAndSettleExpectedCard(client, bobSpec, "live", "bob project card before Closed group check");
+  // bob.md stores its closed projects under the writer's `- **Closed**` group
+  // label. Those rows stay out of the open count (the header leads with
+  // `4 open · 4 closed`) and render inside that stored group; the generated
+  // Closed peek appears only for closed rows the stored catalog omits.
+  const bobClosedGroupSource = `(() => {
     const view = app.workspace.activeLeaf?.view;
     const panels = Array.from(document.querySelectorAll('[data-cabinet-kind="projects"]'));
     const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path)
       || panels.find((node) => node.isConnected && node.closest?.("[data-card-kind]"));
-    const button = panel?.querySelector?.(".bob-projects-closed-toggle") || null;
-    const list = panel?.querySelector?.(".bob-projects-closed-list") || null;
-    const visible = (node) => {
-      if (!node?.getBoundingClientRect) return false;
-      const rect = node.getBoundingClientRect(); const style = getComputedStyle(node);
-      return rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden";
-    };
-    return { found: Boolean(button), source: panel?.getAttribute("data-cabinet-source") || null,
-      expanded: button?.getAttribute("aria-expanded") === "true", label: String(button?.textContent || "").trim(),
-      closedRows: Array.from(list?.querySelectorAll?.("li") || []).filter(visible).length,
-      panelText: String(panel?.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 240) };
+    const head = panel?.querySelector?.(".bob-cabinet-toggle") || null;
+    const text = String(panel?.innerText || "");
+    const rows = (pattern) => Array.from(new Set(text.match(pattern) || [])).sort();
+    return { found: Boolean(panel), source: panel?.getAttribute("data-cabinet-source") || null,
+      headText: String(head?.textContent || "").replace(/\\s+/g, " ").trim(),
+      openRows: rows(/Open project \\d+/g), closedRows: rows(/Closed project \\d+/g),
+      closedGroupLabel: Array.from(panel?.querySelectorAll?.("strong, b") || [])
+        .some((node) => String(node.textContent || "").trim() === "Closed")
+        || /(^|\\n)\\s*Closed\\s*(\\n|$)/.test(text),
+      generatedPeek: Boolean(panel?.querySelector?.(".bob-projects-closed-toggle")),
+      panelText: text.replace(/\\s+/g, " ").trim().slice(0, 240) };
   })()`;
-  const bobClosedFold = await settleEvaluate(client, bobClosedFoldSource, (value) => value?.found === true,
-    "Bob closed-project fold mounted", 8_000);
-  check("threshold-bob-closed-fold-collapsed", bobClosedFold.found
-    && !bobClosedFold.expanded && bobClosedFold.closedRows <= 2, bobClosedFold);
+  const bobClosedGroup = await settleEvaluate(client, bobClosedGroupSource,
+    (value) => value?.found === true && value?.closedRows?.length === 4, "Bob stored Closed group painted", 8_000);
+  check("threshold-bob-closed-group-outside-open-count", bobClosedGroup.found
+    && /4 open · 4 closed/.test(bobClosedGroup.headText) && !/nested/.test(bobClosedGroup.headText)
+    && bobClosedGroup.openRows.length === 4 && bobClosedGroup.closedRows.length === 4
+    && bobClosedGroup.closedGroupLabel && !bobClosedGroup.generatedPeek, bobClosedGroup);
   for (const [key, expectedCount] of [["movies", 12], ["eat", 106]]) {
     const records = probes.get(key)?.panels?.find((row) => row.kind === "records");
     check(`threshold-${key}-records-count-and-closed`, records?.expanded === false

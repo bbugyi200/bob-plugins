@@ -191,6 +191,12 @@ class BobLedgerToolsHomeCardFootMixin {
         this, homeCardPath(path), this.homeCardSourceCache?.get?.(homeCardPath(path)),
       ) || "";
     } catch (_) { extra.cabinetDigest = ""; }
+    // Derived cabinets (Prose) change with the tree index, not the source or
+    // host reports; fold their paint keys in so a warmed index rebuilds.
+    try {
+      const derived = propertyCardCabinetDerivedDigest?.(this, homeCardPath(path)) || "";
+      if (derived) extra.cabinetDigest = `${extra.cabinetDigest || ""}\n${derived}`;
+    } catch (_) {}
     return extra;
   }
 

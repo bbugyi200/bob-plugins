@@ -93,7 +93,7 @@ test("browser probe is valid and runner covers acceptance-critical interactions"
     "find-strict-inside-reveals-stored-source", "outline-pane-reveals-cabinet",
     "records-link-reveals-cabinet",
     "pick-overlay-whole-in-window", "armed footer overlay is not whole inside the window",
-    "threshold-sase-open-closed-header-count", "threshold-bob-closed-fold-collapsed",
+    "threshold-sase-open-closed-header-count", "threshold-bob-closed-group-outside-open-count",
     "threshold-sase-blog-contents-underscore-arms-pick",
     "threshold-sase-blog-contents-double-underscore-toggles-outline",
     "threshold-latch-sixth-notebook-stays-open", "threshold-latch-resets-closed-after-plugin-reload",
