@@ -75968,7 +75968,10 @@ function propertyCardCabinetHostRevealNavigation(plugin, event) {
     // Prefer the active reading host's live panel. A reading-mode claim can
     // outlive a panel replacement, so its reveal closure may point at an
     // obsolete element even while it still reports a successful claim.
-    const root = active?.previewMode?.containerEl || active?.containerEl;
+    const mode = active?.getMode?.() === "preview" ? "reading"
+      : active?.getState?.().source ? "source" : "live";
+    const root = mode === "reading" ? (active?.previewMode?.containerEl || active?.containerEl)
+      : (active?.contentEl || active?.containerEl);
     const panel = root?.querySelector?.(`.${PROPERTY_CARD_CABINET_STACK_CLASS} [data-cabinet-kind="${kind}"][data-cabinet-source="${activePath}"]`)
       || root?.querySelector?.(`[data-cabinet-kind="${kind}"][data-cabinet-source="${activePath}"]`);
     // A closed, lazy cabinet may not have claimed its stored section yet. A

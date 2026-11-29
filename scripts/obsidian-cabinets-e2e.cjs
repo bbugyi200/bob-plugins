@@ -791,7 +791,7 @@ async function findInEditor(client, query) {
   if (focused?.ok) {
     await sleep(120);
     const jumped = await client.evaluate(`(() => {
-      try { if (app.commands.executeCommandById("editor:find-next")) return "find-next"; } catch (_) {}
+      try { app.commands.executeCommandById("editor:find-next"); return "find-next"; } catch (_) {}
       const editor = app.workspace.activeLeaf?.view?.editor?.cm?.dom;
       const next = Array.from(editor?.querySelectorAll?.(".document-search-container .clickable-icon, .cm-panel.cm-search button, .cm-panel.cm-search .clickable-icon") || [])
         .find((node) => /next/i.test(String(node.getAttribute("aria-label") || node.title || node.textContent || "")));
@@ -855,11 +855,13 @@ async function clickOutlineHeading(client, label) {
     if (!node) return null;
     node.scrollIntoView({ block: "nearest" });
     const rect = node.getBoundingClientRect();
-    node.click();
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width, height: rect.height,
       text: String(node.textContent || "").trim() };
   })()`, (value) => Boolean(value && value.width > 0), 5_000);
   if (!clicked) throw new Error("Outline has no " + label + " item");
+  await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: clicked.x, y: clicked.y });
+  await client.call("Input.dispatchMouseEvent", { type: "mousePressed", x: clicked.x, y: clicked.y, button: "left", clickCount: 1 });
+  await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: clicked.x, y: clicked.y, button: "left", clickCount: 1 });
   await sleep(350);
   return clicked;
 }
@@ -943,11 +945,10 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   await openAndSettleExpectedCard(client, bobSpec, "live", "bob project card before closed-fold check");
   const bobClosedFold = await client.evaluate(`(() => {
     const view = app.workspace.activeLeaf?.view;
-    const mode = view?.getMode?.() === "preview" ? "reading"
-      : view?.getState?.().source ? "source" : "live";
-    const root = mode === "reading" ? (view?.previewMode?.containerEl || view?.containerEl)
-      : (view?.contentEl || view?.containerEl);
-    const button = root?.querySelector?.('.bob-property-card-cabinets [data-cabinet-kind="projects"] .bob-projects-closed-toggle');
+    const selector = '.bob-property-card-cabinets [data-cabinet-kind="projects"][data-cabinet-source="bob.md"] .bob-projects-closed-toggle';
+    const roots = [view?.containerEl, view?.contentEl, view?.previewMode?.containerEl].filter(Boolean);
+    const button = roots.map((root) => root.querySelector?.(selector)).find(Boolean)
+      || Array.from(document.querySelectorAll(selector)).find((node) => node.isConnected);
     return { found: Boolean(button), expanded: button?.getAttribute("aria-expanded") === "true", label: String(button?.textContent || "").trim() };
   })()`);
   check("threshold-bob-closed-fold-collapsed", bobClosedFold.found && !bobClosedFold.expanded, bobClosedFold);
@@ -1567,13 +1568,18 @@ async function run(args) {
     // The open Records cabinet stands in for the album's stored Records
     // section in Reading, and in the leaf's Live Preview editor reached from
     // Reading (that editor claimed while hidden behind the Reading view).
-    const albumRecordsVisibleAtThreshold = (row, mode) => {
+    const albumRecordsVisibleAtThreshold = (row, mode, mountedBeforeScroll) => {
       const stored = row.callouts.filter((callout) => callout.kind === "records");
-      const cabinet = row.panels.find((panel) => panel.kind === "records");
+      const cabinet = row.panels.find((panel) => panel.kind === "records") || mountedBeforeScroll;
       return {
-        ok: Boolean(cabinet) && !cabinet.expanded && !cabinet.error
+        // Reading virtualizes the card away while scrolling down to the stored
+        // section. Verify the mounted default before scrolling, then require
+        // the native section to remain visible when its cabinet is offscreen.
+        ok: Boolean(mountedBeforeScroll) && !mountedBeforeScroll.expanded && !mountedBeforeScroll.error
+          && (!cabinet || (!cabinet.expanded && !cabinet.error))
           && stored.length === 1 && stored.every((callout) => callout.visible && !callout.absorbed && callout.rows === 106),
-        detail: { mode, stored, cabinet: cabinet && { ...cabinet, text: undefined, callouts: undefined } },
+        detail: { mode, stored, mountedBeforeScroll: mountedBeforeScroll && { ...mountedBeforeScroll, text: undefined, callouts: undefined },
+          cabinet: cabinet && { ...cabinet, text: undefined, callouts: undefined } },
       };
     };
     // Both surfaces virtualize below the tall open cabinet, so scroll the
@@ -1590,19 +1596,20 @@ async function run(args) {
     const judgeAlbum = async (mode) => {
       const albumSpec = lib.SPECS.find((row) => row.path === lib.PATHS.album);
       await openAndSettleExpectedCard(client, albumSpec, mode, `eat ${mode} card before threshold fail-open check`);
-      await settleProbe(client, (value) => value?.path === lib.PATHS.album && value?.mode === mode
+      const mounted = await settleProbe(client, (value) => value?.path === lib.PATHS.album && value?.mode === mode
         && value?.cardPresent && value?.cardKind === "album"
         && value?.panels?.some((panel) => panel.kind === "records"),
       `eat ${mode} Records cabinet before threshold fail-open check`, 10_000);
+      const mountedBeforeScroll = mounted?.panels?.find((panel) => panel.kind === "records") || null;
       let row = null;
       for (let round = 0; round < 8; round += 1) {
         await scrollAlbum("end");
         await sleep(400);
         row = await refreshProbe(client);
-        if (albumRecordsVisibleAtThreshold(row, mode).ok) break;
+        if (albumRecordsVisibleAtThreshold(row, mode, mountedBeforeScroll).ok) break;
       }
       await scrollAlbum("top");
-      return albumRecordsVisibleAtThreshold(row, mode);
+      return albumRecordsVisibleAtThreshold(row, mode, mountedBeforeScroll);
     };
     const albumReading = await judgeAlbum("reading");
     failOpenCheck("records-threshold-keeps-stored-section-visible-reading", albumReading.ok, albumReading.detail);
@@ -1788,7 +1795,10 @@ async function run(args) {
       const root = view?.previewMode?.containerEl || view?.containerEl;
       const link = Array.from(root?.querySelectorAll?.("a.internal-link") || []).find((node) =>
         (node.getAttribute("href") || "").includes("#Records") && String(node.textContent || "").includes("Jump to Records"));
-      return link ? { href: link.getAttribute("href"), text: String(link.textContent || "").trim() } : null;
+      if (!link) return null;
+      const rect = link.getBoundingClientRect();
+      return { href: link.getAttribute("href"), text: String(link.textContent || "").trim(),
+        x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width, height: rect.height };
     })()`);
     await client.evaluate(`(() => {
       window.__bobCabinetRecordsClick = null;
@@ -1803,14 +1813,11 @@ async function run(args) {
       }, true);
       return true;
     })()`);
-    if (recordsTarget) await client.evaluate(`(() => {
-      const view = app.workspace.activeLeaf?.view;
-      const root = view?.previewMode?.containerEl || view?.containerEl;
-      const link = Array.from(root?.querySelectorAll?.("a.internal-link") || []).find((node) =>
-        (node.getAttribute("href") || "").includes("#Records") && String(node.textContent || "").includes("Jump to Records"));
-      link?.click();
-      return Boolean(link);
-    })()`);
+    if (recordsTarget) {
+      await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: recordsTarget.x, y: recordsTarget.y });
+      await client.call("Input.dispatchMouseEvent", { type: "mousePressed", x: recordsTarget.x, y: recordsTarget.y, button: "left", clickCount: 1 });
+      await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: recordsTarget.x, y: recordsTarget.y, button: "left", clickCount: 1 });
+    }
     const recordsClick = await client.evaluate("window.__bobCabinetRecordsClick || null");
     probe = await settleProbe(client, (value) => value?.path === lib.PATHS.album
       && value?.panels?.find((row) => row.kind === "records")?.expanded === true,
@@ -1989,6 +1996,14 @@ async function run(args) {
             if (!sidebarState.ok) throw new Error("Cannot isolate the screenshot viewport: " + JSON.stringify(sidebarState));
             await shared.setTheme(client, theme);
             const hostSpec = lib.SPECS.find((row) => row.path === host.path);
+            const proseTreeState = hostSpec.cabinets.includes("prose")
+              ? await settleEvaluate(client, `(() => {
+                const plugin = app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}];
+                const children = plugin?.navGroupsTreeChildrenOf?.("prose", ${JSON.stringify(host.path)});
+                return { fresh: plugin?.navGroupsTreeTablesFresh?.() === true,
+                  children: Array.isArray(children) ? children.length : null };
+              })()`, (value) => value?.fresh === true && value?.children > 0, 10_000)
+              : null;
             const cardState = await openAndSettleExpectedCard(client, hostSpec, mode,
               `screenshot card ${host.key} ${mode} ${theme} ${widthName}`);
             if (host.state === "armed") {
@@ -2011,7 +2026,12 @@ async function run(args) {
               cabinets: cardState?.cabinetKinds || [],
               expectedCabinets: hostSpec.cabinets,
             };
+            if (proseTreeState) shot.proseTreeState = proseTreeState;
             shot.captureFailures = [];
+            if (hostSpec.cabinets.includes("prose")
+              && !(proseTreeState?.fresh === true && proseTreeState?.children > 0)) {
+              shot.captureFailures.push("derived Prose child index did not settle before capture");
+            }
             if (!(cardState?.cardPresent && cardState.cardKind === hostSpec.kind
               && JSON.stringify(cardState.cabinetKinds || []) === JSON.stringify(hostSpec.cabinets))) {
               shot.captureFailures.push("expected card or cabinet stack did not settle before capture");
