@@ -926,7 +926,7 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
       const scope = view?.editor?.cm?.dom || document;
       const rows = Array.from(scope.querySelectorAll(".bob-prose-note-card .bob-prose-note-card-outline-row"));
       const before = view?.editor?.getCursor?.() || null;
-      const lines = String(view?.editor?.getValue?.() || "").split(/\r?\n/);
+      const lines = String(view?.editor?.getValue?.() || "").split(String.fromCharCode(10));
       const candidates = rows.map((row) => {
         const title = row.querySelector(".bob-prose-note-card-outline-title")?.textContent?.trim() || "";
         return { row, title, line: lines.findIndex((line) => title && line.includes(title)) };
