@@ -421,14 +421,26 @@ async function openAndProbe(client, notePath, mode) {
 async function setActiveViewScroll(client, edge = "top") {
   return client.evaluate(`(() => {
     const view = app.workspace.activeLeaf?.view;
-    const reading = view?.previewMode?.containerEl?.querySelector?.(".markdown-preview-view")
-      || view?.previewMode?.containerEl;
-    const editor = view?.editor?.cm?.scrollDOM;
-    const scrollers = [...new Set([reading, editor].filter(Boolean))];
-    for (const scroller of scrollers) scroller.scrollTop = ${JSON.stringify(edge)} === "bottom" ? scroller.scrollHeight : 0;
+    const roots = [view?.containerEl, view?.contentEl, view?.previewMode?.containerEl].filter(Boolean);
+    const candidates = [
+      ...roots,
+      ...roots.flatMap((root) => Array.from(root.querySelectorAll?.(
+        ".view-content, .markdown-preview-view, .markdown-source-view, .cm-scroller"
+      ) || [])),
+      view?.editor?.cm?.scrollDOM,
+    ].filter(Boolean);
+    const scrollers = [...new Set(candidates)].filter((node) => {
+      const style = getComputedStyle(node);
+      return node.scrollHeight > node.clientHeight + 1
+        && /(auto|scroll)/.test(String(style.overflowY || "") + " " + String(style.overflow || ""));
+    });
+    for (const scroller of scrollers) {
+      scroller.scrollTop = ${JSON.stringify(edge)} === "bottom" ? scroller.scrollHeight : 0;
+    }
     window.scrollTo(0, 0);
     return { path: view?.file?.path || null, mode: view?.getMode?.() || null,
-      scrollTops: scrollers.map((scroller) => scroller.scrollTop) };
+      scrollers: scrollers.map((scroller) => ({ className: String(scroller.className || ""),
+        scrollTop: scroller.scrollTop, scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight })) };
   })()`);
 }
 
@@ -790,15 +802,27 @@ async function findInEditor(client, query) {
   })()`);
   if (focused?.ok) {
     await sleep(120);
-    const jumped = await client.evaluate(`(() => {
-      try { app.commands.executeCommandById("editor:find-next"); return "find-next"; } catch (_) {}
-      const editor = app.workspace.activeLeaf?.view?.editor?.cm?.dom;
-      const next = Array.from(editor?.querySelectorAll?.(".document-search-container .clickable-icon, .cm-panel.cm-search button, .cm-panel.cm-search .clickable-icon") || [])
-        .find((node) => /next/i.test(String(node.getAttribute("aria-label") || node.title || node.textContent || "")));
-      if (next) { next.click(); return "button"; }
-      return null;
+    const next = await client.evaluate(`(() => {
+      const panel = document.querySelector(".document-search-container, .cm-panel.cm-search");
+      const buttons = Array.from(panel?.querySelectorAll?.("button, .clickable-icon, [role=button]") || []);
+      const node = buttons.find((item) => /next/i.test(String(item.getAttribute("aria-label") || item.title || item.textContent || "")));
+      if (!node) return null;
+      const rect = node.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0
+        ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
+            label: String(node.getAttribute("aria-label") || node.title || node.textContent || "").trim() }
+        : null;
     })()`);
-    focused.jumped = jumped;
+    if (next) {
+      await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: next.x, y: next.y });
+      await client.call("Input.dispatchMouseEvent", { type: "mousePressed", x: next.x, y: next.y, button: "left", clickCount: 1 });
+      await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: next.x, y: next.y, button: "left", clickCount: 1 });
+      focused.jumped = `next button: ${next.label}`;
+    } else {
+      await client.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+      await client.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+      focused.jumped = "Enter in Find";
+    }
     await sleep(280);
   }
   return { opened, focused };
@@ -943,15 +967,27 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
     && developmentRecords?.appliedCount === 1, developmentRecords || probes.get("development-album"));
   const bobSpec = lib.THRESHOLD_CASES.find((row) => row.key === "bob");
   await openAndSettleExpectedCard(client, bobSpec, "live", "bob project card before closed-fold check");
-  const bobClosedFold = await client.evaluate(`(() => {
+  const bobClosedFoldSource = `(() => {
     const view = app.workspace.activeLeaf?.view;
-    const selector = '.bob-property-card-cabinets [data-cabinet-kind="projects"][data-cabinet-source="bob.md"] .bob-projects-closed-toggle';
-    const roots = [view?.containerEl, view?.contentEl, view?.previewMode?.containerEl].filter(Boolean);
-    const button = roots.map((root) => root.querySelector?.(selector)).find(Boolean)
-      || Array.from(document.querySelectorAll(selector)).find((node) => node.isConnected);
-    return { found: Boolean(button), expanded: button?.getAttribute("aria-expanded") === "true", label: String(button?.textContent || "").trim() };
-  })()`);
-  check("threshold-bob-closed-fold-collapsed", bobClosedFold.found && !bobClosedFold.expanded, bobClosedFold);
+    const panels = Array.from(document.querySelectorAll('[data-cabinet-kind="projects"]'));
+    const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path)
+      || panels.find((node) => node.isConnected && node.closest?.("[data-card-kind]"));
+    const button = panel?.querySelector?.(".bob-projects-closed-toggle") || null;
+    const list = panel?.querySelector?.(".bob-projects-closed-list") || null;
+    const visible = (node) => {
+      if (!node?.getBoundingClientRect) return false;
+      const rect = node.getBoundingClientRect(); const style = getComputedStyle(node);
+      return rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden";
+    };
+    return { found: Boolean(button), source: panel?.getAttribute("data-cabinet-source") || null,
+      expanded: button?.getAttribute("aria-expanded") === "true", label: String(button?.textContent || "").trim(),
+      closedRows: Array.from(list?.querySelectorAll?.("li") || []).filter(visible).length,
+      panelText: String(panel?.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 240) };
+  })()`;
+  const bobClosedFold = await settleEvaluate(client, bobClosedFoldSource, (value) => value?.found === true,
+    "Bob closed-project fold mounted", 8_000);
+  check("threshold-bob-closed-fold-collapsed", bobClosedFold.found
+    && !bobClosedFold.expanded && bobClosedFold.closedRows <= 2, bobClosedFold);
   for (const [key, expectedCount] of [["movies", 12], ["eat", 106]]) {
     const records = probes.get(key)?.panels?.find((row) => row.kind === "records");
     check(`threshold-${key}-records-count-and-closed`, records?.expanded === false
@@ -1765,12 +1801,26 @@ async function run(args) {
         `${notePath} ${mode} card before outline`, 10_000);
       await resetPanels(client);
       const opened = await openOutlinePane(client, heading, notePath);
+      await client.evaluate(`(() => {
+        window.__bobCabinetOutlineClick = null;
+        document.addEventListener("click", (event) => {
+          const origin = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
+          const item = origin?.closest?.(".tree-item-self, .tree-item-inner");
+          if (!item?.closest?.('.workspace-leaf-content[data-type="outline"]')) return;
+          window.__bobCabinetOutlineClick = {
+            text: String(item.textContent || "").trim(), defaultPrevented: event.defaultPrevented,
+            activePath: app.workspace.activeLeaf?.view?.file?.path || null,
+          };
+        }, true);
+        return true;
+      })()`);
       const click = opened?.items?.includes(heading) ? await clickOutlineHeading(client, heading) : null;
       probe = await settleProbe(client, (value) => value?.path === notePath
         && value?.panels?.find((row) => row.kind === kind)?.expanded === true,
       `outline ${heading} revealed ${kind} in ${mode}`, 5_000);
       const head = await client.evaluate(cabinetHeadViewportSource(kind));
-      return { mode, opened, click, expanded: probe.panels.find((row) => row.kind === kind)?.expanded === true, head };
+      const clickEvent = await client.evaluate("window.__bobCabinetOutlineClick || null");
+      return { mode, opened, click, clickEvent, expanded: probe.panels.find((row) => row.kind === kind)?.expanded === true, head };
     };
     const outlineProjectsReading = await outlineReveal(lib.PATHS.area, "Projects", "projects", "reading");
     const outlineProjectsLive = await outlineReveal(lib.PATHS.area, "Projects", "projects", "live");
@@ -1788,9 +1838,8 @@ async function run(args) {
       && value?.cardPresent && value?.panels?.some((row) => row.kind === "records"),
       "eat reading card before Records link", 10_000);
     await resetPanels(client);
-    await setActiveViewScroll(client, "bottom");
-    await sleep(450);
-    const recordsTarget = await client.evaluate(`(() => {
+    const recordsScroll = await setActiveViewScroll(client, "bottom");
+    const recordsTarget = await settleEvaluate(client, `(() => {
       const view = app.workspace.activeLeaf?.view;
       const root = view?.previewMode?.containerEl || view?.containerEl;
       const link = Array.from(root?.querySelectorAll?.("a.internal-link") || []).find((node) =>
@@ -1799,7 +1848,7 @@ async function run(args) {
       const rect = link.getBoundingClientRect();
       return { href: link.getAttribute("href"), text: String(link.textContent || "").trim(),
         x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width, height: rect.height };
-    })()`);
+    })()`, (value) => Boolean(value && value.width > 0 && value.height > 0), 8_000);
     await client.evaluate(`(() => {
       window.__bobCabinetRecordsClick = null;
       document.addEventListener("click", (event) => {
@@ -1828,7 +1877,7 @@ async function run(args) {
       && recordsClick?.href?.includes("#Records") && recordsClick.defaultPrevented === true
       && probe.panels.find((row) => row.kind === "records")?.expanded === true
       && recordsHead?.found === true && recordsHead?.inViewport === true,
-    { recordsTarget, recordsClick, recordsHead, probe });
+    { recordsScroll, recordsTarget, recordsClick, recordsHead, probe });
 
     await openAndProbe(client, lib.PATHS.area, "reading");
     await client.call("Emulation.setEmulatedMedia", { media: "print" });

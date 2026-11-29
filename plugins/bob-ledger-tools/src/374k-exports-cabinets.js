@@ -28,6 +28,7 @@ try {
       propertyCardRegisterCabinetProvider,
       propertyCardCabinetProviderFor,
       propertyCardCabinetProviderApplies,
+      propertyCardCabinetProvidersNotifyStackMounted,
       propertyCardCabinetProvidersReleasePlugin,
       propertyCardCabinetProvidersResetForTests,
       propertyCardCabinetBuildHead,

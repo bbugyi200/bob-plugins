@@ -324,6 +324,32 @@ test("a new plugin generation repaints a previously painted child after its inde
   resetProse();
 });
 
+test("a tree build that lands before stack registration is reconciled after mount", async () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "kid.md": proseNote("[[Areas/work]]", { title: "Kid" }),
+  });
+  registerProse(h.plugin);
+  assert.equal(h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md"), null);
+  // The first build notifies providers before any mounted host exists.
+  warm(h.plugin);
+
+  const repaints = [];
+  const view = { name: "late-stack", dom: {} };
+  const stack = { isConnected: true, dispatchEvent: () => true, ownerDocument: { defaultView: {} } };
+  H.propertyCardCabinetRegisterMount(h.plugin, view, "Areas/work.md", stack, () => {
+    repaints.push("Areas/work.md");
+    return true;
+  });
+  assert.equal(H.propertyCardCabinetProvidersNotifyStackMounted(h.plugin, {
+    path: "Areas/work.md", view, stack,
+  }), 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(repaints, ["Areas/work.md"]);
+  resetProse();
+});
+
 test("a stable child digest repaints mounted hosts after the tree index is invalidated", () => {
   resetProse();
   const h = makeHarness({

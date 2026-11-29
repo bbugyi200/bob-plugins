@@ -408,6 +408,9 @@ function propertyCardCabinetsAssemble(parent, pathValue, footEl, context = {}) {
         try { stack.__bobCabinetReleaseProviders?.(); } catch (_) {}
         release();
       }); } catch (_) {}
+      try {
+        propertyCardCabinetProvidersNotifyStackMounted?.(context.plugin, { path, view, stack });
+      } catch (_) {}
     }
     return stack;
   } catch (_) {

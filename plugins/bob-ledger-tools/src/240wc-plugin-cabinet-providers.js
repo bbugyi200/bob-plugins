@@ -41,6 +41,23 @@ function propertyCardCabinetProviderFor(kind) {
   return propertyCardCabinetProviders.get(kind)?.provider || null;
 }
 
+function propertyCardCabinetProvidersNotifyStackMounted(plugin, context = {}) {
+  try {
+    if (!plugin) return 0;
+    let notified = 0;
+    for (const entry of propertyCardCabinetProviders.values()) {
+      if (entry?.plugin !== plugin || typeof entry.provider?.onStackMounted !== "function") continue;
+      try {
+        entry.provider.onStackMounted({ ...context, kind: entry.kind, plugin });
+        notified += 1;
+      } catch (_) {}
+    }
+    return notified;
+  } catch (_) {
+    return 0;
+  }
+}
+
 function propertyCardCabinetProviderApplies(kind, context = {}) {
   const provider = propertyCardCabinetProviderFor(kind);
   if (!provider) return null;

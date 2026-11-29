@@ -67660,6 +67660,9 @@ function propertyCardCabinetsAssemble(parent, pathValue, footEl, context = {}) {
         try { stack.__bobCabinetReleaseProviders?.(); } catch (_) {}
         release();
       }); } catch (_) {}
+      try {
+        propertyCardCabinetProvidersNotifyStackMounted?.(context.plugin, { path, view, stack });
+      } catch (_) {}
     }
     return stack;
   } catch (_) {
@@ -98926,6 +98929,23 @@ function propertyCardCabinetProviderFor(kind) {
   return propertyCardCabinetProviders.get(kind)?.provider || null;
 }
 
+function propertyCardCabinetProvidersNotifyStackMounted(plugin, context = {}) {
+  try {
+    if (!plugin) return 0;
+    let notified = 0;
+    for (const entry of propertyCardCabinetProviders.values()) {
+      if (entry?.plugin !== plugin || typeof entry.provider?.onStackMounted !== "function") continue;
+      try {
+        entry.provider.onStackMounted({ ...context, kind: entry.kind, plugin });
+        notified += 1;
+      } catch (_) {}
+    }
+    return notified;
+  } catch (_) {
+    return 0;
+  }
+}
+
 function propertyCardCabinetProviderApplies(kind, context = {}) {
   const provider = propertyCardCabinetProviderFor(kind);
   if (!provider) return null;
@@ -127079,6 +127099,26 @@ function cabinetProseHandleBuilt(plugin) {
   }
 }
 
+function cabinetProseScheduleMountedReconcile(plugin) {
+  try {
+    const reconcile = () => {
+      try { cabinetProseHandleBuilt(plugin); } catch (_) {}
+    };
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(reconcile);
+      return true;
+    }
+    if (typeof setTimeout === "function") {
+      setTimeout(reconcile, 0);
+      return true;
+    }
+    reconcile();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 function cabinetProseClearLastDigests() {
   try { cabinetProseLastDigests.clear(); } catch (_) {}
   return true;
@@ -127099,6 +127139,10 @@ function cabinetProseRegisterProvider(plugin) {
     const provider = {
       applies: (context) => cabinetProseAppliesFor(plugin, context || {}),
       paintKey: (path) => cabinetProsePaintKeyFor(plugin, path),
+      // The tree can finish its first build while a card is being assembled,
+      // before the stack enters the mount registry. Reconcile once the stack
+      // is registered so that build notification cannot be lost in that gap.
+      onStackMounted: () => cabinetProseScheduleMountedReconcile(plugin),
       buildBody: ({ doc, path, view, component, container, readingScope }) => {
         cabinetProseBuildBody(plugin, { doc, path, view, component, container, readingScope });
       },
@@ -222191,6 +222235,7 @@ try {
       propertyCardRegisterCabinetProvider,
       propertyCardCabinetProviderFor,
       propertyCardCabinetProviderApplies,
+      propertyCardCabinetProvidersNotifyStackMounted,
       propertyCardCabinetProvidersReleasePlugin,
       propertyCardCabinetProvidersResetForTests,
       propertyCardCabinetBuildHead,

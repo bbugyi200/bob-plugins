@@ -250,6 +250,26 @@ function cabinetProseHandleBuilt(plugin) {
   }
 }
 
+function cabinetProseScheduleMountedReconcile(plugin) {
+  try {
+    const reconcile = () => {
+      try { cabinetProseHandleBuilt(plugin); } catch (_) {}
+    };
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(reconcile);
+      return true;
+    }
+    if (typeof setTimeout === "function") {
+      setTimeout(reconcile, 0);
+      return true;
+    }
+    reconcile();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 function cabinetProseClearLastDigests() {
   try { cabinetProseLastDigests.clear(); } catch (_) {}
   return true;
@@ -270,6 +290,10 @@ function cabinetProseRegisterProvider(plugin) {
     const provider = {
       applies: (context) => cabinetProseAppliesFor(plugin, context || {}),
       paintKey: (path) => cabinetProsePaintKeyFor(plugin, path),
+      // The tree can finish its first build while a card is being assembled,
+      // before the stack enters the mount registry. Reconcile once the stack
+      // is registered so that build notification cannot be lost in that gap.
+      onStackMounted: () => cabinetProseScheduleMountedReconcile(plugin),
       buildBody: ({ doc, path, view, component, container, readingScope }) => {
         cabinetProseBuildBody(plugin, { doc, path, view, component, container, readingScope });
       },
