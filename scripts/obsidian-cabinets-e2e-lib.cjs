@@ -183,9 +183,9 @@ function fixtureNotes() {
     [PATHS.leaf]: projectNote("Leaf Project", { body: "A project with no catalog cabinet." }),
     [PATHS.singleArea]: areaNote({ title: "Single Catalog", catalogs: "## Projects\n\n" + callout("projects", ["**[[sase|SASE]]** — one direct item."]) }),
     [PATHS.album]: records.albumNote({ title: "Eat", parent: "cash", noun: "restaurant", fields: recordFields,
-      extra: "## Records\n\n" + callout("records", Array.from({ length: 106 }, (_, i) =>
-        `**[[eat/place-${String(i + 1).padStart(3, "0")}|Place ${String(i + 1).padStart(3, "0")}]]**`))
-        + "\n## Notes\n\n[[eat#Records|Jump to Records]]\n" }),
+      extra: "## Notes\n\n[[eat#Records|Jump to Records]]\n\n## Records\n\n"
+        + callout("records", Array.from({ length: 106 }, (_, i) =>
+          `**[[eat/place-${String(i + 1).padStart(3, "0")}|Place ${String(i + 1).padStart(3, "0")}]]**`)) }),
     [PATHS.emptyAlbum]: records.albumNote({ title: "Empty", parent: "cash", noun: "spot", fields: { status: "{values: {to_try: To try}}" } }),
     [PATHS.subscriptions]: records.albumNote({ title: "Subscriptions", parent: "bank", noun: "subscription", fields: {
       status: "{required: true, values: {active: Active, cancelled: Cancelled}}",

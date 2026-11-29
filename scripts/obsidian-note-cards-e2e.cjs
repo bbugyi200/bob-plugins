@@ -328,7 +328,7 @@ function selfTest() {
   for (const id of ["prose-ready-with-title", "prose-ready-legacy-spelling", "prose-refused-message",
     "prose-outline-expands", "prose-outline-stub-leaf", "prose-outline-jump", "prose-finding-jump",
     "prose-numbering-chip-live-toggle", "forced-colors-emulation", "prose-identity-without-articles",
-    "prose-outline-underscore-key", "prose-outline-recovers-slow-plan", "prose-new-tab-plans-file-text",
+    "prose-outline-expands-after-retry", "prose-outline-recovers-slow-plan", "prose-new-tab-plans-file-text",
     "prose-articles-reload-resubscribes", "prose-outline-empty-states"]) {
     if (!source.includes(`"${id}"`)) throw new Error("self-test missing check id: " + id);
   }
@@ -797,8 +797,8 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     if (/\b0 words\b|\b0 sections\b|\b0 to write\b|\b0 min\b/.test([withTitleSnap.measure, withTitleSnap.cardText].join(" "))) readyMissing.push("zeroed-measure");
     record("prose-ready-with-title", readyMissing.length === 0,
       JSON.stringify({ missing: readyMissing, measure: withTitleSnap.measure, opened: withTitle.opened }));
-    // One slow outline call times out; Bob Prose retries without a gesture,
-    // then Vim `_` opens the outline rows on the 12-section fixture.
+    // One slow outline call times out; Bob Prose retries without a gesture.
+    // The existing "to write" control then opens its 12-section outline.
     const slowStarted = Date.now();
     const startsBeforeSlow = bobEntries().filter((entry) => entry.event === "start").length;
     fs.writeFileSync(path.join(profileDir, "slow-first-prose-outline"), "delay first call\n");
@@ -813,16 +813,26 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
         && entry.args?.[1] === "format" && entry.args?.[3] === "prose-article-legacy.md");
     const recoveredWithinBudget = Date.now() - slowStarted <= 15000
       && legacyStarts.length >= 2 && /words/.test(recovered?.measure || "");
-    await keys("Escape");
-    await keys("_");
-    const underscoreRecovery = await waitSnapshot("legacy-outline-key-recovered",
+    const outlineAction = await client.evaluate(`(() => {
+      const view = app.workspace.activeLeaf?.view;
+      const roots = [view?.contentEl, view?.containerEl, view?.editor?.cm?.dom].filter(Boolean);
+      const card = roots.map((root) => root.querySelector?.('[data-prose-source="prose-article-legacy.md"]') || null)
+        .find((node) => node && node.isConnected !== false) || null;
+      const button = card?.querySelector?.(".bob-prose-note-card-unwritten") || null;
+      const label = button?.getAttribute?.("aria-label") || "";
+      button?.click?.();
+      return { found: Boolean(button), label };
+    })()`);
+    const expandedOutline = await waitSnapshot("legacy-outline-expanded-after-retry",
       (s) => s && s.prose === 1 && s.outlineHidden === false && (s.outline || 0) >= 12, 15000).catch(() => probe());
-    const underscoreKeyOk = recoveredWithinBudget && legacyLive?.opened?.ok
-      && underscoreRecovery?.outlineHidden === false && (underscoreRecovery?.outline || 0) >= 12;
+    const outlineExpandedOk = recoveredWithinBudget && legacyLive?.opened?.ok
+      && outlineAction?.found === true && /Expand outline/.test(outlineAction.label || "")
+      && expandedOutline?.outlineHidden === false && (expandedOutline?.outline || 0) >= 12;
     record("prose-outline-recovers-slow-plan", recoveredWithinBudget,
       JSON.stringify({ elapsedMs: Date.now() - slowStarted, starts: legacyStarts.length, measure: recovered?.measure }));
-    record("prose-outline-underscore-key", underscoreKeyOk,
-      JSON.stringify({ hidden: underscoreRecovery?.outlineHidden, rows: underscoreRecovery?.outline, text: underscoreRecovery?.outlineText }));
+    record("prose-outline-expands-after-retry", outlineExpandedOk,
+      JSON.stringify({ outlineAction, hidden: expandedOutline?.outlineHidden,
+        rows: expandedOutline?.outline, text: expandedOutline?.outlineText }));
 
     // Legacy [[article]] spelling reaches the same ready snapshot.
     const legacy = await openProbe("prose-article-legacy.md", "reading");

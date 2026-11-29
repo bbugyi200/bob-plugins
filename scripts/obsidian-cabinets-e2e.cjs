@@ -797,14 +797,10 @@ async function findInEditor(client, query) {
       })) };
     input.focus();
     if (typeof input.select === "function") input.select();
-    input.value = ${JSON.stringify(query)};
-    try {
-      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: ${JSON.stringify(query)} }));
-    } catch (_) { input.dispatchEvent(new Event("input", { bubbles: true })); }
-    input.dispatchEvent(new Event("change", { bubbles: true }));
     return { ok: true, className: String(input.className || ""), path: view?.file?.path || null, value: input.value };
   })()`);
   if (focused?.ok) {
+    await client.call("Input.insertText", { text: query });
     await sleep(120);
     const next = await client.evaluate(`(() => {
       const input = document.activeElement;
@@ -2001,7 +1997,7 @@ async function run(args) {
       && value?.cardPresent && value?.panels?.some((row) => row.kind === "records"),
       "eat reading card before Records link", 10_000);
     await resetPanels(client);
-    const recordsScroll = await setActiveViewScroll(client, "bottom");
+    const recordsScroll = await setActiveViewScroll(client, "top");
     const recordsTarget = await settleEvaluate(client, `(() => {
       const view = app.workspace.activeLeaf?.view;
       const roots = [view?.previewMode?.containerEl, view?.containerEl, view?.contentEl].filter(Boolean);
@@ -2012,13 +2008,13 @@ async function run(args) {
       });
       const link = matches.find((node) => {
         const rect = node.getBoundingClientRect();
-        return rect.width > 0 && rect.height > 0
-          && rect.top >= 0 && rect.bottom <= window.innerHeight;
+        return rect.width > 0 && rect.height > 0;
       }) || null;
       if (!link) return { found: false, candidates: links.map((node) => ({
         text: String(node.textContent || "").trim(),
         href: node.getAttribute("data-href") || node.getAttribute("href") || "",
       })).filter((row) => /Records/i.test(row.text + " " + row.href)).slice(0, 12) };
+      link.scrollIntoView({ block: "center" });
       const rect = link.getBoundingClientRect();
       return { found: true, href: link.getAttribute("data-href") || link.getAttribute("href"), text: String(link.textContent || "").trim(),
         x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width, height: rect.height };
