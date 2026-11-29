@@ -152171,9 +152171,11 @@ function taskReqRestore(contents, target, options) {
 //
 // - Note to req. At depth 1 the line and its subtree move to the end of the
 //   reqs zone, and the first req of a task runs the first-req scoop in the
-//   same write. Deeper, the toggle happens in place. A note inside a drawer,
-//   under another note, or under a managed line refuses (`req_in_drawer`,
-//   `req_parent`).
+//   same write. Deeper, the toggle happens in place. An entry of any
+//   recognized task drawer lifts the same way, and a drawer it empties loses
+//   its header. Anything else under another note, a managed line, or a
+//   drawer-shaped bullet that is not a recognized task drawer refuses with
+//   `req_parent`.
 // - Req to note. A leaf converts in place at depth 2 or more; at depth 1 the
 //   line and its subtree move into `NOTES`. A req with descendant reqs
 //   refuses: carry it or toggle them first.
@@ -152255,11 +152257,18 @@ function taskReqWriteNoteToReq(contents, target, forest, options) {
     ownerLine = parentReq.ownerIndex;
     depth = parentReq.depth + 1;
   } else {
+    // A drawer entry lifts into the reqs zone (drawer_scope = any). The
+    // parent must be a recognized task drawer of the grandparent task;
+    // anything else (a note child, a managed child, or a merely
+    // drawer-shaped bullet) refuses as `req_parent`.
     const drawerOwnerLine = taskReqDocParent(doc, parent);
     const drawerOwner = drawerOwnerLine === null ? null : taskBlockFindTask(contents, drawerOwnerLine, options);
-    return (drawerOwner && recognize_drawer_header(contents, drawerOwner, parent))
-      ? taskReqWriteRefusal("req_in_drawer", "Drawers hold notes — put the requirement directly under the task")
-      : taskReqWriteParentRefusal();
+    if (drawerOwner) {
+      const drawers = taskBlockDrawers(contents, drawerOwner);
+      const drawer = drawers.find((entry) => entry.lineIndex === parent);
+      if (drawer) return taskReqWriteLiftDrawerNote(contents, target, drawerOwner, drawer, drawer.entryCount === 0, forest, options);
+    }
+    return taskReqWriteParentRefusal();
   }
   if (depth > TASK_REQ_MAX_DEPTH) return taskReqWriteDepthRefusal();
 
@@ -152310,6 +152319,97 @@ function taskReqWriteNoteToReq(contents, target, forest, options) {
     lineIndex: last === null ? slot.lineIndex : last,
     direction: "note-to-req",
     depth,
+    scooped,
+    notesCreated,
+    firstReq: !hadReqs,
+  };
+}
+
+// `writers::drawer_entry_content_end`: the last nonblank line of a drawer
+// entry's subtree, trailing blank lines excluded the way the depth-1 path
+// uses `contentEnd`.
+function taskReqWriteDrawerEntryContentEnd(doc, start) {
+  const indent = doc.indents[start];
+  let end = start;
+  for (let index = start + 1; index < doc.texts.length; index += 1) {
+    if (doc.bodies[index] !== null && doc.indents[index] <= indent) break;
+    end = index;
+  }
+  while (end > start && doc.blank[end]) end -= 1;
+  return end;
+}
+
+// `writers::lift_drawer_note`: lift a drawer entry into the reqs zone
+// (drawer_scope = any): pull the entry and its nested subtree, rewrite its
+// head to `- [ ] body`, rebase it to the task's child indent, insert it at
+// the end of the reqs zone, run the first-req scoop when the task owned no
+// req, then delete the source drawer header when this gesture emptied it.
+// The scoop runs before the emptiness check so loose notes file into an
+// existing `NOTES` header instead of deleting and recreating it. A drawer
+// that was already empty before the gesture is never touched, and blank
+// lines are never deleted.
+function taskReqWriteLiftDrawerNote(contents, target, task, drawer, sourceEmptyBefore, forest, options) {
+  const text = String(contents == null ? "" : contents);
+  const resolved = taskReqOptions(options);
+  const doc = taskReqDocument(text);
+  const lineIndex = target.lineIndex;
+  const item = taskReqListItem(doc.texts[lineIndex]);
+  if (!item) return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
+  const converted = `${doc.texts[lineIndex].slice(0, item.bodyFrom)}[ ] ${item.body}`;
+  const entryEnd = taskReqWriteDrawerEntryContentEnd(doc, lineIndex);
+  const block = taskBlockReadIn(doc, task, resolved.globalFilter);
+  const hadReqs = taskBlockOwnsReqs(block);
+  const ownerLine = task.lineIndex;
+  const sourceKey = drawer.key;
+  const { remaining, pulled } = taskBlockPullRanges(text, [[lineIndex, entryEnd]]);
+  pulled[0].lines[0] = taskReqWriteReplaceLineText(pulled[0].lines[0], converted);
+  const movedOwner = taskBlockFindTask(remaining, ownerLine, resolved);
+  if (!movedOwner) return taskReqWriteParentRefusal();
+  const slot = taskBlockInsertionSlot(remaining, movedOwner, "req", resolved);
+  let updated = taskBlockInsertLines(remaining, slot.offset, taskBlockRebased(pulled[0], slot.indent));
+  let scooped = 0;
+  let notesCreated = false;
+  if (!hadReqs) {
+    const scoop = taskBlockScoopLooseNotes(updated, ownerLine, resolved);
+    if (scoop) {
+      scooped = scoop.filed;
+      notesCreated = scoop.created;
+      updated = scoop.updated;
+    }
+  }
+  if (!sourceEmptyBefore) {
+    const taskAfter = taskBlockFindTask(updated, ownerLine, resolved);
+    if (taskAfter) {
+      const after = taskBlockDrawers(updated, taskAfter);
+      const source = after.find((entry) => entry.key === sourceKey);
+      if (source) {
+        const afterDoc = taskReqDocument(updated);
+        const header = source.lineIndex;
+        let empty = true;
+        for (let index = header + 1; index < afterDoc.texts.length; index += 1) {
+          const start = afterDoc.spans[index - 1].end;
+          if (start >= source.blockEnd) break;
+          if (!afterDoc.blank[index]) { empty = false; break; }
+        }
+        // Blank lines never count: only a drawer with no nonblank line left
+        // under its header loses the header.
+        if (empty) {
+          const physical = taskBlockPhysicalLines(updated);
+          if (header < physical.length) {
+            physical.splice(header, 1);
+            updated = physical.join("");
+          }
+        }
+      }
+    }
+  }
+  const last = taskReqWriteLastDepthOneReq(updated, ownerLine, resolved);
+  return {
+    ok: true,
+    updated: taskBlockRestoreFinalNewline(text, updated),
+    lineIndex: last === null ? slot.lineIndex : last,
+    direction: "note-to-req",
+    depth: 1,
     scooped,
     notesCreated,
     firstReq: !hadReqs,

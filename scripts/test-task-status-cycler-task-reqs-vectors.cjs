@@ -314,10 +314,28 @@ test("refusals carry bob-cli's codes and exact copy", () => {
     "req_parent",
     "A requirement needs a task or requirement directly above it",
   ]);
-  assert.deepEqual(refused(taskReqToggle(OWNER, at(OWNER, 10))), [
-    "req_in_drawer",
-    "Drawers hold notes — put the requirement directly under the task",
-  ]);
+  assert.deepEqual(taskReqToggle(OWNER, at(OWNER, 10)), {
+    ok: true,
+    updated: [
+      "- [ ] #task Ship the exporter ^export",
+      "\t- [ ] Handles supported inputs",
+      "\t\t- [ ] Handles Windows files",
+      "\t- [-] Handles empty input",
+      "\t\t- [ ] Nested under a drop",
+      "\t- [>] [[#^carried|Carried]]",
+      "\t- [x] Hand-ticked",
+      "\t- [ ] filed entry",
+      "\t- loose note",
+      "\t\t- note under a note",
+      "",
+    ].join("\n"),
+    lineIndex: 7,
+    direction: "note-to-req",
+    depth: 1,
+    scooped: 0,
+    notesCreated: false,
+    firstReq: false,
+  });
   assert.deepEqual(refused(taskReqToggle(OWNER, at(OWNER, 9))), ["not_a_note", "Only a note can become a requirement"]);
   assert.deepEqual(refused(taskReqToggle(OWNER, at(OWNER, 0))), ["not_a_note", "Only a note can become a requirement"]);
   assert.deepEqual(refused(taskReqInsert(OWNER, at(OWNER, 1), ["- [ ] x"])), ["not_a_task", "This line is not a task"]);

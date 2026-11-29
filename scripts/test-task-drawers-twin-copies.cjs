@@ -196,11 +196,13 @@ test("bold Notes is reused verbatim and new Notes writers are bold", () => {
   assert.equal((bornFiled.updated.match(/\*\*Notes\*\*/g) || []).length, 1);
 });
 
-test("bold drawer blocks requirement conversion with the drawer-specific refusal", () => {
+test("a drawer entry lifts into the reqs zone and its emptied header goes", () => {
   const contents = "- [ ] #task Parent ^parent\n  - **API Design**\n    - a note\n";
   const result = cycler.taskReqToggle(contents, { lineIndex: 2, preimage: "    - a note" });
-  assert.equal(result.ok, false);
-  assert.equal(result.code, "req_in_drawer");
+  assert.equal(result.ok, true);
+  assert.equal(result.updated, "- [ ] #task Parent ^parent\n  - [ ] a note\n");
+  assert.equal(result.lineIndex, 1);
+  assert.equal(result.direction, "note-to-req");
 });
 
 test("promotion reads bold true-case titles verbatim and task-split labels decode the parent drawer", () => {

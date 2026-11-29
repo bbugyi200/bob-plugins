@@ -74,6 +74,18 @@ test("first note becoming a req scoops loose notes into NOTES with the notice", 
   assert.deepEqual(notices, ["◇ First requirement · filed 2 notes under NOTES"]);
 });
 
+test("a drawer note lifts into the reqs zone and its emptied header goes", () => {
+  const text = ["- [ ] #task Ship", "\t- **Notes**", "\t\t- in drawer"].join("\n");
+  const { editor, handled } = press(text, { line: 2, ch: 4 });
+  assert.equal(handled, true);
+  assert.equal(editor.getValue(), "- [ ] #task Ship\n\t- [ ] in drawer");
+  assert.equal(editor.replaceRangeCalls(), 1);
+  // Same offset into the item body: the caret sat 0 into "in drawer", so it
+  // lands 0 into the req text, after "\t- [ ] ".
+  assert.deepEqual(editor.getCursor(), { line: 1, ch: 7 });
+  assert.deepEqual(notices, ["◇ First requirement"]);
+});
+
 test("first-req notice counts one note and none", () => {
   assert.equal(cyclerReqToggleFirstReqNotice(1), "◇ First requirement · filed 1 note under NOTES");
   assert.equal(cyclerReqToggleFirstReqNotice(2), "◇ First requirement · filed 2 notes under NOTES");
@@ -127,12 +139,6 @@ test("every writer refusal shows its message and writes nothing", () => {
       text: ["- [ ] #task Ship", "\t- note", "\t\t- deeper"].join("\n"),
       cursor: { line: 2, ch: 4 },
       message: "A requirement needs a task or requirement directly above it",
-    },
-    {
-      name: "note in a drawer",
-      text: ["- [ ] #task Ship", "\t- **Notes**", "\t\t- in drawer"].join("\n"),
-      cursor: { line: 2, ch: 4 },
-      message: "Drawers hold notes — put the requirement directly under the task",
     },
     {
       name: "the drawer title itself",
