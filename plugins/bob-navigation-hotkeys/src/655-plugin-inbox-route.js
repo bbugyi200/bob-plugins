@@ -766,12 +766,14 @@ class BobNavigationHotkeysInboxRouteMixin {
     }
   }
 
-  // Routed move commit: re-reads the live editor, re-discovers the routed
-  // tasks, verifies them against the pre-gesture `expected`
+  // Routed move commit: re-reads the live editor, re-finds the routed tasks
+  // by identity against the pre-gesture `expected`
   // (`captureInboxRouteExpected` rows), and moves them with the shared
-  // core. Unlike Ctrl+Shift+M, a routed move does not focus the destination
-  // or park the walk; the cursor stays in the inbox note on the line the
-  // move leaves it on. Resolves `{ ok, count, destinationName,
+  // core. The action's write can regroup a task under a new status heading,
+  // so relocation searches by block ID (then unique task text) instead of
+  // the pre-write line. Unlike Ctrl+Shift+M, a routed move does not focus
+  // the destination or park the walk; the cursor stays in the inbox note on
+  // the line the move leaves it on. Resolves `{ ok, count, destinationName,
   // destinationPath, notice, handledRefs, reason? }` and never throws.
   // `handledRefs` are the routed rows' pre-gesture `{ path, line, raw }`.
   async commitInboxRoute(request = {}) {
@@ -821,26 +823,13 @@ class BobNavigationHotkeysInboxRouteMixin {
           destinationPath,
         );
       }
-      const additionalTaskCount = Math.max(
-        0,
-        Math.floor(numericOrDefault(request.additionalTaskCount, expected.length - 1)),
-      );
       const liveContent = String(editor.getValue() || "");
-      const rediscovery = discoverMovableObsidianTaskTargets(
-        liveContent,
-        startLine,
-        additionalTaskCount,
-      );
-      if (!rediscovery.valid) {
+      const relocation = relocateInboxRouteTargets(liveContent, expected);
+      if (!relocation.valid) {
         return fail(
-          "Routed tasks changed; nothing was moved",
-          sourcePath,
-          destinationPath,
-        );
-      }
-      if (!verifyInboxRouteTargets(expected, rediscovery.targets)) {
-        return fail(
-          "Routed tasks changed; nothing was moved",
+          relocation.reason === "ambiguous"
+            ? "Routed task matches more than one inbox task; nothing was moved"
+            : "Routed tasks changed; nothing was moved",
           sourcePath,
           destinationPath,
         );
@@ -859,7 +848,7 @@ class BobNavigationHotkeysInboxRouteMixin {
         sourceContent: liveContent,
         editor,
         cursor: cursor || { line: startLine, ch: 0 },
-        targets: rediscovery.targets,
+        targets: relocation.targets,
         destinationPath,
       });
       if (!result || result.ok !== true) {
@@ -869,7 +858,7 @@ class BobNavigationHotkeysInboxRouteMixin {
           destinationPath,
         );
       }
-      const count = rediscovery.actualCount;
+      const count = relocation.targets.length;
       const handledRefs = Object.freeze(
         expected
           .filter(

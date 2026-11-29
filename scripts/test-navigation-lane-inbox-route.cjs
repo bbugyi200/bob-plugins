@@ -457,3 +457,39 @@ test("Alt+N on a Task Link line never prompts", async () => {
   assert.equal(prompted, false);
   assert.equal(nextEditor.content, "- [*] #task Ship it ^a1");
 });
+
+test("a lane write that regroups under Next & In Progress still routes", async () => {
+  clearNotices();
+  const { plugin, store, editor } = laneFixture(["- [ ] #task Triage me ^abc"]);
+  plugin.promptInboxRoute = async () => ({ kind: "move", path: "Health.md", name: "Health" });
+  // Simulate the lane write regrouping the committed task under a managed
+  // status heading before the move commits.
+  const realCommit = plugin.commitInboxRoute.bind(plugin);
+  plugin.commitInboxRoute = async (request) => {
+    const live = String(editor.getValue()).split("\n");
+    editor.content = [
+      ...live.slice(0, TASK_LINE),
+      "## Tasks",
+      "",
+      "### Next & In Progress",
+      "",
+      ...live.slice(TASK_LINE),
+    ].join("\n");
+    return await realCommit(request);
+  };
+  const continued = [];
+  plugin.captureReviewGesture = () => ({ seq: 1, epoch: 0, day: "2026-10-31", key: "fake" });
+  plugin.continueReviewWalkAfter = async (origin, outcome) => {
+    continued.push(outcome);
+    return { ok: true };
+  };
+  assert.equal(await plugin.toggleTaskLane(editor), true);
+  assert.match(store.get("Health.md"), /- \[\*\] #task Triage me/);
+  assert.equal(continued.length, 1);
+  assert.equal(continued[0].kind, "route");
+  assert.match(continued[0].notice, /→ Next · 1 task/);
+  assert.match(continued[0].notice, /Moved to Health/);
+  assert.equal(continued[0].handledRefs.length, 1);
+  // On a walk origin the composed toast travels with the route outcome.
+  assert.match(continued[0].notice, /→ Next · 1 task[\s\S]*Moved to Health/);
+});

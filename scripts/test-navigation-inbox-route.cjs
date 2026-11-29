@@ -950,3 +950,185 @@ test("nav api inboxRoute v1 delegates, shapes, and never throws", async () => {
     reason: "unavailable",
   });
 });
+
+test("relocateInboxRouteTargets re-finds routed tasks by identity, not by line", () => {
+  // An in-place rewrite on the same line resolves.
+  {
+    const expected = helpers.captureInboxRouteExpected([
+      { line: 5, rawLine: "- [ ] #task Triage me ^abc" },
+    ]);
+    const found = helpers.relocateInboxRouteTargets(
+      "- [ ] #task Triage me [p::2] ^abc",
+      expected,
+    );
+    assert.equal(found.valid, true);
+    assert.deepEqual(found.targets, [
+      { line: 0, rawLine: "- [ ] #task Triage me [p::2] ^abc" },
+    ]);
+  }
+  // The gkeep repro: the write regroups the row under a new `### Blocked`
+  // heading two lines lower, with `[?]`, new fields, and a SCHEDULE LOG child.
+  {
+    const keepLink =
+      '[💡](https://keep.google.com/u/0/#NOTE/1a223b41e9c.baee9b9014be605b "Open in Google Keep")';
+    const before =
+      `- [ ] #task Take abby to a Funplex somewhere! ${keepLink} [created::2026-11-28]`;
+    const afterTask =
+      `- [?] #task Take abby to a Funplex somewhere! ${keepLink} [fresh:: 2026-11-29] [created::2026-11-28] [priority:: high] [scheduled:: 2026-12-07]`;
+    const after = [
+      "## Tasks",
+      "`⚪ 0 open` · `🔵 0 next/wip` · [`🔴 1 blocked`](#Tasks#Blocked) · [`🟢 3 done/canceled`](#Tasks#Done%20&%20Canceled)",
+      "",
+      "### Blocked",
+      "",
+      afterTask,
+      "\t- 🗓️ **SCHEDULE LOG**",
+      "\t\t- *2026-11-29 09:40 · 2026-12-07* — 🎲 P0 → P1 · in **8** (3–8) days",
+    ].join("\n");
+    const expected = helpers.captureInboxRouteExpected([{ line: 5, rawLine: before }]);
+    // Identity strips the checkbox, inline fields, emoji dates, and block ID.
+    assert.equal(
+      helpers.normalizeInboxRouteTaskIdentity(before),
+      helpers.normalizeInboxRouteTaskIdentity(afterTask),
+    );
+    const found = helpers.relocateInboxRouteTargets(after, expected);
+    assert.equal(found.valid, true);
+    assert.deepEqual(found.targets, [{ line: 5, rawLine: afterTask }]);
+  }
+  // A `^abc` task regrouped below another task resolves by its ID.
+  {
+    const before = "- [ ] #task Triage me ^abc\n- [ ] #task Second ^second";
+    const discovery = helpers.discoverMovableObsidianTaskTargets(before, 0, 0);
+    const expected = helpers.captureInboxRouteExpected(discovery.targets);
+    const after = "- [ ] #task Second ^second\n\n### Blocked\n\n- [?] #task Triage me [scheduled:: 2099-01-01] ^abc";
+    const found = helpers.relocateInboxRouteTargets(after, expected);
+    assert.equal(found.valid, true);
+    assert.equal(found.targets.length, 1);
+    assert.match(found.targets[0].rawLine, /\^abc/);
+  }
+  // A dropped block ID returns missing: the ID is authoritative, with no
+  // text fallback.
+  {
+    const expected = helpers.captureInboxRouteExpected([
+      { line: 5, rawLine: "- [ ] #task Triage me ^abc" },
+    ]);
+    const found = helpers.relocateInboxRouteTargets(
+      "- [ ] #task Triage me rewritten",
+      expected,
+    );
+    assert.equal(found.valid, false);
+    assert.equal(found.reason, "missing");
+    assert.match(found.error, /changed/);
+  }
+  // Two open ID-less rows with the same text return ambiguous: the move
+  // never picks by the old line number.
+  {
+    const content = "- [ ] #task Same thing\n- [ ] #task Same thing";
+    const expected = helpers.captureInboxRouteExpected([
+      { line: 0, rawLine: "- [ ] #task Same thing" },
+    ]);
+    const found = helpers.relocateInboxRouteTargets(content, expected);
+    assert.equal(found.valid, false);
+    assert.equal(found.reason, "ambiguous");
+    assert.match(found.error, /more than one/);
+  }
+  // A closed `[x]` row with the same text does not cause ambiguity.
+  {
+    const content = "- [x] #task Same thing\n- [ ] #task Same thing";
+    const expected = helpers.captureInboxRouteExpected([
+      { line: 0, rawLine: "- [ ] #task Same thing" },
+    ]);
+    const found = helpers.relocateInboxRouteTargets(content, expected);
+    assert.equal(found.valid, true);
+    assert.deepEqual(found.targets, [{ line: 1, rawLine: "- [ ] #task Same thing" }]);
+  }
+  // In a counted run of two, the first task regrouping below the second
+  // still resolves both, sorted by line.
+  {
+    const before = "- [ ] #task One ^a1\n- [ ] #task Two ^b1";
+    const discovery = helpers.discoverMovableObsidianTaskTargets(before, 0, 1);
+    assert.equal(discovery.actualCount, 2);
+    const expected = helpers.captureInboxRouteExpected(discovery.targets);
+    const after = "- [ ] #task Two ^b1\n\n### Blocked\n\n- [?] #task One [scheduled:: 2099-01-01] ^a1";
+    const found = helpers.relocateInboxRouteTargets(after, expected);
+    assert.equal(found.valid, true);
+    assert.deepEqual(
+      found.targets.map((target) => target.line),
+      [0, 4],
+    );
+    assert.match(found.targets[1].rawLine, /\^a1/);
+  }
+  // A `^prj` line never matches, even by block ID.
+  {
+    const expected = helpers.captureInboxRouteExpected([
+      { line: 0, rawLine: "- [ ] #task Ship it ^prj" },
+    ]);
+    const found = helpers.relocateInboxRouteTargets("- [ ] #task Ship it ^prj", expected);
+    assert.equal(found.valid, false);
+    assert.equal(found.reason, "missing");
+  }
+  // An empty snapshot never resolves: the route never guesses.
+  {
+    const found = helpers.relocateInboxRouteTargets("- [ ] #task Triage me ^abc", []);
+    assert.equal(found.valid, false);
+    assert.equal(found.reason, "missing");
+  }
+});
+
+test("commitInboxRoute moves the routed task after a regrouping write", async () => {
+  for (const withId of [true, false]) {
+    const { plugin, store, editor, sourceContent } = routedCommitFixture();
+    const base = withId
+      ? sourceContent
+      : sourceContent.replace("- [ ] #task Triage me ^abc", "- [ ] #task Triage me");
+    store.set("mac_inbox.md", base);
+    editor.content = base;
+    const discovery = helpers.discoverMovableObsidianTaskTargets(base, 5, 0);
+    const expected = helpers.captureInboxRouteExpected(discovery.targets);
+    // Simulate the priority write: the routed task, with its child, sits
+    // under a new `### Blocked` heading at a lower line with `[?]`,
+    // `[priority:: high]`, `[scheduled:: …]`, and a SCHEDULE LOG child.
+    const moved = withId
+      ? "- [?] #task Triage me [priority:: high] [scheduled:: 2099-01-01] ^abc"
+      : "- [?] #task Triage me [priority:: high] [scheduled:: 2099-01-01]";
+    editor.content = [
+      "---",
+      'type: "[[area]]"',
+      "parent: [[inbox]]",
+      "---",
+      "",
+      "## Tasks",
+      "",
+      "### Blocked",
+      "",
+      moved,
+      "  - child kept",
+      "  - 🗓️ **SCHEDULE LOG**",
+      "    - *2026-11-29 09:40 · 2099-01-01* — 🎲 P0 → P1",
+      "- [ ] #task Second ^second",
+    ].join("\n");
+    const result = await plugin.commitInboxRoute({
+      editor,
+      sourcePath: "mac_inbox.md",
+      startLine: 5,
+      expected,
+      destinationPath: "Health.md",
+    });
+    assert.equal(result.ok, true, withId ? "with block ID" : "ID-less");
+    assert.equal(result.count, 1);
+    assert.equal(result.notice, "Moved to Health");
+    const health = store.get("Health.md");
+    assert.match(health, /Triage me/);
+    assert.match(health, /child kept/);
+    assert.match(health, /SCHEDULE LOG/);
+    if (withId) {
+      assert.match(health, /\^abc/);
+    }
+    const source = editor.getValue();
+    assert.ok(!source.includes("Triage me"), withId ? "with block ID" : "ID-less");
+    assert.match(source, /Second/);
+    const cursor = editor.getCursor();
+    const lineCount = source.split(/\r?\n/).length;
+    assert.ok(cursor.line >= 0 && cursor.line < lineCount, "cursor stays in bounds");
+  }
+});

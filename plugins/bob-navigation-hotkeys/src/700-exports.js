@@ -574,6 +574,7 @@ module.exports.helpers = {
   normalizeInboxRouteTaskIdentity,
   captureInboxRouteExpected,
   verifyInboxRouteTargets,
+  relocateInboxRouteTargets,
   filterInboxRouteDestinations,
   preflightInboxRoute,
   formatLaneRouteActionLabel, formatInboxRouteActionLabel,

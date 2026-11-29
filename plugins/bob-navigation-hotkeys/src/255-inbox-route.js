@@ -73,6 +73,113 @@ function captureInboxRouteExpected(targets) {
   );
 }
 
+// Re-find routed tasks by identity after the action's in-place write, which
+// can regroup a task under a new status heading (`### Blocked`,
+// `### Next & In Progress`) and move its line. `expected` is the frozen
+// `captureInboxRouteExpected` rows (`{ line, raw, blockId, text }`). Never
+// throws and never guesses: returns `{ valid: true, error: null, targets }`
+// with frozen `{ line, rawLine }` rows sorted by line, or
+// `{ valid: false, error, reason }` with `reason` `"missing"` or
+// `"ambiguous"`. A supplied block ID stays authoritative with no text
+// fallback (like `resolveNavTaskIdentity`); an ID-less entry matches the one
+// open movable task row with the same identity text. Closed rows never
+// match, and `^prj` rows never match.
+function relocateInboxRouteTargets(content, expected) {
+  const invalid = (error, reason) =>
+    Object.freeze({ valid: false, error, reason, targets: Object.freeze([]) });
+  try {
+    const want = Array.isArray(expected) ? expected : [];
+    if (want.length === 0) {
+      return invalid("Routed tasks changed; nothing was moved", "missing");
+    }
+    const text = String(content || "");
+    const source = splitMarkdownContent(text);
+    const contexts = getMarkdownLineContexts(text);
+    const candidates = [];
+    for (let line = 0; line < source.lines.length; line += 1) {
+      const rawLine = String(source.lines[line] || "");
+      if (!isObsidianTaskAtLine(text, line, contexts, source.lines)) {
+        continue;
+      }
+      if (!isOpenObsidianTaskLine(rawLine)) {
+        continue;
+      }
+      if (isProjectLifecycleTaskLine(rawLine)) {
+        continue;
+      }
+      let blockId = null;
+      try {
+        blockId = getTrailingBlockId(rawLine);
+      } catch (error) {
+        blockId = null;
+      }
+      candidates.push({ line, rawLine, blockId });
+    }
+    const claimed = new Set();
+    const resolved = new Array(want.length).fill(null);
+    // Block-ID entries first: the ID is authoritative, with no text fallback.
+    for (let index = 0; index < want.length; index += 1) {
+      const entry = want[index] || {};
+      const wantId = entry.blockId || null;
+      if (!wantId) {
+        continue;
+      }
+      const matches = candidates.filter(
+        (candidate) => candidate.blockId === wantId && !claimed.has(candidate.line),
+      );
+      // Also consider an already-claimed line with the same ID ambiguous:
+      // two rows cannot share one identity.
+      const total = candidates.filter((candidate) => candidate.blockId === wantId);
+      if (total.length === 0 || matches.length === 0) {
+        return invalid("Routed tasks changed; nothing was moved", "missing");
+      }
+      if (total.length > 1) {
+        return invalid(
+          "Routed task matches more than one inbox task; nothing was moved",
+          "ambiguous",
+        );
+      }
+      claimed.add(matches[0].line);
+      resolved[index] = matches[0];
+    }
+    // ID-less entries: the one unclaimed open row with the same identity text.
+    for (let index = 0; index < want.length; index += 1) {
+      const entry = want[index] || {};
+      if (entry.blockId) {
+        continue;
+      }
+      const identity = String(entry.text || "");
+      const matches = candidates.filter((candidate) => {
+        if (claimed.has(candidate.line)) {
+          return false;
+        }
+        return normalizeInboxRouteTaskIdentity(candidate.rawLine) === identity;
+      });
+      if (matches.length === 0) {
+        return invalid("Routed tasks changed; nothing was moved", "missing");
+      }
+      if (matches.length > 1) {
+        return invalid(
+          "Routed task matches more than one inbox task; nothing was moved",
+          "ambiguous",
+        );
+      }
+      claimed.add(matches[0].line);
+      resolved[index] = matches[0];
+    }
+    const targets = Object.freeze(
+      resolved
+        .map((candidate) =>
+          Object.freeze({ line: candidate.line, rawLine: candidate.rawLine }),
+        )
+        .sort((left, right) => left.line - right.line),
+    );
+    return Object.freeze({ valid: true, error: null, reason: null, targets });
+  } catch (error) {
+    return invalid("Routed tasks changed; nothing was moved", "missing");
+  }
+}
+
 // Verify re-discovered route targets against the pre-gesture snapshot: same
 // count, and the same block ID when one existed, otherwise the same task
 // description. Never guesses: any mismatch refuses.
