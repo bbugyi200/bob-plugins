@@ -1773,6 +1773,7 @@ BobArticlesPlugin.prototype.articleBeginProseRequest = function articleBeginPros
 };
 
 BobArticlesPlugin.prototype.articleProseRequestIsCurrent = function articleProseRequestIsCurrent(path, generation) {
+  if (this.articleProseUnloaded === true) return false;
   return generation === undefined || generation === null
     || !this.articleProseRequestGenerations
     || this.articleProseRequestGenerations.get(path) === generation;
@@ -1917,11 +1918,12 @@ BobArticlesPlugin.prototype.articleRunOutlineWithRetries = async function articl
       result = { ok: false, code: "spawn-error", message: String(error && error.message || error) };
     }
     attempts += 1;
+    if (!this.articleOutlineRequestIsLive(path, requestGeneration, latestView)) return { stopped: true };
 
     const reason = result?.plan?.reason && typeof result.plan.reason === "object" ? result.plan.reason : {};
     const notArticle = result?.ok && result.plan?.status === "skipped"
       && String(reason.code || result.plan.code || "") === "not-article";
-    if (notArticle && !triedCachedText && articleHasArticleType(this.articleFrontmatter(file))) {
+    if (notArticle && !triedCachedText && attempts < 3 && articleHasArticleType(this.articleFrontmatter(file))) {
       triedCachedText = true;
       const cachedRead = this.app?.vault?.cachedRead;
       if (typeof cachedRead === "function") {
@@ -1934,6 +1936,7 @@ BobArticlesPlugin.prototype.articleRunOutlineWithRetries = async function articl
           result = { ok: false, code: "spawn-error", message: String(error && error.message || error) };
         }
         attempts += 1;
+        if (!this.articleOutlineRequestIsLive(path, requestGeneration, latestView)) return { stopped: true };
       }
     }
 
@@ -2058,6 +2061,7 @@ BobArticlesPlugin.prototype.articleFireStaleHint = async function articleFireSta
   const requestGeneration = this.articleBeginProseRequest(path);
   const outcome = await this.articleRunOutlineWithRetries(path, liveView, requestGeneration);
   const settled = articleNoteStaleHintResult(this.articleLookState, path, decision.version);
+  if (!this.articleOutlineRequestIsLive(path, requestGeneration, liveView)) return;
   if (settled.reschedule) this.articleArmStaleHintTimer(path, liveView);
   if (!settled.accept) {
     if (!settled.reschedule && !this.articleProseSnapshots?.has?.(path)) {

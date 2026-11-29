@@ -67567,8 +67567,8 @@ function propertyCardCabinetBuildProviderPanel(doc, path, species, kind, provide
     open, keyLive: context?.keyLive === true || context?.spec?.keyLive === true, restKey: "-",
     tooltip: `Toggle ${PROPERTY_CARD_CABINET_KINDS[kind]?.noun || kind} cabinet (-)`,
     onToggle: (next) => {
-      const previous = propertyCardCabinetIsOpen(path, kind, { problems, species, count: applied.count });
-      if (previous === next) return;
+      // Another surface may have changed the shared choice while this panel
+      // was hidden. Always reconcile this drawer and its lazy body on a click.
       propertyCardCabinetSetOpen(path, kind, next, { problems, species });
       const bodyState = propertyCardCabinetProviderBody(panel, provider, context, kind, path, paintKey, next);
       try {

@@ -206,6 +206,9 @@ function obsidianChildEnvironment(profile, shimDir, inherited = process.env) {
     HOME: profile,
     XDG_CONFIG_HOME: path.join(profile, ".config"),
     PATH: shimDir + path.delimiter + (env.PATH || ""),
+    // Keep the scratch app off the desktop bus; portal/keyring lookups can
+    // stall Electron before the owned vault becomes available over CDP.
+    DBUS_SESSION_BUS_ADDRESS: "disabled:",
     TMPDIR: env.TMPDIR || os.tmpdir(),
   };
 }
@@ -221,8 +224,14 @@ function writeCabinetConfig(profileDir, yaml = lib.CABINET_DEFAULTS_YAML) {
   return configPath;
 }
 
-const PROBE_SOURCE = `(() => {
-  const leaf = app.workspace.activeLeaf;
+function markdownLeafSource(leafId = null) {
+  return leafId == null ? "app.workspace.activeLeaf"
+    : `(app.workspace.getLeavesOfType("markdown") || []).find((leaf) => leaf.id === ${JSON.stringify(leafId)})`;
+}
+
+function cabinetProbeSource(leafId = null) {
+  return `(() => {
+  const leaf = ${markdownLeafSource(leafId)};
   const view = leaf?.view;
   const plugin = app.plugins?.plugins?.["bob-ledger-tools"] || null;
   const path = view?.file?.path || null;
@@ -334,6 +343,9 @@ const PROBE_SOURCE = `(() => {
     theme: document.body.classList.contains("theme-dark") ? "dark" : "light",
   };
 })()`;
+}
+
+const PROBE_SOURCE = cabinetProbeSource();
 
 function writeNote(root, notePath, content) {
   const file = path.join(root, notePath);
@@ -870,6 +882,14 @@ async function findInEditor(client, query) {
 }
 
 async function closeEditorSearch(client) {
+  // Find previews its match without moving the editor selection. Escape in
+  // its input accepts that match and returns focus to the editor.
+  await client.evaluate(`(() => {
+    const view = app.workspace.activeLeaf?.view;
+    const input = view?.containerEl?.querySelector?.(".document-search-input input, .cm-panel.cm-search input");
+    input?.focus();
+    return Boolean(input);
+  })()`);
   await client.call("Input.dispatchKeyEvent", {
     type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27,
   });
@@ -899,21 +919,19 @@ async function openOutlinePane(client, expectedHeading, notePath) {
   await closeOutlinePane(client);
   await client.evaluate(`(() => { app.workspace.rightSplit?.expand?.(); return true; })()`);
   return settleEvaluate(client, `(async () => {
+    const active = app.workspace.activeLeaf;
     const leaves = app.workspace.getLeavesOfType("markdown") || [];
-    const activeLeaf = app.workspace.activeLeaf;
-    const markdownLeaf = activeLeaf?.view?.file?.path === ${JSON.stringify(notePath)}
-      ? activeLeaf
-      : leaves.find((leaf) => leaf?.view?.file?.path === ${JSON.stringify(notePath)});
+    const markdownLeaf = leaves.includes(active) && active?.view?.file?.path === ${JSON.stringify(notePath)}
+      ? active : leaves.find((leaf) => leaf?.view?.file?.path === ${JSON.stringify(notePath)});
     if (!markdownLeaf) return { ran: false, items: [], notePath: null };
-    window.__bobCabinetAcceptanceOutlineLeaf = markdownLeaf;
     app.workspace.setActiveLeaf(markdownLeaf, { focus: true });
     await new Promise((resolve) => setTimeout(resolve, 100));
     const ran = app.commands.executeCommandById("outline:open");
     await new Promise((resolve) => setTimeout(resolve, 350));
     const items = Array.from(document.querySelectorAll('.workspace-leaf-content[data-type="outline"] .tree-item-self'))
       .map((node) => String(node.textContent || "").trim());
-    return { ran, items, notePath: markdownLeaf.view?.file?.path || null };
-  })()`, (value) => Boolean(value?.ran) && value?.notePath === notePath
+    return { ran, items, notePath: markdownLeaf.view?.file?.path || null, leafId: markdownLeaf.id };
+  })()`, (value) => Boolean(value?.ran && value?.leafId) && value?.notePath === notePath
     && (!expectedHeading || (value.items || []).includes(expectedHeading)), 8_000);
 }
 
@@ -939,15 +957,14 @@ async function closeOutlinePane(client) {
   await client.evaluate(`(() => {
     for (const leaf of app.workspace.getLeavesOfType("outline") || []) leaf.detach();
     app.workspace.rightSplit?.collapse?.();
-    window.__bobCabinetAcceptanceOutlineLeaf = null;
     return true;
   })()`);
   await sleep(200);
 }
 
-function cabinetHeadViewportSource(kind) {
+function cabinetHeadViewportSource(kind, leafId = null) {
   return `(() => {
-    const view = window.__bobCabinetAcceptanceOutlineLeaf?.view || app.workspace.activeLeaf?.view;
+    const view = (${markdownLeafSource(leafId)})?.view;
     const mode = view?.getMode?.() === "preview" ? "reading"
       : view?.getState?.().source ? "source" : "live";
     const path = view?.file?.path || "";
@@ -1992,10 +2009,10 @@ async function run(args) {
       "cash live card before Find", 10_000);
     const findErrorsBefore = report.consoleErrors.length;
     const findOpened = await findInEditor(client, FIND_INSIDE_SENTINEL);
+    await closeEditorSearch(client);
     const findInside = await settleEvaluate(client, absorbFindProbeSource(), (value) =>
       value?.path === lib.PATHS.area && value.strictlyInside && value.rawVisible && value.cursorVisible, 5_000);
     await captureCheckShot(client, outDir, report, "find-strict-inside-reveals-stored-source", "live");
-    await closeEditorSearch(client);
     const leftFind = await placeEditorOnNeedle(client, "Cash area body sentinel");
     const findLeft = await settleEvaluate(client, absorbFindProbeSource(), (value) =>
       value?.path === lib.PATHS.area && value.strictlyInside === false && value.rawVisible === false, 5_000);
@@ -2026,25 +2043,30 @@ async function run(args) {
         return true;
       })()`);
       const click = opened?.items?.includes(heading) ? await clickOutlineHeading(client, heading) : null;
-      const head = await settleEvaluate(client, cabinetHeadViewportSource(kind),
-        (value) => value?.found === true && value?.expanded === true,
-        `outline ${heading} revealed ${kind} in ${mode}`, 5_000);
+      // Opening Outline makes its sidebar leaf active. Keep observing the
+      // exact Markdown leaf it was opened for, even if another tab has this file.
+      probe = await settleEvaluate(client, cabinetProbeSource(opened.leafId), (value) =>
+        value?.path === notePath && value?.mode === mode
+        && value?.panels?.find((row) => row.kind === kind)?.expanded === true, 5_000);
+      const head = await settleEvaluate(client, cabinetHeadViewportSource(kind, opened.leafId),
+        (value) => value?.found === true && value?.expanded === true && value?.inViewport === true, 5_000);
       const afterPanels = await client.evaluate(`(() => Array.from(document.querySelectorAll("[data-cabinet-kind]"))
         .map((panel) => ({ kind: panel.getAttribute("data-cabinet-kind"), source: panel.getAttribute("data-cabinet-source"),
           expanded: panel.querySelector(".bob-cabinet-toggle")?.getAttribute("aria-expanded") === "true",
           connected: panel.isConnected, root: panel.closest(".markdown-preview-view, .markdown-source-view")?.className || "" }))
         .filter((row) => row.source === ${JSON.stringify(notePath)}))()`);
       const clickEvent = await client.evaluate("window.__bobCabinetOutlineClick || null");
-      return { mode, opened, click, clickEvent, expanded: head?.expanded === true, head, afterPanels };
+      return { mode, observedMode: probe.mode, opened, click, clickEvent,
+        expanded: probe.panels.find((row) => row.kind === kind)?.expanded === true, head, afterPanels };
     };
     const outlineProjectsReading = await outlineReveal(lib.PATHS.area, "Projects", "projects", "reading");
     const outlineProjectsLive = await outlineReveal(lib.PATHS.area, "Projects", "projects", "live");
     const outlineRecordsReading = await outlineReveal(lib.PATHS.album, "Records", "records", "reading");
-    const outlineRecordsLive = await outlineReveal(lib.PATHS.album, "Records", "records", "live");
     await captureCheckShot(client, outDir, report, "outline-pane-reveals-cabinet", "reading");
+    const outlineRecordsLive = await outlineReveal(lib.PATHS.album, "Records", "records", "live");
     await closeOutlinePane(client);
     const outlineOk = [outlineProjectsReading, outlineProjectsLive, outlineRecordsReading, outlineRecordsLive]
-      .every((row) => row.expanded && row.head?.found && row.head?.inViewport);
+      .every((row) => row.observedMode === row.mode && row.expanded && row.head?.found && row.head?.inViewport);
     check("outline-pane-reveals-cabinet", outlineOk,
       { outlineProjectsReading, outlineProjectsLive, outlineRecordsReading, outlineRecordsLive });
 
@@ -2514,5 +2536,6 @@ async function main(argv) {
 if (require.main === module) void main(process.argv.slice(2));
 module.exports = {
   FIXTURE_BOB_REPORTS, PROBE_SOURCE, installVault, obsidianChildEnvironment,
+  cabinetProbeSource, cabinetHeadViewportSource, closeEditorSearch,
   parseArgs: lib.parseArgs, run,
 };

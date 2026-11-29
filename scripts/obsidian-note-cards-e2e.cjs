@@ -25,6 +25,7 @@ const shared = require("./obsidian-record-card-e2e.cjs");
 const { sleep, waitFor } = shared;
 const PLUGIN_ID = "bob-ledger-tools";
 const ARTICLES_ID = "bob-articles";
+const PLUGIN_IDS = [PLUGIN_ID, "bob-navigation-hotkeys", ARTICLES_ID];
 const FIXTURE_TODAY = "2026-11-20";
 const OVERALL_TIMEOUT_MS = 1_200_000;
 const ELECTRON_FALLBACK = "/snap/obsidian/current/app/obsidian";
@@ -198,7 +199,11 @@ const NOTECARD_PROBE = `(() => {
     numberingTag: numberingEl?.tagName || null,
     numberingTitle: numberingEl?.getAttribute?.("title") || null,
     outline: q(viewScope, ".bob-prose-note-card-outline [data-line], .bob-prose-note-card-outline-row").filter(vis).length,
-    outlineHidden: (() => { const n = firstProse?.querySelector?.(".bob-prose-note-card-outline"); return n ? Boolean(n.hasAttribute?.("hidden")) : null; })(),
+    // Cabinet wrapping moves the hidden state from the outline to its drawer.
+    outlineHidden: (() => {
+      const n = firstProse?.querySelector?.(".bob-prose-note-card-outline");
+      return n ? Boolean(n.closest("[hidden], .bob-cabinet-drawer[data-open='false']")) || !vis(n) : null;
+    })(),
     outlineText: text(firstProse?.querySelector?.(".bob-prose-note-card-outline")).slice(0, 600),
     findings: text(firstProse?.querySelector?.(".bob-prose-note-card-findings")).slice(0, 400),
     cardText: text(card).slice(0, 500),
@@ -281,14 +286,14 @@ function comparatorNotes() {
 
 function installVault(vaultDir) {
   const dot = path.join(vaultDir, ".obsidian");
-  for (const pluginId of [PLUGIN_ID, ARTICLES_ID]) {
+  for (const pluginId of PLUGIN_IDS) {
     const dest = path.join(dot, "plugins", pluginId);
     fs.mkdirSync(dest, { recursive: true });
     for (const name of ["manifest.json", "main.js", "styles.css"]) {
       fs.copyFileSync(path.join(repoRoot, "plugins", pluginId, name), path.join(dest, name));
     }
   }
-  fs.writeFileSync(path.join(dot, "community-plugins.json"), JSON.stringify([PLUGIN_ID, ARTICLES_ID], null, 2));
+  fs.writeFileSync(path.join(dot, "community-plugins.json"), JSON.stringify(PLUGIN_IDS, null, 2));
   fs.writeFileSync(path.join(dot, "core-plugins.json"), JSON.stringify(["file-explorer", "command-palette", "page-preview", "properties", "canvas"], null, 2));
   fs.writeFileSync(path.join(dot, "app.json"), JSON.stringify({
     livePreview: true, showInlineTitle: true, propertiesInDocument: "visible",
@@ -329,6 +334,7 @@ function selfTest() {
     "prose-outline-expands", "prose-outline-stub-leaf", "prose-outline-jump", "prose-finding-jump",
     "prose-numbering-chip-live-toggle", "forced-colors-emulation", "prose-identity-without-articles",
     "prose-outline-expands-after-retry", "prose-outline-recovers-slow-plan", "prose-new-tab-plans-file-text",
+    "prose-outline-minus-key", "prose-properties-underscore-key",
     "prose-articles-reload-resubscribes", "prose-outline-empty-states"]) {
     if (!source.includes(`"${id}"`)) throw new Error("self-test missing check id: " + id);
   }
@@ -354,7 +360,13 @@ function installOutlineDelayShim(profileDir) {
   const source = fs.readFileSync(shimPath, "utf8");
   const delay = `if (args[0] === "prose" && args[1] === "format" && process.env.BOB_NOTE_CARDS_SLOW_MARKER) {
   const marker = process.env.BOB_NOTE_CARDS_SLOW_MARKER;
-  try { if (fs.existsSync(marker)) { fs.unlinkSync(marker); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 6000); } } catch (_) {}
+  try {
+    if (fs.existsSync(marker) && fs.readFileSync(marker, "utf8").trim() === args[3]) {
+      fs.unlinkSync(marker);
+      fs.appendFileSync(process.env.BOB_RECORD_CARD_E2E_LOG, JSON.stringify({ event: "outline-delay", pid: process.pid, at: new Date().toISOString(), args }) + "\\n");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 6000);
+    }
+  } catch (_) {}
 }
 `;
   const updated = source.replace("const result = spawnSync(process.env.BOB_RECORD_CARD_E2E_REAL, args, {", `${delay}const result = spawnSync(process.env.BOB_RECORD_CARD_E2E_REAL, args, {`);
@@ -445,7 +457,7 @@ async function run(args) {
       if (params.type === "error") report.consoleErrors.push((params.args || []).map((a) => a.value ?? "").join(" ").slice(0, 500));
     });
     await shared.trustCommunityPlugins(client);
-    await waitFor(client, "Boolean(app.plugins.plugins['bob-ledger-tools']) && app.workspace.layoutReady", Boolean, "startup", 45000);
+    await waitFor(client, `${JSON.stringify(PLUGIN_IDS)}.every((id) => Boolean(app.plugins.plugins[id])) && app.workspace.layoutReady`, Boolean, "startup", 45000);
     await shared.collapseSidebars(client);
     await shared.setViewport(client, 1400, 1000);
     await shared.setTheme(client, "light");
@@ -521,7 +533,7 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     catch { return []; }
   };
 
-  record("plugin-loaded", true, "bob-ledger-tools + bob-articles installed in disposable vault");
+  record("plugin-loaded", true, PLUGIN_IDS.join(" → ") + " installed in disposable vault");
 
   // Takeover: one card, one title, one foot; native hidden; no legacy header.
   // Sub-conditions are recorded individually so a failure names its cause.
@@ -668,6 +680,11 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     const notePath = "prose-no-headings.md";
     const before = bobEntries().length;
     const opened = await client.evaluate(`(async () => {
+      const api = app.plugins.plugins[${JSON.stringify(ARTICLES_ID)}].api.prose;
+      window.__proseNewTabStatuses = [];
+      window.__proseNewTabUnsubscribe = api.subscribe((path) => {
+        if (path === ${JSON.stringify(notePath)}) window.__proseNewTabStatuses.push(api.snapshot(path));
+      });
       const file = app.vault.getAbstractFileByPath(${JSON.stringify(notePath)});
       if (!file) return { ok: false, reason: "missing file" };
       const leaf = app.workspace.getLeaf("tab");
@@ -683,9 +700,17 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     const calls = bobEntries().slice(before).filter((entry) => entry.event === "start"
       && entry.args?.[0] === "prose" && entry.args?.[1] === "format" && entry.args?.[3] === notePath);
     const emptyInput = calls.some((entry) => entry.input === "");
+    const statuses = await client.evaluate(`(() => {
+      window.__proseNewTabUnsubscribe?.();
+      const statuses = window.__proseNewTabStatuses || [];
+      delete window.__proseNewTabUnsubscribe;
+      delete window.__proseNewTabStatuses;
+      return statuses;
+    })()`);
+    const wrongRefusal = statuses.some((snapshot) => snapshot?.refusal?.code === "not-article");
     record("prose-new-tab-plans-file-text", opened?.ok === true && opened.path === notePath
-      && /min read|words/.test(settled?.measure || "") && !emptyInput,
-    JSON.stringify({ opened, measure: settled?.measure, calls: calls.length, emptyInput }));
+      && /min read|words/.test(settled?.measure || "") && calls.length > 0 && !emptyInput && !wrongRefusal,
+    JSON.stringify({ opened, measure: settled?.measure, calls: calls.length, emptyInput, wrongRefusal }));
 
     const live = await openProbe(notePath, "live");
     await client.evaluate(`(() => {
@@ -715,7 +740,8 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
       restored = await waitSnapshot("empty-outline-restored-after-reload",
         (s) => s && s.outlineHidden === false && /No sections yet\./.test(s.outlineText || ""), 10000);
     } catch { restored = await probe(); }
-    record("prose-outline-empty-states", emptyStatesOk,
+    record("prose-outline-empty-states", emptyStatesOk && restored?.outlineHidden === false
+      && /No sections yet\./.test(restored?.outlineText || ""),
       JSON.stringify({ noSections: noSections?.outlineText, noSectionsHidden: noSections?.outlineHidden,
         unavailable: unavailable?.outlineText, unavailableHidden: unavailable?.outlineHidden,
         restored: restored?.outlineText, restoredHidden: restored?.outlineHidden,
@@ -798,10 +824,10 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     record("prose-ready-with-title", readyMissing.length === 0,
       JSON.stringify({ missing: readyMissing, measure: withTitleSnap.measure, opened: withTitle.opened }));
     // One slow outline call times out; Bob Prose retries without a gesture.
-    // The existing "to write" control then opens its 12-section outline.
+    // Exercise the current cabinet keys: - opens Outline, _ opens Properties.
     const slowStarted = Date.now();
     const startsBeforeSlow = bobEntries().filter((entry) => entry.event === "start").length;
-    fs.writeFileSync(path.join(profileDir, "slow-first-prose-outline"), "delay first call\n");
+    fs.writeFileSync(path.join(profileDir, "slow-first-prose-outline"), "prose-article-legacy.md\n");
     const legacyLive = await openProbe("prose-article-legacy.md", "live");
     let recovered = null;
     try {
@@ -811,8 +837,28 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     const legacyStarts = bobEntries().filter((entry) => entry.event === "start")
       .slice(startsBeforeSlow).filter((entry) => entry.args?.[0] === "prose"
         && entry.args?.[1] === "format" && entry.args?.[3] === "prose-article-legacy.md");
-    const recoveredWithinBudget = Date.now() - slowStarted <= 15000
-      && legacyStarts.length >= 2 && /words/.test(recovered?.measure || "");
+    const recoveryElapsedMs = Date.now() - slowStarted;
+    const delayed = bobEntries().find((entry) => entry.event === "outline-delay"
+      && legacyStarts.some((start) => start.pid === entry.pid));
+    const retryAfterTimeout = delayed && legacyStarts.some((entry) => entry.pid !== delayed.pid
+      && Date.parse(entry.at) - Date.parse(delayed.at) >= 5000);
+    const recoveredWithinBudget = recoveryElapsedMs <= 15000
+      && retryAfterTimeout && /words/.test(recovered?.measure || "");
+    await keys("Escape");
+    await keys("-");
+    const keyboardOutline = await waitSnapshot("legacy-outline-minus-key",
+      (s) => s && s.outlineHidden === false && (s.outline || 0) >= 12, 5000).catch(() => probe());
+    record("prose-outline-minus-key", legacyLive?.opened?.ok && keyboardOutline?.outlineHidden === false
+      && (keyboardOutline?.outline || 0) >= 12, JSON.stringify(keyboardOutline));
+    const beforeProperties = keyboardOutline?.drawerOpen;
+    await keys("_");
+    const properties = await waitSnapshot("legacy-properties-underscore-key",
+      (s) => s && s.drawerOpen !== beforeProperties, 5000).catch(() => probe());
+    record("prose-properties-underscore-key", properties?.drawerOpen !== beforeProperties
+      && properties?.outlineHidden === false, JSON.stringify({ beforeProperties, after: properties?.drawerOpen }));
+    await keys("_");
+    await keys("-");
+    await waitSnapshot("legacy-outline-closed-before-click", (s) => s?.outlineHidden === true, 5000);
     const outlineAction = await client.evaluate(`(() => {
       const view = app.workspace.activeLeaf?.view;
       const roots = [view?.contentEl, view?.containerEl, view?.editor?.cm?.dom].filter(Boolean);
@@ -829,7 +875,7 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
       && outlineAction?.found === true && /Expand outline/.test(outlineAction.label || "")
       && expandedOutline?.outlineHidden === false && (expandedOutline?.outline || 0) >= 12;
     record("prose-outline-recovers-slow-plan", recoveredWithinBudget,
-      JSON.stringify({ elapsedMs: Date.now() - slowStarted, starts: legacyStarts.length, measure: recovered?.measure }));
+      JSON.stringify({ elapsedMs: recoveryElapsedMs, starts: legacyStarts.length, delayed, retryAfterTimeout, measure: recovered?.measure }));
     record("prose-outline-expands-after-retry", outlineExpandedOk,
       JSON.stringify({ outlineAction, hidden: expandedOutline?.outlineHidden,
         rows: expandedOutline?.outline, text: expandedOutline?.outlineText }));
@@ -968,12 +1014,17 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     const findingJump = await client.evaluate(`(async () => {
       const view = app.workspace.activeLeaf?.view;
       const scope = view?.editor?.cm?.dom || document;
-      const row = scope.querySelector(".bob-prose-note-card .bob-prose-note-card-finding");
-      if (!row) return { ok: false, reason: "no finding row" };
+      const findings = Array.from(scope.querySelectorAll(".bob-prose-note-card .bob-prose-note-card-finding"))
+        .map((row) => ({ row, label: row.getAttribute?.("aria-label") || row.textContent || "" }));
+      // A missing-summary warning can precede the body finding; exercise the
+      // dangling link regardless of the order in which Bob reports findings.
+      const target = findings.find(({ label }) => /no-such-section/i.test(label));
+      if (!target) return { ok: false, reason: "no broken-heading-link finding", labels: findings.map(({ label }) => label) };
+      const { row, label } = target;
       row.click();
       await new Promise((resolve) => setTimeout(resolve, 600));
       const after = view?.editor?.getCursor?.() || null;
-      return { ok: true, after, label: row.getAttribute?.("aria-label") || row.textContent?.slice(0, 120) || "" };
+      return { ok: true, after, label };
     })()`, 15000).catch((error) => ({ ok: false, reason: String(error?.message || error) }));
     const findingMissing = [];
     if (!findingJump?.ok) findingMissing.push("eval-failed:" + JSON.stringify(findingJump));

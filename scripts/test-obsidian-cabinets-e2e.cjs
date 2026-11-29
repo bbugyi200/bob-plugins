@@ -8,6 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
+const vm = require("node:vm");
 const lib = require("./obsidian-cabinets-e2e-lib.cjs");
 const runner = require("./obsidian-cabinets-e2e.cjs");
 const originalLoad = Module._load;
@@ -177,4 +178,67 @@ test("Obsidian child inherits disk-backed temporary storage", () => {
   assert.equal(env.TMPDIR, "/var/tmp");
   assert.ok(env.PATH.startsWith("/shim" + path.delimiter));
   assert.equal(runner.obsidianChildEnvironment("/profile", "/shim", {}).TMPDIR, os.tmpdir());
+});
+
+test("scratch Obsidian cannot inherit or auto-discover the desktop session bus", () => {
+  for (const inherited of [{}, { DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" }]) {
+    const env = runner.obsidianChildEnvironment("/profile", "/shim", inherited);
+    assert.equal(env.DBUS_SESSION_BUS_ADDRESS, "disabled:");
+  }
+});
+
+
+test("Outline probes stay on the original Markdown leaf while the sidebar owns focus", () => {
+  const heading = { getBoundingClientRect: () => ({ top: 80, bottom: 110, width: 600, height: 30 }) };
+  const panel = { isConnected: true, getAttribute: () => "cash.md",
+    querySelector: (selector) => selector === ".bob-cabinet-head"
+      ? heading : { getAttribute: () => "true" } };
+  // Cached render roots can retain panels from another note or detached paint.
+  // Neither may satisfy the original leaf's reveal check.
+  const wrongNote = { ...panel, getAttribute: () => "other.md", querySelector: () => assert.fail("wrong note") };
+  const detached = { ...panel, isConnected: false, querySelector: () => assert.fail("detached panel") };
+  const candidates = [wrongNote, detached, panel];
+  const root = { querySelectorAll: (selector) => selector.startsWith("[data-cabinet-kind=") ? candidates : [] };
+  const original = { id: "original", view: {
+    file: { path: "cash.md" }, getMode: () => "preview", containerEl: root, previewMode: { containerEl: root },
+  } };
+  // A second tab has the same path, so matching only the path is insufficient.
+  const duplicate = { id: "duplicate", view: { file: { path: "cash.md" }, getMode: () => "source" } };
+  const context = {
+    app: { workspace: { activeLeaf: { id: "outline", view: { file: { path: "cash.md" } } },
+      getLeavesOfType: () => [duplicate, original] } },
+    document: { querySelector: () => null, body: { classList: { contains: () => false } } },
+    window: { innerHeight: 1000, scrollY: 0 }, getComputedStyle: () => ({ display: "block" }),
+    matchMedia: () => ({ matches: false }),
+  };
+  for (const mode of ["reading", "live"]) {
+    original.view.getMode = () => mode === "reading" ? "preview" : "source";
+    const probe = vm.runInNewContext(runner.cabinetProbeSource("original"), context);
+    assert.equal(probe.path, "cash.md");
+    assert.equal(probe.mode, mode);
+    const head = vm.runInNewContext(runner.cabinetHeadViewportSource("projects", "original"), context);
+    assert.equal(head.found, true);
+    assert.equal(head.expanded, true);
+    assert.equal(head.inViewport, true);
+  }
+  candidates.pop();
+  assert.equal(vm.runInNewContext(runner.cabinetHeadViewportSource("projects", "original"), context).found, false);
+  assert.equal(vm.runInNewContext(runner.cabinetProbeSource("missing"), context).path, null);
+  assert.equal(vm.runInNewContext(runner.cabinetHeadViewportSource("projects", "missing"), context).found, false);
+});
+
+test("Find returns focus through its input before accepting the match with Escape", async () => {
+  const actions = [];
+  const input = { focus: () => actions.push("focus Find") };
+  const context = { app: { workspace: { activeLeaf: { view: {
+    containerEl: { querySelector: () => input },
+  } } } } };
+  const client = {
+    evaluate: async (source) => vm.runInNewContext(source, context),
+    call: async (method, event) => actions.push([method, event.type, event.key]),
+  };
+  await runner.closeEditorSearch(client);
+  assert.deepEqual(actions, ["focus Find",
+    ["Input.dispatchKeyEvent", "keyDown", "Escape"],
+    ["Input.dispatchKeyEvent", "keyUp", "Escape"]]);
 });

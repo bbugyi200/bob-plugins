@@ -19,7 +19,7 @@ keys, and `.bob-article` CSS class. The section gesture is **Ctrl+Shift+E**.
 | --- | --- |
 | Name | Bob Prose |
 | ID | `bob-articles` |
-| Version | 0.6.0 |
+| Version | 0.6.1 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Format Bob prose notes, preview section extraction and inline, toggle section numbers, and adopt notes as prose. |
@@ -116,7 +116,8 @@ and three seconds. Format-on-save, format-on-leave, and adopt keep their
 1.5-second gesture timeout. Each outline attempt reads the open editor when it
 contains text for the note, then falls back to the vault's cached file text. If
 Bob reports `not-article` while metadata identifies a prose note, Bob Prose
-tries once more from the cached file text. It stops retrying after unload, a
+tries once more from the cached file text within the same three-attempt budget.
+It ignores late results and stops retrying after unload, a
 newer request, or when no open Markdown view still shows that prose note.
 
 The plugin triggers workspace event `bob-articles:prose-api-changed` after its

@@ -246,12 +246,136 @@ test("outline planning reads saved file text for an empty editor and retries not
   assert.equal(staleBuffer.plugin.api.prose.snapshot(staleBuffer.file.path).status, "ready");
 });
 
+test("outline retries re-read edits and never retry permanent failures", async () => {
+  const fixture = outlineFixture({ runPlan: (_args, call) => call === 1
+    ? { ok: false, code: "stdin-error" }
+    : { ok: true, plan: articlePlan().notes[0] } });
+  fixture.plugin.articleWaitOutlineRetry = async () => {
+    fixture.view.editor.getValue = () => "new unsaved prose";
+    return true;
+  };
+  await fixture.plugin.articleRefreshOutlineFromBuffer(fixture.file.path, fixture.view);
+  assert.deepEqual(fixture.calls.map((call) => call[2]), ["saved prose", "new unsaved prose"]);
+
+  for (const code of ["bob-not-found", "schema-mismatch", "bad-shape", "output-too-large"]) {
+    const permanent = outlineFixture({ runPlan: () => ({ ok: false, code, message: code }) });
+    permanent.plugin.articleWaitOutlineRetry = () => assert.fail("permanent failures must not retry");
+    await permanent.plugin.articleRefreshOutlineFromBuffer(permanent.file.path, permanent.view);
+    assert.equal(permanent.calls.length, 1);
+    assert.equal(permanent.plugin.api.prose.snapshot(permanent.file.path).refusal.code, code);
+  }
+});
+
+test("an outline result arriving after cancellation cannot retry or publish", async () => {
+  for (const cancel of ["unload", "supersede", "forget", "close", "change-type"]) {
+    for (const result of [{ ok: false, code: "timeout" }, { ok: true, plan: articlePlan().notes[0] }]) {
+      let finish;
+      let started;
+      const began = new Promise((resolve) => { started = resolve; });
+      const fixture = outlineFixture({ runPlan: () => {
+        started();
+        return new Promise((resolve) => { finish = resolve; });
+      } });
+      const { plugin, file, view } = fixture;
+      const notices = [];
+      plugin.api.prose.subscribe((path) => notices.push(path));
+      plugin.articleWaitOutlineRetry = () => assert.fail(`retry after ${cancel}`);
+      const refreshing = plugin.articleRefreshOutlineFromBuffer(file.path, view);
+      await began;
+      if (cancel === "unload") plugin.articleDisposeProseApi();
+      if (cancel === "forget") plugin.articleForgetPlan(file.path);
+      if (cancel === "close") plugin.app.workspace.getLeavesOfType = () => [];
+      if (cancel === "change-type") plugin.app.metadataCache.getFileCache = () => ({ frontmatter: { type: "[[project]]" } });
+      if (cancel === "supersede") {
+        const generation = plugin.articleBeginProseRequest(file.path);
+        plugin.articleRememberPlan(file.path, { status: "unchanged", outline: { words: 42 } }, { requestGeneration: generation });
+      }
+      const before = plugin.articleProseSnapshots.get(file.path);
+      const noticeCount = notices.length;
+      finish(result);
+      await refreshing;
+      assert.equal(plugin.articleProseSnapshots.get(file.path), before, cancel);
+      assert.equal(notices.length, noticeCount, cancel);
+      assert.equal(fixture.calls.length, 1, cancel);
+    }
+  }
+});
+
+test("cached-text recovery stays within the three-attempt outline budget", async () => {
+  const fixture = outlineFixture({ runPlan: (_args, call) => call < 3
+    ? { ok: false, code: "timeout" }
+    : { ok: true, plan: { status: "skipped", reason: { code: "not-article" } } } });
+  fixture.plugin.articleWaitOutlineRetry = async () => true;
+  await fixture.plugin.articleRefreshOutlineFromBuffer(fixture.file.path, fixture.view);
+  assert.equal(fixture.calls.length, 3);
+});
+
+test("a late failure cannot replace a newer ready or refused snapshot", () => {
+  for (const status of ["unchanged", "skipped"]) {
+    const { plugin, file } = outlineFixture();
+    const requestGeneration = plugin.articleBeginProseRequest(file.path);
+    plugin.articleRememberPlan(file.path, { status, outline: null });
+    const before = plugin.api.prose.snapshot(file.path);
+    assert.equal(plugin.articleRememberFailedPlan(file.path, { code: "timeout" }, {
+      requestGeneration, startingSnapshotGeneration: null,
+    }), false);
+    assert.equal(plugin.api.prose.snapshot(file.path), before);
+  }
+});
+
+test("stale-hint completion cannot re-arm work after unload or supersession", async () => {
+  for (const cancel of ["unload", "supersede"]) {
+    const { plugin, file, view } = outlineFixture();
+    plugin.articleLookState = helpers.articleCreateLookState();
+    helpers.articleNoteStaleHintEdit(plugin.articleLookState, file.path);
+    plugin.articleRunOutlineWithRetries = async () => {
+      helpers.articleNoteStaleHintEdit(plugin.articleLookState, file.path);
+      if (cancel === "unload") plugin.articleDisposeProseApi();
+      else plugin.articleBeginProseRequest(file.path);
+      return { stopped: true };
+    };
+    plugin.articleArmStaleHintTimer = () => assert.fail(`stale timer after ${cancel}`);
+    plugin.articleEnsureOutline = () => assert.fail(`outline fallback after ${cancel}`);
+    await plugin.articleFireStaleHint(file.path, view);
+    assert.equal(plugin.articleLookState.inFlight.size, 0);
+  }
+});
+
+test("a changed buffer re-arms the superseding stale hint instead of leaving no outline", async () => {
+  for (const observedEdit of [false, true]) {
+    const { plugin, file, view } = outlineFixture();
+    plugin.articleLookState = helpers.articleCreateLookState();
+    helpers.articleNoteStaleHintEdit(plugin.articleLookState, file.path);
+    plugin.articleRunOutlineWithRetries = async () => {
+      view.editor.getValue = () => "changed while Bob ran";
+      if (observedEdit) helpers.articleNoteStaleHintEdit(plugin.articleLookState, file.path);
+      return { result: { ok: true, plan: articlePlan().notes[0] }, view, text: "saved prose" };
+    };
+    let rearmed = 0;
+    let refreshed = 0;
+    plugin.articleArmStaleHintTimer = () => { rearmed += 1; };
+    plugin.articleEnsureOutline = () => { refreshed += 1; };
+    await plugin.articleFireStaleHint(file.path, view);
+    assert.equal(rearmed, 1);
+    assert.equal(refreshed, observedEdit ? 0 : 1);
+    assert.equal(plugin.api.prose.snapshot(file.path), null);
+  }
+});
+
 test("unload clears a pending outline retry timer", async () => {
   const fixture = outlineFixture();
   const pending = fixture.plugin.articleWaitOutlineRetry(fixture.file.path, 30000);
   fixture.plugin.articleDisposeProseApi();
   assert.equal(await pending, false);
   assert.equal(fixture.plugin.articleOutlineRetryTimers.size, 0);
+});
+
+test("forgetting a note clears its pending outline retry timer", async () => {
+  const { plugin, file } = outlineFixture();
+  const pending = plugin.articleWaitOutlineRetry(file.path, 30000);
+  plugin.articleForgetPlan(file.path);
+  assert.equal(await pending, false);
+  assert.equal(plugin.articleOutlineRetryTimers.size, 0);
 });
 
 test("Bob Prose announces API changes after load and after removing the API on unload", async () => {

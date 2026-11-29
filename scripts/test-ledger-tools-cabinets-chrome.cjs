@@ -307,3 +307,53 @@ test("album Schema is closed when healthy and still resurfaces on problems", () 
   assert.match(fold.element.textContent, /1 problem/);
   assert.match(fold.element.textContent, /bad schema/);
 });
+
+test("a stale provider control catches up when another surface already changed the shared choice", async () => {
+  H.propertyCardCabinetStateResetForTests();
+  H.propertyCardCabinetProvidersResetForTests();
+  const plugin = {};
+  const notePath = "eat.md";
+  let builds = 0;
+  let opens = 0;
+  let closes = 0;
+  const unregister = H.propertyCardRegisterCabinetProvider(plugin, "records", {
+    applies: () => ({ summary: "106 records", count: 106 }),
+    paintKey: () => "records-v1",
+    buildBody({ container }) { builds += 1; container.textContent = "Record rows"; },
+    onOpen: () => { opens += 1; },
+    onClose: () => { closes += 1; },
+  });
+  try {
+    H.propertyCardCabinetSetOpen(notePath, "records", false);
+    const doc = new Document();
+    const { card, foot } = makeCard(doc, notePath, false);
+    const stack = H.propertyCardCabinetsAssemble(card, notePath, foot.element, { plugin, view: { dom: card } });
+    const panel = stack.querySelector('[data-cabinet-kind="records"]');
+    const control = panel.querySelector(".bob-cabinet-toggle");
+    const click = () => control.listeners.get("click").forEach((callback) => callback({ preventDefault() {} }));
+    assert.equal(control.getAttribute("aria-expanded"), "false");
+
+    // Reading view opened Records while this Live Preview surface was hidden.
+    H.propertyCardCabinetSetOpen(notePath, "records", true);
+    click();
+    await Promise.resolve();
+    assert.equal(control.getAttribute("aria-expanded"), "true");
+    assert.equal(panel.querySelector(".bob-cabinet-drawer").getAttribute("data-open"), "true");
+    assert.equal(panel.querySelector(".bob-cabinet-provider-content").textContent, "Record rows");
+    assert.equal(builds, 1);
+    assert.equal(opens, 1);
+
+    H.propertyCardCabinetSetOpen(notePath, "records", false);
+    click();
+    assert.equal(control.getAttribute("aria-expanded"), "false");
+    assert.equal(panel.querySelector(".bob-cabinet-drawer").getAttribute("data-open"), "false");
+    assert.equal(closes, 1);
+    click();
+    assert.equal(control.getAttribute("aria-expanded"), "true");
+    assert.equal(builds, 1, "reopening preserves the painted body");
+    assert.equal(opens, 2);
+  } finally {
+    unregister();
+    H.propertyCardCabinetStateResetForTests();
+  }
+});
