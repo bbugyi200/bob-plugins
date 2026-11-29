@@ -678,7 +678,7 @@ test("valid header paints collapsed and expanded states with jumps and accessibl
   assert.equal(collapsedToggle.getAttribute("data-card-fold"), "bank");
   assert.equal(collapsedToggle.getAttribute("data-card-fold-role"), "cabinet");
   assert.equal(collapsedToggle.getAttribute("aria-keyshortcuts"), null, "no Vim shortcut while keys are not live");
-  assert.equal(collapsedToggle.getAttribute("title"), "Toggle bank setup (_)");
+  assert.equal(collapsedToggle.getAttribute("title"), "Toggle bank setup (-)");
   assert.equal(collapsedToggle.getAttribute("data-bank-setup-focus"), "toggle");
   const bodyId = collapsedToggle.getAttribute("aria-controls");
   assert.ok(bodyId);
@@ -752,7 +752,7 @@ function assertBankIdentity(el, label) {
     assert.equal(fold.getAttribute("data-card-fold"), "bank", `${label}: fold kind`);
     assert.equal(fold.getAttribute("data-card-fold-role"), "cabinet", `${label}: Setup is a cabinet`);
     assert.equal(fold.getAttribute("aria-keyshortcuts"), null, `${label}: no key hint while keys are not live`);
-    assert.equal(fold.getAttribute("title"), "Toggle bank setup (_)", `${label}: tooltip`);
+    assert.equal(fold.getAttribute("title"), "Toggle bank setup (-)", `${label}: tooltip`);
     assert.equal(fold.getAttribute("data-bank-setup-focus"), "toggle", `${label}: focus key`);
     assert.match(fold.textContent, /^[▾▸] Setup · /, `${label}: fold grammar`);
     const bodyId = fold.getAttribute("aria-controls");

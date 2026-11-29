@@ -354,7 +354,7 @@ test("closed foot shows disclosure, count, and stamp without building rows", () 
   assert.equal(element.getAttribute("data-property-foot"), "true");
   assert.equal(disclosure.tagName, "BUTTON");
   assert.equal(disclosure.getAttribute("aria-expanded"), "false");
-  assert.equal(disclosure.getAttribute("title"), "Toggle properties (-)");
+  assert.equal(disclosure.getAttribute("title"), "Toggle properties (_)");
   assert.equal(disclosure.getAttribute("aria-keyshortcuts"), null);
   assert.equal(disclosure.querySelector(".bob-property-card-fold-keycap"), null);
   const drawerId = disclosure.getAttribute("aria-controls");
@@ -367,13 +367,13 @@ test("closed foot shows disclosure, count, and stamp without building rows", () 
   helpers.propertyCardFootResetAll();
 });
 
-test("foot disclosure gains a - keycap when keyLive", () => {
+test("foot disclosure gains an _ keycap when keyLive", () => {
   helpers.propertyCardFootResetAll();
   const doc = makeDoc();
   const { built } = buildFoot(doc, { open: false, keyLive: true });
   const disclosure = built.disclosure;
-  assert.equal(disclosure.getAttribute("aria-keyshortcuts"), "-");
-  assert.equal(built.element.querySelector(".bob-cabinet-keycap").textContent, "-");
+  assert.equal(disclosure.getAttribute("aria-keyshortcuts"), "_");
+  assert.equal(built.element.querySelector(".bob-cabinet-keycap").textContent, "_");
   helpers.propertyCardFootResetAll();
 });
 

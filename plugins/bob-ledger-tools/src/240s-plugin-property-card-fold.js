@@ -178,7 +178,7 @@ function propertyCardFoldSetText(node, text) {
   node.textContent = text === null || text === undefined ? "" : String(text);
 }
 
-function propertyCardFoldAddKeycap(button, doc, keyLive, key = "_") {
+function propertyCardFoldAddKeycap(button, doc, keyLive, key = "-") {
   const existing = button.querySelector?.(".bob-property-card-fold-keycap");
   if (!keyLive) {
     existing?.remove?.();
@@ -220,8 +220,8 @@ function propertyCardDecorateFoldControl(button, spec = {}) {
     button.setAttribute("data-card-fold-role", spec.role || (spec.compact === true ? "details" : "cabinet"));
     button.setAttribute("aria-expanded", spec.open === true ? "true" : "false");
     button.setAttribute("aria-controls", spec.bodyId || propertyCardFoldNextId());
-    button.setAttribute("aria-keyshortcuts", "_");
-    button.setAttribute("title", String(spec.tooltip || "Toggle card details (_)"));
+    button.setAttribute("aria-keyshortcuts", "-");
+    button.setAttribute("title", String(spec.tooltip || "Toggle card details (-)"));
     propertyCardFoldAddKeycap(button, button.ownerDocument, spec.keyLive === true);
     propertyCardFoldRevealIfPending(button, path, spec.open === true);
     return true;
@@ -255,7 +255,7 @@ function propertyCardBuildFoldRow(doc, spec = {}) {
         attention: spec.attention,
         extras: Array.isArray(spec.extras) ? spec.extras : spec.extras ? [spec.extras] : [],
         keyLive: spec.keyLive === true,
-        restKey: "_",
+        restKey: "-",
         className: spec.className,
         tooltip: spec.tooltip,
         onToggle: (next) => {

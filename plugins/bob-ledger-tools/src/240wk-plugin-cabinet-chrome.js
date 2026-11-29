@@ -97,7 +97,7 @@ function propertyCardCabinetBuildHead(doc, spec = {}) {
   if (spec.keyLive === true) button.setAttribute("data-key-live", "true");
   else button.removeAttribute?.("data-key-live");
   if (spec.ariaLabel) button.setAttribute("aria-label", String(spec.ariaLabel));
-  if (spec.keyLive === true) button.setAttribute("aria-keyshortcuts", String(spec.restKey || "_"));
+  if (spec.keyLive === true) button.setAttribute("aria-keyshortcuts", String(spec.restKey || "-"));
   else button.removeAttribute?.("aria-keyshortcuts");
   if (spec.tabIndex !== undefined) button.setAttribute("tabindex", String(spec.tabIndex));
 
@@ -170,7 +170,7 @@ function propertyCardCabinetPaintPick(stack, numbering) {
         keycap.removeAttribute?.("data-cabinet-picked");
         continue;
       }
-      const value = kind === "properties" ? "-" : (numbers.has(kind) ? String(numbers.get(kind)) : "");
+      const value = kind === "properties" ? "_" : (numbers.has(kind) ? String(numbers.get(kind)) : "");
       propertyCardCabinetSetText(keycap, value);
       if (value) keycap.setAttribute("data-cabinet-picked", "true");
       else keycap.removeAttribute?.("data-cabinet-picked");
@@ -189,7 +189,7 @@ function propertyCardCabinetPaintRestKeys(stack, numbering, keyLive) {
       const kind = panel.getAttribute?.("data-cabinet-kind") || "";
       const keycap = panel.querySelector?.("[data-cabinet-keycap]");
       if (!keycap || kind === "properties") continue;
-      const rest = numbers.size > 1 && numbers.has(kind) ? `_${numbers.get(kind)}` : "_";
+      const rest = numbers.size > 1 && numbers.has(kind) ? `-${numbers.get(kind)}` : "-";
       keycap.setAttribute("data-cabinet-rest-key", rest);
       if (keyLive === true && keycap.getAttribute?.("data-key-live") === "true") {
         propertyCardCabinetSetText(keycap, rest);
@@ -248,8 +248,8 @@ function propertyCardFootBuildCabinetEl(doc, spec = {}) {
     const head = propertyCardCabinetBuildHead(doc, {
       kind: "properties", foldKind: "properties", path, bodyId: drawerId,
       noun: "Properties", summary: String(count), open, keyLive: options.keyLive === true,
-      restKey: "-", className: PROPERTY_CARD_FOOT_CLASS + "-disclosure",
-      tooltip: "Toggle properties (-)",
+      restKey: "_", className: PROPERTY_CARD_FOOT_CLASS + "-disclosure",
+      tooltip: "Toggle properties (_)",
       ariaLabel: `Toggle properties, ${count} ${count === 1 ? "property" : "properties"}`,
       meta: stamp?.text || "",
       metaClass: stamp?.state === "invalid" ? "bob-property-card-foot-stamp is-invalid" : "bob-property-card-foot-stamp",

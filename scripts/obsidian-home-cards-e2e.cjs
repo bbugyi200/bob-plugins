@@ -564,55 +564,55 @@ async function run(args) {
     let areaCursor = await placeVimCursorOnLastBodyLine(client, lib.PATHS.long,
       "area-cursor-starts-on-body-line", "Cursor probe target area body line.", check);
     await taskReqs.key(client, "Escape");
-    await taskReqs.key(client, "-");
-    const minusOpenResult = await waitForCursorAfterCardChange(client, lib.PATHS.long,
-      (probe) => probe?.drawerOpen === true, "drawer opens on -",
-      "minus-open-cursor-tracks-text", areaCursor, check);
-    const drawer = minusOpenResult.state;
-    check("minus-opens-drawer", drawer.drawerOpen === true && drawer.footPresent, drawer);
-    areaCursor = minusOpenResult.cursor;
+    await taskReqs.key(client, { key: "_", modifiers: taskReqs.SHIFT });
+    const underscoreOpenResult = await waitForCursorAfterCardChange(client, lib.PATHS.long,
+      (probe) => probe?.drawerOpen === true, "drawer opens on _",
+      "underscore-open-cursor-tracks-text", areaCursor, check);
+    const drawer = underscoreOpenResult.state;
+    check("underscore-opens-drawer", drawer.drawerOpen === true && drawer.footPresent, drawer);
+    areaCursor = underscoreOpenResult.cursor;
     const drawerId = drawer.drawerId;
-    await taskReqs.key(client, "-");
-    const minusCloseResult = await waitForCursorAfterCardChange(client, lib.PATHS.long,
-      (probe) => probe?.drawerOpen !== true, "drawer closes on -",
-      "minus-close-cursor-tracks-text", areaCursor, check);
-    const drawerClosed = minusCloseResult.state;
-    check("minus-closes-drawer", drawerClosed.drawerOpen !== true, drawerClosed);
-    areaCursor = minusCloseResult.cursor;
+    await taskReqs.key(client, { key: "_", modifiers: taskReqs.SHIFT });
+    const underscoreCloseResult = await waitForCursorAfterCardChange(client, lib.PATHS.long,
+      (probe) => probe?.drawerOpen !== true, "drawer closes on _",
+      "underscore-close-cursor-tracks-text", areaCursor, check);
+    const drawerClosed = underscoreCloseResult.state;
+    check("underscore-closes-drawer", drawerClosed.drawerOpen !== true, drawerClosed);
+    areaCursor = underscoreCloseResult.cursor;
     await taskReqs.key(client, "Escape");
-    await taskReqs.key(client, { key: "_", modifiers: taskReqs.SHIFT });
+    await taskReqs.key(client, "-");
     const areaFoldResult = await waitForCursorAfterCardChange(client, lib.PATHS.long,
-      (probe) => probe?.collapsed === true, "area folds on _",
-      "underscore-collapse-cursor-tracks-text", areaCursor, check);
+      (probe) => probe?.collapsed === true, "area folds on -",
+      "minus-collapse-cursor-tracks-text", areaCursor, check);
     const folded = areaFoldResult.state;
-    check("underscore-collapses-area", folded.collapsed === true && folded.footPresent, folded);
+    check("minus-collapses-area", folded.collapsed === true && folded.footPresent, folded);
     areaCursor = areaFoldResult.cursor;
-    await taskReqs.key(client, { key: "_", modifiers: taskReqs.SHIFT });
+    await taskReqs.key(client, "-");
     const areaExpandResult = await waitForCursorAfterCardChange(client, lib.PATHS.long,
-      (probe) => probe?.collapsed !== true, "area expands on _",
-      "underscore-expand-cursor-tracks-text", areaCursor, check);
+      (probe) => probe?.collapsed !== true, "area expands on -",
+      "minus-expand-cursor-tracks-text", areaCursor, check);
     const unfolded = areaExpandResult.state;
-    check("underscore-expands-area", unfolded.collapsed !== true, unfolded);
+    check("minus-expands-area", unfolded.collapsed !== true, unfolded);
     areaCursor = areaExpandResult.cursor;
 
     let projectCursor = await placeVimCursorOnLastBodyLine(client, lib.PATHS.wip,
       "project-cursor-starts-on-body-line", "Project body line three", check);
     await taskReqs.key(client, "Escape");
-    await taskReqs.key(client, { key: "_", modifiers: taskReqs.SHIFT });
+    await taskReqs.key(client, "-");
     const projectFoldResult = await waitForCursorAfterCardChange(client, lib.PATHS.wip,
-      (probe) => probe?.collapsed === true, "project folds on _",
-      "underscore-project-collapse-cursor-tracks-text", projectCursor, check);
+      (probe) => probe?.collapsed === true, "project folds on -",
+      "minus-project-collapse-cursor-tracks-text", projectCursor, check);
     const foldedProject = projectFoldResult.state;
-    check("underscore-collapses-project", foldedProject.collapsed === true && foldedProject.lifecycleVisible === true, foldedProject);
+    check("minus-collapses-project", foldedProject.collapsed === true && foldedProject.lifecycleVisible === true, foldedProject);
     const projectFoldCursor = projectFoldResult.tracking;
     projectCursor = projectFoldResult.cursor;
-    await taskReqs.key(client, { key: "_", modifiers: taskReqs.SHIFT });
+    await taskReqs.key(client, "-");
     const projectExpandResult = await waitForCursorAfterCardChange(client, lib.PATHS.wip,
-      (probe) => probe?.collapsed !== true, "project expands on _",
-      "underscore-project-expand-cursor-tracks-text", projectCursor, check);
+      (probe) => probe?.collapsed !== true, "project expands on -",
+      "minus-project-expand-cursor-tracks-text", projectCursor, check);
     const expandedProject = projectExpandResult.state;
-    check("underscore-expands-project", expandedProject.collapsed !== true && expandedProject.lifecycleVisible === true, expandedProject);
-    check("underscore-project-cursor-tracks-text",
+    check("minus-expands-project", expandedProject.collapsed !== true && expandedProject.lifecycleVisible === true, expandedProject);
+    check("minus-project-cursor-tracks-text",
       projectFoldCursor.failures.length === 0 && projectExpandResult.tracking.failures.length === 0,
       { collapse: projectFoldCursor, expand: projectExpandResult.tracking });
     await openCardNote(client, lib.PATHS.long, "reading");

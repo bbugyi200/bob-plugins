@@ -70,9 +70,10 @@ missing snapshot is never shown as zero. Areas can show an inbox pill when the i
 route API says the note is the inbox, and Projects can show a root pill, but cards do
 not infer inbox status from the filename or display inherited policy values.
 
-One shared Properties cabinet remains below the card as its foot. `-` toggles that
-cabinet, `_` toggles or picks the child catalog cabinets above it (the details
-fold only when none exist), `=` opens the Area or Project settings editor, and
+One shared Properties cabinet remains below the card as its foot. `_` toggles that
+cabinet, `-` toggles or picks the child catalog cabinets above it (the details
+fold only when none exist); in an armed pick, `--` toggles the highest-numbered
+open cabinet, or opens cabinet 1 if none are open, skipping Properties. `=` opens the Area or Project settings editor, and
 `+` opens the generic Property Editor. A policy chip opens its own setting.
 Collapse is per-note for the session.
 Collapsing an Area hides its summary and property chips/readout; a Project keeps
@@ -88,14 +89,14 @@ nested`; Prose leads with `1 prose note` or `N prose notes`. Each Prose row
 keeps the inline `link — summary` shape; a row without a summary ends in an
 inline `＋ Add summary` ghost that opens the child note and focuses `summary`.
 When any child lacks a summary the header carries a `⚠ no summary +N` chip
-(`N prose notes need a one-line summary`, problems `summary-missing:N`). `_`
-with one
-extra toggles it at once; with two or more it arms the numbered pick. A card
-whose only extra is Prose toggles it with a single `_`. The stored callouts
-stay in the note and show in Source mode and every fail-open context; Prose
-has no stored callout and hides nothing. See [Cabinets](cabinets.md) for
-order, defaults, the pick, and
-absorption.
+(`N prose notes need a one-line summary`, problems `summary-missing:N`). `-`
+with one extra toggles it at once; with two or more it arms the numbered pick.
+A card whose only extra is Prose toggles it with a single `-`. In an armed
+pick, `--` closes the highest-numbered open extra, or opens cabinet `1` when
+none are open, skipping Properties. The stored callouts stay in the note and
+show in Source mode and every fail-open context; Prose has no stored callout
+and hides nothing. See [Cabinets](cabinets.md) for order, defaults, the pick,
+and absorption.
 
 ## Link-walk rail
 

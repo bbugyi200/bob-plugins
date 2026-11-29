@@ -666,7 +666,7 @@ async function run(args) {
       }
     }
     if (args.scope === "full") {
-      // Disclosure and - toggle the same drawer; == still resolves the schema editor target.
+      // Disclosure and _ toggle the same drawer; == still resolves the schema editor target.
       await openNote(client, "eat/corner-bistro.md", "live");
       const beforeToggle = markdownFilesHash(vaultDir);
       await checkNoSpawnDelta("drawer-open-spawns-nothing", async () => {
@@ -682,7 +682,7 @@ async function run(args) {
       state = await waitFor(client, lib.probeFootSource("eat/corner-bistro.md"), (value) => value?.foot?.ariaExpanded === "false", "drawer closes on disclosure click");
       appendCapturedCheck(report, "drawer-closes-without-markdown-writes", markdownFilesHash(vaultDir) === beforeToggle, state.foot);
       // Focus the Live Preview editor with a real trusted click (Vim normal
-      // mode) so the - arm gate (content target, Live Preview, readable Vim,
+      // mode) so the _ arm gate (content target, Live Preview, readable Vim,
       // no pending operator) can act. CDP key events land on the focused element.
       const focusLivePreviewEditor = async () => {
         try {
@@ -709,28 +709,28 @@ async function run(args) {
       })()`);
       await focusLivePreviewEditor();
       report.probes.vimFocus = await vimDiagnostics();
-      appendCapturedCheck(report, "minus-editor-focus-ready", report.probes.vimFocus.inEditor === true, report.probes.vimFocus);
+      appendCapturedCheck(report, "underscore-editor-focus-ready", report.probes.vimFocus.inEditor === true, report.probes.vimFocus);
       const cursorBefore = await client.evaluate(`(() => { const el = document.activeElement; return el ? { tag: el.tagName, cls: String(el.className || "").slice(0, 200) } : null; })()`);
       const selectionBefore = await client.evaluate(`(() => { const sel = window.getSelection?.(); return sel ? { text: String(sel.toString()).slice(0, 200), ranges: sel.rangeCount } : null; })()`);
-      let minusOpened = false;
-      for (let attempt = 1; attempt <= 3 && !minusOpened; attempt += 1) {
-        await checkNoSpawnDelta("minus-toggle-spawns-nothing-attempt-" + attempt, async () => {
-          await vimKey(client, "-");
+      let underscoreOpened = false;
+      for (let attempt = 1; attempt <= 3 && !underscoreOpened; attempt += 1) {
+        await checkNoSpawnDelta("underscore-toggle-spawns-nothing-attempt-" + attempt, async () => {
+          await vimKey(client, { key: "_", modifiers: 8 });
         });
         try {
-          state = await waitFor(client, lib.probeFootSource("eat/corner-bistro.md"), (value) => value?.foot?.ariaExpanded === "true", "drawer opens on - (attempt " + attempt + ")", 10_000);
-          minusOpened = true;
+          state = await waitFor(client, lib.probeFootSource("eat/corner-bistro.md"), (value) => value?.foot?.ariaExpanded === "true", "drawer opens on _ (attempt " + attempt + ")", 10_000);
+          underscoreOpened = true;
         } catch (_) {
           await focusLivePreviewEditor();
         }
       }
-      if (!minusOpened) throw new Error("drawer opens on - timed out after 3 attempts; focus=" + JSON.stringify(await vimDiagnostics()));
-      report.probes.minusOpens = state;
-      appendCapturedCheck(report, "minus-opens-same-drawer", state.foot.drawerOpen === "true", state.foot);
+      if (!underscoreOpened) throw new Error("drawer opens on _ timed out after 3 attempts; focus=" + JSON.stringify(await vimDiagnostics()));
+      report.probes.underscoreOpens = state;
+      appendCapturedCheck(report, "underscore-opens-same-drawer", state.foot.drawerOpen === "true", state.foot);
       const cursorAfter = await client.evaluate(`(() => { const el = document.activeElement; return el ? { tag: el.tagName, cls: String(el.className || "").slice(0, 200) } : null; })()`);
       const selectionAfter = await client.evaluate(`(() => { const sel = window.getSelection?.(); return sel ? { text: String(sel.toString()).slice(0, 200), ranges: sel.rangeCount } : null; })()`);
-      appendCapturedCheck(report, "minus-preserves-cursor-and-selection", JSON.stringify(cursorBefore) === JSON.stringify(cursorAfter) && JSON.stringify(selectionBefore) === JSON.stringify(selectionAfter), { before: { cursorBefore, selectionBefore }, after: { cursorAfter, selectionAfter } });
-      checkNoWrite("minus-toggle-writes-nothing");
+      appendCapturedCheck(report, "underscore-preserves-cursor-and-selection", JSON.stringify(cursorBefore) === JSON.stringify(cursorAfter) && JSON.stringify(selectionBefore) === JSON.stringify(selectionAfter), { before: { cursorBefore, selectionBefore }, after: { cursorAfter, selectionAfter } });
+      checkNoWrite("underscore-toggle-writes-nothing");
       await focusLivePreviewEditor();
       const drawerBeforeSearch = await client.evaluate(lib.probeFootSource("eat/corner-bistro.md"));
       await vimKey(client, "/");
@@ -946,7 +946,7 @@ async function run(args) {
     await client.call("Emulation.setEmulatedMedia", { features: [] });
     checkNoWrite("final-writes-nothing");
     await checkNoSpawnDelta("final-spawns-nothing", async () => { await sleep(500); });
-    const required = ["ledger-tools-plugin-loaded", "album-reading-foot-mounts-once", "record-live-foot-mounts-once", "bank-live-foot-mounts-once", "minus-opens-same-drawer", "search-prompt-minus-leaves-drawer", "equals-opens-record-editor", "per-note-open-state-survives", "palette-toggle-flips-drawer", "toggle-without-mount-changes-nothing"];
+    const required = ["ledger-tools-plugin-loaded", "album-reading-foot-mounts-once", "record-live-foot-mounts-once", "bank-live-foot-mounts-once", "underscore-opens-same-drawer", "search-prompt-minus-leaves-drawer", "equals-opens-record-editor", "per-note-open-state-survives", "palette-toggle-flips-drawer", "toggle-without-mount-changes-nothing"];
     for (const name of required) {
       if (!report.assertions.some((row) => row.name === name)) writeAssertion(report, name, false, "Required check was not executed");
     }

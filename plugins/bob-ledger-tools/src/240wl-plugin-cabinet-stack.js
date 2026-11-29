@@ -257,8 +257,8 @@ function propertyCardCabinetBuildProviderPanel(doc, path, species, kind, provide
     kind, path, bodyId, noun: PROPERTY_CARD_CABINET_KINDS[kind]?.noun,
     summary, meta: applied.meta, metaTitle: applied.metaTitle,
     attention: applied.attention, actions: applied.actions,
-    open, keyLive: context?.keyLive === true || context?.spec?.keyLive === true, restKey: "_",
-    tooltip: `Toggle ${PROPERTY_CARD_CABINET_KINDS[kind]?.noun || kind} cabinet (_)`,
+    open, keyLive: context?.keyLive === true || context?.spec?.keyLive === true, restKey: "-",
+    tooltip: `Toggle ${PROPERTY_CARD_CABINET_KINDS[kind]?.noun || kind} cabinet (-)`,
     onToggle: (next) => {
       const previous = propertyCardCabinetIsOpen(path, kind, { problems, species, count: applied.count });
       if (previous === next) return;
@@ -364,7 +364,7 @@ function propertyCardCabinetsAssemble(parent, pathValue, footEl, context = {}) {
       for (const button of Array.from(card.querySelectorAll?.(".bob-property-card-fold-compact") || [])) {
         button.querySelector?.(".bob-property-card-fold-keycap")?.remove?.();
         const title = button.getAttribute?.("title") || "";
-        if (title) button.setAttribute("title", title.replace(/\s*\(_\)\s*$/, ""));
+        if (title) button.setAttribute("title", title.replace(/\s*\(-\)\s*$/, ""));
         button.removeAttribute?.("aria-keyshortcuts");
       }
     }

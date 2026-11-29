@@ -466,9 +466,9 @@ test("cabinet paint, toggle, pick, cancel, and the footer overlay never write or
   assert.equal(H.propertyCardCabinetIsOpen(path, "areas"), false);
   ({ stack } = paint());
 
-  // Pick: `_` with two extras arms the numbered pick and shows the footer
+  // Pick: `-` with two extras arms the numbered pick and shows the footer
   // overlay; a digit toggles its cabinet and drops the overlay.
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
   assert.equal(H.propertyCardCabinetPickActive(), true);
   assert.equal(plugin.walkerFooterOverlayStack.length, 1, "the footer overlay is up while armed");
   assert.match(plugin.freshnessStatusEl.textContent, /Cabinets/);
@@ -478,10 +478,10 @@ test("cabinet paint, toggle, pick, cancel, and the footer overlay never write or
   assert.equal(H.propertyCardCabinetIsOpen(path, "albums"), true, "1 is the bottom extra");
   ({ stack } = paint());
 
-  // Cancel: Esc, q, and Ctrl+[ disarm without toggling anything; `-` picks
+  // Cancel: Esc, q, and Ctrl+[ disarm without toggling anything; `_` picks
   // Properties.
   for (const event of [passiveKey("Escape"), passiveKey("q"), passiveKey("[", { ctrlKey: true, code: "BracketLeft" })]) {
-    assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+    assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
     assert.equal(H.propertyCardCabinetPickActive(), true);
     H.propertyCardCabinetPickOnCaptureKey(event);
     assert.equal(H.propertyCardCabinetPickActive(), false);
@@ -489,10 +489,10 @@ test("cabinet paint, toggle, pick, cancel, and the footer overlay never write or
   }
   assert.equal(H.propertyCardCabinetIsOpen(path, "areas"), false);
   assert.equal(H.propertyCardCabinetIsOpen(path, "albums"), true);
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
-  H.propertyCardCabinetPickOnCaptureKey(passiveKey("-"));
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
+  H.propertyCardCabinetPickOnCaptureKey(passiveKey("_"));
   assert.equal(H.propertyCardCabinetPickActive(), false);
-  assert.equal(H.propertyCardFootIsOpen(path), true, "- toggles the Properties cabinet");
+  assert.equal(H.propertyCardFootIsOpen(path), true, "_ toggles the Properties cabinet");
   paint();
 
   assert.deepEqual(sideEffects, { writes: 0, spawns: 0 });

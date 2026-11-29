@@ -1216,13 +1216,13 @@ async function run(args) {
         return Boolean(editor);
       })()`);
       await dispatchTrustedKey(client, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
-      const foldDispatch = { key: "_", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189, modifiers: 8 };
+      const foldDispatch = { key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189 };
       await dispatchTrustedKey(client, foldDispatch);
-      state = await waitFor(client, probeSource("zettels/bead_lifecycle.md"), (value) => value.sheet?.collapsed === true, "sheet collapse by _");
-      appendCapturedCheck(report, "underscore-collapses-record", state.sheet?.collapsed === true, state.sheet);
+      state = await waitFor(client, probeSource("zettels/bead_lifecycle.md"), (value) => value.sheet?.collapsed === true, "sheet collapse by -");
+      appendCapturedCheck(report, "minus-collapses-record", state.sheet?.collapsed === true, state.sheet);
       await dispatchTrustedKey(client, foldDispatch);
-      state = await waitFor(client, probeSource("zettels/bead_lifecycle.md"), (value) => value.sheet?.collapsed !== true, "sheet expand by _");
-      appendCapturedCheck(report, "underscore-expands-record", state.sheet?.collapsed !== true, state.sheet);
+      state = await waitFor(client, probeSource("zettels/bead_lifecycle.md"), (value) => value.sheet?.collapsed !== true, "sheet expand by -");
+      appendCapturedCheck(report, "minus-expands-record", state.sheet?.collapsed !== true, state.sheet);
     }
 
     await setTheme(client, "dark");

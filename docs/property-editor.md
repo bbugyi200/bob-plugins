@@ -18,7 +18,7 @@ range selection, and filtering follow the visible grouped rows.
   pending `=`), Source mode, insert and visual modes, and non-Markdown notes
   keep Vim's `+` motion.
 - Run **Edit note properties** from the Command Palette or Command Mode.
-- Press Enter on a focused row in a card's `-` Properties cabinet.
+- Press Enter on a focused row in a card's `_` Properties cabinet.
 - On a card that owns the in-document Properties block, run Obsidian's
   **Add file property** command (normally Mod+`;`, or your custom binding)
   to open this editor directly in Add mode.
@@ -356,7 +356,7 @@ in-document native Properties block in desktop Live Preview and Reading.
 This requires a mounted card and foot, a valid closed frontmatter mapping
 that matches the metadata cache, confirmed `props_v1` for the current bob
 executable, and working native-command routing. Identity-only temporal cards
-qualify. The foot's `-` Properties cabinet and this editor expose every top-level key;
+qualify. The foot's `_` Properties cabinet and this editor expose every top-level key;
 `=` still opens the species editor. The Properties cabinet's Enter, Add property, and
 Edit all actions also open this editor.
 
@@ -386,7 +386,7 @@ as the card's title-slot anchor. Painting and cabinet toggles never launch
 bob or write the note; capability discovery happens separately on lifecycle
 events. See the [ownership architecture](https://bobs-org.github.io/develop/plugins/architecture/#frontmatter-ownership).
 
-The card key family is `-` for the Properties cabinet, `_` for the cabinet
+The card key family is `_` for the Properties cabinet, `-` for the cabinet
 routing in [Cabinets](cabinets.md), `=` for its species editor, and `+` for the generic Property Editor. A fast second `=` within 350 ms of an opening `=`
 is swallowed, so the old `==` habit opens the editor once and never fires the
 editor's own `=`.

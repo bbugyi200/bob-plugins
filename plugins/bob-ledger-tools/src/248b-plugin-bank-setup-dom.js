@@ -484,7 +484,7 @@ function bankSetupTitleBlock(doc, identity, spec = {}) {
 // kit title block first (demoted until the host's adoption owns the title);
 // foldable states (valid, invalid, missing with a starter) render the
 // shared fold row; bodyless states render a static row without fold
-// attributes so `_` falls through to Vim. All report strings enter as text.
+// attributes so `-` falls through to Vim. All report strings enter as text.
 function bankSetupBuildEl(model, optionsOrHandlers, doc) {
   if (!model) {
     return null;
@@ -584,7 +584,7 @@ function bankSetupBuildEl(model, optionsOrHandlers, doc) {
         className: "bob-bank-setup-toggle",
         attention: model.attention || null,
         keyLive,
-        tooltip: "Toggle bank setup (_)",
+        tooltip: "Toggle bank setup (-)",
         onToggle: () => {
           if (handlers && typeof handlers.onToggle === "function") {
             handlers.onToggle();

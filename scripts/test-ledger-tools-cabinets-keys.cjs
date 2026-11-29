@@ -3,11 +3,12 @@
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const test = require("node:test");
+const capturedNotices = [];
 
 const originalLoad = Module._load;
 Module._load = function loadWithStubs(request, parent, isMain) {
   if (request === "obsidian") return {
-    MarkdownView: class {}, Modal: class {}, Notice: class { constructor() {} }, Plugin: class {},
+    MarkdownView: class {}, Modal: class {}, Notice: class { constructor(message) { capturedNotices.push(String(message)); } }, Plugin: class {},
     Platform: { isDesktopApp: true }, normalizePath: (value) => value, parseYaml: () => ({}),
   };
   if (request === "@codemirror/state") return {};
@@ -37,6 +38,10 @@ class FakeElement {
   setAttribute(name, value) { this.attrs.set(name, String(value)); }
   getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; }
   removeAttribute(name) { this.attrs.delete(name); }
+  contains(node) {
+    if (node === this) return true;
+    return this.children.some((child) => child === node || child.contains?.(node) === true);
+  }
   getBoundingClientRect() { return this.rect; }
   appendChild(child) { this.children.push(child); child.parentElement = this; return child; }
   addEventListener() {}
@@ -86,7 +91,7 @@ function panelRow(kind, source = "Areas/work.md", open = false, number = null) {
     "data-card-fold-source": source,
     "aria-expanded": open ? "true" : "false",
   });
-  const keycap = new FakeElement({ "data-cabinet-keycap": "true", "data-cabinet-rest-key": "_" });
+  const keycap = new FakeElement({ "data-cabinet-keycap": "true", "data-cabinet-rest-key": "-" });
   button.appendChild(keycap);
   // Mirror the cabinet chrome's disclosure: a click owns the session-state
   // write and flips aria-expanded, which is what keyboard picks route through.
@@ -147,14 +152,14 @@ test("pick footer and announce text order chips bottom-up with properties and es
   assert.match(text, /1 Albums ▾/);
   assert.match(text, /2 Areas ▸/);
   assert.ok(text.indexOf("1 Albums") < text.indexOf("2 Areas"));
-  assert.match(text, /- Properties/);
+  assert.match(text, /_ Properties/);
   assert.match(text, /esc/);
   const announce = H.propertyCardCabinetPickAnnounceText(snapshot);
   assert.match(announce, /1 Albums/);
   assert.match(announce, /Escape to cancel/);
 });
 
-test("underscore routes zero extras to details, one to direct toggle, two to arm", () => {
+test("minus routes zero extras to details, one to direct toggle, two to arm", () => {
   H.propertyCardCabinetStateResetForTests();
   H.propertyCardCabinetProvidersResetForTests();
   H.propertyCardCabinetPickResetForTests();
@@ -167,8 +172,8 @@ test("underscore routes zero extras to details, one to direct toggle, two to arm
     "data-card-fold-source": "Areas/work.md", "aria-expanded": "false",
   });
   const zero = pickView([], details);
-  assert.equal(H.propertyCardCabinetCanUnderscore(zero.view), true);
-  assert.equal(H.propertyCardCabinetUnderscore(zero.view, fakePlugin()), true);
+  assert.equal(H.propertyCardCabinetCanRoute(zero.view), true);
+  assert.equal(H.propertyCardCabinetRoute(zero.view, fakePlugin()), true);
   assert.equal(detailsToggles, 1);
   unregister();
 
@@ -177,7 +182,7 @@ test("underscore routes zero extras to details, one to direct toggle, two to arm
   H.propertyCardRegisterCabinetProvider(plugin, "areas", { applies: () => ({ summary: "1" }), buildBody() {}, paintKey: () => "areas" });
   const stack = single.stack;
   const unmount = H.propertyCardCabinetRegisterMount(plugin, single.view, "Areas/work.md", stack, () => true);
-  assert.equal(H.propertyCardCabinetUnderscore(single.view, plugin), true);
+  assert.equal(H.propertyCardCabinetRoute(single.view, plugin), true);
   assert.equal(H.propertyCardCabinetPickActive(), false);
   assert.equal(H.propertyCardCabinetIsOpen("Areas/work.md", "areas"), true);
 
@@ -185,8 +190,8 @@ test("underscore routes zero extras to details, one to direct toggle, two to arm
   const plugin2 = fakePlugin();
   H.propertyCardRegisterCabinetProvider(plugin2, "albums", { applies: () => ({ summary: "1" }), buildBody() {}, paintKey: () => "albums" });
   const unmount2 = H.propertyCardCabinetRegisterMount(plugin2, two.view, "Areas/work.md", two.stack, () => true);
-  assert.equal(H.propertyCardCabinetCanUnderscore(two.view), true);
-  assert.equal(H.propertyCardCabinetUnderscore(two.view, plugin2), true);
+  assert.equal(H.propertyCardCabinetCanRoute(two.view), true);
+  assert.equal(H.propertyCardCabinetRoute(two.view, plugin2), true);
   assert.equal(H.propertyCardCabinetPickActive(), true);
   const snap = H.propertyCardCabinetPickSnapshotForTests();
   assert.equal(snap.snapshot.length, 2);
@@ -200,7 +205,7 @@ test("underscore routes zero extras to details, one to direct toggle, two to arm
   H.propertyCardCabinetPickResetForTests();
 });
 
-test("armed pick: digit toggles and disarms, out-of-range nudges, underscore picks 1, dash picks properties", () => {
+test("armed pick: digits toggle, minus closes or opens a cabinet, underscore toggles properties", () => {
   H.propertyCardCabinetStateResetForTests();
   H.propertyCardCabinetProvidersResetForTests();
   H.propertyCardCabinetPickResetForTests();
@@ -212,7 +217,7 @@ test("armed pick: digit toggles and disarms, out-of-range nudges, underscore pic
     H.propertyCardRegisterCabinetProvider(plugin, kind, { applies: () => ({ summary: "1" }), buildBody() {}, paintKey: () => kind });
   }
   const unmount = H.propertyCardCabinetRegisterMount(plugin, view, "Areas/work.md", stack, () => true);
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
   assert.equal(H.propertyCardCabinetPickActive(), true);
   assert.equal(plugin.pushes.length, 1);
 
@@ -236,12 +241,19 @@ test("armed pick: digit toggles and disarms, out-of-range nudges, underscore pic
   assert.equal(H.propertyCardCabinetIsOpen("Areas/work.md", "albums"), true);
   assert.equal(H.propertyCardCabinetIsOpen("Areas/work.md", "areas"), false);
 
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
-  const dash = keyEvent("-");
-  assert.equal(H.propertyCardCabinetPickOnCaptureKey(dash), false);
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
+  const closeTop = keyEvent("-");
+  assert.equal(H.propertyCardCabinetPickOnCaptureKey(closeTop), false);
   assert.equal(H.propertyCardCabinetPickActive(), false);
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/work.md", "albums"), false, "-- closes the topmost open cabinet");
 
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
+  const openFirst = keyEvent("-");
+  assert.equal(H.propertyCardCabinetPickOnCaptureKey(openFirst), false);
+  assert.equal(H.propertyCardCabinetPickActive(), false);
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/work.md", "albums"), true, "when all extras are closed, -- opens cabinet 1");
+
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
   const under = keyEvent("_");
   assert.equal(H.propertyCardCabinetPickOnCaptureKey(under), false);
   assert.equal(H.propertyCardCabinetPickActive(), false);
@@ -250,6 +262,51 @@ test("armed pick: digit toggles and disarms, out-of-range nudges, underscore pic
   H.propertyCardCabinetProvidersReleasePlugin(plugin);
   H.propertyCardCabinetStateResetForTests();
   H.propertyCardCabinetPickResetForTests();
+});
+
+test("-- closes open cabinets top down, ignores Properties, then opens cabinet 1", () => {
+  H.propertyCardCabinetStateResetForTests();
+  H.propertyCardCabinetProvidersResetForTests();
+  H.propertyCardCabinetPickResetForTests();
+  H.propertyCardFootResetAll();
+  H.propertyCardCabinetPickSetDelayForTests(0);
+  const path = "Areas/work.md";
+  const rows = [panelRow("areas"), panelRow("notebooks"), panelRow("albums"), panelRow("properties")];
+  const { view, stack, root } = pickView(rows);
+  const plugin = fakePlugin();
+  for (const kind of ["areas", "notebooks", "albums"]) {
+    H.propertyCardRegisterCabinetProvider(plugin, kind, { applies: () => ({ summary: "1" }), buildBody() {}, paintKey: () => kind });
+  }
+  const foot = new FakeElement();
+  root.appendChild(foot);
+  H.propertyCardFootRegisterMount(foot, path);
+  H.propertyCardFootSetOpen(path, true);
+  rows[3].button.setAttribute("aria-expanded", "true");
+  rows[0].button.click(); // cabinet 3
+  rows[2].button.click(); // cabinet 1
+  const unmount = H.propertyCardCabinetRegisterMount(plugin, view, path, stack, () => true);
+
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
+  H.propertyCardCabinetPickOnCaptureKey(keyEvent("-"));
+  assert.equal(H.propertyCardCabinetIsOpen(path, "areas"), false, "the highest open number closes first");
+  assert.equal(H.propertyCardCabinetIsOpen(path, "albums"), true);
+  assert.equal(H.propertyCardFootIsOpen(path), true, "Properties is outside the -- search");
+
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
+  H.propertyCardCabinetPickOnCaptureKey(keyEvent("-"));
+  assert.equal(H.propertyCardCabinetIsOpen(path, "albums"), false);
+  assert.equal(H.propertyCardFootIsOpen(path), true);
+
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
+  H.propertyCardCabinetPickOnCaptureKey(keyEvent("-"));
+  assert.equal(H.propertyCardCabinetIsOpen(path, "albums"), true, "with no extras open, -- opens number 1");
+  assert.equal(H.propertyCardFootIsOpen(path), true);
+
+  unmount();
+  H.propertyCardCabinetProvidersReleasePlugin(plugin);
+  H.propertyCardCabinetStateResetForTests();
+  H.propertyCardCabinetPickResetForTests();
+  H.propertyCardFootResetAll();
 });
 
 test("armed pick cancels on escape, q, ctrl-bracket and passes other keys through", () => {
@@ -265,30 +322,30 @@ test("armed pick cancels on escape, q, ctrl-bracket and passes other keys throug
   const unmount = H.propertyCardCabinetRegisterMount(plugin, view, "Areas/work.md", stack, () => true);
 
   for (const key of ["Escape", "q", "Q"]) {
-    assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+    assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
     const event = keyEvent(key === "Escape" ? "Escape" : key);
     assert.equal(H.propertyCardCabinetPickOnCaptureKey(event), false);
     assert.equal(event.prevented, true);
     assert.equal(H.propertyCardCabinetPickActive(), false);
   }
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
   const bracket = keyEvent("[", { ctrlKey: true, code: "BracketLeft" });
   assert.equal(H.propertyCardCabinetPickOnCaptureKey(bracket), false);
   assert.equal(H.propertyCardCabinetPickActive(), false);
 
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
   const other = keyEvent("j");
   assert.equal(H.propertyCardCabinetPickOnCaptureKey(other), true);
   assert.equal(other.prevented, undefined);
   assert.equal(H.propertyCardCabinetPickActive(), false);
 
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
   const combo = keyEvent("1", { ctrlKey: true });
   assert.equal(H.propertyCardCabinetPickOnCaptureKey(combo), true);
   assert.equal(H.propertyCardCabinetPickActive(), false);
 
   const repeat = keyEvent("2", { repeat: true });
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
   assert.equal(H.propertyCardCabinetPickOnCaptureKey(repeat), false);
   assert.equal(H.propertyCardCabinetPickActive(), true);
   H.propertyCardCabinetPickDisarmPick({ silent: true });
@@ -304,23 +361,19 @@ test("vanished kind cancels with notice and mid-pick repaint keeps snapshot numb
   H.propertyCardCabinetProvidersResetForTests();
   H.propertyCardCabinetPickResetForTests();
   H.propertyCardCabinetPickSetDelayForTests(0);
-  const notes = [];
-  globalThis.Notice = class { constructor(message) { notes.push(String(message)); } };
+  capturedNotices.length = 0;
   const { view, stack } = pickView([panelRow("areas"), panelRow("albums")]);
   const plugin = fakePlugin();
   for (const kind of ["areas", "albums"]) {
     H.propertyCardRegisterCabinetProvider(plugin, kind, { applies: () => ({ summary: "1" }), buildBody() {}, paintKey: () => kind });
   }
   const unmount = H.propertyCardCabinetRegisterMount(plugin, view, "Areas/work.md", stack, () => true);
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
-  stack.isConnected = false;
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
+  view.file.path = "Areas/renamed.md";
   const digit = keyEvent("1");
-  const before = notes.length;
   H.propertyCardCabinetPickOnCaptureKey(digit);
-  void before;
   assert.equal(H.propertyCardCabinetPickActive(), false);
-  stack.isConnected = true;
-  delete globalThis.Notice;
+  assert.equal(capturedNotices.includes("Cabinets changed — press - again"), true);
   unmount();
   H.propertyCardCabinetProvidersReleasePlugin(plugin);
   H.propertyCardCabinetStateResetForTests();
@@ -338,7 +391,7 @@ test("pick disarms on release and leaves no overlay or scope behind", () => {
     H.propertyCardRegisterCabinetProvider(plugin, kind, { applies: () => ({ summary: "1" }), buildBody() {}, paintKey: () => kind });
   }
   const unmount = H.propertyCardCabinetRegisterMount(plugin, view, "Areas/work.md", stack, () => true);
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
   assert.equal(H.propertyCardCabinetPickActive(), true);
   assert.equal(H.propertyCardCabinetPickReleasePlugin(plugin), true);
   assert.equal(H.propertyCardCabinetPickActive(), false);
@@ -361,7 +414,7 @@ test("outline routes through the delegated prose fold, whatever its role", () =>
   const unmount = H.propertyCardCabinetRegisterMount(plugin, view, "Prose/note.md", stack, () => true);
   assert.equal(H.propertyCardCabinetToggle(view, "outline"), true);
   assert.equal(folds, 1);
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
   assert.equal(folds, 2);
   assert.equal(H.propertyCardCabinetPickActive(), false);
   unmount();
@@ -371,7 +424,7 @@ test("outline routes through the delegated prose fold, whatever its role", () =>
   H.propertyCardCabinetPickResetForTests();
 });
 
-test("prose card pick: 1 and __ toggle Outline, 2 toggles Prose", () => {
+test("prose card pick: digits toggle Outline and Prose; -- toggles the highest open", () => {
   H.propertyCardCabinetStateResetForTests();
   H.propertyCardCabinetProvidersResetForTests();
   H.propertyCardCabinetPickResetForTests();
@@ -383,7 +436,7 @@ test("prose card pick: 1 and __ toggle Outline, 2 toggles Prose", () => {
   const plugin = fakePlugin();
   H.propertyCardRegisterCabinetProvider(plugin, "prose", { applies: () => ({ summary: "1" }), buildBody() {}, paintKey: () => "prose" });
   const unmount = H.propertyCardCabinetRegisterMount(plugin, view, "Prose/note.md", stack, () => true);
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
   assert.equal(H.propertyCardCabinetPickActive(), true);
   const snap = H.propertyCardCabinetPickSnapshotForTests();
   assert.deepEqual(snap.snapshot.map((row) => row.kind).sort(), ["outline", "prose"]);
@@ -396,15 +449,16 @@ test("prose card pick: 1 and __ toggle Outline, 2 toggles Prose", () => {
   assert.equal(rows[0].button.clicks, 0);
   assert.equal(H.propertyCardCabinetPickActive(), false);
 
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
   H.propertyCardCabinetPickOnCaptureKey(keyEvent("2"));
   assert.equal(rows[0].button.clicks, 1);
   assert.equal(folds, 1);
   assert.equal(H.propertyCardCabinetPickActive(), false);
 
-  assert.equal(H.propertyCardCabinetUnderscore(view, plugin), true);
-  H.propertyCardCabinetPickOnCaptureKey(keyEvent("_"));
-  assert.equal(folds, 2);
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
+  H.propertyCardCabinetPickOnCaptureKey(keyEvent("-"));
+  assert.equal(folds, 1);
+  assert.equal(rows[0].button.clicks, 2, "-- closes the highest-numbered open cabinet, Prose");
   assert.equal(H.propertyCardCabinetPickActive(), false);
 
   unmount();

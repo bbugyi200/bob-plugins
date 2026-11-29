@@ -30,8 +30,8 @@ card's floor, below that cabinet.
 ## Keys
 
 In Live Preview Vim normal mode, `=` focuses `summary` (Add mode
-prefilled when missing), `+` opens the Property Editor, `-` toggles the
-Properties cabinet, and `_` toggles or picks the cabinets above it, falling
+prefilled when missing), `+` opens the Property Editor, `_` toggles the
+Properties cabinet, and `-` toggles or picks the cabinets above it, falling
 back to the card's own details fold when none exist. The card paints from local data
 and the shared report; painting never spawns bob and never writes the
 vault. Source mode, embeds, hover, canvas, print, mobile, uncertain

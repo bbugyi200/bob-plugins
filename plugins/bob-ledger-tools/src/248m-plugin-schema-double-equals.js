@@ -3,10 +3,10 @@
 // kind (area/project settings, day/period editor, notebook/prose focus, the
 // Reference editor). The gate claims `=` before Vim on card notes, so no
 // operator stays pending, no `<Esc>` is injected, and a vimrc `=` map never
-// fires there. Bare `-`, `_`, and `+` in Live Preview Vim normal mode toggle
-// Properties, fold the mounted card section, and open the Property Editor
-// through the same content-target gate. A one-shot habit guard swallows a
-// fast second `=` (the old `==` habit) within 350 ms of an opening `=`.
+// fires there. Bare `_`, `-`, and `+` in Live Preview Vim normal mode toggle
+// Properties, route cabinets/details, and open the Property Editor through
+// the same content-target gate. One-shot habit guards swallow a fast second
+// `=` or an immediate-toggle `-` within 350 ms.
 
 function schemaDoubleEqualsKeyBufferEmpty(value) {
   if (Array.isArray(value)) return value.length === 0;
@@ -404,6 +404,7 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
     this.ensurePropertyCardBuiltins();
     this.handledSchemaDoubleEqualsEvents = new WeakSet();
     this.propertyCardEqualsGuardUntil = 0;
+    this.propertyCardMinusGuardUntil = 0;
     if (this.propertyCardToggleCommandRegistered !== true) {
       try {
         this.addCommand({
@@ -436,8 +437,8 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
             if (this.schemaDoubleEqualsActive === false) return false;
             const view = schemaDoubleEqualsActiveView(this);
             try {
-              if (typeof propertyCardCabinetUnderscore === "function") {
-                if (propertyCardCabinetUnderscore(view, this) === true) return true;
+              if (typeof propertyCardCabinetRoute === "function") {
+                if (propertyCardCabinetRoute(view, this)) return true;
               }
             } catch (_) {}
             return typeof propertyCardToggleDetails === "function"
@@ -472,6 +473,7 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
     this.propertyCardRegistryEntries = [];
     this.propertyCardSecondKeyArms?.clear?.();
     this.propertyCardEqualsGuardUntil = 0;
+    this.propertyCardMinusGuardUntil = 0;
     this.handledSchemaDoubleEqualsEvents = null;
     try {
       if (typeof propertyCardCabinetPickReleasePlugin === "function") {
@@ -493,6 +495,33 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
       return;
     }
     const key = event && event.key;
+    // A lone `-` still acts at once on a details fold or one cabinet. Swallow
+    // exactly one fast second `-` so the `--` habit changes state once there.
+    // Any other keydown clears the guard without being consumed.
+    try {
+      const guardUntil = this.propertyCardMinusGuardUntil;
+      if (typeof guardUntil === "number" && guardUntil > 0) {
+        const now = this.propertyCardEqualsNow(event);
+        const unmodifiedMinus = key === "-"
+          && !(event && (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey))
+          && !(event && (event.isComposing || event.defaultPrevented));
+        if (now <= guardUntil && unmodifiedMinus) {
+          if (this.handledSchemaDoubleEqualsEvents) {
+            this.handledSchemaDoubleEqualsEvents.add(event);
+          }
+          try { event.preventDefault(); } catch (_) {}
+          try { event.stopPropagation(); } catch (_) {}
+          try {
+            if (typeof event.stopImmediatePropagation === "function") {
+              event.stopImmediatePropagation();
+            }
+          } catch (_) {}
+          this.propertyCardMinusGuardUntil = 0;
+          return;
+        }
+        this.propertyCardMinusGuardUntil = 0;
+      }
+    } catch (_) {}
     // Habit guard: a fast second `=` after a bare `=` opened a card editor is
     // swallowed once so the old `==` habit opens the editor exactly once and
     // never fires the editor's own `=`. Any other keydown disarms the guard
@@ -547,9 +576,9 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
         frontmatter = cache.frontmatter;
       }
     } catch (_) {}
-    // The species registry is the sole authority for '='. '-' checks the
-    // live mount in this view. '_' targets a registered fold; '+' is the
-    // registered Property Editor arm.
+    // The species registry is the sole authority for '='. '_' checks the
+    // Properties foot, '-' routes the live cabinets/details fold, and '+' is
+    // the registered Property Editor arm.
     // A runtime miss never mutates a registry or consumes Vim input.
     let entry = null;
     if (key === "=") {
@@ -570,7 +599,7 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
         canAct: () => Boolean(entry),
         run: () => { if (entry) void entry.open({ path: filePath, frontmatter }); },
       };
-    } else if (key === "-") {
+    } else if (key === "_") {
       arm = {
         key,
         reason: "properties-toggle",
@@ -578,14 +607,14 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
           && propertyCardCanToggleProperties(view),
         run: () => { if (typeof propertyCardToggleProperties === "function") propertyCardToggleProperties(view); },
       };
-    } else if (key === "_") {
+    } else if (key === "-") {
       arm = {
         key,
-        reason: "details-toggle",
+        reason: "cabinet-route",
         canAct: () => {
           try {
-            if (typeof propertyCardCabinetCanUnderscore === "function") {
-              return propertyCardCabinetCanUnderscore(view) === true;
+            if (typeof propertyCardCabinetCanRoute === "function") {
+              return propertyCardCabinetCanRoute(view) === true;
             }
           } catch (_) {}
           return typeof propertyCardCanToggleDetails === "function"
@@ -593,8 +622,14 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
         },
         run: () => {
           try {
-            if (typeof propertyCardCabinetUnderscore === "function") {
-              if (propertyCardCabinetUnderscore(view, this) === true) return;
+            if (typeof propertyCardCabinetRoute === "function") {
+              let outcome = null;
+              if (propertyCardCabinetRoute(view, this, (value) => { outcome = value; }) === true) {
+                if (outcome !== "armed") {
+                  this.propertyCardMinusGuardUntil = this.propertyCardEqualsNow(event) + 350;
+                }
+                return;
+              }
             }
           } catch (_) {}
           if (typeof propertyCardToggleDetails === "function") propertyCardToggleDetails(view);

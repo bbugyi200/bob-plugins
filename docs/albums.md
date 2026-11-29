@@ -96,7 +96,7 @@ authored properties, and mount rules.
 When bob's report arrives, `＋ <noun>` and the **Schema** and **Records**
 [cabinets](cabinets.md) join the card. Records starts closed beside a closed
 Schema; a stored `[!records]` index stays in the note and shows in Source
-mode and every fail-open context. In Live Preview Vim normal mode, `_`
+mode and every fail-open context. In Live Preview Vim normal mode, `-`
 toggles the only extra cabinet, or arms the numbered pick when both show;
 **Toggle card details** also works in Reading and outside Vim.
 When the
@@ -123,7 +123,7 @@ linted rows.
 
 The Properties cabinet sits below the schema cabinet and any rail or mobile
 hint, including identity-only cards that paint before the report arrives. The disclosure,
-`-` in Live Preview Vim normal mode, and **Toggle card properties** (palette
+`_` in Live Preview Vim normal mode, and **Toggle card properties** (palette
 or Command Mode) toggle the same cabinet; open state is a per-note session
 toggle shared by every pane on the note. `y` on a focused cabinet row jumps to
 that key's exact YAML line. Painting, toggling, and collapsing never spawn bob
@@ -136,7 +136,7 @@ block in desktop Live Preview and Reading. The native node stays as the
 title-slot anchor. Uncertain capability, invalid or stale source/cache,
 or failed routing restores the block with the existing per-row hiding;
 failed mounts and denied contexts restore native rendering entirely.
-`-` shows every property, `+` opens the Property Editor, and `=` keeps
+`_` shows every property, `+` opens the Property Editor, and `=` keeps
 the album schema editor. See [Cabinets](cabinets.md) for the full key table. **Add file property** routes to Add mode on an
 owned note; the File Properties sidebar remains native. See
 [native access and recovery](property-editor.md#native-properties-and-recovery).

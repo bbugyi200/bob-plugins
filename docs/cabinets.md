@@ -1,6 +1,6 @@
 ---
 title: "Property Card Cabinets"
-description: "Reference for the cabinet stack on property cards: kinds, order, defaults, the _ pick, absorption, and passive guarantees."
+description: "Reference for the cabinet stack on property cards: kinds, order, defaults, the - pick, absorption, and passive guarantees."
 ---
 
 Every [property card](area-and-project-cards.md) ends in one ordered stack of
@@ -9,8 +9,8 @@ own body. A cabinet has one header row — a chevron, the noun, a one-line
 summary that still says what a closed cabinet holds, any attention chip or
 stamp, and a keycap — over a body that opens in place. The stack replaces the
 old per-card details fold and the loose catalog callouts: child catalogs
-render as cabinets above the **Properties cabinet**, and `_` toggles or picks
-them instead of folding the card.
+render as cabinets above the **Properties cabinet**, and `-` toggles or picks
+them instead of folding the card. `_` toggles Properties.
 
 ## Kinds and order
 
@@ -33,10 +33,11 @@ family:
 
 The Properties cabinet is the card's foot: `created` plus every top-level
 key, with managed and sync-owned rows grouped under **Managed**. Only one
-extra above it keeps a bare digit; with two or more, `_` arms the numbered
-pick below. `__` toggles cabinet `1`, `-` toggles Properties, and Esc, `q`,
-or Ctrl+`[` cancels an armed pick. A card with no cabinet above Properties
-keeps `_` for its own details fold.
+extra above it keeps a bare digit; with two or more, `-` arms the numbered
+pick below. In an armed pick, `--` toggles the highest-numbered open cabinet,
+or opens cabinet `1` when none are open, skipping Properties. `_` toggles
+Properties, including from an armed pick, and Esc, `q`, or Ctrl+`[` cancels.
+A card with no cabinet above Properties keeps `-` for its own details fold.
 
 ## Defaults
 
@@ -117,18 +118,20 @@ Mobile, a missing file, or a parse error all fall back to closed. A config edit
 reaches untouched cabinets on their next paint and invalidates their threshold
 latches.
 
-## The `_` pick
+## The `-` pick
 
-In Live Preview Vim normal mode, `_` routes on the extras above Properties:
+In Live Preview Vim normal mode, `-` routes on the extras above Properties:
 zero extras falls back to the details fold, one extra toggles it at once, and
 two or more arm a cancel-safe pick. Arming lights the digits on the headers
-and pushes a footer overlay — `▤ Cabinets 1 Areas ▸ · 2 Projects ▸ · -
+and pushes a footer overlay — `▤ Cabinets 1 Areas ▸ · 2 Projects ▸ · _
 Properties esc` — with `▸`/`▾` naming each cabinet's state. A digit toggles
-that cabinet, `_` again picks `1`, `-` picks Properties, and any other key
-disarms. The pick snapshots semantic kinds, never positions, and re-checks
-them before acting; a changed stack announces itself instead of toggling the
-wrong cabinet. At 420 px the overlay sheds `esc` first, then truncates nouns
-with an ellipsis; the label and the keycaps never clip.
+that cabinet; `-` again (`--`) toggles the highest-numbered open cabinet, or
+opens cabinet `1` when none are open, even if Properties is open. `_` toggles
+Properties, and any other key disarms. The pick snapshots semantic kinds,
+never positions, and re-checks them before acting; a changed stack announces
+itself instead of toggling the wrong cabinet. At 420 px the overlay sheds
+`esc` first, then truncates nouns with an ellipsis; the label and the keycaps
+never clip.
 
 ## Absorption and fail-open
 
@@ -165,7 +168,7 @@ bob; only an explicit **Sync** click invokes Bob's existing writer.
 ## Keys
 
 In Live Preview Vim normal mode, `=` opens the species editor, `+` opens the
-Property Editor, `-` toggles the Properties cabinet, and `_` routes as above.
+Property Editor, `_` toggles the Properties cabinet, and `-` routes as above.
 The same dispatch backs **Toggle card details** (palette and Command Mode),
 so arming also works in Reading view and digits work in any mode while armed.
 Counts, registers, operator-pending keys, Source mode, insert and visual

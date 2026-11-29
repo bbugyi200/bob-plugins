@@ -38,7 +38,7 @@ If Bob Prose is absent, disabled, or exposes an older API, the card stays
 identity-only and hides the measure row. With API v1 loaded, the row reserves
 its height while a snapshot is pending. A refusal shows Bob's message instead
 of empty measures. The foot lint chip counts Bob's findings. The Outline [cabinet](cabinets.md) is closed
-by default unless `cabinets:` opens it; `_` or a `to write` chip expands a bounded outline, followed by
+by default unless `cabinets:` opens it; `-` or a `to write` chip expands a bounded outline, followed by
 findings. Outline rows show Bob's number only when numbering is on, the
 de-numbered title, and `≈ words` or `to write`; a row whose section has a
 one-line section summary adds a second muted italic line with the full text in
@@ -60,11 +60,12 @@ The card never computes counts, numbers, or stubs, starts Bob, or writes the vau
 ## Keys
 
 In Live Preview Vim normal mode, `=` focuses `title` (Add mode prefilled
-when missing), `+` opens the Property Editor, `-` toggles the Properties
-cabinet, and `_` toggles the Outline cabinet — or arms the numbered pick when
-child prose notes add a Prose cabinet, with `1` and `__` still toggling
-Outline and `2` toggling Prose. A lone Prose cabinet toggles with a single
-`_`. The card owns only the inline title: every body
+when missing), `+` opens the Property Editor, `_` toggles the Properties
+cabinet, and `-` toggles the Outline cabinet — or arms the numbered pick when
+child prose notes add a Prose cabinet. In an armed pick, `1` toggles Outline,
+`2` toggles Prose, and `--` toggles the highest-numbered open cabinet, or
+opens cabinet 1 when none are open, skipping Properties. A lone Prose cabinet
+toggles with a single `-`. The card owns only the inline title: every body
 heading is a numbered section and stays visible. Painting never spawns bob
 and never writes the vault. Source mode, embeds, hover, canvas, print,
 mobile, uncertain evidence, failed mounts, and unload keep or restore

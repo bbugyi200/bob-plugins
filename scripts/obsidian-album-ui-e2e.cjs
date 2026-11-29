@@ -1310,7 +1310,7 @@ async function run(args) {
         vim: vim ? (vim.insertMode ? "insert" : vim.visualMode ? "visual" : "normal") : "missing",
         line, text };
     })()`);
-    const foldDispatch = { key: "_", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189, modifiers: 8 };
+    const foldDispatch = { key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189 };
     await dispatchTrustedKey(client, foldDispatch);
     const foldedByKey = await waitFor(client, `(() => {
       const view = window.app.workspace.activeLeaf.view;

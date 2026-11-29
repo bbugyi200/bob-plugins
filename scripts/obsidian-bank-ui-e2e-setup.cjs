@@ -1097,7 +1097,7 @@ async function runE2e(parsed) {
     await client.evaluate('window.app.vault.setConfig("vimMode", true)');
     await openNote(client, "bank.md", "live");
     await sleep(700);
-    const foldDispatch = { key: "_", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189, modifiers: 8 };
+    const foldDispatch = { key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189 };
     const dispatchKey = async (parts) => {
       await client.call("Input.dispatchKeyEvent", { type: "keyDown", ...parts });
       await client.call("Input.dispatchKeyEvent", { type: "keyUp", code: parts.code, key: parts.key,
@@ -1112,9 +1112,9 @@ async function runE2e(parsed) {
     })()`);
     await sleep(300);
     await dispatchKey(foldDispatch);
-    const foldedByKey = await waitFor(client, probe(), (value) => value && value.expanded === "false", "bank Setup collapsed by bare _", 8000).catch((error) => ({ error: error.message }));
+    const foldedByKey = await waitFor(client, probe(), (value) => value && value.expanded === "false", "bank Setup collapsed by bare -", 8000).catch((error) => ({ error: error.message }));
     await dispatchKey(foldDispatch);
-    const expandedByKey = await waitFor(client, probe(), (value) => value && value.expanded === "true", "bank Setup expanded by bare _", 8000).catch((error) => ({ error: error.message }));
+    const expandedByKey = await waitFor(client, probe(), (value) => value && value.expanded === "true", "bank Setup expanded by bare -", 8000).catch((error) => ({ error: error.message }));
     const focusAfterKey = await client.evaluate(`(() => {
       const active = document.activeElement;
       return Boolean(active && active.closest && active.closest(".cm-editor"));
@@ -1194,11 +1194,11 @@ async function runE2e(parsed) {
     })()`).catch((error) => ({ error: String(error) }));
     const remounted = await waitFor(client, probe(), (value) => value && value.slotMounted === true && value.headerCount === 1, "slot card remounts after Source", 15000).catch((error) => ({ error: error.message }));
     record("title-source-remounts", Boolean(remounted && remounted.slotMounted && remounted.headerCount === 1 && !remounted.h1Visible), jsonDetail(remounted));
-    // `-` still works from the slot: the shared foot drawer toggles.
-    await dispatchKey({ key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189 });
-    const footOpened = await waitFor(client, probe(), (value) => value && value.footOpen === true, "foot opens with bare -", 8000).catch((error) => ({ error: error.message }));
-    await dispatchKey({ key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189 });
-    const footClosed = await waitFor(client, probe(), (value) => value && value.footOpen === false, "foot closes with bare -", 8000).catch((error) => ({ error: error.message }));
+    // `_` still works from the slot: the shared Properties drawer toggles.
+    await dispatchKey({ key: "_", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189, modifiers: 8 });
+    const footOpened = await waitFor(client, probe(), (value) => value && value.footOpen === true, "foot opens with bare _", 8000).catch((error) => ({ error: error.message }));
+    await dispatchKey({ key: "_", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189, modifiers: 8 });
+    const footClosed = await waitFor(client, probe(), (value) => value && value.footOpen === false, "foot closes with bare _", 8000).catch((error) => ({ error: error.message }));
     record("foot-key-from-slot", Boolean(footOpened && footOpened.footOpen && footClosed && footClosed.footOpen === false), jsonDetail({ footOpened, footClosed }));
     await client.evaluate(`window.app.vault.setConfig("vimMode", ${JSON.stringify(priorVimMode === true)})`);
     await setViewport(client, 1280, 900);

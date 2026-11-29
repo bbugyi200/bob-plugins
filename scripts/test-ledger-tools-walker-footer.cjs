@@ -143,14 +143,14 @@ const DAY = new Date(2026, 9, 28);
 const DAY_TEXT = "2026-10-28";
 
 test("cabinet footer overlay separates its label, keycaps, nouns, and cancel hint", () => {
-  const parts = walkerFooterCabinetOverlayParts("▤ Cabinets   1 Areas ▸ · 2 Albums ▾   - Properties   esc");
+  const parts = walkerFooterCabinetOverlayParts("▤ Cabinets   1 Areas ▸ · 2 Albums ▾   _ Properties   esc");
   assert.deepEqual(parts, {
     label: "▤ Cabinets",
     cabinets: [
       { key: "1", noun: "Areas", state: "▸" },
       { key: "2", noun: "Albums", state: "▾" },
     ],
-    properties: { key: "-", noun: "Properties" },
+    properties: { key: "_", noun: "Properties" },
     cancel: "esc",
   });
   assert.equal(walkerFooterCabinetOverlayParts("ordinary footer text"), null);
@@ -175,9 +175,9 @@ test("cabinet footer overlay text reads with spaces between its painted parts", 
     createTextNode: (text) => new FakeNode(doc, text),
   };
   const overlay = new FakeNode(doc);
-  const text = "▤ Cabinets   1 Albums ▸ · 2 Notebooks ▸   - Properties   esc";
+  const text = "▤ Cabinets   1 Albums ▸ · 2 Notebooks ▸   _ Properties   esc";
   assert.equal(walkerFooterOverlayPaintText(overlay, text), true);
-  assert.equal(overlay.textContent, "▤ Cabinets 1 Albums ▸ 2 Notebooks ▸ - Properties esc");
+  assert.equal(overlay.textContent, "▤ Cabinets 1 Albums ▸ 2 Notebooks ▸ _ Properties esc");
   assert.equal(overlay.attrs["aria-label"], text);
   const plain = new FakeNode(doc);
   assert.equal(walkerFooterOverlayPaintText(plain, "ordinary footer text"), false);

@@ -22,7 +22,7 @@ function notebookCardFoldButton(doc, model, options, bodyId) {
   button.setAttribute("type", "button");
   button.setAttribute("aria-expanded", collapsed ? "false" : "true");
   button.setAttribute("aria-label", collapsed ? "Expand notebook card details" : "Collapse notebook card details");
-  button.setAttribute("title", "Toggle card details (_)");
+  button.setAttribute("title", "Toggle card details (-)");
   button.setAttribute("aria-controls", bodyId);
   notebookCardDomText(doc, button, collapsed ? "▸" : "▾");
   try {
@@ -31,7 +31,7 @@ function notebookCardFoldButton(doc, model, options, bodyId) {
       path: model.path,
       open: !collapsed,
       bodyId,
-      tooltip: "Toggle card details (_)",
+      tooltip: "Toggle card details (-)",
       keyLive: options?.keyLive === true,
       compact: true,
     });

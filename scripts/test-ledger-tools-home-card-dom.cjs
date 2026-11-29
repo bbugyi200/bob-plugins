@@ -223,8 +223,8 @@ test("collapsed cards keep kicker, title, and lifecycle while hiding summary and
   const collapse = area.querySelector(".bob-home-card-collapse");
   assert.equal(collapse.getAttribute("aria-expanded"), "false");
   assert.equal(collapse.getAttribute("data-card-fold"), "area");
-  assert.equal(collapse.getAttribute("title"), "Toggle card details (_)");
-  assert.equal(collapse.getAttribute("aria-keyshortcuts"), "_");
+  assert.equal(collapse.getAttribute("title"), "Toggle card details (-)");
+  assert.equal(collapse.getAttribute("aria-keyshortcuts"), "-");
   const foldId = collapse.getAttribute("aria-controls");
   assert.ok(foldId);
   assert.equal(area.querySelectorAll(`[id="${foldId}"]`).length, 1);
@@ -296,7 +296,7 @@ test("project collapse is a compact fold with a live keycap", () => {
   const collapse = card.querySelector(".bob-home-card-collapse");
   assert.equal(collapse.getAttribute("data-card-fold"), "project");
   assert.equal(collapse.classList.contains("bob-property-card-fold-compact"), true);
-  assert.equal(collapse.querySelector(".bob-property-card-fold-keycap").textContent, "_");
+  assert.equal(collapse.querySelector(".bob-property-card-fold-keycap").textContent, "-");
 });
 
 test("the mounted tree rail is the card's floor on area and project cards", () => {

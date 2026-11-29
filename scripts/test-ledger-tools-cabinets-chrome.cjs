@@ -191,14 +191,14 @@ test("the foot assembles one ordered stack with accessible lazy, reusable provid
   const schemaButton = panels[1].querySelector("[data-card-fold-role='cabinet'][data-card-fold]");
   assert.equal(schemaButton.getAttribute("data-card-fold"), "album");
   assert.equal(schemaButton.getAttribute("aria-controls"), panels[1].querySelector(".bob-cabinet-drawer").getAttribute("id"));
-  assert.equal(panels[0].querySelector(".bob-cabinet-keycap").textContent, "_2");
-  assert.equal(panels[1].querySelector(".bob-cabinet-keycap").textContent, "_1");
+  assert.equal(panels[0].querySelector(".bob-cabinet-keycap").textContent, "-2");
+  assert.equal(panels[1].querySelector(".bob-cabinet-keycap").textContent, "-1");
   assert.equal(panels[1].querySelector(".bob-cabinet-drawer-inner").getAttribute("inert"), "");
   const propertyButton = panels[2].querySelector(".bob-cabinet-toggle");
   assert.equal(propertyButton.getAttribute("aria-expanded"), "false");
-  assert.equal(propertyButton.getAttribute("aria-keyshortcuts"), "-");
+  assert.equal(propertyButton.getAttribute("aria-keyshortcuts"), "_");
   assert.equal(panels[2].querySelector(".bob-cabinet-meta").textContent, "Created 2026-11-27");
-  assert.equal(panels[2].querySelector(".bob-cabinet-keycap").textContent, "-");
+  assert.equal(panels[2].querySelector(".bob-cabinet-keycap").textContent, "_");
   assert.equal(builds, 0, "a closed content cabinet has no body work");
   assert.equal(applies, 1);
   assert.equal(H.propertyCardCabinetPaintPick(first.stack, H.propertyCardCabinetNumbering(["areas", "schema"])), true);
@@ -208,9 +208,9 @@ test("the foot assembles one ordered stack with accessible lazy, reusable provid
   assert.equal(rows.properties.open, false);
   assert.equal(panels[0].querySelector(".bob-cabinet-keycap").textContent, "2");
   assert.equal(panels[1].querySelector(".bob-cabinet-keycap").textContent, "1");
-  assert.equal(panels[2].querySelector(".bob-cabinet-keycap").textContent, "-");
+  assert.equal(panels[2].querySelector(".bob-cabinet-keycap").textContent, "_");
   H.propertyCardCabinetPaintPick(first.stack, null);
-  assert.equal(panels[0].querySelector(".bob-cabinet-keycap").textContent, "_2");
+  assert.equal(panels[0].querySelector(".bob-cabinet-keycap").textContent, "-2");
 
   H.propertyCardCabinetSetOpen(path, "areas", true);
   const second = assemble(doc);

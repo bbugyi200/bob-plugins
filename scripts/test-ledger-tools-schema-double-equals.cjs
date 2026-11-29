@@ -715,7 +715,7 @@ test("window plus document dispatch of the same event acts once", () => {
   });
 });
 
-test("- toggles only a foot mounted in the active view and injects no Esc", () => {
+test("_ toggles only a foot mounted in the active view and injects no Esc", () => {
   helpers.propertyCardFootResetAll();
   const harness = makeHarness("eat/nagi.md", {
     frontmatter: { type: "[[record]]" },
@@ -726,17 +726,17 @@ test("- toggles only a foot mounted in the active view and injects no Esc", () =
   helpers.propertyCardFootRegisterMount(foot, "eat/nagi.md");
   withGlobals(harness.win, harness.doc, () => {
     harness.plugin.setupSchemaDoubleEquals();
-    const event = bareKeyEvent(harness.view);
+    const event = bareKeyEvent(harness.view, { key: "_" });
     harness.win.dispatch(event);
     assert.deepEqual(event.counts, { preventDefault: 1, stopPropagation: 1, immediate: 1 });
-    assert.equal(harness.handleKeyCalls.length, 0, "bare minus does not cancel a pending operator");
+    assert.equal(harness.handleKeyCalls.length, 0, "underscore does not cancel a pending operator");
     assert.equal(helpers.propertyCardFootIsOpen("eat/nagi.md"), true);
     assert.equal(harness.recordCalls.length, 0, "the minus arm does not open the species editor");
   });
   helpers.propertyCardFootResetAll();
 });
 
-test("- falls through when the active pane has no mounted foot, including a same-path other pane", () => {
+test("_ falls through when the active pane has no mounted foot, including a same-path other pane", () => {
   helpers.propertyCardFootResetAll();
   const harness = makeHarness("eat/nagi.md", {
     frontmatter: { type: "[[record]]" },
@@ -746,7 +746,7 @@ test("- falls through when the active pane has no mounted foot, including a same
   helpers.propertyCardFootRegisterMount(otherPaneFoot, "eat/nagi.md");
   withGlobals(harness.win, harness.doc, () => {
     harness.plugin.setupSchemaDoubleEquals();
-    const event = bareKeyEvent(harness.view);
+    const event = bareKeyEvent(harness.view, { key: "_" });
     harness.win.dispatch(event);
     assert.deepEqual(event.counts, { preventDefault: 0, stopPropagation: 0, immediate: 0 });
     assert.equal(harness.handleKeyCalls.length, 0);
@@ -801,7 +801,7 @@ test("operator-pending - or + falls through with no Esc and no arm", () => {
     assert.equal(harness.plugin.registerPropertyCardSecondKeyArm({
       key: "+", canAct: () => true, run: () => seen.push("+"),
     }), true);
-    for (const key of ["-", "+"]) {
+    for (const key of ["-", "_", "+"]) {
       const event = bareKeyEvent(harness.view, { key });
       harness.win.dispatch(event);
       assert.deepEqual(event.counts, { preventDefault: 0, stopPropagation: 0, immediate: 0 }, key);
@@ -830,7 +830,7 @@ test("palette command toggles the current Reading view without Vim input", () =>
   helpers.propertyCardFootResetAll();
 });
 
-// The compact card-details control a zero-extra card exposes to `_`.
+// The compact card-details control a zero-extra card exposes to `-`.
 function foldControl(path, open = false, kind = "album") {
   const attrs = new Map([
     ["data-card-fold", kind],
@@ -851,7 +851,7 @@ function foldScope(control) {
   return { querySelectorAll(selector) { return selector === "[data-card-fold]" ? [control] : []; } };
 }
 
-test("shifted bare _ toggles only a registered fold in the active Live Preview view", () => {
+test("bare - toggles only a registered fold in the active Live Preview view", () => {
   const harness = makeHarness("eat.md", { frontmatter: { type: "[[album]]" }, vimState: bareVimState() });
   const control = foldControl("eat.md");
   harness.view.dom = foldScope(control);
@@ -868,7 +868,7 @@ test("shifted bare _ toggles only a registered fold in the active Live Preview v
   try {
     withGlobals(harness.win, harness.doc, () => {
       harness.plugin.setupSchemaDoubleEquals();
-      const event = bareKeyEvent(harness.view, { key: "_", shiftKey: true });
+      const event = bareKeyEvent(harness.view, { key: "-" });
       harness.win.dispatch(event);
       assert.deepEqual(event.counts, { preventDefault: 1, stopPropagation: 1, immediate: 1 });
       assert.equal(calls, 1);
@@ -879,7 +879,59 @@ test("shifted bare _ toggles only a registered fold in the active Live Preview v
   }
 });
 
-test("shifted bare _ toggles record, area, and project folds", () => {
+test("minus habit guard swallows one fast second dash, then expires or clears on another key", () => {
+  const harness = makeHarness("eat.md", {
+    frontmatter: { type: "[[album]]" },
+    vimState: bareVimState(),
+  });
+  const control = foldControl("eat.md");
+  harness.view.dom = foldScope(control);
+  let toggles = 0;
+  let now = 1000;
+  const unregister = helpers.propertyCardRegisterFoldKind(harness.plugin, "album", {
+    toggle() { toggles += 1; return true; },
+  });
+  try {
+    withGlobals(harness.win, harness.doc, () => {
+      harness.plugin.setupSchemaDoubleEquals();
+      harness.plugin.propertyCardEqualsClock = () => now;
+
+      const first = bareKeyEvent(harness.view, { key: "-" });
+      harness.win.dispatch(first);
+      assert.equal(toggles, 1);
+      assert.deepEqual(first.counts, { preventDefault: 1, stopPropagation: 1, immediate: 1 });
+      assert.equal(harness.plugin.propertyCardMinusGuardUntil, 1350);
+
+      now = 1200;
+      const second = bareKeyEvent(harness.view, { key: "-" });
+      harness.win.dispatch(second);
+      assert.equal(toggles, 1, "fast second - is consumed once");
+      assert.deepEqual(second.counts, { preventDefault: 1, stopPropagation: 1, immediate: 1 });
+      assert.equal(harness.plugin.propertyCardMinusGuardUntil, 0);
+
+      now = 1400;
+      harness.win.dispatch(bareKeyEvent(harness.view, { key: "-" }));
+      assert.equal(toggles, 2, "the consumed guard is one shot");
+      now = 1800;
+      harness.win.dispatch(bareKeyEvent(harness.view, { key: "-" }));
+      assert.equal(toggles, 3, "an expired guard does not swallow the next dash");
+
+      now = 2000;
+      const other = bareKeyEvent(harness.view, { key: "j" });
+      harness.win.dispatch(other);
+      assert.deepEqual(other.counts, { preventDefault: 0, stopPropagation: 0, immediate: 0 });
+      now = 2050;
+      harness.win.dispatch(bareKeyEvent(harness.view, { key: "-" }));
+      assert.equal(toggles, 4, "another key clears the guard without blocking the next dash");
+      harness.plugin.teardownSchemaDoubleEquals();
+      assert.equal(harness.plugin.propertyCardMinusGuardUntil, 0, "teardown resets the guard");
+    });
+  } finally {
+    unregister();
+  }
+});
+
+test("bare - toggles record, area, and project folds", () => {
   for (const [kind, path, frontmatter] of [
     ["record", "eat/nagi.md", { type: "[[record]]" }],
     ["area", "love.md", { type: "[[area]]" }],
@@ -895,7 +947,7 @@ test("shifted bare _ toggles record, area, and project folds", () => {
     try {
       withGlobals(harness.win, harness.doc, () => {
         harness.plugin.setupSchemaDoubleEquals();
-        const event = bareKeyEvent(harness.view, { key: "_", shiftKey: true });
+        const event = bareKeyEvent(harness.view, { key: "-" });
         harness.win.dispatch(event);
         assert.equal(calls, 1, kind);
         assert.deepEqual(event.counts, { preventDefault: 1, stopPropagation: 1, immediate: 1 }, kind);
@@ -907,7 +959,7 @@ test("shifted bare _ toggles record, area, and project folds", () => {
   }
 });
 
-test("shifted bare _ falls through on day and period notes", () => {
+test("bare - falls through on day and period notes", () => {
   for (const [path, frontmatter] of [
     ["2026-11-17.md", { type: "[[day]]" }],
     ["2026-W47.md", { type: "[[week]]" }],
@@ -915,7 +967,7 @@ test("shifted bare _ falls through on day and period notes", () => {
     const harness = makeHarness(path, { frontmatter, vimState: bareVimState() });
     withGlobals(harness.win, harness.doc, () => {
       harness.plugin.setupSchemaDoubleEquals();
-      const event = bareKeyEvent(harness.view, { key: "_", shiftKey: true });
+      const event = bareKeyEvent(harness.view, { key: "-" });
       harness.win.dispatch(event);
       assert.deepEqual(event.counts, { preventDefault: 0, stopPropagation: 0, immediate: 0 }, path);
       assert.equal(harness.handleKeyCalls.length, 0, path);

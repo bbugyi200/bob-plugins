@@ -1,8 +1,8 @@
-// Numbered cabinet pick: `_` with two or more extras arms a cancel-safe pick.
+// Numbered cabinet pick: `-` with two or more extras arms a cancel-safe pick.
 // Zero extras falls back to the details fold, one extra toggles at once.
 // The pick snapshots semantic kinds (never DOM positions), lights on-card
 // digits plus the walker-footer overlay, and disarms on every trigger in
-// the `_` keymap table. Painting, toggling, arming, and cancelling never
+// the `-` keymap table. Painting, toggling, arming, and cancelling never
 // write the vault or spawn bob; only an explicit Sync click does.
 const propertyCardCabinetPickState = {
   active: false,
@@ -84,7 +84,7 @@ function propertyCardCabinetPickFooterText(snapshot, extrasByKind, maxNumber) {
   });
   const legend = maxNumber > 0 ? `Choose 1–${maxNumber}` : "";
   void legend;
-  return `▤ Cabinets   ${chips.join(" · ")}   - Properties   esc`;
+  return `▤ Cabinets   ${chips.join(" · ")}   _ Properties   esc`;
 }
 
 function propertyCardCabinetPickAnnounceText(snapshot) {
@@ -254,6 +254,8 @@ function propertyCardCabinetPickNudge(message) {
 
 function propertyCardCabinetPickFreshExtras(view, path) {
   try {
+    const currentPath = propertyCardCabinetPath(view?.file?.path || "");
+    if (currentPath && currentPath !== propertyCardCabinetPath(path)) return null;
     const collected = propertyCardCabinetsInView(view);
     if (!collected || collected.path !== path) return null;
     return collected;
@@ -538,31 +540,13 @@ function propertyCardCabinetPickOnCaptureKey(event) {
       return false;
     }
     const fresh = view ? propertyCardCabinetPickFreshExtras(view, propertyCardCabinetPickState.path) : null;
-    const stillThere = fresh && fresh.extras ? fresh.extras.some((row) => row && row.kind === kind) : true;
+    const stillThere = fresh && Array.isArray(fresh.extras)
+      ? fresh.extras.some((row) => row && row.kind === kind)
+      : false;
     if (!stillThere) {
       propertyCardCabinetPickConsume(event);
       propertyCardCabinetPickDisarmPick({ silent: true });
-      propertyCardCabinetPickNotify("Cabinets changed — press _ again");
-      return false;
-    }
-    propertyCardCabinetPickConsume(event);
-    propertyCardCabinetPickDisarmPick({ silent: true });
-    propertyCardCabinetPickToggleKind(view, kind);
-    return false;
-  }
-  if (key === "_") {
-    const kind = byNumber.get(1);
-    if (!kind) {
-      propertyCardCabinetPickConsume(event);
-      propertyCardCabinetPickNudge(maxNumber > 0 ? `Choose 1–${maxNumber}` : "Choose 1–9");
-      return false;
-    }
-    const fresh = view ? propertyCardCabinetPickFreshExtras(view, propertyCardCabinetPickState.path) : null;
-    const stillThere = fresh && fresh.extras ? fresh.extras.some((row) => row && row.kind === kind) : true;
-    if (!stillThere) {
-      propertyCardCabinetPickConsume(event);
-      propertyCardCabinetPickDisarmPick({ silent: true });
-      propertyCardCabinetPickNotify("Cabinets changed — press _ again");
+      propertyCardCabinetPickNotify("Cabinets changed — press - again");
       return false;
     }
     propertyCardCabinetPickConsume(event);
@@ -571,6 +555,24 @@ function propertyCardCabinetPickOnCaptureKey(event) {
     return false;
   }
   if (key === "-") {
+    const fresh = view ? propertyCardCabinetPickFreshExtras(view, propertyCardCabinetPickState.path) : null;
+    const extras = fresh && Array.isArray(fresh.extras) ? fresh.extras : [];
+    const open = extras
+      .filter((row) => row && row.open === true)
+      .sort((left, right) => (right.number || 0) - (left.number || 0));
+    const target = open[0] || extras.find((row) => row && row.number === 1) || null;
+    if (!target || !byNumber.has(target.number) || byNumber.get(target.number) !== target.kind) {
+      propertyCardCabinetPickConsume(event);
+      propertyCardCabinetPickDisarmPick({ silent: true });
+      propertyCardCabinetPickNotify("Cabinets changed — press - again");
+      return false;
+    }
+    propertyCardCabinetPickConsume(event);
+    propertyCardCabinetPickDisarmPick({ silent: true });
+    propertyCardCabinetPickToggleKind(view, target.kind);
+    return false;
+  }
+  if (key === "_") {
     propertyCardCabinetPickConsume(event);
     propertyCardCabinetPickDisarmPick({ silent: true });
     propertyCardCabinetPickToggleKind(view, "properties");
@@ -580,7 +582,7 @@ function propertyCardCabinetPickOnCaptureKey(event) {
   return true;
 }
 
-function propertyCardCabinetCanUnderscore(view) {
+function propertyCardCabinetCanRoute(view) {
   try {
     const collected = propertyCardCabinetsInView(view);
     if (!collected || !collected.path) return false;
@@ -594,23 +596,35 @@ function propertyCardCabinetCanUnderscore(view) {
   }
 }
 
-// 0 extras → the details fold (else Vim `_`); 1 extra → toggle it at once;
+// 0 extras → the details fold (else Vim `-`); 1 extra → toggle it at once;
 // 2 or more → arm the numbered pick and toggle nothing yet. Palette parity:
 // the `toggle-card-details` command runs this same dispatch, so arming works
 // in Reading and digits work in any mode while armed.
-function propertyCardCabinetUnderscore(view, pluginHint) {
+function propertyCardCabinetRoute(view, pluginHint, reportOutcome) {
   let collected = null;
   try { collected = propertyCardCabinetsInView(view); } catch (_) { collected = null; }
   if (!collected || !collected.path) return false;
   const extras = collected.extras || [];
   if (extras.length === 0) {
     if (!collected.details || typeof propertyCardToggleDetails !== "function") return false;
-    try { return propertyCardToggleDetails(view) === true; } catch (_) { return false; }
+    try {
+      if (propertyCardToggleDetails(view) !== true) return false;
+      if (typeof reportOutcome === "function") reportOutcome("details");
+      return true;
+    } catch (_) { return false; }
   }
   if (extras.length === 1) {
-    try { return propertyCardCabinetToggle(view, extras[0].kind) === true; } catch (_) { return false; }
+    try {
+      if (propertyCardCabinetToggle(view, extras[0].kind) !== true) return false;
+      if (typeof reportOutcome === "function") reportOutcome("toggled");
+      return true;
+    } catch (_) { return false; }
   }
   let plugin = null;
   try { plugin = propertyCardCabinetPickPluginForView(view, pluginHint); } catch (_) { plugin = null; }
-  try { return propertyCardCabinetPickArm(view, collected, plugin) === true; } catch (_) { return false; }
+  try {
+    if (propertyCardCabinetPickArm(view, collected, plugin) !== true) return false;
+    if (typeof reportOutcome === "function") reportOutcome("armed");
+    return true;
+  } catch (_) { return false; }
 }

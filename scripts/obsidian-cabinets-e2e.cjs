@@ -1105,20 +1105,20 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
       && records?.appliedCount === expectedCount, records || probes.get(key));
   }
 
-  // On the child Prose note, `_` arms the numbered choice and the `_` alias
-  // (`__`) still dispatches Outline while Prose remains cabinet number two.
+  // On the child Prose note, `-` arms the numbered choice and `--` opens
+  // Outline while Prose remains cabinet number two.
   const contents = lib.THRESHOLD_CASES.find((row) => row.key === "sase-blog-contents");
   await openAndProbe(client, contents.path, "live");
   await resetPanels(client);
-  await sendKey(client, "_");
+  await sendKey(client, "-");
   let keyProbe = await settleProbe(client, (value) => value?.path === contents.path && value?.armed === true,
     "SASE Blog Contents arms the child-cabinet picker", 5_000);
-  check("threshold-sase-blog-contents-underscore-arms-pick", keyProbe.armed === true, keyProbe);
-  await sendKey(client, "_");
+  check("threshold-sase-blog-contents-minus-arms-pick", keyProbe.armed === true, keyProbe);
+  await sendKey(client, "-");
   keyProbe = await settleProbe(client, (value) => value?.path === contents.path && value?.armed === false
     && value?.panels?.find((row) => row.kind === "outline")?.expanded === true,
-  "SASE Blog Contents double underscore toggles Outline", 5_000);
-  check("threshold-sase-blog-contents-double-underscore-toggles-outline",
+  "SASE Blog Contents double dash opens Outline", 5_000);
+  check("threshold-sase-blog-contents-double-dash-opens-outline",
     keyProbe.armed === false && keyProbe.panels.find((row) => row.kind === "outline")?.expanded === true
       && keyProbe.panels.find((row) => row.kind === "prose")?.expanded === false
       && /Outline needs Bob Prose\./.test(keyProbe.panels.find((row) => row.kind === "outline")?.text || ""),
@@ -1497,43 +1497,43 @@ async function run(args) {
         && row.storedRows === row.cabinetRows && row.missing.length === 0), contentParity);
     report.contentParity = contentParity;
 
-    // Full key ownership matrix: zero, one, and multiple extras; digits, aliases, cancel, modifiers, and lifecycle.
+    // Full key ownership matrix: zero, one, and multiple extras; digits, --, cancel, modifiers, and lifecycle.
     const keyChecks = [];
     const keyCheck = (name, ok, detail = null) => keyChecks.push({ name, status: ok ? "pass" : "fail", detail });
     await openAndProbe(client, lib.PATHS.leaf, "live");
     const leafBefore = await refreshProbe(client);
-    await sendKey(client, "_");
+    await sendKey(client, "-");
     probe = await refreshProbe(client);
-    keyCheck("zero-extra-underscore-details-fallback", probe.cardKind === "project"
+    keyCheck("zero-extra-minus-details-fallback", probe.cardKind === "project"
       && probe.detailsExpanded !== leafBefore.detailsExpanded, { before: leafBefore, after: probe });
     const compactDetailsKinds = new Set(["project", "notebook", "record", "ref"]);
     for (const spec of lib.SPECS.filter((row) => row.key !== "leaf"
       && row.cabinets.length === 1 && compactDetailsKinds.has(row.kind))) {
       await openAndProbe(client, spec.path, "live");
       const before = await refreshProbe(client);
-      await sendKey(client, "_");
+      await sendKey(client, "-");
       const after = await refreshProbe(client);
       keyCheck(`zero-extra-fallback-${spec.key}`, before.cardKind === spec.kind
         && after.detailsExpanded !== before.detailsExpanded, { before, after });
     }
     await openAndProbe(client, lib.PATHS.singleArea, "live");
     await resetPanels(client);
-    await sendKey(client, "_");
+    await sendKey(client, "-");
     probe = await settleProbe(client, (value) => value?.panels?.find((row) => row.kind === "projects")?.expanded === true
-      && !value.armed, "single-area project toggled by underscore", 5_000);
-    keyCheck("one-extra-area-underscore-direct-toggle", probe.panels.find((row) => row.kind === "projects")?.expanded === true && !probe.armed, probe);
+      && !value.armed, "single-area project toggled by minus", 5_000);
+    keyCheck("one-extra-area-minus-direct-toggle", probe.panels.find((row) => row.kind === "projects")?.expanded === true && !probe.armed, probe);
     await openAndProbe(client, lib.PATHS.bank, "live");
     await resetPanels(client);
-    await sendKey(client, "_");
+    await sendKey(client, "-");
     probe = await settleProbe(client, (value) => value?.panels?.find((row) => row.kind === "setup")?.expanded === true,
-      "bank setup toggled by underscore", 5_000);
-    keyCheck("one-extra-underscore-toggles-setup", probe.panels.find((row) => row.kind === "setup")?.expanded === true, probe.panels);
+      "bank setup toggled by minus", 5_000);
+    keyCheck("one-extra-minus-toggles-setup", probe.panels.find((row) => row.kind === "setup")?.expanded === true, probe.panels);
     await openAndProbe(client, lib.PATHS.area, "live");
     await resetPanels(client);
-    await sendKey(client, "_");
+    await sendKey(client, "-");
     probe = await settleProbe(client, (value) => value?.armed === true,
       "area cabinet picker armed", 5_000);
-    keyCheck("multi-extra-underscore-arms", probe.armed && probe.badges.includes("1") && probe.badges.includes("5"), probe);
+    keyCheck("multi-extra-minus-arms", probe.armed && probe.badges.includes("1") && probe.badges.includes("5"), probe);
     await sleep(175);
     probe = await refreshProbe(client);
     keyCheck("pick-overlay-after-150ms", probe.armed && Boolean(probe.footerText), probe.footerText);
@@ -1549,7 +1549,7 @@ async function run(args) {
       probe = await resetPanels(client);
       const closedBefore = (probe.panels || []).every((panel) => !panel.expanded);
       if (!closedBefore) throw new Error(`Could not reset cabinets before digit ${digit}: ${JSON.stringify(probe.panels)}`);
-      await sendKey(client, "_");
+      await sendKey(client, "-");
       probe = await settleProbe(client, (value) => value?.armed === true,
         `armed cabinet picker before digit ${digit}`, 5_000);
       const armedBefore = probe.armed === true;
@@ -1562,7 +1562,7 @@ async function run(args) {
       { closedBefore, armedBefore, panels: probe.panels });
     }
     for (const key of ["0", "9"]) {
-      if (!probe.armed) await sendKey(client, "_");
+      if (!probe.armed) await sendKey(client, "-");
       await sendKey(client, key);
       probe = await refreshProbe(client);
       keyCheck(`out-of-range-${key}-stays-armed`, probe.armed, probe);
@@ -1570,36 +1570,62 @@ async function run(args) {
       probe = await refreshProbe(client);
     }
     await resetPanels(client);
-    for (const key of ["_", "-"]) {
-      await sendKey(client, "_");
+    await sendKey(client, "-"); await sendKey(client, "1");
+    await sendKey(client, "-"); await sendKey(client, "3");
+    await sendKey(client, "-"); await sendKey(client, "-");
+    probe = await refreshProbe(client);
+    keyCheck("double-dash-closes-highest-open-number", !probe.armed
+      && probe.panels.find((row) => row.kind === "notebooks")?.expanded === false
+      && probe.panels.find((row) => row.kind === "prose")?.expanded === true, probe);
+    await sendKey(client, "-"); await sendKey(client, "-");
+    probe = await refreshProbe(client);
+    keyCheck("double-dash-closes-next-open-number", !probe.armed
+      && probe.panels.find((row) => row.kind === "prose")?.expanded === false, probe);
+    await sendKey(client, "-"); await sendKey(client, "-");
+    probe = await refreshProbe(client);
+    keyCheck("double-dash-reopens-number-one-after-close", !probe.armed
+      && probe.panels.find((row) => row.kind === "prose")?.expanded === true, probe);
+
+    await resetPanels(client);
+    await sendKey(client, "_");
+    probe = await refreshProbe(client);
+    keyCheck("underscore-opens-properties", probe.propertyExpanded === true, probe);
+    await sendKey(client, "-"); await sendKey(client, "-");
+    probe = await refreshProbe(client);
+    keyCheck("double-dash-skips-properties", !probe.armed && probe.propertyExpanded === true
+      && probe.panels.find((row) => row.kind === "prose")?.expanded === true, probe);
+
+    await resetPanels(client);
+    for (const key of ["-", "_"]) {
+      await sendKey(client, "-");
       await sendKey(client, key);
-      if (key === "_") {
+      if (key === "-") {
         probe = await settleProbe(client, (value) => !value?.armed
           && value?.panels?.find((row) => row.kind === "prose")?.expanded === true,
-        "double underscore toggled the first cabinet", 5_000);
+        "double dash opened the first cabinet", 5_000);
       } else {
         probe = await settleProbe(client, (value) => !value?.armed && value?.propertyExpanded,
-          "armed minus toggled Properties", 5_000);
+          "armed underscore toggled Properties", 5_000);
       }
-      keyCheck(key === "_" ? "double-underscore-toggles-number-one" : "armed-minus-toggles-properties",
-        !probe.armed && (key === "_" ? probe.panels.find((row) => row.kind === "prose")?.expanded === true : probe.propertyExpanded), probe);
+      keyCheck(key === "-" ? "double-dash-opens-number-one" : "armed-underscore-toggles-properties",
+        !probe.armed && (key === "-" ? probe.panels.find((row) => row.kind === "prose")?.expanded === true : probe.propertyExpanded), probe);
     }
     for (const [name, key, modifiers] of [
       ["escape", "Escape", 0], ["q", "q", 0], ["Q", "Q", 0], ["ctrl-bracket", "[", 2],
       ["alt", "F12", 1], ["meta", "F12", 4], ["ctrl", "F12", 2], ["other-key", "F12", 0],
     ]) {
-      await sendKey(client, "_");
+      await sendKey(client, "-");
       await sendKey(client, key, modifiers);
       probe = await refreshProbe(client);
       keyCheck(`cancel-${name}`, !probe.armed, probe);
     }
-    // A fast `_1` completes before the delayed footer can flash.
+    // A fast `-1` completes before the delayed footer can flash.
     await openAndProbe(client, lib.PATHS.area, "live");
     await resetPanels(client);
-    await sendKey(client, "_");
+    await sendKey(client, "-");
     await sendKey(client, "1");
     probe = await refreshProbe(client);
-    keyCheck("fast-underscore-one-no-overlay-flash", !probe.armed && !probe.footerText, probe);
+    keyCheck("fast-minus-one-no-overlay-flash", !probe.armed && !probe.footerText, probe);
     // Palette command arms in Reading. The walker-footer overlay is an
     // aria-live status message, not an interactive chip; choose a cabinet by
     // its advertised number through the same keyboard path as Live Preview.
@@ -1636,17 +1662,17 @@ async function run(args) {
     await client.evaluate(`document.querySelector(".status-bar")?.style.removeProperty("display")`);
     // File, view-mode, and blur lifecycle all release the transient pick.
     await openAndProbe(client, lib.PATHS.area, "live");
-    await sendKey(client, "_");
+    await sendKey(client, "-");
     await openAndProbe(client, lib.PATHS.project, "live");
     probe = await refreshProbe(client);
     keyCheck("file-change-disarms", !probe.armed, probe);
     await openAndProbe(client, lib.PATHS.area, "live");
-    await sendKey(client, "_");
+    await sendKey(client, "-");
     await setMode(client, lib.PATHS.area, "reading");
     probe = await refreshProbe(client);
     keyCheck("mode-change-disarms", !probe.armed, probe);
     await openAndProbe(client, lib.PATHS.area, "live");
-    await sendKey(client, "_");
+    await sendKey(client, "-");
     await client.evaluate("document.activeElement?.blur(); window.dispatchEvent(new Event('blur'))");
     probe = await refreshProbe(client);
     keyCheck("window-blur-disarms", !probe.armed, probe);
@@ -2120,7 +2146,7 @@ async function run(args) {
       window.scrollTo(0, 0);
       return { before: window.scrollY, cardTop: card.getBoundingClientRect().top };
     })()`);
-    await sendKey(client, "_");
+    await sendKey(client, "-");
     await sendKey(client, "1");
     const afterToggleScroll = await client.evaluate("window.scrollY");
     check("offscreen-toggle-keeps-viewport", offscreen && offscreen.cardTop > 900 ? afterToggleScroll === offscreen.before : true,
@@ -2134,8 +2160,8 @@ async function run(args) {
     const beforeHashPassive = shared.markdownFilesHash(vault);
     await clickSelector(client, `[data-cabinet-kind="areas"] .bob-cabinet-toggle`);
     const passiveKeys = await refreshProbe(client);
-    await sendKey(client, "_"); await sendKey(client, "Escape");
-    await sendKey(client, "_"); await sendKey(client, "2");
+    await sendKey(client, "-"); await sendKey(client, "Escape");
+    await sendKey(client, "-"); await sendKey(client, "2");
     const afterHashPassive = shared.markdownFilesHash(vault);
     const passiveLog = readLog(logPath);
     const passiveAfter = passiveLog.length;
@@ -2170,7 +2196,7 @@ async function run(args) {
             if (host.state === "armed") {
               if (mode === "reading") {
                 await client.evaluate(`app.commands.executeCommandById(${JSON.stringify(`${PLUGIN_ID}:toggle-card-details`)})`);
-              } else await sendKey(client, "_");
+              } else await sendKey(client, "-");
               await sleep(180);
             }
             await setActiveViewScroll(client, "top");

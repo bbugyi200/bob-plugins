@@ -565,12 +565,12 @@ async function runFlows(ctx) {
     const before = await drawer();
     await focusEditorBody();
     await sendKey(client, "Escape");
-    await sendKey(client, "-");
+    await sendKey(client, "_");
     await sleep(500);
     const opened = await drawer();
     await sendKey(client, "Escape");
     await focusEditorBody();
-    await sendKey(client, "-");
+    await sendKey(client, "_");
     await sleep(500);
     const toggled = await drawer();
     return { ok: JSON.stringify(before) !== JSON.stringify(opened), before, opened, toggled };

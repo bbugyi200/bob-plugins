@@ -227,7 +227,7 @@ function recordSheetRenderToolbar(slot, model, options, doc) {
         path: options?.sourcePath || "",
         open: model.collapsed !== true,
         bodyId,
-        tooltip: "Toggle record details (_)",
+        tooltip: "Toggle record details (-)",
         keyLive: options?.keyLive === true,
         compact: true,
       });

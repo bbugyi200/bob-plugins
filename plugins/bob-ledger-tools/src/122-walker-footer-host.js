@@ -26,14 +26,14 @@ function walkerFooterOverlayEnsureNode(host, className, doc) {
 }
 
 function walkerFooterCabinetOverlayParts(text) {
-  const match = String(text || "").match(/^▤ Cabinets\s{3}(.+)\s{3}- Properties\s{3}esc$/);
+  const match = String(text || "").match(/^▤ Cabinets\s{3}(.+)\s{3}_ Properties\s{3}esc$/);
   if (!match) return null;
   const cabinets = match[1].split(" · ").map((chip) => {
     const row = chip.match(/^(\d+)\s+(.+?)\s+([▸▾])$/);
     return row ? { key: row[1], noun: row[2], state: row[3] } : null;
   });
   if (cabinets.some((row) => !row)) return null;
-  return { label: "▤ Cabinets", cabinets, properties: { key: "-", noun: "Properties" }, cancel: "esc" };
+  return { label: "▤ Cabinets", cabinets, properties: { key: "_", noun: "Properties" }, cancel: "esc" };
 }
 
 function walkerFooterOverlayPaintText(overlay, text) {

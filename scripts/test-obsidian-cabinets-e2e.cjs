@@ -77,7 +77,11 @@ test("browser probe is valid and runner covers acceptance-critical interactions"
   const source = fs.readFileSync(path.join(__dirname, "obsidian-cabinets-e2e.cjs"), "utf8");
   for (const check of [
     "area-content-parity-stored-regions", "palette-arms-pick",
-    "fast-underscore-one-no-overlay-flash", "hidden-status-bar-uses-fallback-strip",
+    "fast-minus-one-no-overlay-flash", "double-dash-closes-highest-open-number",
+    "double-dash-closes-next-open-number", "double-dash-reopens-number-one-after-close",
+    "underscore-opens-properties", "double-dash-skips-properties",
+    "double-dash-opens-number-one", "armed-underscore-toggles-properties",
+    "hidden-status-bar-uses-fallback-strip",
     "reading-hides-managed-headings-and-callouts", "embed-shows-stored-catalog",
     "hover-shows-stored-catalog", "print-media-reveals-stored-catalog",
     "closed-group-catalog-absorbed-with-kept-heading", "live-preview-hides-managed-headings-and-callouts",
@@ -98,8 +102,8 @@ test("browser probe is valid and runner covers acceptance-critical interactions"
     "threshold-prose-two-pane-same-parent-before", "threshold-prose-two-pane-same-parent-live",
     "threshold-prose-two-pane-same-parent-reading", "threshold-prose-two-pane-same-parent-remove",
     "threshold-prose-child-metadata-refresh", "threshold-prose-child-metadata-restore",
-    "threshold-sase-blog-contents-underscore-arms-pick",
-    "threshold-sase-blog-contents-double-underscore-toggles-outline",
+    "threshold-sase-blog-contents-minus-arms-pick",
+    "threshold-sase-blog-contents-double-dash-opens-outline",
     "threshold-latch-sixth-notebook-stays-open", "threshold-latch-resets-closed-after-plugin-reload",
     "threshold-config-edit-starts-closed-at-five", "threshold-config-edit-re-resolves-untouched-card",
   ]) assert.ok(source.includes(check), `runner includes ${check}`);

@@ -11965,14 +11965,14 @@ function walkerFooterOverlayEnsureNode(host, className, doc) {
 }
 
 function walkerFooterCabinetOverlayParts(text) {
-  const match = String(text || "").match(/^▤ Cabinets\s{3}(.+)\s{3}- Properties\s{3}esc$/);
+  const match = String(text || "").match(/^▤ Cabinets\s{3}(.+)\s{3}_ Properties\s{3}esc$/);
   if (!match) return null;
   const cabinets = match[1].split(" · ").map((chip) => {
     const row = chip.match(/^(\d+)\s+(.+?)\s+([▸▾])$/);
     return row ? { key: row[1], noun: row[2], state: row[3] } : null;
   });
   if (cabinets.some((row) => !row)) return null;
-  return { label: "▤ Cabinets", cabinets, properties: { key: "-", noun: "Properties" }, cancel: "esc" };
+  return { label: "▤ Cabinets", cabinets, properties: { key: "_", noun: "Properties" }, cancel: "esc" };
 }
 
 function walkerFooterOverlayPaintText(overlay, text) {
@@ -67047,7 +67047,7 @@ function propertyCardCabinetBuildHead(doc, spec = {}) {
   if (spec.keyLive === true) button.setAttribute("data-key-live", "true");
   else button.removeAttribute?.("data-key-live");
   if (spec.ariaLabel) button.setAttribute("aria-label", String(spec.ariaLabel));
-  if (spec.keyLive === true) button.setAttribute("aria-keyshortcuts", String(spec.restKey || "_"));
+  if (spec.keyLive === true) button.setAttribute("aria-keyshortcuts", String(spec.restKey || "-"));
   else button.removeAttribute?.("aria-keyshortcuts");
   if (spec.tabIndex !== undefined) button.setAttribute("tabindex", String(spec.tabIndex));
 
@@ -67120,7 +67120,7 @@ function propertyCardCabinetPaintPick(stack, numbering) {
         keycap.removeAttribute?.("data-cabinet-picked");
         continue;
       }
-      const value = kind === "properties" ? "-" : (numbers.has(kind) ? String(numbers.get(kind)) : "");
+      const value = kind === "properties" ? "_" : (numbers.has(kind) ? String(numbers.get(kind)) : "");
       propertyCardCabinetSetText(keycap, value);
       if (value) keycap.setAttribute("data-cabinet-picked", "true");
       else keycap.removeAttribute?.("data-cabinet-picked");
@@ -67139,7 +67139,7 @@ function propertyCardCabinetPaintRestKeys(stack, numbering, keyLive) {
       const kind = panel.getAttribute?.("data-cabinet-kind") || "";
       const keycap = panel.querySelector?.("[data-cabinet-keycap]");
       if (!keycap || kind === "properties") continue;
-      const rest = numbers.size > 1 && numbers.has(kind) ? `_${numbers.get(kind)}` : "_";
+      const rest = numbers.size > 1 && numbers.has(kind) ? `-${numbers.get(kind)}` : "-";
       keycap.setAttribute("data-cabinet-rest-key", rest);
       if (keyLive === true && keycap.getAttribute?.("data-key-live") === "true") {
         propertyCardCabinetSetText(keycap, rest);
@@ -67198,8 +67198,8 @@ function propertyCardFootBuildCabinetEl(doc, spec = {}) {
     const head = propertyCardCabinetBuildHead(doc, {
       kind: "properties", foldKind: "properties", path, bodyId: drawerId,
       noun: "Properties", summary: String(count), open, keyLive: options.keyLive === true,
-      restKey: "-", className: PROPERTY_CARD_FOOT_CLASS + "-disclosure",
-      tooltip: "Toggle properties (-)",
+      restKey: "_", className: PROPERTY_CARD_FOOT_CLASS + "-disclosure",
+      tooltip: "Toggle properties (_)",
       ariaLabel: `Toggle properties, ${count} ${count === 1 ? "property" : "properties"}`,
       meta: stamp?.text || "",
       metaClass: stamp?.state === "invalid" ? "bob-property-card-foot-stamp is-invalid" : "bob-property-card-foot-stamp",
@@ -67509,8 +67509,8 @@ function propertyCardCabinetBuildProviderPanel(doc, path, species, kind, provide
     kind, path, bodyId, noun: PROPERTY_CARD_CABINET_KINDS[kind]?.noun,
     summary, meta: applied.meta, metaTitle: applied.metaTitle,
     attention: applied.attention, actions: applied.actions,
-    open, keyLive: context?.keyLive === true || context?.spec?.keyLive === true, restKey: "_",
-    tooltip: `Toggle ${PROPERTY_CARD_CABINET_KINDS[kind]?.noun || kind} cabinet (_)`,
+    open, keyLive: context?.keyLive === true || context?.spec?.keyLive === true, restKey: "-",
+    tooltip: `Toggle ${PROPERTY_CARD_CABINET_KINDS[kind]?.noun || kind} cabinet (-)`,
     onToggle: (next) => {
       const previous = propertyCardCabinetIsOpen(path, kind, { problems, species, count: applied.count });
       if (previous === next) return;
@@ -67616,7 +67616,7 @@ function propertyCardCabinetsAssemble(parent, pathValue, footEl, context = {}) {
       for (const button of Array.from(card.querySelectorAll?.(".bob-property-card-fold-compact") || [])) {
         button.querySelector?.(".bob-property-card-fold-keycap")?.remove?.();
         const title = button.getAttribute?.("title") || "";
-        if (title) button.setAttribute("title", title.replace(/\s*\(_\)\s*$/, ""));
+        if (title) button.setAttribute("title", title.replace(/\s*\(-\)\s*$/, ""));
         button.removeAttribute?.("aria-keyshortcuts");
       }
     }
@@ -98105,7 +98105,7 @@ function propertyCardFoldSetText(node, text) {
   node.textContent = text === null || text === undefined ? "" : String(text);
 }
 
-function propertyCardFoldAddKeycap(button, doc, keyLive, key = "_") {
+function propertyCardFoldAddKeycap(button, doc, keyLive, key = "-") {
   const existing = button.querySelector?.(".bob-property-card-fold-keycap");
   if (!keyLive) {
     existing?.remove?.();
@@ -98147,8 +98147,8 @@ function propertyCardDecorateFoldControl(button, spec = {}) {
     button.setAttribute("data-card-fold-role", spec.role || (spec.compact === true ? "details" : "cabinet"));
     button.setAttribute("aria-expanded", spec.open === true ? "true" : "false");
     button.setAttribute("aria-controls", spec.bodyId || propertyCardFoldNextId());
-    button.setAttribute("aria-keyshortcuts", "_");
-    button.setAttribute("title", String(spec.tooltip || "Toggle card details (_)"));
+    button.setAttribute("aria-keyshortcuts", "-");
+    button.setAttribute("title", String(spec.tooltip || "Toggle card details (-)"));
     propertyCardFoldAddKeycap(button, button.ownerDocument, spec.keyLive === true);
     propertyCardFoldRevealIfPending(button, path, spec.open === true);
     return true;
@@ -98182,7 +98182,7 @@ function propertyCardBuildFoldRow(doc, spec = {}) {
         attention: spec.attention,
         extras: Array.isArray(spec.extras) ? spec.extras : spec.extras ? [spec.extras] : [],
         keyLive: spec.keyLive === true,
-        restKey: "_",
+        restKey: "-",
         className: spec.className,
         tooltip: spec.tooltip,
         onToggle: (next) => {
@@ -99627,11 +99627,11 @@ function propertyCardCabinetToggle(view, kind) {
   }
 }
 // ---- src/240wm-plugin-cabinet-pick.js ----
-// Numbered cabinet pick: `_` with two or more extras arms a cancel-safe pick.
+// Numbered cabinet pick: `-` with two or more extras arms a cancel-safe pick.
 // Zero extras falls back to the details fold, one extra toggles at once.
 // The pick snapshots semantic kinds (never DOM positions), lights on-card
 // digits plus the walker-footer overlay, and disarms on every trigger in
-// the `_` keymap table. Painting, toggling, arming, and cancelling never
+// the `-` keymap table. Painting, toggling, arming, and cancelling never
 // write the vault or spawn bob; only an explicit Sync click does.
 const propertyCardCabinetPickState = {
   active: false,
@@ -99713,7 +99713,7 @@ function propertyCardCabinetPickFooterText(snapshot, extrasByKind, maxNumber) {
   });
   const legend = maxNumber > 0 ? `Choose 1–${maxNumber}` : "";
   void legend;
-  return `▤ Cabinets   ${chips.join(" · ")}   - Properties   esc`;
+  return `▤ Cabinets   ${chips.join(" · ")}   _ Properties   esc`;
 }
 
 function propertyCardCabinetPickAnnounceText(snapshot) {
@@ -99883,6 +99883,8 @@ function propertyCardCabinetPickNudge(message) {
 
 function propertyCardCabinetPickFreshExtras(view, path) {
   try {
+    const currentPath = propertyCardCabinetPath(view?.file?.path || "");
+    if (currentPath && currentPath !== propertyCardCabinetPath(path)) return null;
     const collected = propertyCardCabinetsInView(view);
     if (!collected || collected.path !== path) return null;
     return collected;
@@ -100167,31 +100169,13 @@ function propertyCardCabinetPickOnCaptureKey(event) {
       return false;
     }
     const fresh = view ? propertyCardCabinetPickFreshExtras(view, propertyCardCabinetPickState.path) : null;
-    const stillThere = fresh && fresh.extras ? fresh.extras.some((row) => row && row.kind === kind) : true;
+    const stillThere = fresh && Array.isArray(fresh.extras)
+      ? fresh.extras.some((row) => row && row.kind === kind)
+      : false;
     if (!stillThere) {
       propertyCardCabinetPickConsume(event);
       propertyCardCabinetPickDisarmPick({ silent: true });
-      propertyCardCabinetPickNotify("Cabinets changed — press _ again");
-      return false;
-    }
-    propertyCardCabinetPickConsume(event);
-    propertyCardCabinetPickDisarmPick({ silent: true });
-    propertyCardCabinetPickToggleKind(view, kind);
-    return false;
-  }
-  if (key === "_") {
-    const kind = byNumber.get(1);
-    if (!kind) {
-      propertyCardCabinetPickConsume(event);
-      propertyCardCabinetPickNudge(maxNumber > 0 ? `Choose 1–${maxNumber}` : "Choose 1–9");
-      return false;
-    }
-    const fresh = view ? propertyCardCabinetPickFreshExtras(view, propertyCardCabinetPickState.path) : null;
-    const stillThere = fresh && fresh.extras ? fresh.extras.some((row) => row && row.kind === kind) : true;
-    if (!stillThere) {
-      propertyCardCabinetPickConsume(event);
-      propertyCardCabinetPickDisarmPick({ silent: true });
-      propertyCardCabinetPickNotify("Cabinets changed — press _ again");
+      propertyCardCabinetPickNotify("Cabinets changed — press - again");
       return false;
     }
     propertyCardCabinetPickConsume(event);
@@ -100200,6 +100184,24 @@ function propertyCardCabinetPickOnCaptureKey(event) {
     return false;
   }
   if (key === "-") {
+    const fresh = view ? propertyCardCabinetPickFreshExtras(view, propertyCardCabinetPickState.path) : null;
+    const extras = fresh && Array.isArray(fresh.extras) ? fresh.extras : [];
+    const open = extras
+      .filter((row) => row && row.open === true)
+      .sort((left, right) => (right.number || 0) - (left.number || 0));
+    const target = open[0] || extras.find((row) => row && row.number === 1) || null;
+    if (!target || !byNumber.has(target.number) || byNumber.get(target.number) !== target.kind) {
+      propertyCardCabinetPickConsume(event);
+      propertyCardCabinetPickDisarmPick({ silent: true });
+      propertyCardCabinetPickNotify("Cabinets changed — press - again");
+      return false;
+    }
+    propertyCardCabinetPickConsume(event);
+    propertyCardCabinetPickDisarmPick({ silent: true });
+    propertyCardCabinetPickToggleKind(view, target.kind);
+    return false;
+  }
+  if (key === "_") {
     propertyCardCabinetPickConsume(event);
     propertyCardCabinetPickDisarmPick({ silent: true });
     propertyCardCabinetPickToggleKind(view, "properties");
@@ -100209,7 +100211,7 @@ function propertyCardCabinetPickOnCaptureKey(event) {
   return true;
 }
 
-function propertyCardCabinetCanUnderscore(view) {
+function propertyCardCabinetCanRoute(view) {
   try {
     const collected = propertyCardCabinetsInView(view);
     if (!collected || !collected.path) return false;
@@ -100223,25 +100225,37 @@ function propertyCardCabinetCanUnderscore(view) {
   }
 }
 
-// 0 extras → the details fold (else Vim `_`); 1 extra → toggle it at once;
+// 0 extras → the details fold (else Vim `-`); 1 extra → toggle it at once;
 // 2 or more → arm the numbered pick and toggle nothing yet. Palette parity:
 // the `toggle-card-details` command runs this same dispatch, so arming works
 // in Reading and digits work in any mode while armed.
-function propertyCardCabinetUnderscore(view, pluginHint) {
+function propertyCardCabinetRoute(view, pluginHint, reportOutcome) {
   let collected = null;
   try { collected = propertyCardCabinetsInView(view); } catch (_) { collected = null; }
   if (!collected || !collected.path) return false;
   const extras = collected.extras || [];
   if (extras.length === 0) {
     if (!collected.details || typeof propertyCardToggleDetails !== "function") return false;
-    try { return propertyCardToggleDetails(view) === true; } catch (_) { return false; }
+    try {
+      if (propertyCardToggleDetails(view) !== true) return false;
+      if (typeof reportOutcome === "function") reportOutcome("details");
+      return true;
+    } catch (_) { return false; }
   }
   if (extras.length === 1) {
-    try { return propertyCardCabinetToggle(view, extras[0].kind) === true; } catch (_) { return false; }
+    try {
+      if (propertyCardCabinetToggle(view, extras[0].kind) !== true) return false;
+      if (typeof reportOutcome === "function") reportOutcome("toggled");
+      return true;
+    } catch (_) { return false; }
   }
   let plugin = null;
   try { plugin = propertyCardCabinetPickPluginForView(view, pluginHint); } catch (_) { plugin = null; }
-  try { return propertyCardCabinetPickArm(view, collected, plugin) === true; } catch (_) { return false; }
+  try {
+    if (propertyCardCabinetPickArm(view, collected, plugin) !== true) return false;
+    if (typeof reportOutcome === "function") reportOutcome("armed");
+    return true;
+  } catch (_) { return false; }
 }
 // ---- src/245-plugin-bank-category-card-model.js ----
 // Pure Category card view model, key table, session, and end-of-run summary
@@ -103702,7 +103716,7 @@ function bankSetupTitleBlock(doc, identity, spec = {}) {
 // kit title block first (demoted until the host's adoption owns the title);
 // foldable states (valid, invalid, missing with a starter) render the
 // shared fold row; bodyless states render a static row without fold
-// attributes so `_` falls through to Vim. All report strings enter as text.
+// attributes so `-` falls through to Vim. All report strings enter as text.
 function bankSetupBuildEl(model, optionsOrHandlers, doc) {
   if (!model) {
     return null;
@@ -103802,7 +103816,7 @@ function bankSetupBuildEl(model, optionsOrHandlers, doc) {
         className: "bob-bank-setup-toggle",
         attention: model.attention || null,
         keyLive,
-        tooltip: "Toggle bank setup (_)",
+        tooltip: "Toggle bank setup (-)",
         onToggle: () => {
           if (handlers && typeof handlers.onToggle === "function") {
             handlers.onToggle();
@@ -111002,10 +111016,10 @@ class BobLedgerToolsBankSetupCardMixin {
 // kind (area/project settings, day/period editor, notebook/prose focus, the
 // Reference editor). The gate claims `=` before Vim on card notes, so no
 // operator stays pending, no `<Esc>` is injected, and a vimrc `=` map never
-// fires there. Bare `-`, `_`, and `+` in Live Preview Vim normal mode toggle
-// Properties, fold the mounted card section, and open the Property Editor
-// through the same content-target gate. A one-shot habit guard swallows a
-// fast second `=` (the old `==` habit) within 350 ms of an opening `=`.
+// fires there. Bare `_`, `-`, and `+` in Live Preview Vim normal mode toggle
+// Properties, route cabinets/details, and open the Property Editor through
+// the same content-target gate. One-shot habit guards swallow a fast second
+// `=` or an immediate-toggle `-` within 350 ms.
 
 function schemaDoubleEqualsKeyBufferEmpty(value) {
   if (Array.isArray(value)) return value.length === 0;
@@ -111403,6 +111417,7 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
     this.ensurePropertyCardBuiltins();
     this.handledSchemaDoubleEqualsEvents = new WeakSet();
     this.propertyCardEqualsGuardUntil = 0;
+    this.propertyCardMinusGuardUntil = 0;
     if (this.propertyCardToggleCommandRegistered !== true) {
       try {
         this.addCommand({
@@ -111435,8 +111450,8 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
             if (this.schemaDoubleEqualsActive === false) return false;
             const view = schemaDoubleEqualsActiveView(this);
             try {
-              if (typeof propertyCardCabinetUnderscore === "function") {
-                if (propertyCardCabinetUnderscore(view, this) === true) return true;
+              if (typeof propertyCardCabinetRoute === "function") {
+                if (propertyCardCabinetRoute(view, this)) return true;
               }
             } catch (_) {}
             return typeof propertyCardToggleDetails === "function"
@@ -111471,6 +111486,7 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
     this.propertyCardRegistryEntries = [];
     this.propertyCardSecondKeyArms?.clear?.();
     this.propertyCardEqualsGuardUntil = 0;
+    this.propertyCardMinusGuardUntil = 0;
     this.handledSchemaDoubleEqualsEvents = null;
     try {
       if (typeof propertyCardCabinetPickReleasePlugin === "function") {
@@ -111492,6 +111508,33 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
       return;
     }
     const key = event && event.key;
+    // A lone `-` still acts at once on a details fold or one cabinet. Swallow
+    // exactly one fast second `-` so the `--` habit changes state once there.
+    // Any other keydown clears the guard without being consumed.
+    try {
+      const guardUntil = this.propertyCardMinusGuardUntil;
+      if (typeof guardUntil === "number" && guardUntil > 0) {
+        const now = this.propertyCardEqualsNow(event);
+        const unmodifiedMinus = key === "-"
+          && !(event && (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey))
+          && !(event && (event.isComposing || event.defaultPrevented));
+        if (now <= guardUntil && unmodifiedMinus) {
+          if (this.handledSchemaDoubleEqualsEvents) {
+            this.handledSchemaDoubleEqualsEvents.add(event);
+          }
+          try { event.preventDefault(); } catch (_) {}
+          try { event.stopPropagation(); } catch (_) {}
+          try {
+            if (typeof event.stopImmediatePropagation === "function") {
+              event.stopImmediatePropagation();
+            }
+          } catch (_) {}
+          this.propertyCardMinusGuardUntil = 0;
+          return;
+        }
+        this.propertyCardMinusGuardUntil = 0;
+      }
+    } catch (_) {}
     // Habit guard: a fast second `=` after a bare `=` opened a card editor is
     // swallowed once so the old `==` habit opens the editor exactly once and
     // never fires the editor's own `=`. Any other keydown disarms the guard
@@ -111546,9 +111589,9 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
         frontmatter = cache.frontmatter;
       }
     } catch (_) {}
-    // The species registry is the sole authority for '='. '-' checks the
-    // live mount in this view. '_' targets a registered fold; '+' is the
-    // registered Property Editor arm.
+    // The species registry is the sole authority for '='. '_' checks the
+    // Properties foot, '-' routes the live cabinets/details fold, and '+' is
+    // the registered Property Editor arm.
     // A runtime miss never mutates a registry or consumes Vim input.
     let entry = null;
     if (key === "=") {
@@ -111569,7 +111612,7 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
         canAct: () => Boolean(entry),
         run: () => { if (entry) void entry.open({ path: filePath, frontmatter }); },
       };
-    } else if (key === "-") {
+    } else if (key === "_") {
       arm = {
         key,
         reason: "properties-toggle",
@@ -111577,14 +111620,14 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
           && propertyCardCanToggleProperties(view),
         run: () => { if (typeof propertyCardToggleProperties === "function") propertyCardToggleProperties(view); },
       };
-    } else if (key === "_") {
+    } else if (key === "-") {
       arm = {
         key,
-        reason: "details-toggle",
+        reason: "cabinet-route",
         canAct: () => {
           try {
-            if (typeof propertyCardCabinetCanUnderscore === "function") {
-              return propertyCardCabinetCanUnderscore(view) === true;
+            if (typeof propertyCardCabinetCanRoute === "function") {
+              return propertyCardCabinetCanRoute(view) === true;
             }
           } catch (_) {}
           return typeof propertyCardCanToggleDetails === "function"
@@ -111592,8 +111635,14 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
         },
         run: () => {
           try {
-            if (typeof propertyCardCabinetUnderscore === "function") {
-              if (propertyCardCabinetUnderscore(view, this) === true) return;
+            if (typeof propertyCardCabinetRoute === "function") {
+              let outcome = null;
+              if (propertyCardCabinetRoute(view, this, (value) => { outcome = value; }) === true) {
+                if (outcome !== "armed") {
+                  this.propertyCardMinusGuardUntil = this.propertyCardEqualsNow(event) + 350;
+                }
+                return;
+              }
             }
           } catch (_) {}
           if (typeof propertyCardToggleDetails === "function") propertyCardToggleDetails(view);
@@ -115114,7 +115163,7 @@ function homeCardDomAppendCollapse(slot, doc, model, options) {
       path: options?.sourcePath || model.path || "",
       open: collapsed !== true,
       bodyId: typeof propertyCardFoldNextId === "function" ? propertyCardFoldNextId() : "",
-      tooltip: "Toggle card details (_)",
+      tooltip: "Toggle card details (-)",
       keyLive: options?.keyLive === true,
       compact: true,
     });
@@ -117677,7 +117726,7 @@ function notebookCardFoldButton(doc, model, options, bodyId) {
   button.setAttribute("type", "button");
   button.setAttribute("aria-expanded", collapsed ? "false" : "true");
   button.setAttribute("aria-label", collapsed ? "Expand notebook card details" : "Collapse notebook card details");
-  button.setAttribute("title", "Toggle card details (_)");
+  button.setAttribute("title", "Toggle card details (-)");
   button.setAttribute("aria-controls", bodyId);
   notebookCardDomText(doc, button, collapsed ? "▸" : "▾");
   try {
@@ -117686,7 +117735,7 @@ function notebookCardFoldButton(doc, model, options, bodyId) {
       path: model.path,
       open: !collapsed,
       bodyId,
-      tooltip: "Toggle card details (_)",
+      tooltip: "Toggle card details (-)",
       keyLive: options?.keyLive === true,
       compact: true,
     });
@@ -119360,7 +119409,7 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
         noun: "Outline",
         open: options.expanded === true,
         keyLive: options.keyLive === true,
-        tooltip: "Toggle the Prose outline (_)",
+        tooltip: "Toggle the Prose outline (-)",
         onToggle: (next) => { try { options.onToggleOutline?.(next === true); } catch (_) {} },
       })
       : { element: null, bodyId: "" };
@@ -120886,7 +120935,7 @@ function refNoteCardFoldButton(doc, model, options, bodyId) {
   button.setAttribute("type", "button");
   button.setAttribute("aria-expanded", collapsed ? "false" : "true");
   button.setAttribute("aria-label", collapsed ? "Expand Ref Card details" : "Compact Ref Card");
-  button.setAttribute("title", "Toggle Ref Card details (_)");
+  button.setAttribute("title", "Toggle Ref Card details (-)");
   button.setAttribute("aria-controls", bodyId);
   refNoteCardDomText(doc, button, collapsed ? "▸" : "▾");
   try {
@@ -120895,7 +120944,7 @@ function refNoteCardFoldButton(doc, model, options, bodyId) {
       path: model.path,
       open: !collapsed,
       bodyId,
-      tooltip: "Toggle Ref Card details (_)",
+      tooltip: "Toggle Ref Card details (-)",
       keyLive: options?.keyLive === true,
       compact: true,
     });
@@ -128551,7 +128600,7 @@ function albumSchemaPaintSummary(doc, model, options) {
     attention: albumHeaderFoldAttention(model),
     extras,
     keyLive: options?.keyLive === true,
-    tooltip: "Toggle album schema (_)",
+    tooltip: "Toggle album schema (-)",
     onToggle: (next) => options?.handlers?.toggleSchema?.(next),
   });
   const summary = fold?.element;
@@ -137177,7 +137226,7 @@ function recordSheetRenderToolbar(slot, model, options, doc) {
         path: options?.sourcePath || "",
         open: model.collapsed !== true,
         bodyId,
-        tooltip: "Toggle record details (_)",
+        tooltip: "Toggle record details (-)",
         keyLive: options?.keyLive === true,
         compact: true,
       });
@@ -222886,8 +222935,8 @@ try {
       propertyCardCabinetPickSetDelayForTests,
       propertyCardCabinetPickFooterText,
       propertyCardCabinetPickAnnounceText,
-      propertyCardCabinetCanUnderscore,
-      propertyCardCabinetUnderscore,
+      propertyCardCabinetCanRoute,
+      propertyCardCabinetRoute,
       propertyCardCabinetPickArm,
       propertyCardCabinetPickDisarmPick,
       propertyCardCabinetPickOnCaptureKey,
