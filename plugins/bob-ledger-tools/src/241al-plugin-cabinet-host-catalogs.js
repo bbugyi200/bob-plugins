@@ -564,13 +564,34 @@ function propertyCardCabinetHostReveal(panel, path, kind) {
   }
 }
 
+function propertyCardCabinetHostPanelVisible(panel) {
+  try {
+    const head = panel?.querySelector?.(".bob-cabinet-head") || panel;
+    if (typeof head?.getBoundingClientRect !== "function") return null;
+    const rect = head.getBoundingClientRect();
+    if (!rect || typeof rect.width !== "number" || typeof rect.height !== "number") return null;
+    return rect.width > 0 && rect.height > 0;
+  } catch (_) {
+    return null;
+  }
+}
+
 function propertyCardCabinetHostNavigationPanel(plugin, active, path, kind, roots, mode) {
   try {
     const selector = `.${PROPERTY_CARD_CABINET_STACK_CLASS} [data-cabinet-kind="${kind}"][data-cabinet-source="${path}"], [data-cabinet-kind="${kind}"][data-cabinet-source="${path}"]`;
-    const direct = Array.from(new Set((Array.isArray(roots) ? roots : []).filter(Boolean)))
-      .map((root) => root?.querySelector?.(selector) || null)
-      .find((candidate) => candidate && candidate.isConnected !== false);
-    if (direct) return direct;
+    const candidates = [];
+    const addCandidates = (root) => {
+      if (!root) return;
+      const found = Array.from(root.querySelectorAll?.(selector) || []);
+      if (!found.length) {
+        const first = root.querySelector?.(selector);
+        if (first) found.push(first);
+      }
+      for (const candidate of found) {
+        if (candidate && candidate.isConnected !== false && !candidates.includes(candidate)) candidates.push(candidate);
+      }
+    };
+    for (const root of Array.isArray(roots) ? roots : []) addCandidates(root);
 
     // A view can retain a connected stale renderer while Obsidian replaces
     // its card surface. Resolve through the mount registry and the active
@@ -584,9 +605,23 @@ function propertyCardCabinetHostNavigationPanel(plugin, active, path, kind, root
       if (!view) continue;
       const mount = mounts.find((entry) => entry?.plugin === plugin && entry.path === path
         && entry.view === view && entry.stack?.isConnected !== false);
-      const panel = mount?.stack?.querySelector?.(`[data-cabinet-kind="${kind}"][data-cabinet-source="${path}"]`);
-      if (panel && panel.isConnected !== false) return panel;
+      const panelSelector = `[data-cabinet-kind="${kind}"][data-cabinet-source="${path}"]`;
+      const panels = Array.from(mount?.stack?.querySelectorAll?.(panelSelector) || []);
+      if (!panels.length) {
+        const panel = mount?.stack?.querySelector?.(panelSelector);
+        if (panel) panels.push(panel);
+      }
+      for (const panel of panels) {
+        if (panel && panel.isConnected !== false && !candidates.includes(panel)) candidates.push(panel);
+      }
     }
+
+    const visible = candidates.find((candidate) => propertyCardCabinetHostPanelVisible(candidate) === true);
+    if (visible) return visible;
+    // Unit hosts may not implement layout geometry. In Obsidian, a hidden
+    // connected renderer has a zero-sized header and must not win over the
+    // current card surface.
+    return candidates.find((candidate) => propertyCardCabinetHostPanelVisible(candidate) == null) || null;
   } catch (_) {}
   return null;
 }
@@ -728,6 +763,15 @@ function propertyCardCabinetHostRevealNavigation(plugin, event) {
     // obsolete element even while it still reports a successful claim.
     const mode = active?.getMode?.() === "preview" ? "reading"
       : active?.getState?.().source ? "source" : "live";
+    if (kind === "records" && typeof propertyCardCatalogRevealClaim === "function") {
+      const views = mode === "reading" ? [active?.previewMode?.renderer, active] : [active?.editor?.cm];
+      for (const view of views) {
+        if (!view || !propertyCardCatalogRevealClaim(view, activePath, kind)) continue;
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        return true;
+      }
+    }
     const roots = mode === "reading"
       ? [active?.previewMode?.containerEl, active?.containerEl, active?.contentEl]
       : [active?.contentEl, active?.containerEl, active?.editor?.cm?.dom];

@@ -801,7 +801,32 @@ async function findInEditor(client, query) {
   })()`);
   if (focused?.ok) {
     await client.call("Input.insertText", { text: query });
-    await sleep(120);
+    focused.valueAfter = await client.evaluate(`(() => {
+      const input = document.activeElement;
+      return typeof input?.value === "string" ? input.value : null;
+    })()`);
+    if (focused.valueAfter !== query) {
+      focused.valueAfter = await client.evaluate(`(() => {
+        const view = app.workspace.activeLeaf?.view;
+        const scope = view?.contentEl || view?.containerEl || document;
+        const inputs = Array.from(new Set([
+          ...Array.from(scope?.querySelectorAll?.("input") || []),
+          ...Array.from(document.querySelectorAll("input") || []),
+        ])).filter((node) => !node.closest?.(".metadata-container, .metadata-property, .metadata-properties"));
+        const input = scope?.querySelector?.(".cm-panel.cm-search input, .document-search-container input, .cm-search input")
+          || inputs.find((node) => /search/i.test([
+            node.type, node.placeholder, node.getAttribute("aria-label"), node.title,
+            String(node.className || ""), String(node.parentElement?.className || ""),
+          ].join(" ")))
+          || inputs.find((node) => node.closest?.(".cm-panel.cm-search, .document-search-container"));
+        if (!input) return null;
+        input.focus();
+        input.value = ${JSON.stringify(query)};
+        input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: ${JSON.stringify(query)} }));
+        return input.value;
+      })()`);
+    }
+    await sleep(180);
     const next = await client.evaluate(`(() => {
       const input = document.activeElement;
       const view = app.workspace.activeLeaf?.view;
@@ -1949,6 +1974,7 @@ async function run(args) {
     const findLeft = await settleEvaluate(client, absorbFindProbeSource(), (value) =>
       value?.path === lib.PATHS.area && value.strictlyInside === false && value.rawVisible === false, 5_000);
     check("find-strict-inside-reveals-stored-source", Boolean(findOpened?.focused?.ok)
+      && findOpened.focused.valueAfter === FIND_INSIDE_SENTINEL
       && findInside?.strictlyInside === true && findInside?.rawVisible === true && findInside?.cursorVisible === true
       && leftFind === true && findLeft?.strictlyInside === false && findLeft?.rawVisible === false
       && report.consoleErrors.length === findErrorsBefore,
@@ -2097,8 +2123,7 @@ async function run(args) {
         pdfTextError = error?.message || String(error);
       }
     }
-    const storedPrintCallout = printText.callouts.find((row) => row.absorbed
-      && row.display !== "none" && row.visibility !== "hidden");
+    const storedPrintCallout = printText.callouts.find((row) => row.visible);
     const pdfAvailable = Boolean(pdfBytes?.data);
     const printFallbackVisible = Boolean(storedPrintCallout);
     failOpenCheck("print-media-reveals-stored-catalog", printText.media

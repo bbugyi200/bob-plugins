@@ -74,8 +74,10 @@ function el(tag, attrs = {}, text = "") {
     isConnected: true,
     clicked: 0,
     scrolled: false,
+    rect: { width: 1, height: 1 },
     getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null; },
     setAttribute(name, value) { this.attrs[name] = String(value); },
+    getBoundingClientRect() { return this.rect; },
     click() {
       this.clicked += 1;
       if (this.attrs["aria-expanded"] !== "true") this.attrs["aria-expanded"] = "true";
@@ -197,6 +199,38 @@ test("a same-note #Projects link and an Outline Projects item reveal the host ca
   assert.equal(toggle.clicked, 1);
 });
 
+test("Outline navigation chooses the visible cabinet over a stale connected renderer", () => {
+  for (const mode of ["reading", "live"]) {
+    const stale = hostPanel("projects", "cash.md");
+    stale.head.rect = { width: 0, height: 0 };
+    const current = hostPanel("projects", "cash.md");
+    const active = {
+      file: { path: "cash.md" },
+      getMode: () => mode === "reading" ? "preview" : "live",
+      getState: () => ({ source: false }),
+      previewMode: { containerEl: stale.root, renderer: {} },
+      contentEl: stale.root,
+      containerEl: current.root,
+      editor: { cm: { dom: current.root } },
+    };
+    const plugin = {
+      app: {
+        workspace: { getActiveViewOfType: () => active },
+        metadataCache: { getFirstLinkpathDest: () => null },
+      },
+    };
+    const pane = el("div", { class: "workspace-leaf-content", "data-type": "outline" });
+    const inner = pane.append(el("div", { class: "tree-item-self" })
+      .append(el("div", { class: "tree-item-inner" }, "Projects"))).children[0].children[0];
+    const event = clickEvent(inner);
+
+    assert.equal(H.propertyCardCabinetHostRevealNavigation(plugin, event), true, mode);
+    assert.equal(event.defaultPrevented, true, mode);
+    assert.equal(stale.toggle.clicked, 0, mode);
+    assert.equal(current.toggle.clicked, 1, mode);
+  }
+});
+
 test("a same-note #Records link opens a mounted lazy cabinet before it claims its stored section", () => {
   const { root, toggle, head } = hostPanel("records", "eat.md", { includeAbsorbed: false });
   const plugin = pluginFor({ path: "eat.md", dest: { eat: { path: "eat.md" } }, root });
@@ -219,6 +253,7 @@ test("#Records, eat#Records, and an Outline Records item call the Records reveal
     root,
     renderer: view,
   });
+  plugin.active.getMode = () => "preview";
   plugin.active.previewMode.renderer = view;
   const revealed = [];
   const release = H.propertyCardCatalogClaim({
