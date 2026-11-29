@@ -19,7 +19,7 @@ keys, and `.bob-article` CSS class. The section gesture is **Ctrl+Shift+E**.
 | --- | --- |
 | Name | Bob Prose |
 | ID | `bob-articles` |
-| Version | 0.5.0 |
+| Version | 0.5.1 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Format Bob prose notes, preview section extraction and inline, toggle section numbers, and adopt notes as prose. |
@@ -94,9 +94,24 @@ The plugin exposes the cached Bob Prose plan at
 Feature-detect `version === 1` before using it. `snapshot(path)` returns
 `null` until Bob has remembered a plan for that vault-relative path; reading
 the snapshot never starts Bob. A snapshot is frozen and contains `path`, a
-monotonic `generation`, `status` (`ready` or `refused`), Bob's `outline` and
+monotonic `generation`, `status` (`ready`, `refused`, or `failed`), Bob's `outline` and
 `findings`, `refusal` (`{ code, message }` or `null`), and `numbering`.
 Refused plans preserve Bob's message and findings, and can have a null outline.
+After outline-read retries fail, a `failed` snapshot has a null outline, no
+findings, and a refusal with Bob's failure code and message.
+
+Outline reads use a 5-second Bob timeout and retry transient timeout, spawn,
+stdin, and invalid-JSON failures up to three attempts, with waits of about one
+and three seconds. Format-on-save, format-on-leave, and adopt keep their
+1.5-second gesture timeout. Each outline attempt reads the open editor when it
+contains text for the note, then falls back to the vault's cached file text. If
+Bob reports `not-article` while metadata identifies a prose note, Bob Prose
+tries once more from the cached file text. It stops retrying after unload, a
+newer request, or when no open Markdown view still shows that prose note.
+
+The plugin triggers workspace event `bob-articles:prose-api-changed` after its
+API is installed on load and after `api.prose` is removed on unload. The API
+namespace stays version 1.
 
 `subscribe(fn)` calls `fn(path)` after each remembered plan or forgotten path
 and returns an unsubscribe function. Read the snapshot again inside the callback.

@@ -119374,16 +119374,14 @@ class BobLedgerToolsProseNoteCardMixin {
   proseNoteCardBindProviderEvents() {
     if (this.proseNoteCardPluginEventsBound) return;
     this.proseNoteCardPluginEventsBound = true;
-    const plugins = this.app?.plugins;
-    if (!plugins || typeof plugins.on !== "function" || typeof this.registerEvent !== "function") return;
-    for (const eventName of ["plugin-loaded", "plugin-unloaded"]) {
-      try {
-        this.registerEvent(plugins.on(eventName, () => {
-          this.proseNoteCardEnsureApiSubscription();
-          this.scheduleProseNoteCardRefresh();
-        }));
-      } catch (_) {}
-    }
+    const workspace = this.app?.workspace;
+    if (!workspace || typeof workspace.on !== "function" || typeof this.registerEvent !== "function") return;
+    try {
+      this.registerEvent(workspace.on("bob-articles:prose-api-changed", () => {
+        this.proseNoteCardEnsureApiSubscription();
+        this.scheduleProseNoteCardRefresh();
+      }));
+    } catch (_) {}
   }
 
   proseNoteCardSnapshot(path) {
@@ -119443,6 +119441,7 @@ class BobLedgerToolsProseNoteCardMixin {
         options?.keyLive === true,
         options?.numberingCommandAvailable === true,
         options?.proseApiAvailable === true,
+        options?.snapshotPending === true,
         options?.snapshot || null,
       ]);
     } catch (_) { return ""; }
@@ -119456,6 +119455,7 @@ class BobLedgerToolsProseNoteCardMixin {
     try {
       proseNoteCardPaintSnapshot(card, options.snapshot, {
         pending: options.snapshotPending === true,
+        proseApiAvailable: options.proseApiAvailable === true,
         expanded: options.expanded === true,
         onToggleOutline: options.onToggleOutline,
         onJumpSection: options.onJumpSection,
@@ -120170,6 +120170,14 @@ function proseNoteCardAppendFindings(doc, outline, findings, options) {
   outline.appendChild(list);
 }
 
+function proseNoteCardAppendOutlineEmpty(doc, outline, message) {
+  const status = doc.createElement("p");
+  status.setAttribute("class", "bob-prose-note-card-outline-empty");
+  status.setAttribute("role", "status");
+  status.appendChild(doc.createTextNode(message));
+  outline.appendChild(status);
+}
+
 function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
   try {
     const row = card?.querySelector?.("[data-prose-measure-row='true']") || null;
@@ -120187,16 +120195,32 @@ function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
       row.setAttribute("data-state", state);
       measures.setAttribute("data-state", state);
       outlineNode.setAttribute("data-state", state);
+      if (options.expanded === true) {
+        const message = options.proseApiAvailable === false
+          ? "Outline needs Bob Prose."
+          : options.pending === true
+            ? "Reading the outline…"
+            : "No outline yet — Bob Prose hasn't read this note.";
+        proseNoteCardAppendOutlineEmpty(doc, outlineNode, message);
+      }
       return true;
     }
 
     const findings = Array.isArray(snapshot.findings) ? snapshot.findings : [];
-    if (snapshot.status === "refused") {
-      const message = String(snapshot.refusal?.message || "Bob declined to format this prose note.");
+    if (snapshot.status === "refused" || snapshot.status === "failed") {
+      const failed = snapshot.status === "failed";
+      const message = String(snapshot.refusal?.message || (failed
+        ? "Bob Prose couldn't read this note."
+        : "Bob declined to format this prose note."));
       proseNoteCardCreateText(doc, measures, "span", "bob-prose-note-card-refusal", message);
       row.setAttribute("data-state", "ready");
       measures.setAttribute("data-state", "ready");
-      outlineNode.setAttribute("data-state", "ready");
+      outlineNode.setAttribute("data-state", failed ? "failed" : "ready");
+      if (options.expanded === true && findings.length === 0) {
+        proseNoteCardAppendOutlineEmpty(doc, outlineNode, failed
+          ? "Bob Prose couldn't read this note."
+          : "No outline — Bob declined this note.");
+      }
       proseNoteCardAppendFindings(doc, outlineNode, findings, options);
       return true;
     }
@@ -120243,6 +120267,7 @@ function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
       const list = doc.createElement("div");
       list.setAttribute("class", "bob-prose-note-card-outline-rows");
       list.setAttribute("data-prose-outline-rows", "true");
+      let rowCount = 0;
       sections.forEach((section, index) => {
         if (!section || typeof section !== "object") return;
         const rowNode = doc.createElement("button");
@@ -120262,8 +120287,17 @@ function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
           try { options.onJumpSection?.(section, index); } catch (_) {}
         });
         list.appendChild(rowNode);
+        rowCount += 1;
       });
       outlineNode.appendChild(list);
+      if (rowCount === 0 && findings.length === 0) {
+        proseNoteCardAppendOutlineEmpty(doc, outlineNode, sections.length === 0
+          ? "No sections yet."
+          : "No outline yet — Bob Prose hasn't read this note.");
+      }
+      proseNoteCardAppendFindings(doc, outlineNode, findings, options);
+    } else if (options.expanded === true && findings.length === 0) {
+      proseNoteCardAppendOutlineEmpty(doc, outlineNode, "No outline yet — Bob Prose hasn't read this note.");
       proseNoteCardAppendFindings(doc, outlineNode, findings, options);
     }
     return true;

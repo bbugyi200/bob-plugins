@@ -42,6 +42,12 @@ findings. Outline rows show Bob's number only when numbering is on, the
 de-numbered title, and `≈ words` or `to write`. A jump checks Bob's saved line
 against the current buffer heading, then pairs by order with metadata-cache
 headings if the line no longer matches. Findings jump to their reported lines.
+An expanded empty Outline explains its state: it asks for Bob Prose when the
+plugin is unavailable, says when it is reading, and explains when Bob has not
+read the note yet. A refusal says Bob declined the note; after outline retries
+fail, the measure row shows Bob's error and the Outline says Bob could not read
+the note. A ready note with no sections says `No sections yet.` When Bob Prose
+loads or reloads, the card reconnects and refreshes without a repaint gesture.
 The derived Prose [cabinet](cabinets.md) lists direct child prose notes above
 the Outline cabinet when any exist; it has no stored section and hides
 nothing.

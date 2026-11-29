@@ -273,16 +273,14 @@ class BobLedgerToolsProseNoteCardMixin {
   proseNoteCardBindProviderEvents() {
     if (this.proseNoteCardPluginEventsBound) return;
     this.proseNoteCardPluginEventsBound = true;
-    const plugins = this.app?.plugins;
-    if (!plugins || typeof plugins.on !== "function" || typeof this.registerEvent !== "function") return;
-    for (const eventName of ["plugin-loaded", "plugin-unloaded"]) {
-      try {
-        this.registerEvent(plugins.on(eventName, () => {
-          this.proseNoteCardEnsureApiSubscription();
-          this.scheduleProseNoteCardRefresh();
-        }));
-      } catch (_) {}
-    }
+    const workspace = this.app?.workspace;
+    if (!workspace || typeof workspace.on !== "function" || typeof this.registerEvent !== "function") return;
+    try {
+      this.registerEvent(workspace.on("bob-articles:prose-api-changed", () => {
+        this.proseNoteCardEnsureApiSubscription();
+        this.scheduleProseNoteCardRefresh();
+      }));
+    } catch (_) {}
   }
 
   proseNoteCardSnapshot(path) {
@@ -342,6 +340,7 @@ class BobLedgerToolsProseNoteCardMixin {
         options?.keyLive === true,
         options?.numberingCommandAvailable === true,
         options?.proseApiAvailable === true,
+        options?.snapshotPending === true,
         options?.snapshot || null,
       ]);
     } catch (_) { return ""; }
@@ -355,6 +354,7 @@ class BobLedgerToolsProseNoteCardMixin {
     try {
       proseNoteCardPaintSnapshot(card, options.snapshot, {
         pending: options.snapshotPending === true,
+        proseApiAvailable: options.proseApiAvailable === true,
         expanded: options.expanded === true,
         onToggleOutline: options.onToggleOutline,
         onJumpSection: options.onJumpSection,

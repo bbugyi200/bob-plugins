@@ -18,6 +18,7 @@ class BobArticlesPlugin extends Plugin {
     this.articleProseListeners = new Set();
     this.articleLookState = articleCreateLookState();
     this.articleStaleTimers = new Map();
+    this.articleOutlineRetryTimers = new Map();
     this.articleStatusEl = null;
     this.articleSetupProseApi();
 
@@ -110,6 +111,7 @@ class BobArticlesPlugin extends Plugin {
     this.articleWrapSaveCommand();
     this.articleSetupLook();
     this.articleHandleActiveChange(true);
+    this.app?.workspace?.trigger?.("bob-articles:prose-api-changed");
   }
 
   onunload() {
@@ -118,6 +120,7 @@ class BobArticlesPlugin extends Plugin {
     }
     for (const timer of this.articleLeaveTimers || []) clearTimeout(timer);
     this.articleDisposeProseApi();
+    this.app?.workspace?.trigger?.("bob-articles:prose-api-changed");
     this.articleTeardownLook();
     const workspace = this.app && this.app.workspace;
     if (workspace && typeof workspace.getLeavesOfType === "function") {
@@ -470,7 +473,7 @@ class BobArticlesPlugin extends Plugin {
     } catch (error) {
       vaultPath = (adapter && adapter.basePath) || "";
     }
-    return articleSpawnBob(resolved.path, args, text, vaultPath);
+    return articleSpawnBob(resolved.path, args, text, vaultPath, { timeout: options.timeout });
   }
 
   articleCanExtractProseSection(view) {

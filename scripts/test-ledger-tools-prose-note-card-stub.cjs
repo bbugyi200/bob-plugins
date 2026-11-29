@@ -338,6 +338,82 @@ test("missing or old APIs omit the row, a live API reserves it, and refusals sho
   assert.doesNotMatch(measures.textContent, /0 words|0 sections|0 to write/);
 });
 
+test("the expanded outline explains every empty, refused, failed, and sectionless state", () => {
+  const doc = miniDocument();
+  const model = H.proseNoteCardModel({ path: "notes/States.md", frontmatter: { type: "[[prose]]", title: "States" } });
+  const card = H.proseNoteCardBuildEl(doc, model, { expanded: true });
+  const status = () => tree(card).find((node) => node.classList?.contains("bob-prose-note-card-outline-empty"));
+  const measure = () => tree(card).find((node) => node.classList?.contains("bob-prose-note-card-refusal"));
+
+  H.proseNoteCardPaintSnapshot(card, null, { expanded: true, proseApiAvailable: false });
+  assert.equal(status().tagName, "P");
+  assert.equal(status().getAttribute("role"), "status");
+  assert.equal(status().textContent, "Outline needs Bob Prose.");
+
+  H.proseNoteCardPaintSnapshot(card, null, { expanded: true, proseApiAvailable: true, pending: true });
+  assert.equal(status().textContent, "Reading the outline…");
+
+  H.proseNoteCardPaintSnapshot(card, null, { expanded: true, proseApiAvailable: true, pending: false });
+  assert.equal(status().textContent, "No outline yet — Bob Prose hasn't read this note.");
+
+  H.proseNoteCardPaintSnapshot(card, {
+    status: "refused", outline: null, findings: [],
+    refusal: { code: "holds-tasks", message: "Bob declined because this note has a task." },
+  }, { expanded: true });
+  assert.equal(status().textContent, "No outline — Bob declined this note.");
+  assert.equal(measure().textContent, "Bob declined because this note has a task.");
+
+  H.proseNoteCardPaintSnapshot(card, {
+    status: "failed", outline: null, findings: [],
+    refusal: { code: "timeout", message: "Timed out after retries." },
+  }, { expanded: true });
+  assert.equal(status().textContent, "Bob Prose couldn't read this note.");
+  assert.equal(measure().textContent, "Timed out after retries.");
+
+  H.proseNoteCardPaintSnapshot(card, {
+    status: "ready", numbering: false, outline: { sections: [] }, findings: [],
+  }, { expanded: true });
+  assert.equal(status().textContent, "No sections yet.");
+
+  const host = Object.create(H.BobLedgerToolsProseNoteCardMixin.prototype);
+  host.proseNoteCardAppendFoot = () => {};
+  const mounted = host.proseNoteCardBuildMounted(model, {
+    snapshot: null, snapshotPending: false, proseApiAvailable: false, expanded: true,
+  }, doc, null);
+  const mountedStatus = tree(mounted).find((node) => node.classList?.contains("bob-prose-note-card-outline-empty"));
+  assert.equal(mountedStatus.textContent, "Outline needs Bob Prose.");
+});
+
+test("snapshot-pending participates in paint signatures and provider reloads use the workspace event", () => {
+  const mixin = H.BobLedgerToolsProseNoteCardMixin.prototype;
+  const model = { path: "notes/Events.md" };
+  const base = { expanded: true, proseApiAvailable: true, snapshotPending: false };
+  const before = mixin.proseNoteCardSignature.call({}, model, null, base);
+  const after = mixin.proseNoteCardSignature.call({}, model, null, { ...base, snapshotPending: true });
+  assert.notEqual(before, after);
+
+  const workspaceEvents = [];
+  const pluginEvents = [];
+  let subscriptions = 0;
+  let refreshes = 0;
+  const plugin = Object.create(mixin);
+  Object.assign(plugin, {
+    app: {
+      workspace: { on(name, callback) { workspaceEvents.push({ name, callback }); return { name }; } },
+      plugins: { on(name) { pluginEvents.push(name); return { name }; } },
+    },
+    registerEvent() {},
+    proseNoteCardEnsureApiSubscription() { subscriptions += 1; },
+    scheduleProseNoteCardRefresh() { refreshes += 1; },
+  });
+  plugin.proseNoteCardBindProviderEvents();
+  assert.deepEqual(workspaceEvents.map((event) => event.name), ["bob-articles:prose-api-changed"]);
+  assert.deepEqual(pluginEvents, []);
+  workspaceEvents[0].callback();
+  assert.equal(subscriptions, 1);
+  assert.equal(refreshes, 1);
+});
+
 test("outline jumps trust a matching Bob heading and otherwise pair metadata headings by order", () => {
   const source = "---\ntype: [[prose]]\n---\n# Title\n## 1.1 Draft\n## Another\n";
   assert.equal(H.proseNoteCardSectionLine({ line: 5, title: "Draft" }, 0, source, []), 4);

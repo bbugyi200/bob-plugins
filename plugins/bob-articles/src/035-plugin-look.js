@@ -4,6 +4,7 @@ BobArticlesPlugin.prototype.articleSetupLook = function articleSetupLook() {
   this.articleReadingRenderGeneration = this.articleReadingRenderGeneration || new Map();
   this.articleLookState = this.articleLookState || articleCreateLookState();
   this.articleStaleTimers = this.articleStaleTimers || new Map();
+  this.articleOutlineRetryTimers = this.articleOutlineRetryTimers || new Map();
 
   const extension = this.articleCreateSecnoExtension();
   if (extension && typeof this.registerEditorExtension === "function") {
@@ -26,6 +27,7 @@ BobArticlesPlugin.prototype.articleSetupLook = function articleSetupLook() {
 BobArticlesPlugin.prototype.articleTeardownLook = function articleTeardownLook() {
   for (const timer of (this.articleStaleTimers || new Map()).values()) clearTimeout(timer);
   if (this.articleStaleTimers) this.articleStaleTimers.clear();
+  this.articleClearAllOutlineRetryTimers();
   if (this.articleReadingRenderGeneration) this.articleReadingRenderGeneration.clear();
   this.articlePaintStatusBar(null);
 };
@@ -170,12 +172,33 @@ function articleProseFrozenCopy(value) {
   }
 }
 
+async function articleOutlineText(plugin, view, file) {
+  let editorText = "";
+  if (view?.file?.path === file?.path && view.editor && typeof view.editor.getValue === "function") {
+    try {
+      editorText = view.editor.getValue();
+      if (typeof editorText === "string" && editorText.length > 0) return editorText;
+    } catch (_) {}
+  }
+  const cachedRead = plugin?.app?.vault?.cachedRead;
+  if (typeof cachedRead === "function" && file) {
+    try { return await cachedRead.call(plugin.app.vault, file); }
+    catch (_) {}
+  }
+  return typeof editorText === "string" ? editorText : "";
+}
+
+function articleIsTransientOutlineFailure(result) {
+  return Boolean(result && ["timeout", "spawn-error", "stdin-error", "bad-json"].includes(result.code));
+}
+
 BobArticlesPlugin.prototype.articleSetupProseApi = function articleSetupProseApi() {
   if (!(this.articleProseSnapshots instanceof Map)) this.articleProseSnapshots = new Map();
   if (!(this.articleProseGenerations instanceof Map)) this.articleProseGenerations = new Map();
   if (!(this.articleProseRequestGenerations instanceof Map)) this.articleProseRequestGenerations = new Map();
   if (!(this.articleProseListeners instanceof Set)) this.articleProseListeners = new Set();
   this.api = this.api || {};
+  this.articleProseUnloaded = false;
   const plugin = this;
   this.api.prose = Object.freeze({
     version: 1,
@@ -197,6 +220,8 @@ BobArticlesPlugin.prototype.articleSetupProseApi = function articleSetupProseApi
 };
 
 BobArticlesPlugin.prototype.articleDisposeProseApi = function articleDisposeProseApi() {
+  this.articleProseUnloaded = true;
+  this.articleClearAllOutlineRetryTimers();
   const paths = new Set([
     ...((this.articleProseSnapshots && this.articleProseSnapshots.keys()) || []),
     ...((this.articleOutlines && this.articleOutlines.keys()) || []),
@@ -208,6 +233,7 @@ BobArticlesPlugin.prototype.articleDisposeProseApi = function articleDisposePros
 
 BobArticlesPlugin.prototype.articleBeginProseRequest = function articleBeginProseRequest(path) {
   if (!path) return 0;
+  this.articleClearOutlineRetry(path);
   if (!(this.articleProseRequestGenerations instanceof Map)) this.articleProseRequestGenerations = new Map();
   const generation = (this.articleProseRequestGenerations.get(path) || 0) + 1;
   this.articleProseRequestGenerations.set(path, generation);
@@ -228,6 +254,7 @@ BobArticlesPlugin.prototype.articleProseNotify = function articleProseNotify(pat
 
 BobArticlesPlugin.prototype.articleForgetPlan = function articleForgetPlan(path) {
   if (!path) return false;
+  this.articleClearOutlineRetry(path);
   if (!(this.articleProseRequestGenerations instanceof Map)) this.articleProseRequestGenerations = new Map();
   this.articleProseRequestGenerations.set(path, (this.articleProseRequestGenerations.get(path) || 0) + 1);
   this.articleOutlines?.delete?.(path);
@@ -283,16 +310,150 @@ BobArticlesPlugin.prototype.articleEnsureOutline = function articleEnsureOutline
     this.articleRefreshSecnoViews(path);
     return;
   }
-  void this.articleRefreshOutlineFromBuffer(path, snapshot.view.editor.getValue(), snapshot.view);
+  void this.articleRefreshOutlineFromBuffer(path, snapshot.view);
 };
 
-BobArticlesPlugin.prototype.articleRefreshOutlineFromBuffer = async function articleRefreshOutlineFromBuffer(path, text, view) {
+BobArticlesPlugin.prototype.articleOutlineViewForPath = function articleOutlineViewForPath(path, preferredView) {
+  const workspace = this.app && this.app.workspace;
+  if (workspace && typeof workspace.getLeavesOfType === "function") {
+    for (const leaf of workspace.getLeavesOfType("markdown")) {
+      const view = leaf && leaf.view;
+      if (view && view.file && view.file.path === path && view.editor
+        && articleHasArticleType(this.articleFrontmatter(view.file))) return view;
+    }
+    return null;
+  }
+  const view = preferredView || this.articleViewForPath(path);
+  return view && view.file && view.file.path === path && view.editor
+    && articleHasArticleType(this.articleFrontmatter(view.file)) ? view : null;
+};
+
+BobArticlesPlugin.prototype.articleOutlineText = function articleGetOutlineText(view, file) {
+  return articleOutlineText(this, view, file);
+};
+
+BobArticlesPlugin.prototype.articleClearOutlineRetry = function articleClearOutlineRetry(path) {
+  const pending = this.articleOutlineRetryTimers && this.articleOutlineRetryTimers.get(path);
+  if (!pending) return false;
+  this.articleOutlineRetryTimers.delete(path);
+  clearTimeout(pending.timer);
+  pending.resolve(false);
+  return true;
+};
+
+BobArticlesPlugin.prototype.articleClearAllOutlineRetryTimers = function articleClearAllOutlineRetryTimers() {
+  for (const path of Array.from(this.articleOutlineRetryTimers?.keys?.() || [])) {
+    this.articleClearOutlineRetry(path);
+  }
+};
+
+BobArticlesPlugin.prototype.articleWaitOutlineRetry = function articleWaitOutlineRetry(path, delay) {
+  if (!(this.articleOutlineRetryTimers instanceof Map)) this.articleOutlineRetryTimers = new Map();
+  return new Promise((resolve) => {
+    const pending = { timer: null, resolve };
+    pending.timer = setTimeout(() => {
+      if (this.articleOutlineRetryTimers.get(path) === pending) this.articleOutlineRetryTimers.delete(path);
+      resolve(true);
+    }, delay);
+    this.articleOutlineRetryTimers.set(path, pending);
+  });
+};
+
+BobArticlesPlugin.prototype.articleOutlineRequestIsLive = function articleOutlineRequestIsLive(path, generation, preferredView) {
+  return this.articleProseUnloaded !== true
+    && this.articleProseRequestIsCurrent(path, generation)
+    && Boolean(this.articleOutlineViewForPath(path, preferredView));
+};
+
+BobArticlesPlugin.prototype.articleRunOutlineWithRetries = async function articleRunOutlineWithRetries(path, view, requestGeneration) {
+  let attempts = 0;
+  let triedCachedText = false;
+  let latestView = view;
+  let latestText = "";
+  while (attempts < 3) {
+    if (!this.articleOutlineRequestIsLive(path, requestGeneration, latestView)) return { stopped: true };
+    latestView = this.articleOutlineViewForPath(path, latestView);
+    if (!latestView) return { stopped: true };
+    const file = latestView.file;
+    latestText = await this.articleOutlineText(latestView, file);
+    if (!this.articleOutlineRequestIsLive(path, requestGeneration, latestView)) return { stopped: true };
+
+    let result;
+    try {
+      result = await this.articleRunPlan("format", path, latestText, { timeout: ARTICLE_BOB_OUTLINE_TIMEOUT_MS });
+    } catch (error) {
+      result = { ok: false, code: "spawn-error", message: String(error && error.message || error) };
+    }
+    attempts += 1;
+
+    const reason = result?.plan?.reason && typeof result.plan.reason === "object" ? result.plan.reason : {};
+    const notArticle = result?.ok && result.plan?.status === "skipped"
+      && String(reason.code || result.plan.code || "") === "not-article";
+    if (notArticle && !triedCachedText && articleHasArticleType(this.articleFrontmatter(file))) {
+      triedCachedText = true;
+      const cachedRead = this.app?.vault?.cachedRead;
+      if (typeof cachedRead === "function") {
+        try { latestText = await cachedRead.call(this.app.vault, file); }
+        catch (_) { return { result, view: latestView, text: latestText, attempts }; }
+        if (!this.articleOutlineRequestIsLive(path, requestGeneration, latestView)) return { stopped: true };
+        try {
+          result = await this.articleRunPlan("format", path, latestText, { timeout: ARTICLE_BOB_OUTLINE_TIMEOUT_MS });
+        } catch (error) {
+          result = { ok: false, code: "spawn-error", message: String(error && error.message || error) };
+        }
+        attempts += 1;
+      }
+    }
+
+    if (result?.ok && result.plan) return { result, view: latestView, text: latestText, attempts };
+    if (!articleIsTransientOutlineFailure(result) || attempts >= 3) {
+      return { result: result || { ok: false, code: "spawn-error", message: "bob could not read this prose note." }, view: latestView, text: latestText, attempts };
+    }
+    const delay = ARTICLE_OUTLINE_RETRY_DELAYS_MS[attempts - 1];
+    if (!(await this.articleWaitOutlineRetry(path, delay))) return { stopped: true };
+  }
+  return { stopped: true };
+};
+
+BobArticlesPlugin.prototype.articleRememberFailedPlan = function articleRememberFailedPlan(path, result, options = {}) {
+  if (!path || !this.articleProseRequestIsCurrent(path, options.requestGeneration)) return false;
+  const current = this.articleProseSnapshots?.get?.(path) || null;
+  const currentGeneration = current ? current.generation : null;
+  if (currentGeneration !== options.startingSnapshotGeneration
+    && ["ready", "refused"].includes(current?.status)) return false;
+  if (!(this.articleProseSnapshots instanceof Map)) this.articleProseSnapshots = new Map();
+  if (!(this.articleProseGenerations instanceof Map)) this.articleProseGenerations = new Map();
+  const generation = (this.articleProseGenerations.get(path) || 0) + 1;
+  this.articleProseGenerations.set(path, generation);
+  const refusal = Object.freeze({
+    code: String(result?.code || "unknown"),
+    message: String(result?.message || "Bob Prose couldn't read this note."),
+  });
+  this.articleProseSnapshots.set(path, Object.freeze({
+    path,
+    generation,
+    status: "failed",
+    outline: null,
+    findings: Object.freeze([]),
+    refusal,
+    numbering: null,
+  }));
+  this.articleProseNotify(path);
+  return true;
+};
+
+BobArticlesPlugin.prototype.articleRefreshOutlineFromBuffer = async function articleRefreshOutlineFromBuffer(path, view) {
+  const startingSnapshotGeneration = this.articleProseSnapshots?.get?.(path)?.generation ?? null;
   const requestGeneration = this.articleBeginProseRequest(path);
-  const result = await this.articleRunPlan("format", path, text);
-  if (!result.ok || !result.plan) return;
-  this.articleRememberPlan(path, result.plan, { applied: false, requestGeneration });
-  if (result.plan.status === "skipped" || result.plan.status === "error") return;
-  if (view) this.articleRefreshStatusBar(view);
+  const outcome = await this.articleRunOutlineWithRetries(path, view, requestGeneration);
+  if (outcome.stopped || !outcome.result) return;
+  if (!outcome.result.ok || !outcome.result.plan) {
+    this.articleRememberFailedPlan(path, outcome.result, { requestGeneration, startingSnapshotGeneration });
+    return;
+  }
+  this.articleRememberPlan(path, outcome.result.plan, { applied: false, requestGeneration });
+  if (outcome.result.plan.status === "skipped" || outcome.result.plan.status === "error") return;
+  if (outcome.view) this.articleRefreshStatusBar(outcome.view);
 };
 
 BobArticlesPlugin.prototype.articleObserveLookUpdate = function articleObserveLookUpdate(update) {
@@ -361,17 +522,36 @@ BobArticlesPlugin.prototype.articleFireStaleHint = async function articleFireSta
     articleNoteStaleHintResult(this.articleLookState, path, decision.version);
     return;
   }
-  const text = liveView.editor.getValue();
+  const startingSnapshotGeneration = this.articleProseSnapshots?.get?.(path)?.generation ?? null;
   const requestGeneration = this.articleBeginProseRequest(path);
-  const result = await this.articleRunPlan("format", path, text);
+  const outcome = await this.articleRunOutlineWithRetries(path, liveView, requestGeneration);
   const settled = articleNoteStaleHintResult(this.articleLookState, path, decision.version);
   if (settled.reschedule) this.articleArmStaleHintTimer(path, liveView);
-  if (!settled.accept) return;
-  if (!result.ok || !result.plan) return;
-  if (liveView.editor.getValue() !== text) return;
-  this.articleRememberPlan(path, result.plan, { applied: false, requestGeneration });
-  if (result.plan.status === "skipped" || result.plan.status === "error") return;
-  this.articleRefreshStatusBar(liveView);
+  if (!settled.accept) {
+    if (!settled.reschedule && !this.articleProseSnapshots?.has?.(path)) {
+      const currentView = this.articleOutlineViewForPath(path, liveView);
+      if (currentView) this.articleEnsureOutline({ file: currentView.file, view: currentView }, { force: true });
+    }
+    return;
+  }
+  if (outcome.stopped || !outcome.result) return;
+  const currentText = outcome.view?.editor?.getValue?.();
+  if (typeof currentText === "string" && currentText.length > 0 && currentText !== outcome.text) {
+    articleNoteStaleHintEdit(this.articleLookState, path);
+    this.articleArmStaleHintTimer(path, outcome.view);
+    if (!this.articleProseSnapshots?.has?.(path)) {
+      this.articleEnsureOutline({ file: outcome.view.file, view: outcome.view }, { force: true });
+    }
+    return;
+  }
+  if (!outcome.result.ok || !outcome.result.plan) {
+    this.articleRememberFailedPlan(path, outcome.result, { requestGeneration, startingSnapshotGeneration });
+    this.articleRefreshStatusBar(outcome.view || liveView);
+    return;
+  }
+  this.articleRememberPlan(path, outcome.result.plan, { applied: false, requestGeneration });
+  if (outcome.result.plan.status === "skipped" || outcome.result.plan.status === "error") return;
+  this.articleRefreshStatusBar(outcome.view || liveView);
 };
 
 BobArticlesPlugin.prototype.articleRenderReadingSecnos = function articleRenderReadingSecnos(el, ctx) {

@@ -13835,6 +13835,11 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
   overflow: auto;
 }
 .bob-prose-note-card-outline[hidden] { display: none !important; }
+.bob-prose-note-card-outline-empty {
+  margin: 0.35em 0 0.2em;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small, 12px);
+}
 .bob-prose-note-card-outline-rows { display: grid; gap: 0.12em; }
 .bob-prose-note-card-outline-row {
   display: grid;
@@ -13900,6 +13905,7 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
 @media (forced-colors: active) {
   .bob-prose-note-card-numbering { border-color: ButtonText; color: ButtonText; }
   .bob-prose-note-card-numbering[data-numbering-state="invalid"] { color: MarkText; }
+  .bob-prose-note-card-outline-empty { color: GrayText; }
 }
 /* Prose Card (bob-cli-qm prose-card): end. */
 .bob-property-card-kicker-pip {

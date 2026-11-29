@@ -45,16 +45,20 @@ Bob Prose keeps the plugin id `bob-articles` and exposes
 Check `version === 1` before using it. `snapshot(path)` is a read-only lookup:
 it never starts Bob and returns `null` until Bob Prose has remembered a
 plan for that vault-relative path. A frozen snapshot contains `path`,
-monotonic `generation`, `status` (`ready` or `refused`), Bob's `outline` and
+monotonic `generation`, `status` (`ready`, `refused`, or `failed`), Bob's `outline` and
 `findings`, `refusal` (`{ code, message }` or `null`), and `numbering`.
 Refused plans keep Bob's message and findings; their outline may be `null`.
-The outline and findings are frozen copies of Bob's JSON values.
+Exhausted outline-read retries produce an additive `failed` status with Bob's
+failure code and message, a null outline, and no findings. The outline and
+findings are frozen copies of Bob's JSON values.
 
 `subscribe(fn)` calls `fn(path)` after each remembered plan or forgotten
 path and returns an unsubscribe function. A consumer reads the snapshot again
 inside its callback; responses older than a newer request are discarded before
 they can replace the cached generation. The Prose Card uses one subscription
-and only filters and rounds these values.
+and only filters and rounds these values. Bob Prose triggers workspace event
+`bob-articles:prose-api-changed` after installing or removing the API; its
+namespace remains version 1.
 
 ## Bob Ledger Tools
 

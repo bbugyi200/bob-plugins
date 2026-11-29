@@ -544,7 +544,7 @@ function footerOverlayWhole(overlay) {
 }
 
 function emptyOpenCabinets(probe) {
-  const content = new Set(["areas", "projects", "notebooks", "albums", "prose", "records"]);
+  const content = new Set(["areas", "projects", "notebooks", "albums", "prose", "outline", "records"]);
   return (probe?.panels || []).filter((row) => content.has(row.kind) && row.expanded && !row.error
     && String(row.text || "").trim() === "").map((row) => row.kind);
 }
@@ -1015,7 +1015,8 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   "SASE Blog Contents double underscore toggles Outline", 5_000);
   check("threshold-sase-blog-contents-double-underscore-toggles-outline",
     keyProbe.armed === false && keyProbe.panels.find((row) => row.kind === "outline")?.expanded === true
-      && keyProbe.panels.find((row) => row.kind === "prose")?.expanded === false,
+      && keyProbe.panels.find((row) => row.kind === "prose")?.expanded === false
+      && /Outline needs Bob Prose\./.test(keyProbe.panels.find((row) => row.kind === "outline")?.text || ""),
     { panels: keyProbe.panels, armed: keyProbe.armed });
 
   // Add the sixth notebook only to the isolated love.md scratch note. The

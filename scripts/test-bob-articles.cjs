@@ -62,6 +62,25 @@ function articlePlan(overrides = {}) {
   };
 }
 
+function outlineFixture({ editorText = "saved prose", cachedText = "saved prose", runPlan = null } = {}) {
+  const file = { path: "outline.md" };
+  const view = { file, editor: { getValue: () => editorText } };
+  const calls = [];
+  let cachedReads = 0;
+  const app = {
+    metadataCache: { getFileCache: () => ({ frontmatter: { type: "[[prose]]" } }) },
+    vault: { cachedRead: async () => { cachedReads += 1; return cachedText; } },
+    workspace: { getLeavesOfType: () => [{ view }] },
+  };
+  const plugin = new BobArticlesPlugin(app, {});
+  plugin.articleSetupProseApi();
+  plugin.articleRunPlan = async (...args) => {
+    calls.push(args);
+    return runPlan ? runPlan(args, calls.length) : { ok: true, plan: articlePlan({ status: "unchanged", edits: [] }).notes[0] };
+  };
+  return { plugin, file, view, calls, cachedReads: () => cachedReads };
+}
+
 test("api.prose v1 returns frozen copies, notifies subscribers, and forgets cached plans", () => {
   const plugin = new BobArticlesPlugin({}, {});
   plugin.articleSetupProseApi();
@@ -104,6 +123,108 @@ test("api.prose v1 returns frozen copies, notifies subscribers, and forgets cach
   unsubscribe();
   plugin.articleRememberPlan("article.md", { status: "unchanged", outline: { words: 1, sections: [] }, findings: [] });
   assert.deepEqual(notices, ["article.md", "article.md"]);
+});
+
+test("outline plans use the longer timeout and retry a transient failure before remembering ready", async () => {
+  const fixture = outlineFixture({ runPlan: (_args, call) => call === 1
+    ? ({ ok: false, code: "timeout", message: "timed out" })
+    : ({ ok: true, plan: articlePlan({ status: "unchanged", edits: [] }).notes[0] }) });
+  const delays = [];
+  fixture.plugin.articleWaitOutlineRetry = async (_path, delay) => { delays.push(delay); return true; };
+  await fixture.plugin.articleRefreshOutlineFromBuffer(fixture.file.path, fixture.view);
+  assert.deepEqual(delays, [1000]);
+  assert.equal(fixture.calls.length, 2);
+  assert.deepEqual(fixture.calls.map((call) => call[3]), [
+    { timeout: helpers.ARTICLE_BOB_OUTLINE_TIMEOUT_MS },
+    { timeout: helpers.ARTICLE_BOB_OUTLINE_TIMEOUT_MS },
+  ]);
+  assert.equal(helpers.ARTICLE_BOB_OUTLINE_TIMEOUT_MS, 5000);
+  assert.equal(helpers.ARTICLE_BOB_TIMEOUT_MS, 1500);
+  assert.equal(fixture.plugin.api.prose.snapshot(fixture.file.path).status, "ready");
+});
+
+test("three transient outline failures settle as one frozen failed snapshot under show", async () => {
+  const fixture = outlineFixture({ runPlan: () => ({ ok: false, code: "bad-json", message: "bob returned invalid JSON." }) });
+  const delays = [];
+  const notices = [];
+  fixture.plugin.api.prose.subscribe((path) => notices.push(path));
+  fixture.plugin.articleWaitOutlineRetry = async (_path, delay) => { delays.push(delay); return true; };
+  await fixture.plugin.articleRefreshOutlineFromBuffer(fixture.file.path, fixture.view);
+  const snapshot = fixture.plugin.api.prose.snapshot(fixture.file.path);
+  assert.deepEqual(delays, [1000, 3000]);
+  assert.equal(fixture.calls.length, 3);
+  assert.equal(snapshot.status, "failed");
+  assert.equal(snapshot.outline, null);
+  assert.deepEqual(snapshot.findings, []);
+  assert.deepEqual(snapshot.refusal, { code: "bad-json", message: "bob returned invalid JSON." });
+  assert.equal(Object.isFrozen(snapshot), true);
+  assert.equal(Object.isFrozen(snapshot.refusal), true);
+  assert.deepEqual(notices, [fixture.file.path]);
+});
+
+test("a superseded outline request stops before another retry", async () => {
+  const fixture = outlineFixture({ runPlan: () => ({ ok: false, code: "timeout", message: "timed out" }) });
+  fixture.plugin.articleWaitOutlineRetry = async () => {
+    fixture.plugin.articleBeginProseRequest(fixture.file.path);
+    return false;
+  };
+  await fixture.plugin.articleRefreshOutlineFromBuffer(fixture.file.path, fixture.view);
+  assert.equal(fixture.calls.length, 1);
+  assert.equal(fixture.plugin.api.prose.snapshot(fixture.file.path), null);
+});
+
+test("outline planning reads saved file text for an empty editor and retries not-article from cache", async () => {
+  const empty = outlineFixture({ editorText: "", cachedText: "saved prose" });
+  await empty.plugin.articleRefreshOutlineFromBuffer(empty.file.path, empty.view);
+  assert.equal(empty.calls[0][2], "saved prose");
+  assert.equal(empty.cachedReads(), 1);
+
+  const staleBuffer = outlineFixture({ editorText: "old tab buffer", cachedText: "saved prose", runPlan: (_args, call) => call === 1
+    ? ({ ok: true, plan: { status: "skipped", reason: { code: "not-article", message: "not article" } } })
+    : ({ ok: true, plan: articlePlan({ status: "unchanged", edits: [] }).notes[0] }) });
+  await staleBuffer.plugin.articleRefreshOutlineFromBuffer(staleBuffer.file.path, staleBuffer.view);
+  assert.deepEqual(staleBuffer.calls.map((call) => call[2]), ["old tab buffer", "saved prose"]);
+  assert.equal(staleBuffer.plugin.api.prose.snapshot(staleBuffer.file.path).status, "ready");
+});
+
+test("unload clears a pending outline retry timer", async () => {
+  const fixture = outlineFixture();
+  const pending = fixture.plugin.articleWaitOutlineRetry(fixture.file.path, 30000);
+  fixture.plugin.articleDisposeProseApi();
+  assert.equal(await pending, false);
+  assert.equal(fixture.plugin.articleOutlineRetryTimers.size, 0);
+});
+
+test("Bob Prose announces API changes after load and after removing the API on unload", async () => {
+  const events = [];
+  let plugin;
+  const workspace = {
+    on: () => ({}),
+    trigger: (name) => events.push({ name, available: Boolean(plugin.api?.prose) }),
+    getLeavesOfType: () => [],
+    getActiveViewOfType: () => null,
+  };
+  const app = {
+    workspace,
+    metadataCache: { on: () => ({}), getFileCache: () => null },
+    commands: { commands: {} },
+    vault: {},
+  };
+  plugin = new BobArticlesPlugin(app, {});
+  Object.assign(plugin, {
+    loadData: async () => null,
+    addSettingTab() {},
+    addCommand() {},
+    registerEvent() {},
+    registerEditorExtension() {},
+  });
+  await plugin.onload();
+  assert.deepEqual(events, [{ name: "bob-articles:prose-api-changed", available: true }]);
+  await plugin.onunload();
+  assert.deepEqual(events, [
+    { name: "bob-articles:prose-api-changed", available: true },
+    { name: "bob-articles:prose-api-changed", available: false },
+  ]);
 });
 
 test("api.prose reports Bob refusals and rejects a late older plan", () => {
