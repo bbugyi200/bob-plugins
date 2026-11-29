@@ -41,6 +41,9 @@ function articleProseConversionArgs(command, path, options = {}) {
   if (command === "extract" && Number.isInteger(options.line) && options.line > 0) {
     args.push("-l", String(options.line));
   }
+  if (command === "extract" && typeof options.summary === "string") {
+    args.push(`--summary=${options.summary}`);
+  }
   if (options.write === true) {
     args.push("-w");
     if (typeof options.expect === "string" && options.expect) args.push("-e", options.expect);

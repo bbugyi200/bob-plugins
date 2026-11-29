@@ -7,7 +7,53 @@ const test = require("node:test");
 
 class TestMarkdownView {}
 class TestPlugin { constructor(app) { this.app = app; } }
-class TestModal { constructor(app) { this.app = app; this.contentEl = {}; } }
+class TestElement {
+  constructor(tagName = "div") {
+    this.tagName = tagName;
+    this.children = [];
+    this.listeners = new Map();
+    this.parentElement = null;
+    this.value = "";
+    this.textContent = "";
+    this.disabled = false;
+    this.selectionStart = 0;
+    this.selectionEnd = 0;
+  }
+  createEl(tagName, options = {}) {
+    const child = new TestElement(tagName);
+    child.parentElement = this;
+    if (options.text !== undefined) child.textContent = String(options.text);
+    if (options.value !== undefined) child.value = String(options.value);
+    for (const [key, value] of Object.entries(options)) {
+      if (!["text", "value"].includes(key)) child[key] = value;
+    }
+    this.children.push(child);
+    return child;
+  }
+  createDiv(options = {}) { return this.createEl("div", options); }
+  appendText(text) { this.textContent += String(text); }
+  empty() { this.children = []; this.textContent = ""; }
+  addEventListener(type, callback) {
+    const callbacks = this.listeners.get(type) || [];
+    callbacks.push(callback);
+    this.listeners.set(type, callbacks);
+  }
+  dispatch(type, event = {}) {
+    const payload = { ...event, target: this };
+    for (const callback of this.listeners.get(type) || []) callback(payload);
+  }
+  focus() { TestElement.activeElement = this; }
+  setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
+}
+class TestModal {
+  constructor(app) {
+    this.app = app;
+    this.contentEl = new TestElement("div");
+    this.scope = { register: (...args) => { this.registeredKeys = this.registeredKeys || []; this.registeredKeys.push(args); } };
+  }
+  open() { this.onOpen(); return this; }
+  close() { this.closed = true; this.onClose(); }
+}
 class TestPluginSettingTab { constructor(app, plugin) { this.app = app; this.plugin = plugin; } }
 class TestSetting {}
 
@@ -40,6 +86,19 @@ Module._load = function loadWithArticleStubs(request, parent, isMain) {
 const BobArticlesPlugin = require("../plugins/bob-articles/main.js");
 Module._load = originalLoad;
 const helpers = BobArticlesPlugin.helpers;
+
+function findElement(root, predicate) {
+  if (predicate(root)) return root;
+  for (const child of root.children || []) {
+    const found = findElement(child, predicate);
+    if (found) return found;
+  }
+  return null;
+}
+
+function elementText(root) {
+  return [root.textContent || "", ...(root.children || []).map(elementText)].join(" ");
+}
 
 function articlePlan(overrides = {}) {
   return {
@@ -304,6 +363,8 @@ test("plan argv calls the canonical bob prose path", () => {
   );
   assert.deepEqual(helpers.articlePlanArgs("format", "a.md", { sectionNumbers: "maybe" }),
     ["prose", "format", "--stdin", "a.md", "-f", "json"]);
+  assert.deepEqual(helpers.articlePlanArgs("adopt", "a.md", { summary: "-a leading dash" }),
+    ["prose", "adopt", "--stdin", "a.md", "--summary=-a leading dash", "-f", "json"]);
 });
 
 function proseConversion(overrides = {}) {
@@ -313,6 +374,7 @@ function proseConversion(overrides = {}) {
     command: "extract",
     status: "preview",
     fingerprint: "sha256:before",
+    summary: null,
     note: "host.md",
     section: { line: 4, end_line: 6, level: 2, title: "Intro" },
     target: { path: "host_intro.md", stem: "host_intro" },
@@ -332,6 +394,9 @@ function proseConversion(overrides = {}) {
 
 test("ProseConversion decoder validates its independent contract and response shape", () => {
   assert.equal(helpers.articleDecodeProseConversion(JSON.stringify(proseConversion())).ok, true);
+  const oldPlan = proseConversion();
+  delete oldPlan.summary;
+  assert.equal(helpers.articleDecodeProseConversion(JSON.stringify(oldPlan)).ok, true);
   assert.equal(helpers.articleDecodeProseConversion(JSON.stringify(proseConversion({ schema_version: 2 }))).code, "schema-mismatch");
   assert.equal(helpers.articleDecodeProseConversion(JSON.stringify(proseConversion({ contract: "article-plan" }))).code, "contract-mismatch");
   assert.equal(helpers.articleDecodeProseConversion(JSON.stringify(proseConversion({ status: "unknown" }))).code, "bad-shape");
@@ -344,9 +409,166 @@ test("prose conversion argv sends selectors, editable names, and expected finger
   assert.deepEqual(helpers.articleProseConversionArgs("extract", "host.md", {
     line: 7, name: "new-name", write: true, expect: "sha256:before",
   }), ["prose", "extract", "host.md", "-l", "7", "-w", "-e", "sha256:before", "-n", "new-name", "-f", "json"]);
+  assert.deepEqual(helpers.articleProseConversionArgs("extract", "host.md", {
+    line: 7, name: "new-name", summary: "-first words",
+  }), ["prose", "extract", "host.md", "-l", "7", "--summary=-first words", "-n", "new-name", "-f", "json"]);
   assert.deepEqual(helpers.articleProseConversionArgs("inline", "child.md", {
     write: true, expect: "sha256:before",
   }), ["prose", "inline", "child.md", "-w", "-e", "sha256:before", "-f", "json"]);
+});
+
+test("extract modal prefills the section summary and blocks blank confirmation", async () => {
+  let previews = 0;
+  const plugin = {
+    articleRunProseConversion: async () => { previews += 1; return { ok: true, plan: proseConversion() }; },
+    articleReportProseConversionFailure() {},
+    articleConfirmProseConversion: async () => { throw new Error("blank summary must not confirm"); },
+  };
+  const modal = new helpers.BobProseConversionModal({}, plugin, null, {
+    command: "extract",
+    notePath: "host.md",
+    line: 4,
+    stem: "host_intro",
+    plan: proseConversion({ summary: { text: "A short section dek", source: "section", line: 5 } }),
+  }).open();
+  assert.equal(modal.summaryInput.value, "A short section dek");
+  assert.equal(findElement(modal.contentEl, (el) => el.cls === "bob-prose-conversion-caption").textContent,
+    "From the section's summary");
+  assert.equal(modal.confirmButton.disabled, false);
+
+  modal.summaryInput.value = "  ";
+  modal.summaryInput.dispatch("input");
+  await modal.confirm();
+  assert.equal(modal.confirmButton.disabled, true);
+  assert.match(elementText(modal.statusEl), /Add a one-line summary to extract/);
+  assert.equal(previews, 0);
+  modal.close();
+});
+
+test("extract preview keeps both inputs, focus, caret, and typed summary across re-preview", async () => {
+  const calls = [];
+  const plugin = {
+    articleRunProseConversion: async (_command, _path, options) => {
+      calls.push(options);
+      return { ok: true, plan: proseConversion({ summary: { text: options.summary, source: "option", line: null } }) };
+    },
+    articleReportProseConversionFailure() {},
+    articleConfirmProseConversion: async (context) => {
+      assert.equal(context.summary, "-updated summary");
+      return true;
+    },
+  };
+  const modal = new helpers.BobProseConversionModal({}, plugin, null, {
+    command: "extract",
+    notePath: "host.md",
+    line: 4,
+    stem: "host_intro",
+    plan: proseConversion({ summary: { text: "A short section dek", source: "section", line: 5 } }),
+  }).open();
+  const summaryInput = modal.summaryInput;
+  const stemInput = modal.stemInput;
+  summaryInput.value = "-updated summary";
+  summaryInput.setSelectionRange(3, 3);
+  summaryInput.focus();
+  summaryInput.dispatch("input");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+
+  assert.equal(modal.summaryInput, summaryInput);
+  assert.equal(modal.stemInput, stemInput);
+  assert.equal(summaryInput.value, "-updated summary");
+  assert.equal(summaryInput.selectionStart, 3);
+  assert.equal(summaryInput.selectionEnd, 3);
+  assert.equal(TestElement.activeElement, summaryInput);
+  assert.equal(calls[0].summary, "-updated summary");
+  const q = modal.registeredKeys.find((entry) => entry[1] === "q")[2];
+  assert.equal(q({ target: summaryInput }), false);
+  assert.equal(modal.closed, undefined);
+
+  await modal.confirm();
+  assert.equal(modal.closed, true);
+});
+
+test("extract confirm passes the current typed summary to bob", async () => {
+  const calls = [];
+  const plugin = new BobArticlesPlugin({ workspace: { getLeavesOfType: () => [] } }, {});
+  plugin.articleRunProseConversion = async (_command, _path, options) => {
+    calls.push(options);
+    return { ok: true, plan: proseConversion({ status: "written", focus: null }) };
+  };
+  const context = {
+    command: "extract", notePath: "host.md", line: 4, stem: "host_intro",
+    summary: "Typed just before Enter", summarySupported: true, plan: proseConversion(),
+  };
+  assert.equal(await plugin.articleConfirmProseConversion(context, null), true);
+  assert.equal(calls[0].summary, "Typed just before Enter");
+  assert.equal(calls[0].expect, "sha256:before");
+});
+
+test("older extract preview has no summary field and prompts for the bob update once", () => {
+  const notices = [];
+  const contexts = [];
+  const plugin = new BobArticlesPlugin({}, {});
+  plugin.articleShowNotice = (message) => notices.push(message);
+  plugin.articleShowProseConversion = (_view, context) => contexts.push(context);
+  const oldPlan = proseConversion();
+  delete oldPlan.summary;
+  for (let i = 0; i < 2; i += 1) {
+    plugin.articlePresentProseConversion({}, { command: "extract", notePath: "host.md" }, { ok: true, plan: oldPlan });
+  }
+  assert.deepEqual(notices, ["Update bob to add prose summaries"]);
+  assert.equal(contexts[0].summarySupported, false);
+  const modal = new helpers.BobProseConversionModal({}, plugin, null, contexts[0]).open();
+  assert.equal(modal.summaryInput, null);
+  assert.equal(modal.confirmButton.disabled, false);
+  modal.close();
+});
+
+test("older adopt outline shows the summary update notice once and opens without a field", async () => {
+  const notices = [];
+  const plugin = new BobArticlesPlugin({}, {});
+  plugin.articleShowNotice = (message) => notices.push(message);
+  plugin.articleRunPlan = async () => ({
+    ok: true,
+    plan: { status: "changed", edits: [], inbound: [], findings: [], replaced: [], outline: {} },
+  });
+  const view = { file: { path: "plain.md" }, editor: { getValue: () => "plain text" } };
+  await plugin.articleAdoptActive(view);
+  await plugin.articleAdoptActive(view);
+  assert.deepEqual(notices, ["Update bob to add prose summaries"]);
+});
+
+test("adopt modal previews the required summary and preserves it through confirmation", async () => {
+  const calls = [];
+  const committed = [];
+  const base = {
+    status: "changed", edits: [], inbound: [], findings: [], replaced: [],
+    notice: "Adopted as a prose note", outline: { summary: null },
+  };
+  const plugin = {
+    articleRunPlan: async (...args) => {
+      calls.push(args);
+      return { ok: true, plan: { ...base, outline: { summary: "Typed adoption summary" } } };
+    },
+    articleReportRunFailure() {},
+    articleCommitAdoption: async (...args) => { committed.push(args); return true; },
+  };
+  const view = { file: { path: "plain.md" } };
+  const modal = new helpers.BobArticleAdoptModal({}, plugin, view, "plain text", "plain text", [], base, 1, true).open();
+  const summaryInput = modal.summaryInput;
+  assert.ok(summaryInput);
+  assert.equal(modal.convertButton.disabled, true);
+  summaryInput.value = "Typed adoption summary";
+  summaryInput.focus();
+  summaryInput.dispatch("input");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], ["adopt", "plain.md", "plain text", { summary: "Typed adoption summary" }]);
+  assert.equal(modal.summaryInput, summaryInput);
+  assert.equal(TestElement.activeElement, summaryInput);
+  assert.equal(modal.convertButton.disabled, false);
+  await modal.confirm();
+  assert.equal(committed[0][4].outline.summary, "Typed adoption summary");
+  assert.equal(modal.closed, true);
 });
 
 function proseGestureFixture(frontmatter, results) {
@@ -1125,6 +1347,19 @@ test("article styles scope the reading look under .bob-article", () => {
   assert.doesNotMatch(css, /\.bob-article \.markdown-preview-view,\s*\.bob-article \.markdown-preview-sizer/);
   assert.match(css, /\.HyperMD-header-1\s*\{[^}]*padding-block-start/s);
   assert.doesNotMatch(css, /\.HyperMD-header-1\s*\{[^}]*margin-block/s);
+});
+
+test("section dek styling excludes metadata, folded, and body callouts", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../plugins/bob-articles/styles.css"), "utf8");
+  assert.match(css, /\.callout\[data-callout="summary"\]/);
+  assert.match(css, /data-callout-metadata\]:not\(\[data-callout-metadata=""\]\)/);
+  assert.match(css, /data-callout-fold\]:not\(\[data-callout-fold=""\]\)/);
+  assert.match(css, /:not\(\.is-collapsible\)/);
+  assert.match(css, /:not\(:has\(> \.callout-content > \*\)\)/);
+  assert.match(css, /font-style:\s*italic/);
+  assert.match(css, /color:\s*var\(--text-muted\)/);
+  assert.match(css, /text-wrap:\s*balance/);
+  assert.match(css, /\.callout-icon\s*\{\s*display:\s*none/s);
 });
 
 test("look settings default to serif typeface and stale-number hints", () => {

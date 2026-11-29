@@ -129,3 +129,35 @@
 .bob-articles-diff-add {
   color: var(--text-success);
 }
+
+/* In Obsidian 1.15.1 Reading and Live Preview, title text is in `.callout-title-inner` and body lines create `.callout-content`. Plain callouts carry empty fold/metadata attributes; folded ones use `+` and `.is-collapsible`, while annotations carry nonempty metadata. */
+.callout[data-callout="summary"]:not([data-callout-fold]:not([data-callout-fold=""])):not(.is-collapsible):not([data-callout-metadata]:not([data-callout-metadata=""])):not(:has(> .callout-content > *)) {
+  --callout-color: var(--text-muted);
+  --callout-icon: none;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  margin: 0 0 1em;
+  padding: 0;
+}
+
+.callout[data-callout="summary"]:not([data-callout-fold]:not([data-callout-fold=""])):not(.is-collapsible):not([data-callout-metadata]:not([data-callout-metadata=""])):not(:has(> .callout-content > *)) > .callout-title {
+  display: block;
+  padding: 0;
+  background: none;
+  color: var(--text-muted);
+  font-family: var(--font-text);
+  font-size: var(--font-text-size);
+  font-style: italic;
+  font-weight: var(--font-normal);
+  text-wrap: balance;
+}
+
+.callout[data-callout="summary"]:not([data-callout-fold]:not([data-callout-fold=""])):not(.is-collapsible):not([data-callout-metadata]:not([data-callout-metadata=""])):not(:has(> .callout-content > *)) > .callout-title > .callout-icon {
+  display: none;
+}
+
+.callout[data-callout="summary"]:not([data-callout-fold]:not([data-callout-fold=""])):not(.is-collapsible):not([data-callout-metadata]:not([data-callout-metadata=""])):not(:has(> .callout-content > *)) > .callout-title > .callout-title-inner {
+  color: inherit;
+  font: inherit;
+}

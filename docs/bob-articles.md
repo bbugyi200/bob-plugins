@@ -19,7 +19,7 @@ keys, and `.bob-article` CSS class. The section gesture is **Ctrl+Shift+E**.
 | --- | --- |
 | Name | Bob Prose |
 | ID | `bob-articles` |
-| Version | 0.5.1 |
+| Version | 0.6.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Format Bob prose notes, preview section extraction and inline, toggle section numbers, and adopt notes as prose. |
@@ -52,7 +52,8 @@ on save, when leaving the note, or on command:
   support `--section-numbers`, the command shows bob's error and changes
   nothing.
 - **Convert note to prose note…** previews adopting the active note as a prose
-  note and converts it after you confirm.
+  note and converts it after you confirm. When the note has no summary, enter a
+  one-line Summary in the preview; Convert stays disabled until it is filled in.
 - **Extract section to prose note** previews moving the heading section under
   the cursor from an area, project, or prose note into a new prose note.
 - **Inline prose note into parent** previews folding the active prose note back
@@ -60,13 +61,22 @@ on save, when leaving the note, or on command:
 - **Extract or inline prose section** runs the extraction preview at the cursor.
   If bob reports that the cursor is on a prose link stub, it previews inlining
   that note instead. The preview shows bob's summary, counts, findings, and each
-  changed file's diff; the host diff starts open. Extraction includes an editable
-  note name and refreshes the preview as it changes. Press **Enter** to confirm;
-  **Esc**, **q**, or **Ctrl+[** closes the preview. Bob remains responsible for
+  changed file's diff; the host diff starts open. Extraction includes a Summary
+  field and an editable note name, and refreshes the preview as either changes.
+  A summary callout directly under a section heading prefills Summary. Extract
+  stays disabled while Summary is blank. Press **Enter** to confirm;
+  **Esc**, **q**, or **Ctrl+[** closes the preview. `q` types normally in either
+  Summary field and in the extract note-name field. Bob remains responsible for
   deciding eligibility and for writing the conversion.
+- A one-line section summary is authored as `> [!summary] TEXT` directly under
+  its heading. Bob Prose styles that title-only callout as a muted italic dek in
+  Reading view and Live Preview, in any note. Callouts with a body, a fold
+  marker, or annotation metadata keep their regular callout appearance.
 - The commands need the Obsidian desktop app. If the installed `bob` predates
   `prose extract` and `prose inline`, Bob Prose shows **Update bob to extract
-  prose sections** once per session.
+  prose sections** once per session. If it supports conversion but predates the
+  summary fields, Bob Prose keeps the older modal and shows **Update bob to add
+  prose summaries** once per session.
 - The save and leave triggers run the same formatter automatically when their
   settings are on.
 

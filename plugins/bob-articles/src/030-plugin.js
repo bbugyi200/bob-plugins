@@ -8,6 +8,7 @@ class BobArticlesPlugin extends Plugin {
     this.articleRefusalNotices = new Set();
     this.articleBobErrorNoticed = false;
     this.articleBobProseUpdateNoticed = false;
+    this.articleBobProseSummaryUpdateNoticed = false;
     this.articleLeaveTimers = new Set();
     this.articleSaveCommand = null;
     this.articleOutlines = new Map();
@@ -348,7 +349,12 @@ class BobArticlesPlugin extends Plugin {
       this.articleReportRunFailure({ code: "bad-shape", message: "bob returned edits that could not be applied." });
       return;
     }
-    new BobArticleAdoptModal(this.app, this, view, sent, formatted, changes, plan, requestGeneration).open();
+    const outline = plan.outline;
+    const summarySupported = Boolean(outline && Object.prototype.hasOwnProperty.call(outline, "summary"));
+    if (!summarySupported) this.articleReportProseSummaryUpdate();
+    new BobArticleAdoptModal(
+      this.app, this, view, sent, formatted, changes, plan, requestGeneration, summarySupported,
+    ).open();
   }
 
   async articleCommitAdoption(view, sent, formatted, changes, plan, requestGeneration) {
@@ -553,6 +559,13 @@ class BobArticlesPlugin extends Plugin {
     }
     const plan = result.plan;
     if (plan.status === "preview") {
+      if (context.command === "extract") {
+        context.summarySupported = Object.prototype.hasOwnProperty.call(plan, "summary");
+        if (!context.summarySupported) this.articleReportProseSummaryUpdate();
+        else if (plan.summary && plan.summary.source === "section") {
+          context.summaryCaption = "From the section's summary";
+        }
+      }
       context.plan = plan;
       this.articleShowProseConversion(view, context);
       return true;
@@ -607,6 +620,12 @@ class BobArticlesPlugin extends Plugin {
       return;
     }
     this.articleShowNotice(result && (result.message || result.detail) || "bob could not read the prose conversion response.");
+  }
+
+  articleReportProseSummaryUpdate() {
+    if (this.articleBobProseSummaryUpdateNoticed) return;
+    this.articleBobProseSummaryUpdateNoticed = true;
+    this.articleShowNotice("Update bob to add prose summaries");
   }
 
   async articleCheckProseEditors(plan) {
@@ -672,6 +691,7 @@ class BobArticlesPlugin extends Plugin {
     const result = await this.articleRunProseConversion(context.command, context.notePath, {
       line: context.line,
       name: context.command === "extract" ? context.stem : undefined,
+      ...(context.command === "extract" && context.summarySupported ? { summary: context.summary } : {}),
       write: true,
       expect: plan.fingerprint,
     });
@@ -684,6 +704,7 @@ class BobArticlesPlugin extends Plugin {
       const refreshed = await this.articleRunProseConversion(context.command, context.notePath, {
         line: context.line,
         name: context.command === "extract" ? context.stem : undefined,
+        ...(context.command === "extract" && context.summarySupported ? { summary: context.summary } : {}),
       });
       if (refreshed.ok && refreshed.plan.status === "preview" && modal && typeof modal.updatePlan === "function") {
         context.plan = refreshed.plan;

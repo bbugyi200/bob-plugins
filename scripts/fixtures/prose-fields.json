@@ -15,6 +15,8 @@
     { "id": "S13", "subjects": "none", "plugin": "bob-mail", "creation": "plugins/bob-mail/src/040-task-modal.js", "wiring": "plugins/bob-mail/src/040-task-modal.js" },
     { "id": "S14", "subjects": "none", "plugin": "bob-ledger-tools", "creation": "plugins/bob-ledger-tools/src/297cc-plugin-intention-card-editor-paint.js", "wiring": "plugins/bob-ledger-tools/src/297cd-plugin-intention-card-editor-prose.js" },
     { "id": "S15", "subjects": "none", "plugin": "bob-ledger-tools", "creation": "plugins/bob-ledger-tools/src/242q-plugin-record-card-stages.js", "wiring": "plugins/bob-ledger-tools/src/242sa-plugin-record-card-prose-field.js" },
-    { "id": "S16", "subjects": "none", "plugin": "bob-ledger-tools", "creation": "plugins/bob-ledger-tools/src/298i-plugin-property-editor-modal-stages.js", "wiring": "plugins/bob-ledger-tools/src/298j-plugin-property-editor-prose-field.js" }
+    { "id": "S16", "subjects": "none", "plugin": "bob-ledger-tools", "creation": "plugins/bob-ledger-tools/src/298i-plugin-property-editor-modal-stages.js", "wiring": "plugins/bob-ledger-tools/src/298j-plugin-property-editor-prose-field.js" },
+    { "id": "S17", "subjects": "none", "plugin": "bob-articles", "creation": "plugins/bob-articles/src/045-prose-conversion-modal.js", "wiring": "plugins/bob-articles/src/045-prose-conversion-modal.js" },
+    { "id": "S18", "subjects": "none", "plugin": "bob-articles", "creation": "plugins/bob-articles/src/040-modal-settings.js", "wiring": "plugins/bob-articles/src/040-modal-settings.js" }
   ]
 }

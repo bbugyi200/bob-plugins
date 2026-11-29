@@ -137,8 +137,37 @@ function articlePlanArgs(action, path, options = {}) {
   if (options.sectionNumbers === "on" || options.sectionNumbers === "off") {
     args.push("--section-numbers", options.sectionNumbers);
   }
+  if (action === "adopt" && typeof options.summary === "string") {
+    args.push(`--summary=${options.summary}`);
+  }
   args.push("-f", "json");
   return args;
+}
+
+function articleAttachProseField(app, inputEl, sourcePath, bandClass) {
+  try {
+    const plugins = app && app.plugins && app.plugins.plugins;
+    const navigation = plugins && plugins["bob-navigation-hotkeys"];
+    const api = navigation && navigation.api && navigation.api.proseField;
+    if (!api || Number(api.version) < 1 || typeof api.attach !== "function" || !inputEl) return null;
+    const wrapper = inputEl.parentElement || inputEl.parent || null;
+    const bandHost = wrapper && typeof wrapper.createDiv === "function"
+      ? wrapper.createDiv({ cls: bandClass || "bob-prose-conversion-links" })
+      : null;
+    if (!bandHost) return null;
+    return api.attach({
+      inputEl,
+      bandHost,
+      recall: null,
+      sourcePath: typeof sourcePath === "string" && sourcePath ? sourcePath : null,
+      subjects: [],
+      density: "roomy",
+      arrowKeys: true,
+      ownKeys: true,
+    });
+  } catch (_error) {
+    return null;
+  }
 }
 
 function articleDecodePlan(stdout) {
@@ -648,6 +677,9 @@ function articleProseConversionArgs(command, path, options = {}) {
   if (command === "extract" && Number.isInteger(options.line) && options.line > 0) {
     args.push("-l", String(options.line));
   }
+  if (command === "extract" && typeof options.summary === "string") {
+    args.push(`--summary=${options.summary}`);
+  }
   if (options.write === true) {
     args.push("-w");
     if (typeof options.expect === "string" && options.expect) args.push("-e", options.expect);
@@ -684,6 +716,7 @@ class BobArticlesPlugin extends Plugin {
     this.articleRefusalNotices = new Set();
     this.articleBobErrorNoticed = false;
     this.articleBobProseUpdateNoticed = false;
+    this.articleBobProseSummaryUpdateNoticed = false;
     this.articleLeaveTimers = new Set();
     this.articleSaveCommand = null;
     this.articleOutlines = new Map();
@@ -1024,7 +1057,12 @@ class BobArticlesPlugin extends Plugin {
       this.articleReportRunFailure({ code: "bad-shape", message: "bob returned edits that could not be applied." });
       return;
     }
-    new BobArticleAdoptModal(this.app, this, view, sent, formatted, changes, plan, requestGeneration).open();
+    const outline = plan.outline;
+    const summarySupported = Boolean(outline && Object.prototype.hasOwnProperty.call(outline, "summary"));
+    if (!summarySupported) this.articleReportProseSummaryUpdate();
+    new BobArticleAdoptModal(
+      this.app, this, view, sent, formatted, changes, plan, requestGeneration, summarySupported,
+    ).open();
   }
 
   async articleCommitAdoption(view, sent, formatted, changes, plan, requestGeneration) {
@@ -1229,6 +1267,13 @@ class BobArticlesPlugin extends Plugin {
     }
     const plan = result.plan;
     if (plan.status === "preview") {
+      if (context.command === "extract") {
+        context.summarySupported = Object.prototype.hasOwnProperty.call(plan, "summary");
+        if (!context.summarySupported) this.articleReportProseSummaryUpdate();
+        else if (plan.summary && plan.summary.source === "section") {
+          context.summaryCaption = "From the section's summary";
+        }
+      }
       context.plan = plan;
       this.articleShowProseConversion(view, context);
       return true;
@@ -1283,6 +1328,12 @@ class BobArticlesPlugin extends Plugin {
       return;
     }
     this.articleShowNotice(result && (result.message || result.detail) || "bob could not read the prose conversion response.");
+  }
+
+  articleReportProseSummaryUpdate() {
+    if (this.articleBobProseSummaryUpdateNoticed) return;
+    this.articleBobProseSummaryUpdateNoticed = true;
+    this.articleShowNotice("Update bob to add prose summaries");
   }
 
   async articleCheckProseEditors(plan) {
@@ -1348,6 +1399,7 @@ class BobArticlesPlugin extends Plugin {
     const result = await this.articleRunProseConversion(context.command, context.notePath, {
       line: context.line,
       name: context.command === "extract" ? context.stem : undefined,
+      ...(context.command === "extract" && context.summarySupported ? { summary: context.summary } : {}),
       write: true,
       expect: plan.fingerprint,
     });
@@ -1360,6 +1412,7 @@ class BobArticlesPlugin extends Plugin {
       const refreshed = await this.articleRunProseConversion(context.command, context.notePath, {
         line: context.line,
         name: context.command === "extract" ? context.stem : undefined,
+        ...(context.command === "extract" && context.summarySupported ? { summary: context.summary } : {}),
       });
       if (refreshed.ok && refreshed.plan.status === "preview" && modal && typeof modal.updatePlan === "function") {
         context.plan = refreshed.plan;
@@ -2126,7 +2179,7 @@ function articleDefaultSettings() {
 }
 
 class BobArticleAdoptModal extends Modal {
-  constructor(app, plugin, view, sent, formatted, changes, plan, requestGeneration) {
+  constructor(app, plugin, view, sent, formatted, changes, plan, requestGeneration, summarySupported = false) {
     super(app);
     this.plugin = plugin;
     this.view = view;
@@ -2135,51 +2188,175 @@ class BobArticleAdoptModal extends Modal {
     this.changes = changes;
     this.plan = plan;
     this.requestGeneration = requestGeneration;
+    this.summarySupported = summarySupported;
+    this.summaryRequired = summarySupported && Boolean(
+      plan.outline && plan.outline.summary === null,
+    );
+    this.previewTimer = null;
+    this.previewGeneration = 0;
+    this.previewPending = false;
+    this.previewCurrent = !this.summaryRequired;
+    this.confirming = false;
+    this.statusMessage = "";
+    this.summaryProse = null;
+    this.built = false;
   }
 
   onOpen() {
+    this.render();
+    if (this.scope && typeof this.scope.register === "function") {
+      this.scope.register([], "Escape", () => { this.close(); return false; });
+      this.scope.register([], "q", (event) => {
+        if (event && event.target === this.summaryInput) return false;
+        this.close();
+        return false;
+      });
+      this.scope.register(["Ctrl"], "[", () => { this.close(); return false; });
+      this.scope.register([], "Enter", () => { void this.confirm(); return false; });
+    }
+    if (this.summaryRequired && this.summaryInput) {
+      this.summaryProse = articleAttachProseField(
+        this.app,
+        this.summaryInput,
+        this.view && this.view.file && this.view.file.path,
+        "bob-articles-adopt-links",
+      );
+      if (typeof this.summaryInput.focus === "function") this.summaryInput.focus();
+    }
+  }
+
+  render() {
+    if (!this.built) this.build();
+    this.renderDynamic();
+  }
+
+  build() {
     const content = this.contentEl;
     content.empty();
     content.createEl("h2", { text: "Convert note to prose note?" });
-    content.createEl("p", { text: this.plan.notice || "Adopted as a prose note" });
+    this.noticeEl = content.createDiv({ cls: "bob-articles-adopt-notice" });
+    this.statusEl = content.createDiv({ cls: "bob-articles-adopt-status" });
 
-    const diff = content.createEl("div", { cls: "bob-articles-adopt-diff" });
+    if (this.summaryRequired) {
+      const field = content.createEl("label", { cls: "bob-articles-adopt-summary" });
+      field.createEl("span", { text: "Summary" });
+      // bob-text: prose S18 — the adoption summary is authored prose written to frontmatter.
+      this.summaryInput = field.createEl("input", {
+        type: "text",
+        value: "",
+        placeholder: "One line on what this piece says",
+      });
+      this.summaryInput.addEventListener("input", () => this.queueSummaryPreview());
+    } else {
+      this.summaryInput = null;
+    }
+
+    this.diffEl = content.createDiv({ cls: "bob-articles-adopt-diff" });
+    this.numbersEl = content.createDiv({ cls: "bob-articles-replaced-host" });
+    const buttons = content.createEl("div", { cls: "modal-button-container" });
+    const cancel = buttons.createEl("button", { text: "Cancel" });
+    cancel.addEventListener("click", () => this.close());
+    this.convertButton = buttons.createEl("button", { text: "Convert", cls: "mod-cta" });
+    this.convertButton.addEventListener("click", () => { void this.confirm(); });
+    this.built = true;
+  }
+
+  renderDynamic() {
+    if (!this.built) return;
+    this.noticeEl.empty();
+    this.noticeEl.createEl("p", { text: this.plan.notice || "Adopted as a prose note" });
+    this.statusEl.empty();
+    if (this.statusMessage) this.statusEl.createEl("p", { text: this.statusMessage });
+
+    this.diffEl.empty();
     for (const item of articleEditPreviewLines(this.sent, this.plan.edits)) {
-      diff.createEl("div", {
+      this.diffEl.createEl("div", {
         cls: `bob-articles-diff-${item.kind}`,
         text: item.kind === "remove" ? `− ${item.text}` : item.kind === "add" ? `+ ${item.text}` : item.text,
       });
     }
 
+    this.numbersEl.empty();
     const replaced = Array.isArray(this.plan.replaced) ? this.plan.replaced : [];
-    const numbers = content.createEl("p", { cls: "bob-articles-replaced" });
+    const numbers = this.numbersEl.createEl("p", { cls: "bob-articles-replaced" });
     numbers.createEl("strong", { text: "Numbers replaced: " });
-    numbers.appendText(
-      replaced.length
-        ? replaced.map((item) => `${item.token} → ${item.number}`).join(", ")
-        : "none",
-    );
+    numbers.appendText(replaced.length ? replaced.map((item) => `${item.token} → ${item.number}`).join(", ") : "none");
 
-    const buttons = content.createEl("div", { cls: "modal-button-container" });
-    const cancel = buttons.createEl("button", { text: "Cancel" });
-    cancel.addEventListener("click", () => this.close());
-    const convert = buttons.createEl("button", { text: "Convert", cls: "mod-cta" });
-    convert.addEventListener("click", async () => {
-      convert.disabled = true;
-      const committed = await this.plugin.articleCommitAdoption(
-        this.view,
-        this.sent,
-        this.formatted,
-        this.changes,
-        this.plan,
-        this.requestGeneration,
-      );
-      if (committed) this.close();
-      else convert.disabled = false;
-    });
+    const summaryReady = !this.summaryRequired || Boolean(String(this.summaryInput && this.summaryInput.value || "").trim());
+    this.convertButton.disabled = this.confirming || this.previewPending || !this.previewCurrent || !summaryReady;
+  }
+
+  queueSummaryPreview() {
+    if (this.previewTimer) clearTimeout(this.previewTimer);
+    const generation = ++this.previewGeneration;
+    const summary = String(this.summaryInput && this.summaryInput.value || "");
+    this.previewPending = true;
+    this.previewCurrent = false;
+    this.renderDynamic();
+    this.previewTimer = setTimeout(async () => {
+      this.previewTimer = null;
+      const result = await this.plugin.articleRunPlan("adopt", this.view.file.path, this.sent, { summary });
+      if (generation !== this.previewGeneration) return;
+      this.previewPending = false;
+      if (!result.ok) {
+        this.statusMessage = result.message || result.detail || "bob could not refresh the prose adoption preview.";
+        this.plugin.articleReportRunFailure(result);
+        this.renderDynamic();
+        return;
+      }
+      const plan = result.plan;
+      if (plan.status === "skipped" || plan.status === "error") {
+        this.statusMessage = plan.notice || plan.reason && plan.reason.message || "bob could not preview this prose adoption.";
+        this.previewCurrent = false;
+        this.renderDynamic();
+        return;
+      }
+      try {
+        this.formatted = articleApplyEditsToText(this.sent, plan.edits);
+        this.changes = articleBuildChanges(this.sent, plan.edits);
+        if (articleApplyChangesToText(this.sent, this.changes) !== this.formatted) throw new Error("invalid adoption preview edits");
+      } catch (_error) {
+        this.previewCurrent = false;
+        this.statusMessage = "bob returned edits that could not be applied.";
+        this.renderDynamic();
+        return;
+      }
+      this.plan = plan;
+      this.statusMessage = "";
+      this.previewCurrent = true;
+      this.renderDynamic();
+    }, 350);
+  }
+
+  async confirm() {
+    if (this.confirming || this.convertButton.disabled) return;
+    this.confirming = true;
+    this.renderDynamic();
+    const committed = await this.plugin.articleCommitAdoption(
+      this.view,
+      this.sent,
+      this.formatted,
+      this.changes,
+      this.plan,
+      this.requestGeneration,
+    );
+    if (committed) this.close();
+    else {
+      this.confirming = false;
+      this.renderDynamic();
+    }
   }
 
   onClose() {
+    if (this.previewTimer) clearTimeout(this.previewTimer);
+    this.previewTimer = null;
+    this.previewGeneration += 1;
+    try {
+      if (this.summaryProse && typeof this.summaryProse.detach === "function") this.summaryProse.detach();
+    } catch (_error) {
+      // Closing never depends on the optional navigation field cleanup.
+    }
+    this.summaryProse = null;
     this.contentEl.empty();
   }
 }
@@ -2258,6 +2435,8 @@ class BobProseConversionModal extends Modal {
     this.previewTimer = null;
     this.previewGeneration = 0;
     this.statusMessage = "";
+    this.summaryProse = null;
+    this.built = false;
   }
 
   onOpen() {
@@ -2265,29 +2444,64 @@ class BobProseConversionModal extends Modal {
     if (this.scope && typeof this.scope.register === "function") {
       this.scope.register([], "Escape", () => { this.close(); return false; });
       this.scope.register([], "q", (event) => {
-        if (event && event.target === this.stemInput) return false;
+        if (event && (event.target === this.stemInput || event.target === this.summaryInput)) return false;
         this.close();
         return false;
       });
       this.scope.register(["Ctrl"], "[", () => { this.close(); return false; });
       this.scope.register([], "Enter", () => { void this.confirm(); return false; });
     }
+    if (this.summaryInput) {
+      this.summaryProse = articleAttachProseField(
+        this.app,
+        this.summaryInput,
+        this.context.notePath,
+        "bob-prose-conversion-links",
+      );
+      if (!String(this.summaryInput.value || "").trim() && typeof this.summaryInput.focus === "function") {
+        this.summaryInput.focus();
+      }
+    }
   }
 
   render() {
+    if (!this.built) this.build();
+    this.renderDynamic();
+  }
+
+  build() {
     const content = this.contentEl;
     content.empty();
     const extracting = this.context.command === "extract";
     content.createEl("h2", { text: extracting ? "Extract prose section?" : "Inline prose note?" });
-    if (this.statusMessage) content.createEl("p", { cls: "bob-prose-conversion-status", text: this.statusMessage });
-    if (this.plan.notice) content.createEl("p", { cls: "bob-prose-conversion-notice", text: this.plan.notice });
-    if (this.plan.status === "refused") {
-      const refusal = articleProseConversionRefusalText(this.plan);
-      if (refusal) content.createEl("p", { cls: "bob-prose-conversion-refusal", text: refusal });
-    }
+    this.statusEl = content.createDiv({ cls: "bob-prose-conversion-summary" });
 
-    const summary = articleProseConversionSummary(this.plan);
-    if (summary) content.createEl("p", { cls: "bob-prose-conversion-counts", text: summary });
+    this.summarySupported = this.context.summarySupported !== false &&
+      Object.prototype.hasOwnProperty.call(this.plan || {}, "summary");
+    if (extracting && this.summarySupported) {
+      const planSummary = this.plan.summary;
+      const fromSection = planSummary && planSummary.source === "section";
+      if (typeof this.context.summary !== "string") {
+        this.context.summary = fromSection && typeof planSummary.text === "string" ? planSummary.text : "";
+      }
+      this.summaryCaption = this.context.summaryCaption || (fromSection ? "From the section's summary" : "");
+      const field = content.createEl("label", { cls: "bob-prose-conversion-summary-field" });
+      field.createEl("span", { text: "Summary" });
+      // bob-text: prose S17 — the extract summary is authored prose written to the new note.
+      this.summaryInput = field.createEl("input", {
+        type: "text",
+        value: this.context.summary,
+        placeholder: "One line on what this piece says",
+      });
+      this.summaryInput.addEventListener("input", () => {
+        this.context.summary = this.summaryInput.value;
+        this.queueSummaryPreview();
+      });
+      if (this.summaryCaption) field.createEl("small", { cls: "bob-prose-conversion-caption", text: this.summaryCaption });
+    } else {
+      this.summaryInput = null;
+      this.summaryCaption = "";
+    }
 
     if (extracting) {
       const stem = content.createEl("label", { cls: "bob-prose-conversion-stem" });
@@ -2302,24 +2516,8 @@ class BobProseConversionModal extends Modal {
       this.stemInput = null;
     }
 
-    const findings = Array.isArray(this.plan.findings) ? this.plan.findings : [];
-    if (findings.length) {
-      const list = content.createEl("ul", { cls: "bob-prose-conversion-findings" });
-      for (const finding of findings) {
-        const parts = [finding.line ? `Line ${finding.line}` : "", finding.code || "", finding.message || ""]
-          .filter(Boolean);
-        list.createEl("li", { text: parts.join(" · ") });
-      }
-    }
-
-    const host = extracting ? this.context.notePath : this.plan.focus && this.plan.focus.path;
-    for (const change of Array.isArray(this.plan.changes) ? this.plan.changes : []) {
-      const details = content.createEl("details", { cls: "bob-prose-conversion-change" });
-      details.open = articleProseConversionSamePath(change.path, host);
-      details.createEl("summary", { text: `${change.action || "update"}: ${change.path || "affected note"}` });
-      details.createEl("pre", { text: change.diff || "No diff was returned." });
-    }
-
+    this.findingsEl = content.createDiv({ cls: "bob-prose-conversion-findings-host" });
+    this.changesEl = content.createDiv({ cls: "bob-prose-conversion-changes-host" });
     const buttons = content.createEl("div", { cls: "modal-button-container" });
     const cancel = buttons.createEl("button", { text: "Cancel" });
     cancel.addEventListener("click", () => this.close());
@@ -2327,19 +2525,67 @@ class BobProseConversionModal extends Modal {
       text: extracting ? "Extract" : "Inline",
       cls: "mod-cta",
     });
-    this.confirmButton.disabled = this.plan.status !== "preview";
     this.confirmButton.addEventListener("click", () => { void this.confirm(); });
+    this.built = true;
+  }
+
+  renderDynamic() {
+    if (!this.built) return;
+    const extracting = this.context.command === "extract";
+    this.statusEl.empty();
+    if (this.statusMessage) this.statusEl.createEl("p", { cls: "bob-prose-conversion-status", text: this.statusMessage });
+    if (this.plan.notice) this.statusEl.createEl("p", { cls: "bob-prose-conversion-notice", text: this.plan.notice });
+    if (this.plan.status === "refused") {
+      const refusal = articleProseConversionRefusalText(this.plan);
+      if (refusal) this.statusEl.createEl("p", { cls: "bob-prose-conversion-refusal", text: refusal });
+    }
+    const summary = articleProseConversionSummary(this.plan);
+    if (summary) this.statusEl.createEl("p", { cls: "bob-prose-conversion-counts", text: summary });
+
+    this.findingsEl.empty();
+    const findings = Array.isArray(this.plan.findings) ? this.plan.findings : [];
+    if (findings.length) {
+      const list = this.findingsEl.createEl("ul", { cls: "bob-prose-conversion-findings" });
+      for (const finding of findings) {
+        const parts = [finding.line ? `Line ${finding.line}` : "", finding.code || "", finding.message || ""]
+          .filter(Boolean);
+        list.createEl("li", { text: parts.join(" · ") });
+      }
+    }
+
+    this.changesEl.empty();
+    const host = extracting ? this.context.notePath : this.plan.focus && this.plan.focus.path;
+    for (const change of Array.isArray(this.plan.changes) ? this.plan.changes : []) {
+      const details = this.changesEl.createEl("details", { cls: "bob-prose-conversion-change" });
+      details.open = articleProseConversionSamePath(change.path, host);
+      details.createEl("summary", { text: `${change.action || "update"}: ${change.path || "affected note"}` });
+      details.createEl("pre", { text: change.diff || "No diff was returned." });
+    }
+
+    const summaryReady = !extracting || !this.summarySupported ||
+      Boolean(String(this.context.summary || "").trim());
+    this.confirmButton.disabled = this.confirming || this.plan.status !== "preview" || !summaryReady;
   }
 
   queueStemPreview() {
+    this.queuePreview();
+  }
+
+  queueSummaryPreview() {
+    this.queuePreview();
+  }
+
+  queuePreview() {
     if (this.previewTimer) clearTimeout(this.previewTimer);
     const generation = ++this.previewGeneration;
     const stem = String(this.context.stem || "").trim();
+    const summary = this.summarySupported ? String(this.context.summary || "") : undefined;
     this.previewTimer = setTimeout(async () => {
       this.previewTimer = null;
       const result = await this.plugin.articleRunProseConversion("extract", this.context.notePath, {
         line: this.context.line,
         name: stem,
+        summary,
       });
       if (generation !== this.previewGeneration) return;
       if (!result.ok) {
@@ -2349,7 +2595,7 @@ class BobProseConversionModal extends Modal {
       this.context.plan = result.plan;
       this.plan = result.plan;
       this.statusMessage = result.plan.status === "preview" ? "" : articleProseConversionRefusalText(result.plan);
-      this.render();
+      this.renderDynamic();
     }, 350);
   }
 
@@ -2357,24 +2603,38 @@ class BobProseConversionModal extends Modal {
     this.plan = plan;
     this.context.plan = plan;
     this.statusMessage = message;
-    this.render();
+    this.renderDynamic();
   }
 
   async confirm() {
     if (this.confirming || this.plan.status !== "preview") return;
+    if (this.context.command === "extract" && this.summarySupported &&
+        !String(this.context.summary || "").trim()) {
+      this.statusMessage = "Add a one-line summary to extract";
+      this.renderDynamic();
+      if (this.summaryInput && typeof this.summaryInput.focus === "function") this.summaryInput.focus();
+      return;
+    }
     this.confirming = true;
-    if (this.confirmButton) this.confirmButton.disabled = true;
+    this.renderDynamic();
     const closed = await this.plugin.articleConfirmProseConversion(this.context, this);
     if (closed) this.close();
     else {
       this.confirming = false;
-      if (this.confirmButton && this.plan.status === "preview") this.confirmButton.disabled = false;
+      this.renderDynamic();
     }
   }
 
   onClose() {
     if (this.previewTimer) clearTimeout(this.previewTimer);
     this.previewTimer = null;
+    this.previewGeneration += 1;
+    try {
+      if (this.summaryProse && typeof this.summaryProse.detach === "function") this.summaryProse.detach();
+    } catch (_error) {
+      // Closing never depends on the optional navigation field cleanup.
+    }
+    this.summaryProse = null;
     this.contentEl.empty();
   }
 }
@@ -2419,6 +2679,9 @@ module.exports.helpers = {
   articleEditPreviewLines,
   articleSpawnBob,
   articleDefaultSettings,
+  articleAttachProseField,
+  BobArticleAdoptModal,
+  BobProseConversionModal,
   articleStripSectionNumber,
   articleSecnoRangeOnLine,
   articleSecnoDecorationRanges,

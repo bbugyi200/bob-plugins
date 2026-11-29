@@ -94,8 +94,37 @@ function articlePlanArgs(action, path, options = {}) {
   if (options.sectionNumbers === "on" || options.sectionNumbers === "off") {
     args.push("--section-numbers", options.sectionNumbers);
   }
+  if (action === "adopt" && typeof options.summary === "string") {
+    args.push(`--summary=${options.summary}`);
+  }
   args.push("-f", "json");
   return args;
+}
+
+function articleAttachProseField(app, inputEl, sourcePath, bandClass) {
+  try {
+    const plugins = app && app.plugins && app.plugins.plugins;
+    const navigation = plugins && plugins["bob-navigation-hotkeys"];
+    const api = navigation && navigation.api && navigation.api.proseField;
+    if (!api || Number(api.version) < 1 || typeof api.attach !== "function" || !inputEl) return null;
+    const wrapper = inputEl.parentElement || inputEl.parent || null;
+    const bandHost = wrapper && typeof wrapper.createDiv === "function"
+      ? wrapper.createDiv({ cls: bandClass || "bob-prose-conversion-links" })
+      : null;
+    if (!bandHost) return null;
+    return api.attach({
+      inputEl,
+      bandHost,
+      recall: null,
+      sourcePath: typeof sourcePath === "string" && sourcePath ? sourcePath : null,
+      subjects: [],
+      density: "roomy",
+      arrowKeys: true,
+      ownKeys: true,
+    });
+  } catch (_error) {
+    return null;
+  }
 }
 
 function articleDecodePlan(stdout) {
