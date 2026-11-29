@@ -11471,7 +11471,7 @@ li.bob-bank-mark-acked { opacity: 0.72; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.bob-projects-children-toggle, .bob-projects-closed-toggle, .bob-projects-action, .bob-projects-copy {
+.bob-projects-children-toggle, .bob-projects-closed-toggle, .bob-projects-stored-closed-toggle, .bob-projects-action, .bob-projects-copy {
   appearance: none;
   height: auto;
   margin: 0;
@@ -11485,7 +11485,7 @@ li.bob-bank-mark-acked { opacity: 0.72; }
   cursor: pointer;
 }
 .bob-projects-children, .bob-projects-closed { flex: 1 1 100%; }
-.bob-projects-closed-toggle { margin-block: 0.4em 0.2em; }
+.bob-projects-closed-toggle, .bob-projects-stored-closed-toggle { margin-block: 0.4em 0.2em; }
 .bob-projects-closed-list, .bob-projects-child-list { width: 100%; }
 .bob-projects-mini {
   display: flex;
@@ -11496,7 +11496,7 @@ li.bob-bank-mark-acked { opacity: 0.72; }
 .bob-projects-status-hint { color: var(--text-muted); white-space: pre-line; overflow-wrap: anywhere; }
 .bob-projects-action:disabled { opacity: 0.6; cursor: wait; }
 .bob-projects-chips > :focus-visible, .bob-projects-action:focus-visible, .bob-projects-copy:focus-visible,
-.bob-projects-closed-toggle:focus-visible, .bob-projects-children-toggle:focus-visible,
+.bob-projects-closed-toggle:focus-visible, .bob-projects-stored-closed-toggle:focus-visible, .bob-projects-children-toggle:focus-visible,
 .bob-projects-criterion:focus-visible {
   outline: 2px solid var(--interactive-accent); outline-offset: 2px;
 }

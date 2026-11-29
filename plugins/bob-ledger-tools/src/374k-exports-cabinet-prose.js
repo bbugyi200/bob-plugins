@@ -12,6 +12,7 @@ try {
       cabinetProseChildDek,
       cabinetProseBuildBody,
       cabinetProseHandleBuilt,
+      cabinetProseClearMountDigests,
       cabinetProseResetForTests,
       cabinetProseRegisterProvider,
       cabinetProseTeardownPlugin,

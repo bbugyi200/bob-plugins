@@ -21,14 +21,35 @@ const cabinetProseLastDigests = new Map();
 const cabinetProseWarmChildren = new Map();
 const CABINET_PROSE_WARM_LIMIT = 512;
 
-function cabinetProseDigestOf(children) {
+function cabinetProseDigestOf(children, plugin) {
   try {
     if (!Array.isArray(children) || children.length === 0) return "";
     const parts = [];
     for (const child of children) {
       try {
         const path = child && typeof child.path === "string" ? child.path : "";
-        if (path) parts.push(path);
+        if (!path) continue;
+        let label = "";
+        try {
+          label = child && typeof child.label === "string" && child.label
+            ? child.label
+            : "";
+        } catch (_) {
+          label = "";
+        }
+        let dek = "";
+        try {
+          if (plugin && typeof cabinetProseChildDek === "function") {
+            dek = cabinetProseChildDek(plugin, path) || "";
+          }
+        } catch (_) {
+          dek = "";
+        }
+        try {
+          parts.push(JSON.stringify([path, label, dek]));
+        } catch (_) {
+          parts.push(`${path}\u0000${label}\u0000${dek}`);
+        }
       } catch (_) {}
     }
     return parts.join("\n");
@@ -81,7 +102,7 @@ function cabinetProseAppliesFor(plugin, context = {}) {
     if (!CABINET_PROSE_ELIGIBLE_SPECIES.includes(species)) return null;
     const children = cabinetProseReadChildren(plugin, path);
     if (!Array.isArray(children) || children.length === 0) return null;
-    const digest = cabinetProseDigestOf(children);
+    const digest = cabinetProseDigestOf(children, plugin);
     if (!digest) return null;
     cabinetProseLastDigests.set(path, digest);
     return { summary: cabinetProseSummaryFor(children.length), count: children.length };
@@ -98,7 +119,7 @@ function cabinetProsePaintKeyFor(plugin, path) {
   try {
     const key = typeof path === "string" ? path : "";
     if (!key) return "prose-empty";
-    const digest = cabinetProseDigestOf(cabinetProseReadChildren(plugin, key));
+    const digest = cabinetProseDigestOf(cabinetProseReadChildren(plugin, key), plugin);
     return digest ? `prose:${digest.length}:${digest}` : "prose-empty";
   } catch (_) {
     return "prose-empty";
@@ -170,7 +191,7 @@ function cabinetProseBuildBody(plugin, options = {}) {
       } catch (_) {}
       return;
     }
-    cabinetProseLastDigests.set(path, cabinetProseDigestOf(children));
+    cabinetProseLastDigests.set(path, cabinetProseDigestOf(children, plugin));
     const list = typeof propertyCardCabinetCreateEl === "function"
       ? propertyCardCabinetCreateEl(doc, "ul", "bob-cabinet-prose-list")
       : null;
@@ -220,10 +241,15 @@ function cabinetProseBuildBody(plugin, options = {}) {
 }
 
 // Walk registered cabinet mounts on eligible hosts and request a repaint
-// wherever the current child digest differs from the last painted one.
-// Creating, renaming, or reparenting a prose note therefore repaints both
-// the old and the new parent cards; a cold first paint gains its cabinet
-// once the index warms. Never throws.
+// wherever the current child digest differs from that mount's last painted
+// one. Reconciliation success is tracked per mounted view/stack so one
+// sibling's synchronous repaint cannot acknowledge another mount's state.
+// Determine affected mounts before callbacks mutate state; a failed repaint
+// keeps its own digest stale for retry. Creating, renaming, or reparenting
+// a prose note therefore repaints every mounted view of both the old and
+// the new parent cards; a cold first paint gains its cabinet once the index
+// warms. A repeated built with no visible change requests nothing. Never
+// throws.
 function cabinetProseHandleBuilt(plugin) {
   try {
     if (!plugin) return 0;
@@ -234,32 +260,104 @@ function cabinetProseHandleBuilt(plugin) {
       mounts = null;
     }
     if (!mounts || typeof mounts[Symbol.iterator] !== "function") return 0;
-    let requested = 0;
-    for (const mount of Array.from(mounts)) {
+    const snapshot = Array.from(mounts);
+    const pathCurrent = new Map();
+    const pathStale = new Map();
+    try {
+      for (const mount of snapshot) {
+        try {
+          if (!mount || mount.plugin !== plugin) continue;
+          const mountPath = typeof mount.path === "string" ? mount.path : "";
+          if (!mountPath || pathStale.has(mountPath)) continue;
+          let stale = false;
+          try {
+            stale = cabinetProseLastDigests.has(mountPath)
+              && cabinetProseLastDigests.get(mountPath) === null;
+          } catch (_) {
+            stale = false;
+          }
+          pathStale.set(mountPath, stale === true);
+        } catch (_) {}
+      }
+    } catch (_) {}
+    const affected = [];
+    for (const mount of snapshot) {
       try {
         if (!mount || mount.plugin !== plugin) continue;
         const mountPath = typeof mount.path === "string" ? mount.path : "";
         if (!mountPath) continue;
-        const current = cabinetProseReadChildren(plugin, mountPath);
-        const digest = cabinetProseDigestOf(current);
-        const hasLast = cabinetProseLastDigests.has(mountPath);
-        const last = hasLast ? cabinetProseLastDigests.get(mountPath) : "";
-        if ((hasLast && digest === last) || (!hasLast && !digest)) continue;
-        try {
-          if (digest) cabinetProseLastDigests.set(mountPath, digest);
-          else cabinetProseLastDigests.delete(mountPath);
-        } catch (_) {}
-        let ok = false;
-        try {
-          if (typeof propertyCardCabinetRequestRepaint === "function") {
-            ok = propertyCardCabinetRequestRepaint(mount.view, mountPath, CABINET_PROSE_KIND) === true;
+        let digest;
+        if (pathCurrent.has(mountPath)) {
+          digest = pathCurrent.get(mountPath);
+        } else {
+          let current = null;
+          try {
+            current = cabinetProseReadChildren(plugin, mountPath);
+          } catch (_) {
+            current = null;
           }
-        } catch (_) {
-          ok = false;
+          try {
+            digest = cabinetProseDigestOf(current, plugin);
+          } catch (_) {
+            digest = "";
+          }
+          if (digest == null) digest = "";
+          else digest = String(digest);
+          pathCurrent.set(mountPath, digest);
         }
-        if (ok) requested += 1;
+        let stale = false;
+        try {
+          stale = pathStale.get(mountPath) === true;
+        } catch (_) {
+          stale = false;
+        }
+        if (stale) {
+          affected.push({ mount, mountPath, digest });
+          continue;
+        }
+        let lastForMount;
+        try {
+          lastForMount = Object.prototype.hasOwnProperty.call(mount, "__bobProseLastDigest")
+            ? mount.__bobProseLastDigest
+            : undefined;
+        } catch (_) {
+          lastForMount = undefined;
+        }
+        const normLast = lastForMount === undefined || lastForMount === null ? "" : String(lastForMount);
+        if (digest === normLast) continue;
+        affected.push({ mount, mountPath, digest });
       } catch (_) {}
     }
+    if (!affected.length) return 0;
+    let requested = 0;
+    const succeededPaths = new Map();
+    for (const item of affected) {
+      let ok = false;
+      try {
+        if (typeof propertyCardCabinetRequestRepaint === "function") {
+          ok = propertyCardCabinetRequestRepaint(item.mount.view, item.mountPath, CABINET_PROSE_KIND) === true;
+        }
+      } catch (_) {
+        ok = false;
+      }
+      if (ok) {
+        requested += 1;
+        try {
+          item.mount.__bobProseLastDigest = item.digest;
+        } catch (_) {}
+        if (!succeededPaths.has(item.mountPath)) succeededPaths.set(item.mountPath, item.digest);
+      }
+    }
+    try {
+      for (const entry of succeededPaths) {
+        try {
+          const path = entry[0];
+          const digest = entry[1];
+          if (digest) cabinetProseLastDigests.set(path, digest);
+          else cabinetProseLastDigests.delete(path);
+        } catch (_) {}
+      }
+    } catch (_) {}
     return requested;
   } catch (_) {
     return 0;
@@ -286,9 +384,39 @@ function cabinetProseScheduleMountedReconcile(plugin) {
   }
 }
 
+function cabinetProseClearMountDigests(plugin) {
+  try {
+    let mounts = null;
+    try {
+      mounts = typeof propertyCardCabinetMounts !== "undefined" ? propertyCardCabinetMounts : null;
+    } catch (_) {
+      mounts = null;
+    }
+    if (!mounts || typeof mounts[Symbol.iterator] !== "function") return false;
+    for (const mount of Array.from(mounts)) {
+      try {
+        if (plugin && mount && mount.plugin !== plugin) continue;
+        if (mount && Object.prototype.hasOwnProperty.call(mount, "__bobProseLastDigest")) {
+          try {
+            delete mount.__bobProseLastDigest;
+          } catch (_) {
+            try {
+              mount.__bobProseLastDigest = undefined;
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 function cabinetProseClearLastDigests() {
   try { cabinetProseLastDigests.clear(); } catch (_) {}
   try { cabinetProseWarmChildren.clear(); } catch (_) {}
+  try { cabinetProseClearMountDigests(null); } catch (_) {}
   return true;
 }
 
@@ -332,6 +460,9 @@ function cabinetProseRegisterProvider(plugin) {
             for (const path of cabinetProseLastDigests.keys()) {
               cabinetProseLastDigests.set(path, null);
             }
+            try {
+              cabinetProseClearMountDigests(plugin);
+            } catch (_) {}
             if (typeof plugin.navGroupsTreeScheduleWarm === "function") plugin.navGroupsTreeScheduleWarm();
           } catch (_) {}
         });

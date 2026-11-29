@@ -589,6 +589,158 @@ test("a cold window after an index invalidation keeps the last warm children", (
   resetProse();
 });
 
+test("two mounts of the same parent both repaint on add, removal, and reparent", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "kid.md": proseNote("[[Areas/work]]", { title: "Kid" }),
+  });
+  warm(h.plugin);
+  registerProse(h.plugin);
+  H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" });
+  const repaints = [];
+  const viewA = { name: "pane-a", dom: {} };
+  const viewB = { name: "pane-b", dom: {} };
+  const stackA = { isConnected: true, dispatchEvent: () => true, ownerDocument: { defaultView: {} } };
+  const stackB = { isConnected: true, dispatchEvent: () => true, ownerDocument: { defaultView: {} } };
+  H.propertyCardCabinetRegisterMount(h.plugin, viewA, "Areas/work.md", stackA, () => { repaints.push("pane-a"); return true; });
+  H.propertyCardCabinetRegisterMount(h.plugin, viewB, "Areas/work.md", stackB, () => { repaints.push("pane-b"); return true; });
+  H.cabinetProseHandleBuilt(h.plugin);
+  repaints.length = 0;
+  h.addFile("kid2.md", proseNote("[[Areas/work]]", { title: "Kid Two" }));
+  h.plugin.navGroupsTreeHandleChanged({ path: "kid2.md" }, h.caches.get("kid2.md"));
+  h.plugin.navGroupsTreeEnsureBuilt();
+  assert.deepEqual(repaints.sort(), ["pane-a", "pane-b"]);
+  assert.equal(H.cabinetProseHandleBuilt(h.plugin), 0);
+  assert.equal(H.cabinetProseHandleBuilt(h.plugin), 0, "no endless repaint loop");
+  repaints.length = 0;
+  h.caches.delete("kid2.md");
+  h.files.delete("kid2.md");
+  h.plugin.navGroupsTreeBumpGeneration();
+  h.plugin.navGroupsTreeEnsureBuilt();
+  assert.deepEqual(repaints.sort(), ["pane-a", "pane-b"]);
+  assert.equal(H.cabinetProseHandleBuilt(h.plugin), 0);
+  resetProse();
+});
+
+test("same-path reparent repaints both views and failed repaints retry", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/a.md": areaNote("[[area]]"),
+    "Areas/b.md": areaNote("[[area]]"),
+    "kid.md": proseNote("[[Areas/a]]", { title: "Kid" }),
+  });
+  warm(h.plugin);
+  registerProse(h.plugin);
+  H.cabinetProseAppliesFor(h.plugin, { path: "Areas/a.md", species: "area" });
+  const repaints = [];
+  let failAOnce = true;
+  const viewA = { name: "a", dom: {} };
+  const viewB = { name: "b", dom: {} };
+  const stackA = { isConnected: true, dispatchEvent: () => true, ownerDocument: { defaultView: {} } };
+  const stackB = { isConnected: true, dispatchEvent: () => true, ownerDocument: { defaultView: {} } };
+  H.propertyCardCabinetRegisterMount(h.plugin, viewA, "Areas/a.md", stackA, () => {
+    if (failAOnce) {
+      failAOnce = false;
+      repaints.push("a-fail");
+      return false;
+    }
+    repaints.push("a");
+    return true;
+  });
+  H.propertyCardCabinetRegisterMount(h.plugin, viewB, "Areas/a.md", stackB, () => { repaints.push("b"); return true; });
+  h.setCache("kid.md", proseNote("[[Areas/a]]", { title: "Kid", summary: "Dek v2" }));
+  h.plugin.navGroupsTreeHandleChanged({ path: "kid.md" }, h.caches.get("kid.md"));
+  h.plugin.navGroupsTreeEnsureBuilt();
+  assert.equal(H.cabinetProseHandleBuilt(h.plugin), 1, "both siblings repaint on dek change");
+  assert.ok(repaints.includes("b"), `sibling mounts repaint together, got ${JSON.stringify(repaints)}`);
+  assert.ok(repaints.includes("a-fail"), `failed mount attempted, got ${JSON.stringify(repaints)}`);
+  assert.equal(H.cabinetProseHandleBuilt(h.plugin), 1, "failed mount retries while sibling stays quiet");
+  assert.equal(H.cabinetProseHandleBuilt(h.plugin), 0, "no endless loop after retry");
+  resetProse();
+});
+
+test("late cold mounts, stack replacement, and release cleanup reconcile once", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "kid.md": proseNote("[[Areas/work]]", { title: "Kid" }),
+  });
+  registerProse(h.plugin);
+  assert.equal(h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md"), null);
+  const repaints = [];
+  const view = { name: "late", dom: {} };
+  const stack = { isConnected: true, dispatchEvent: () => true, ownerDocument: { defaultView: {} } };
+  H.propertyCardCabinetRegisterMount(h.plugin, view, "Areas/work.md", stack, () => { repaints.push("late"); return true; });
+  assert.equal(H.cabinetProseHandleBuilt(h.plugin), 0, "cold first paint has no cabinet");
+  warm(h.plugin);
+  assert.deepEqual(repaints, ["late"], "late mount gains cabinet once warm via built");
+  assert.equal(H.cabinetProseHandleBuilt(h.plugin), 0);
+  const stack2 = { isConnected: true, dispatchEvent: () => true, ownerDocument: { defaultView: {} } };
+  H.propertyCardCabinetRegisterMount(h.plugin, view, "Areas/work.md", stack2, () => { repaints.push("replaced"); return true; });
+  assert.equal(H.cabinetProseHandleBuilt(h.plugin), 1, "replaced stack repaints");
+  assert.equal(H.cabinetProseHandleBuilt(h.plugin), 0);
+  H.propertyCardCabinetMountsReleasePlugin(h.plugin);
+  assert.equal(H.cabinetProseHandleBuilt(h.plugin), 0, "released mounts stay quiet");
+  resetProse();
+});
+
+test("title, alias, and summary edits invalidate signatures and bodies", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "a.md": proseNote("[[Areas/work]]", { title: "Alpha", summary: "Old dek" }),
+    "b.md": proseNote("[[Areas/work]]", { title: "Beta", summary: "Same" }),
+  });
+  warm(h.plugin);
+  registerProse(h.plugin);
+  H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" });
+  const beforeKey = H.cabinetProsePaintKeyFor(h.plugin, "Areas/work.md");
+  const beforeHome = h.plugin.homeCardFootExtra("Areas/work.md", null).cabinetDigest;
+  h.setCache("a.md", proseNote("[[Areas/work]]", { title: "Alpha Renamed", summary: "Old dek" }));
+  h.plugin.navGroupsTreeHandleChanged({ path: "a.md" }, h.caches.get("a.md"));
+  h.plugin.navGroupsTreeEnsureBuilt();
+  const afterTitleKey = H.cabinetProsePaintKeyFor(h.plugin, "Areas/work.md");
+  assert.notEqual(beforeKey, afterTitleKey, "same-path title change invalidates paint key");
+  assert.notEqual(beforeHome, h.plugin.homeCardFootExtra("Areas/work.md", null).cabinetDigest);
+  const childrenAfterTitle = h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md");
+  assert.deepEqual(childrenAfterTitle.map((row) => row.path), ["a.md", "b.md"], "ring order preserved");
+  h.setCache("a.md", proseNote("[[Areas/work]]", { title: null, alias: "Aliased", summary: "Old dek" }));
+  h.plugin.navGroupsTreeHandleChanged({ path: "a.md" }, h.caches.get("a.md"));
+  h.plugin.navGroupsTreeEnsureBuilt();
+  const afterAliasKey = H.cabinetProsePaintKeyFor(h.plugin, "Areas/work.md");
+  assert.notEqual(afterTitleKey, afterAliasKey, "alias fallback change invalidates");
+  h.setCache("b.md", proseNote("[[Areas/work]]", { title: "Beta", summary: "New dek" }));
+  h.plugin.navGroupsTreeHandleChanged({ path: "b.md" }, h.caches.get("b.md"));
+  h.plugin.navGroupsTreeEnsureBuilt();
+  const afterSummaryKey = H.cabinetProsePaintKeyFor(h.plugin, "Areas/work.md");
+  assert.notEqual(afterAliasKey, afterSummaryKey, "summary-only change invalidates");
+  const doc = {
+    createElement: (tag) => new FakeNode(tag, doc),
+    createTextNode: (text) => ({ nodeType: 3, textContent: String(text), parentNode: null }),
+  };
+  const container = new FakeNode("div", doc);
+  H.cabinetProseBuildBody(h.plugin, { doc, path: "Areas/work.md", container });
+  const items = container.children.filter((node) => node.tag === "ul")[0]?.children || [];
+  const byHref = new Map();
+  for (const item of items) {
+    const link = item.children.find((node) => node.tag === "a");
+    byHref.set(link.attrs["data-href"], item);
+  }
+  assert.match(byHref.get("b.md").children.find((node) => node.tag === "span").textContent, /New dek/);
+  h.setCache("b.md", proseNote("[[Areas/work]]", { title: "Beta", summary: null }));
+  h.plugin.navGroupsTreeHandleChanged({ path: "b.md" }, h.caches.get("b.md"));
+  h.plugin.navGroupsTreeEnsureBuilt();
+  const afterRemovalKey = H.cabinetProsePaintKeyFor(h.plugin, "Areas/work.md");
+  assert.notEqual(afterSummaryKey, afterRemovalKey, "summary removal invalidates");
+  const unchangedKey = H.cabinetProsePaintKeyFor(h.plugin, "Areas/work.md");
+  h.setCache("b.md", proseNote("[[Areas/work]]", { title: "Beta", summary: null }));
+  h.plugin.navGroupsTreeHandleChanged({ path: "b.md" }, h.caches.get("b.md"));
+  h.plugin.navGroupsTreeEnsureBuilt();
+  assert.equal(H.cabinetProsePaintKeyFor(h.plugin, "Areas/work.md"), unchangedKey, "unchanged display keeps signature");
+  resetProse();
+});
+
 class FakeNode {
   constructor(tag, doc) {
     this.tag = tag;

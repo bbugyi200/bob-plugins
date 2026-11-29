@@ -966,34 +966,139 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   check("threshold-development-album-records-open-at-one", developmentRecords?.expanded === true
     && developmentRecords?.appliedCount === 1, developmentRecords || probes.get("development-album"));
   const bobSpec = lib.THRESHOLD_CASES.find((row) => row.key === "bob");
-  await openAndSettleExpectedCard(client, bobSpec, "live", "bob project card before Closed group check");
-  // bob.md stores its closed projects under the writer's `- **Closed**` group
-  // label. Those rows stay out of the open count (the header leads with
-  // `4 open · 4 closed`) and render inside that stored group; the generated
-  // Closed peek appears only for closed rows the stored catalog omits.
-  const bobClosedGroupSource = `(() => {
+  const bobClosedFoldSource = `(() => {
     const view = app.workspace.activeLeaf?.view;
     const panels = Array.from(document.querySelectorAll('[data-cabinet-kind="projects"]'));
     const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path)
       || panels.find((node) => node.isConnected && node.closest?.("[data-card-kind]"));
     const head = panel?.querySelector?.(".bob-cabinet-toggle") || null;
+    const visible = (node) => {
+      if (!node?.getBoundingClientRect) return false;
+      const rect = node.getBoundingClientRect(); const style = getComputedStyle(node);
+      return rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden";
+    };
     const text = String(panel?.innerText || "");
     const rows = (pattern) => Array.from(new Set(text.match(pattern) || [])).sort();
+    const storedToggle = panel?.querySelector?.(".bob-projects-stored-closed-toggle") || null;
+    const storedList = storedToggle?.closest?.("li")?.querySelector?.("ul, ol") || null;
+    const storedRows = Array.from(storedList?.querySelectorAll?.(":scope > li") || storedList?.querySelectorAll?.("li") || []);
     return { found: Boolean(panel), source: panel?.getAttribute("data-cabinet-source") || null,
       headText: String(head?.textContent || "").replace(/\\s+/g, " ").trim(),
       openRows: rows(/Open project \\d+/g), closedRows: rows(/Closed project \\d+/g),
-      closedGroupLabel: Array.from(panel?.querySelectorAll?.("strong, b") || [])
-        .some((node) => String(node.textContent || "").trim() === "Closed")
-        || /(^|\\n)\\s*Closed\\s*(\\n|$)/.test(text),
-      generatedPeek: Boolean(panel?.querySelector?.(".bob-projects-closed-toggle")),
+      storedToggle: Boolean(storedToggle),
+      expanded: storedToggle?.getAttribute("aria-expanded") === "true",
+      storedVisible: storedRows.filter(visible).length, storedTotal: storedRows.length,
+      generatedPeek: Boolean(panel?.querySelector?.(".bob-projects-closed")),
       panelText: text.replace(/\\s+/g, " ").trim().slice(0, 240) };
   })()`;
-  const bobClosedGroup = await settleEvaluate(client, bobClosedGroupSource,
-    (value) => value?.found === true && value?.closedRows?.length === 4, "Bob stored Closed group painted", 8_000);
-  check("threshold-bob-closed-group-outside-open-count", bobClosedGroup.found
-    && /4 open · 4 closed/.test(bobClosedGroup.headText) && !/nested/.test(bobClosedGroup.headText)
-    && bobClosedGroup.openRows.length === 4 && bobClosedGroup.closedRows.length === 4
-    && bobClosedGroup.closedGroupLabel && !bobClosedGroup.generatedPeek, bobClosedGroup);
+  for (const mode of ["live", "reading"]) {
+    await openAndSettleExpectedCard(client, bobSpec, mode, `bob project card before Closed fold check (${mode})`);
+    const collapsed = await settleEvaluate(client, bobClosedFoldSource,
+      (value) => value?.found === true && value?.storedToggle === true, `Bob stored Closed fold mounted (${mode})`, 8_000);
+    check(`threshold-bob-closed-fold-collapsed-${mode}`, collapsed.found
+      && /4 open · 4 closed/.test(collapsed.headText) && !/nested/.test(collapsed.headText)
+      && collapsed.openRows.length === 4 && collapsed.storedTotal === 4 && collapsed.storedVisible <= 2
+      && collapsed.expanded === false && collapsed.generatedPeek === false, collapsed);
+    await client.evaluate(`(() => {
+      const view = app.workspace.activeLeaf?.view;
+      const panels = Array.from(document.querySelectorAll('[data-cabinet-kind="projects"]'));
+      const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path)
+        || panels.find((node) => node.isConnected && node.closest?.("[data-card-kind]"));
+      panel?.querySelector?.(".bob-projects-stored-closed-toggle")?.click?.();
+      return true;
+    })()`);
+    const expanded = await settleEvaluate(client, bobClosedFoldSource,
+      (value) => value?.found === true && value?.expanded === true && value?.storedVisible === 4,
+      `Bob stored Closed fold expanded (${mode})`, 8_000);
+    check(`threshold-bob-closed-fold-expanded-${mode}`, expanded.found
+      && expanded.openRows.length === 4 && expanded.storedVisible === 4 && expanded.expanded === true, expanded);
+    await client.evaluate(`(() => {
+      const view = app.workspace.activeLeaf?.view;
+      const panels = Array.from(document.querySelectorAll('[data-cabinet-kind="projects"]'));
+      const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path)
+        || panels.find((node) => node.isConnected && node.closest?.("[data-card-kind]"));
+      panel?.querySelector?.(".bob-projects-stored-closed-toggle")?.click?.();
+      return true;
+    })()`);
+    const recollapsed = await settleEvaluate(client, bobClosedFoldSource,
+      (value) => value?.found === true && value?.expanded === false && value?.storedVisible <= 2,
+      `Bob stored Closed fold recollapsed (${mode})`, 8_000);
+    check(`threshold-bob-closed-fold-recollapsed-${mode}`, recollapsed.found
+      && recollapsed.storedVisible <= 2 && recollapsed.expanded === false, recollapsed);
+  }
+  const proseParent = lib.THRESHOLD_CASES.find((row) => row.key === "sase-blog-contents");
+  await openAndSettleExpectedCard(client, proseParent, "live", "prose parent before two-pane check");
+  const proseCountSource = `(() => {
+    const view = app.workspace.activeLeaf?.view;
+    const panels = Array.from(document.querySelectorAll('[data-cabinet-kind="prose"]'));
+    const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path)
+      || panels.find((node) => node.isConnected && node.closest?.("[data-card-kind]"));
+    const body = panel?.querySelector?.(".bob-cabinet-provider-content, .bob-cabinet-content") || panel;
+    return { found: Boolean(panel),
+      linkCount: body?.querySelectorAll?.("a.internal-link")?.length || 0,
+      text: String(body?.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 400) };
+  })()`;
+  const proseBefore = await settleEvaluate(client, proseCountSource,
+    (value) => value?.found === true && value?.linkCount >= 1, "prose parent cabinet painted", 8_000);
+  check("threshold-prose-two-pane-same-parent-before", proseBefore.found && proseBefore.linkCount >= 1, proseBefore);
+  const extraPath = "sase_blog_contents_extra.md";
+  await client.evaluate(`(async () => {
+    const file = ${JSON.stringify(proseParent.path)};
+    const extra = ${JSON.stringify(extraPath)};
+    if (app.vault.getAbstractFileByPath(extra)) return true;
+    await app.vault.create(extra, ${JSON.stringify('---\ntype: "[[prose]]"\nparent: "[[sase_blog_contents]]"\n---\n\n# Extra\n\nExtra body.\n')});
+    return true;
+  })()`);
+  const proseAfterAddLive = await settleEvaluate(client, proseCountSource,
+    (value) => value?.found === true && value?.linkCount === proseBefore.linkCount + 1,
+    "prose parent gains second child in live", 10_000);
+  check("threshold-prose-two-pane-same-parent-live", proseAfterAddLive.found
+    && proseAfterAddLive.linkCount === proseBefore.linkCount + 1, { before: proseBefore, after: proseAfterAddLive });
+  await openAndSettleExpectedCard(client, proseParent, "reading", "prose parent in reading after add");
+  const proseAfterAddReading = await settleEvaluate(client, proseCountSource,
+    (value) => value?.found === true && value?.linkCount === proseBefore.linkCount + 1,
+    "prose parent gains second child in reading", 10_000);
+  check("threshold-prose-two-pane-same-parent-reading", proseAfterAddReading.found
+    && proseAfterAddReading.linkCount === proseBefore.linkCount + 1, { before: proseBefore, after: proseAfterAddReading });
+  await client.evaluate(`(async () => {
+    const extra = ${JSON.stringify(extraPath)};
+    const file = app.vault.getAbstractFileByPath(extra);
+    if (file) await app.vault.delete(file);
+    return true;
+  })()`);
+  await openAndSettleExpectedCard(client, proseParent, "live", "prose parent after extra removal");
+  const proseAfterRemove = await settleEvaluate(client, proseCountSource,
+    (value) => value?.found === true && value?.linkCount === proseBefore.linkCount,
+    "prose parent loses extra child", 10_000);
+  check("threshold-prose-two-pane-same-parent-remove", proseAfterRemove.found
+    && proseAfterRemove.linkCount === proseBefore.linkCount, { before: proseBefore, after: proseAfterRemove });
+  const grandchildPath = lib.THRESHOLD_PATHS.proseGrandchild;
+  const grandchildBefore = await client.evaluate(`(async () => {
+    const file = app.vault.getAbstractFileByPath(${JSON.stringify(grandchildPath)});
+    return file ? await app.vault.read(file) : null;
+  })()`);
+  await client.evaluate(`(async () => {
+    const file = app.vault.getAbstractFileByPath(${JSON.stringify(grandchildPath)});
+    if (!file) return false;
+    await app.vault.modify(file, ${JSON.stringify('---\ntype: "[[prose]]"\nparent: "[[sase_blog_contents]]"\ntitle: "Renamed title"\nsummary: "New dek"\n---\n\n# Renamed title\n\nNew dek body.\n')});
+    return true;
+  })()`);
+  const proseAfterMeta = await settleEvaluate(client, proseCountSource,
+    (value) => value?.found === true && /Renamed title/.test(value?.text || "") && /New dek/.test(value?.text || ""),
+    "prose child metadata refreshes cabinet", 10_000);
+  check("threshold-prose-child-metadata-refresh", proseAfterMeta.found
+    && /Renamed title/.test(proseAfterMeta.text || "") && /New dek/.test(proseAfterMeta.text || ""), proseAfterMeta);
+  await client.evaluate(`(async () => {
+    const file = app.vault.getAbstractFileByPath(${JSON.stringify(grandchildPath)});
+    if (!file) return false;
+    await app.vault.modify(file, ${JSON.stringify(grandchildBefore)});
+    return true;
+  })()`);
+  const proseAfterRestore = await settleEvaluate(client, proseCountSource,
+    (value) => value?.found === true && !/Renamed title/.test(value?.text || ""),
+    "prose child metadata restores", 10_000);
+  check("threshold-prose-child-metadata-restore", proseAfterRestore.found
+    && !/Renamed title/.test(proseAfterRestore.text || ""), proseAfterRestore);
   for (const [key, expectedCount] of [["movies", 12], ["eat", 106]]) {
     const records = probes.get(key)?.panels?.find((row) => row.kind === "records");
     check(`threshold-${key}-records-count-and-closed`, records?.expanded === false

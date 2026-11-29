@@ -6,6 +6,8 @@ try {
     Object.assign(module.exports.helpers, {
       PROJECTS_CARD_CLOSED_STATES,
       PROJECTS_CLOSED_PEEK_COUNT,
+      PROJECTS_STORED_CLOSED_CLASS,
+      PROJECTS_STORED_CLOSED_TOGGLE_CLASS,
       projectsCardStateOf,
       projectsCardIsClosed,
       projectsCardIsCountedBlocked,
@@ -38,6 +40,9 @@ try {
       projectsPaintCallout,
       projectsPaintStandalone,
       projectsCleanCatalogDom,
+      projectsStoredClosedGroups,
+      projectsStoredClosedOwnText,
+      projectsPaintStoredClosedGroups,
       notebookCatalogAnchorExcluded,
       notebookCatalogFragmentRender,
       notebookFrontmatterEnd,

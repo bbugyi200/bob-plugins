@@ -1211,6 +1211,114 @@ test("notebookCatalogFragmentRender never throws and gates on cache frontmatter"
   assert.equal(notebookCatalogFragmentRender(root, { sourcePath: "body.md", containerEl: container }, "anything", null), true);
 });
 
+test("stored Closed group folds render-only with a two-row peek", () => {
+  const doc = makeDoc();
+  const openRow = (target, title) => el(doc, "li", {}, [
+    el(doc, "strong", {}, [el(doc, "a", { class: "internal-link", "data-href": target }, [title])]), ` — ${title}.`]);
+  const closedRow = (target, title) => el(doc, "li", {}, [
+    el(doc, "strong", {}, [el(doc, "a", { class: "internal-link", "data-href": target }, [title])]), " — done."]);
+  const closedKids = ["zeta", "eta", "theta", "orphan"].map((target) => closedRow(target, target));
+  const closedGroup = el(doc, "li", {}, [
+    el(doc, "strong", {}, ["Closed"]),
+    el(doc, "ul", {}, closedKids),
+  ]);
+  const callout = el(doc, "div", { class: "callout", "data-callout": "projects" }, [
+    el(doc, "div", { class: "callout-title" }, ["Projects"]),
+    el(doc, "div", { class: "callout-content" }, [
+      el(doc, "ul", {}, [
+        openRow("alpha", "Alpha"),
+        openRow("beta", "Beta"),
+        openRow("gamma", "Gamma"),
+        openRow("delta", "Delta"),
+        closedGroup,
+      ]),
+    ]),
+  ]);
+  const root = el(doc, "div", {}, [callout]);
+  const closedEntries = ["zeta", "eta", "theta"].map((stem) =>
+    project({ path: `${stem}.md`, stem, state: "done", criterion: null, parent: "body.md", children: [],
+      closed_on: "2026-11-10", tasks: { open: 0, shown: 0, today: 0 } }));
+  closedEntries.push(project({ path: "orphan.md", stem: "orphan", state: "canceled", criterion: null,
+    parent: "body.md", children: [], closed_on: null, tasks: { open: 0, shown: 0, today: 0 } }));
+  const openEntries = ["alpha", "beta", "gamma", "delta"].map((stem) =>
+    project({ path: `${stem}.md`, stem, parent: "body.md", children: [] }));
+  const rep = report([...openEntries, ...closedEntries], catalog());
+  const files = new Map([...openEntries, ...closedEntries].map((entry) => [entry.path, { path: entry.path }]));
+  files.set("body.md", { path: "body.md" });
+  const folds = new Map();
+  const options = {
+    sourcePath: "body.md",
+    hostPath: "body.md",
+    state: { report: rep, today: "2026-11-12", stale: false, refreshing: false, syncBusy: false },
+    catalog: catalog(),
+    hue: "aqua",
+    metadataCache: {
+      getFirstLinkpathDest: (target) => files.get(`${target}.md`) || null,
+      getFileCache: () => ({ headings: [{ level: 1, heading: "H1" }] }),
+    },
+    vault: { getAbstractFileByPath: (filePath) => files.get(filePath) || null },
+    handlers: {
+      retry() {}, sync() {}, copy() {},
+      toggleClosed: (folded) => { folds.set("closed:body.md", Boolean(folded)); },
+      toggleChild() {},
+    },
+    folds,
+  };
+  const beforeHtml = root.textContent;
+  helpers.projectsPaintCallout(callout, options);
+  const toggle = callout.querySelector(".bob-projects-stored-closed-toggle");
+  assert.ok(toggle, "stored Closed disclosure renders");
+  assert.equal(toggle.textContent, "Closed · 4");
+  assert.equal(toggle.getAttribute("aria-expanded"), "false", "defaults folded");
+  const nestedLis = Array.from(closedGroup.querySelectorAll("li"));
+  assert.equal(nestedLis.length, 4, "stored group keeps all four rows");
+  const hiddenFolded = nestedLis.filter((li) => li.getAttribute("hidden") !== null || /display:\s*none/.test(li.getAttribute("style") || ""));
+  assert.equal(hiddenFolded.length, 2, "folded peek hides all but two");
+  assert.match(callout.querySelector(".bob-projects-tally-full").textContent, /4 open.*4 closed/);
+  toggle.fire("click");
+  helpers.projectsPaintCallout(callout, options);
+  const expandedToggle = callout.querySelector(".bob-projects-stored-closed-toggle");
+  assert.equal(expandedToggle.getAttribute("aria-expanded"), "true");
+  const hiddenExpanded = Array.from(closedGroup.querySelectorAll("li"))
+    .filter((li) => li.getAttribute("hidden") !== null || /display:\s*none/.test(li.getAttribute("style") || ""));
+  assert.equal(hiddenExpanded.length, 0, "expanding exposes all four closed rows");
+  expandedToggle.fire("keydown", { key: " " });
+  helpers.projectsPaintCallout(callout, options);
+  assert.equal(callout.querySelector(".bob-projects-stored-closed-toggle").getAttribute("aria-expanded"), "false");
+  assert.ok(!callout.querySelector(".bob-projects-closed"), "no generated peek when all closed are stored");
+  assert.equal(callout.querySelectorAll("li").length, root.querySelectorAll("li").length, "source rows preserved");
+});
+
+test("stored Closed fold handles zero-open hosts without rewriting source", () => {
+  const doc = makeDoc();
+  const closedGroup = el(doc, "li", {}, [
+    el(doc, "strong", {}, ["Closed"]),
+    el(doc, "ul", {}, [
+      el(doc, "li", {}, [el(doc, "a", { class: "internal-link", "data-href": "only-closed" }, ["Only"])]),
+    ]),
+  ]);
+  const callout = el(doc, "div", { class: "callout", "data-callout": "projects" }, [
+    el(doc, "div", { class: "callout-title" }, ["Projects"]),
+    el(doc, "div", { class: "callout-content" }, [el(doc, "ul", {}, [closedGroup])]),
+  ]);
+  const only = project({ path: "only-closed.md", stem: "only-closed", state: "done", parent: "body.md", children: [] });
+  const rep = report([only], catalog());
+  const files = new Map([["only-closed.md", { path: "only-closed.md" }], ["body.md", { path: "body.md" }]]);
+  const folds = new Map();
+  const options = {
+    sourcePath: "body.md", hostPath: "body.md",
+    state: { report: rep, today: "2026-11-12", stale: false },
+    catalog: catalog(), hue: "aqua",
+    metadataCache: { getFirstLinkpathDest: (target) => files.get(`${target}.md`) || null, getFileCache: () => null },
+    vault: { getAbstractFileByPath: (p) => files.get(p) || null },
+    handlers: { toggleClosed: (folded) => { folds.set("closed:body.md", Boolean(folded)); }, toggleChild() {} },
+    folds,
+  };
+  helpers.projectsPaintCallout(callout, options);
+  assert.ok(callout.querySelector(".bob-projects-stored-closed-toggle"), "single closed row still folds");
+  assert.match(callout.querySelector(".bob-projects-tally-full").textContent, /0 open.*1 closed/);
+});
+
 test("CSS uses pane container wrapping, scoped projects hue, and keyboard outlines", () => {
   const css = fs.readFileSync(path.join(__dirname, "../plugins/bob-ledger-tools/styles.css"), "utf8");
   assert.match(css, /@container bob-projects \(max-width: 440px\)/);

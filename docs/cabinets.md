@@ -51,6 +51,13 @@ nested`. Records leads with the integer on the stored `[!records]` head. Open
 or closed is session-only view state: never frontmatter, never a vault write,
 and never a bob spawn. An explicit session choice always wins over config.
 
+The writer's `- **Closed**` group stays in place inside Projects: its rows
+keep their order, links, and decorations, and no generated group duplicates
+them. The group folds render-only, default folded, with the existing two-row
+peek; expanding shows every closed row and collapsing restores the peek. The
+control carries accurate `aria-expanded`, preserves focus, survives repaint,
+and fails open with the stored group visible.
+
 A threshold rule decides the cabinet's first paint in a session. Its result is
 latched until the config changes; a later count change does not re-fold the
 cabinet while it is being read. Fixed `open` and `closed` rules are not
@@ -138,7 +145,11 @@ tree index and stands in for no callout, so never generate a `## Prose`
 section for it. A card painted before the index first warms gains its Prose
 cabinet once the index builds. While a vault change has the index rebuilding,
 a repainted card keeps the children it last saw rather than flashing the
-cabinet away.
+cabinet away. Every mounted view of the same parent repaints together when
+children are added, removed, or reparented; a failed repaint retries without
+an endless loop. Title, first-alias, and one-line summary edits invalidate the
+derived digest and the rendered link/dek, so mounted area, project, and prose
+hosts update without touching the parent.
 
 Fail-open is total: Source mode, embeds, hover previews, canvas, print,
 mobile, a failed mount, uncertain evidence, and any denied context show the

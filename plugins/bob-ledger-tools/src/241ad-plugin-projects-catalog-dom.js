@@ -6,6 +6,8 @@ const PROJECTS_CHIPS_CLASS = "bob-projects-chips";
 const PROJECTS_STATUS_CLASS = "bob-projects-status";
 const PROJECTS_HEADER_CLASS = "bob-projects-header";
 const PROJECTS_CLOSED_CLASS = "bob-projects-closed";
+const PROJECTS_STORED_CLOSED_CLASS = "bob-projects-stored-closed";
+const PROJECTS_STORED_CLOSED_TOGGLE_CLASS = "bob-projects-stored-closed-toggle";
 const PROJECTS_CHILDREN_CLASS = "bob-projects-children";
 const PROJECTS_ANCHOR_CLASS = "bob-projects-anchor";
 const PROJECTS_CRITERION_CLASS = "bob-projects-criterion";
@@ -228,6 +230,221 @@ function projectsPaintClosed(host, closedRows, context) {
   });
 }
 
+function projectsStoredClosedNestedList(li) {
+  try {
+    const kids = Array.from(li?.childNodes || li?.children || []);
+    for (const kid of kids) {
+      try {
+        const tag = String(kid?.tagName || kid?.nodeName || "").toUpperCase();
+        if (tag === "UL" || tag === "OL") return kid;
+      } catch (_) {}
+    }
+    try {
+      return li?.querySelector?.("ul") || li?.querySelector?.("ol") || null;
+    } catch (_) {
+      return null;
+    }
+  } catch (_) {
+    return null;
+  }
+}
+
+function projectsStoredClosedOwnText(li) {
+  try {
+    const kids = Array.from(li?.childNodes || li?.children || []);
+    let text = "";
+    const walk = (node) => {
+      try {
+        if (!node) return;
+        try {
+          if (notebookDomHasClass(node, PROJECTS_STORED_CLOSED_CLASS)
+            || notebookDomHasClass(node, PROJECTS_STORED_CLOSED_TOGGLE_CLASS)
+            || notebookDomHasClass(node, PROJECTS_CHIPS_CLASS)
+            || notebookDomHasClass(node, PROJECTS_CHILDREN_CLASS)
+            || notebookDomHasClass(node, PROJECTS_CLOSED_CLASS)) {
+            return;
+          }
+        } catch (_) {}
+        const tag = String(node?.tagName || node?.nodeName || "").toUpperCase();
+        if (tag === "UL" || tag === "OL") return;
+        if (node.nodeType === 3) {
+          text += typeof node.nodeValue === "string" ? node.nodeValue : String(node.textContent || "");
+          return;
+        }
+        if (node.nodeType && node.nodeType !== 1) return;
+        const children = node.childNodes || node.children || [];
+        if (!children.length && node !== li && typeof node.textContent === "string") {
+          text += node.textContent;
+          return;
+        }
+        for (const child of children) walk(child);
+      } catch (_) {}
+    };
+    for (const kid of kids) {
+      try {
+        const tag = String(kid?.tagName || kid?.nodeName || "").toUpperCase();
+        if (tag === "UL" || tag === "OL") continue;
+        walk(kid);
+      } catch (_) {}
+    }
+    return text;
+  } catch (_) {
+    try {
+      return notebookLiOwnText(li);
+    } catch (_) {
+      return "";
+    }
+  }
+}
+
+function projectsStoredClosedGroups(root) {
+  const groups = [];
+  try {
+    const all = Array.from(root?.querySelectorAll?.("li") || []);
+    for (const li of all) {
+      try {
+        if (!li || notebookDomHasClass(li, "bob-projects-mini")) continue;
+        if (notebookLiOwnLink(li)) continue;
+        const own = projectsStoredClosedOwnText(li);
+        if (!own || own.trim() !== "Closed") continue;
+        const list = projectsStoredClosedNestedList(li);
+        if (!list) continue;
+        let rowLis = [];
+        try {
+          rowLis = Array.from(list.children || []).filter((node) => {
+            try {
+              return String(node?.tagName || node?.nodeName || "").toUpperCase() === "LI";
+            } catch (_) {
+              return false;
+            }
+          });
+        } catch (_) {
+          rowLis = [];
+        }
+        if (!rowLis.length) {
+          try {
+            rowLis = Array.from(list.querySelectorAll?.("li") || []);
+          } catch (_) {
+            rowLis = [];
+          }
+        }
+        if (!rowLis.length) continue;
+        groups.push({ groupLi: li, list, rows: rowLis });
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return groups;
+}
+
+function projectsPaintStoredClosedGroups(content, context) {
+  try {
+    const groups = projectsStoredClosedGroups(content);
+    if (!groups.length) return false;
+    const folded = projectsCardIsClosedFolded(context?.folds, context?.hostPath);
+    for (const group of groups) {
+      try {
+        const groupLi = group.groupLi;
+        const list = group.list;
+        const rows = group.rows;
+        const key = JSON.stringify([rows.length, folded]);
+        const chrome = albumReplaceChrome(groupLi, PROJECTS_STORED_CLOSED_CLASS, key, (host, doc) => {
+          const button = albumAppendText(doc, host, "button", PROJECTS_STORED_CLOSED_TOGGLE_CLASS,
+            `Closed · ${rows.length}`,
+            folded ? `Show ${rows.length} closed projects.` : `Hide closed projects.`);
+          if (button) {
+            button.setAttribute("data-focus-key", "closed");
+            button.setAttribute("aria-expanded", folded ? "false" : "true");
+            notebookBindAction(button, () => {
+              try {
+                context?.handlers?.toggleClosed?.(!folded);
+              } catch (_) {}
+            });
+          }
+        });
+        try {
+          if (chrome && list && chrome.parentNode === groupLi && list.parentNode === groupLi) {
+            const kids = Array.from(groupLi.children || groupLi.childNodes || []);
+            const chromeIdx = kids.indexOf(chrome);
+            const listIdx = kids.indexOf(list);
+            if (chromeIdx > listIdx && listIdx !== -1) {
+              groupLi.insertBefore(chrome, list);
+            }
+          }
+        } catch (_) {}
+        try {
+          const peek = PROJECTS_CLOSED_PEEK_COUNT;
+          for (let index = 0; index < rows.length; index += 1) {
+            const row = rows[index];
+            const hide = folded && index >= peek;
+            try {
+              if (hide) {
+                try {
+                  row.setAttribute?.("data-bob-closed-collapsed", "true");
+                } catch (_) {}
+                try {
+                  if (row.style && typeof row.style === "object") {
+                    row.style.display = "none";
+                  } else if (typeof row.setAttribute === "function") {
+                    const prev = row.getAttribute?.("style") || "";
+                    if (!/display\s*:\s*none/.test(prev)) {
+                      row.setAttribute("style", (prev ? `${prev}; ` : "") + "display: none");
+                    }
+                  }
+                } catch (_) {}
+                try {
+                  row.setAttribute?.("hidden", "");
+                } catch (_) {}
+                try {
+                  row.setAttribute?.("aria-hidden", "true");
+                } catch (_) {}
+              } else {
+                try {
+                  row.removeAttribute?.("data-bob-closed-collapsed");
+                } catch (_) {}
+                try {
+                  if (row.style && typeof row.style === "object") {
+                    try {
+                      row.style.display = "";
+                    } catch (_) {}
+                  }
+                  try {
+                    const current = row.getAttribute?.("style") || "";
+                    if (/display\s*:\s*none/.test(current)) {
+                      const cleaned = current.replace(/display\s*:\s*none\s*;?/g, "").trim().replace(/;{2,}/g, ";").replace(/^;|;$/g, "").trim();
+                      if (cleaned) row.setAttribute("style", cleaned);
+                      else row.removeAttribute?.("style");
+                    }
+                  } catch (_) {}
+                } catch (_) {}
+                try {
+                  row.removeAttribute?.("hidden");
+                } catch (_) {}
+                try {
+                  row.removeAttribute?.("aria-hidden");
+                } catch (_) {}
+              }
+            } catch (_) {}
+          }
+        } catch (_) {
+          try {
+            for (const row of rows) {
+              try {
+                row.removeAttribute?.("hidden");
+              } catch (_) {}
+              try {
+                if (row.style) row.style.display = "";
+              } catch (_) {}
+            }
+          } catch (_) {}
+        }
+      } catch (_) {}
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 function projectsPaintStatus(host, model, handlers) {
   return albumReplaceChrome(host, PROJECTS_STATUS_CLASS, model.message || model.action || model.copy ? JSON.stringify(model) : "", (node, doc) => {
     node.setAttribute("role", "status");
@@ -338,6 +555,11 @@ function projectsPaintCallout(callout, context) {
   } else {
     notebookRemovePainted(closedHost, PROJECTS_CLOSED_CLASS);
   }
+  try {
+    projectsPaintStoredClosedGroups(content, context);
+  } catch (_) {
+    // Fail-open: a failed enhancement leaves the stored group visible.
+  }
   // The redundant native callout title stays hidden (see styles.css); the
   // painted header below carries the accessible heading instead.
   projectsPaintStatus(content, projectsCardStatus(context.state, context.sourcePath), context.handlers);
@@ -372,8 +594,36 @@ function projectsCleanCatalogDom(root) {
   notebookRemovePainted(root, PROJECTS_STATUS_CLASS);
   notebookRemovePainted(root, PROJECTS_HEADER_CLASS);
   notebookRemovePainted(root, PROJECTS_CLOSED_CLASS);
+  notebookRemovePainted(root, PROJECTS_STORED_CLOSED_CLASS);
   notebookRemovePainted(root, PROJECTS_CHILDREN_CLASS);
   notebookRemovePainted(root, PROJECTS_ANCHOR_CLASS);
+  try {
+    for (const li of root.querySelectorAll?.("li") || []) {
+      try {
+        if (li.hasAttribute?.("data-bob-closed-collapsed")) li.removeAttribute("data-bob-closed-collapsed");
+      } catch (_) {}
+      try {
+        li.removeAttribute?.("hidden");
+      } catch (_) {}
+      try {
+        li.removeAttribute?.("aria-hidden");
+      } catch (_) {}
+      try {
+        if (li.style && typeof li.style === "object") {
+          try {
+            li.style.display = "";
+          } catch (_) {}
+        } else {
+          const current = li.getAttribute?.("style") || "";
+          if (/display\s*:\s*none/.test(current)) {
+            const cleaned = current.replace(/display\s*:\s*none\s*;?/g, "").trim();
+            if (cleaned) li.setAttribute("style", cleaned);
+            else li.removeAttribute?.("style");
+          }
+        }
+      } catch (_) {}
+    }
+  } catch (_) {}
   for (const callout of projectsFindCallouts(root)) {
     if (notebookDomAttr(callout, "data-bob-projects-card")) {
       for (const name of ["data-bob-projects-card", "data-root-hue", "data-stale"]) {
