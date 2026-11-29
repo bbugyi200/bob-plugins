@@ -249,9 +249,13 @@ function cabinetProseHandleBuilt(plugin) {
   }
 }
 
-function cabinetProseResetForTests() {
+function cabinetProseClearLastDigests() {
   try { cabinetProseLastDigests.clear(); } catch (_) {}
   return true;
+}
+
+function cabinetProseResetForTests() {
+  return cabinetProseClearLastDigests();
 }
 
 // Register the prose provider for one plugin instance. Idempotent per
@@ -300,6 +304,10 @@ function cabinetProseRegisterProvider(plugin) {
       try {
         if (typeof onBuiltRelease === "function") onBuiltRelease();
       } catch (_) {}
+      // A later plugin generation can mount a host while the tree index is
+      // cold. Its OnBuilt repaint must not mistake a prior generation's
+      // digest for content that this mount has already painted.
+      if (ok) cabinetProseClearLastDigests();
       try {
         if (plugin.cabinetProseUnregister === release) plugin.cabinetProseUnregister = null;
       } catch (_) {}

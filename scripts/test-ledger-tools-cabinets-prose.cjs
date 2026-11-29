@@ -296,6 +296,34 @@ test("empty ring and cold index give no cabinet, then the cabinet mounts after w
   resetProse();
 });
 
+test("a new plugin generation repaints a previously painted child after its index warms", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "kid.md": proseNote("[[Areas/work]]", { title: "Kid" }),
+  });
+  warm(h.plugin);
+  registerProse(h.plugin);
+  H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" });
+
+  const repaints = [];
+  const view = { name: "reloaded", dom: {} };
+  const stack = { isConnected: true, dispatchEvent: () => true, ownerDocument: { defaultView: {} } };
+  H.propertyCardCabinetRegisterMount(h.plugin, view, "Areas/work.md", stack, () => {
+    repaints.push("Areas/work.md");
+    return true;
+  });
+
+  const release = h.plugin.cabinetProseUnregister;
+  assert.equal(typeof release, "function");
+  assert.equal(release(), true);
+  assert.deepEqual(h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md").map((row) => row.path), ["kid.md"]);
+  registerProse(h.plugin);
+  assert.equal(H.cabinetProseHandleBuilt(h.plugin), 1);
+  assert.deepEqual(repaints, ["Areas/work.md"]);
+  resetProse();
+});
+
 test("species gating: no cabinet on notebook, ref, or day cards", () => {
   resetProse();
   const h = makeHarness({
