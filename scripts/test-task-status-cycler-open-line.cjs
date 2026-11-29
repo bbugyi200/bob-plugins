@@ -202,6 +202,44 @@ function wrapEditor(text, cursor) {
   return editor;
 }
 
+function registeredOpenNoteCommands() {
+  const commands = new Map();
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.enterVimInsertMode = () => {};
+  plugin.addCommand = (spec) => commands.set(spec.id, spec);
+  plugin.registerEvent = () => {};
+  plugin.registerChildBulletInputListeners = () => {};
+  plugin.registerCyclerReqTyping = () => {};
+  plugin.registerCyclerDrawerTyping = () => {};
+  plugin.registerOpenLineScaffoldPrune = () => {};
+  plugin.registerPomodoroBulletToggleInputListeners = () => {};
+  plugin.registerCountedTaskCycleInputListeners = () => {};
+  plugin.registerCyclerMailCloseClickGuard = () => {};
+  plugin.app = {
+    workspace: {
+      on: () => ({}),
+      onLayoutReady: () => {},
+      offref: () => {},
+      getActiveViewOfType: () => null,
+    },
+    vault: { on: () => ({}) },
+  };
+  plugin.onload();
+  return commands;
+}
+
+function runRegisteredNoteCommand(commandId, text, cursor = { line: 0, ch: 8 }) {
+  const command = registeredOpenNoteCommands().get(commandId);
+  assert.ok(command, `missing registered command ${commandId}`);
+  const editor = wrapEditor(text, cursor);
+  const view = Object.assign(new MarkdownView(), {
+    editor,
+    file: { path: "bob.md" },
+  });
+  assert.equal(command.editorCheckCallback(false, editor, view), true);
+  return { text: editor.getValue(), cursor: editor.getCursor() };
+}
+
 for (const unit of ["\t", "  "]) {
   const label = unit === "\t" ? "tab" : "two-space";
   test(`headline o/O with every child zone (${label} indent)`, () => {
@@ -400,6 +438,53 @@ test("Ctrl+Shift+O command opens at the task home and still opens outside tasks"
   assert.equal(outside.getValue(), "plain prose\n\t- ");
   assert.equal(plugin.flushOpenLineScaffold("blur"), true);
   assert.equal(outside.getValue(), "plain prose");
+});
+
+test("registered legacy and note commands run the same planner once", () => {
+  const bugShape = [
+    "- [/] #task Fix bank note completion! ^fix-bank-note-cmpl",
+    "\t- 🪢 **LINKED FROM:** [[#^b]] (verified by)",
+    "\t- ![[img/x.png|400]]",
+    "\t- 🛠️ **WORK LOG**",
+    "\t\t- *2026-11-29 09:00* — 25m",
+  ].join("\n");
+  const reqOwner = [
+    "- [ ] #task Ship",
+    "\t- [ ] required",
+    "\t- 🛠️ **WORK LOG**",
+  ].join("\n");
+  const plainBullet = "- plain bullet\n- sibling";
+  const cases = [bugShape, reqOwner, plainBullet];
+
+  for (const text of cases) {
+    const legacy = runRegisteredNoteCommand("open-child-bullet-line-below", text);
+    const current = runRegisteredNoteCommand("open-task-note", text);
+    assert.deepEqual(legacy, current, text);
+    assert.equal(legacy.text.split("\n").filter((line) => line.trim() === "-").length, 1);
+  }
+
+  const bug = runRegisteredNoteCommand("open-child-bullet-line-below", bugShape);
+  assert.match(bug.text, /!\[\[img\/x\.png\|400\]\]\n\t- \n\t- 🛠️ \*\*WORK LOG\*\*/);
+  assert.deepEqual(bug.cursor, { line: 3, ch: 3 });
+  const req = runRegisteredNoteCommand("open-child-bullet-line-below", reqOwner);
+  assert.match(req.text, /\t- \[ \] required\n\t- \*\*Notes\*\*\n\t\t- \n\t- 🛠️/);
+  const outside = runRegisteredNoteCommand("open-child-bullet-line-below", plainBullet);
+  assert.match(outside.text, /^- plain bullet\n\t- \n- sibling$/);
+});
+
+test("registered note commands check task headlines in Vim normal and insert modes", () => {
+  for (const commandId of ["open-child-bullet-line-below", "open-task-note"]) {
+    const command = registeredOpenNoteCommands().get(commandId);
+    for (const mode of ["normal", "insert"]) {
+      const editor = wrapEditor("- [ ] #task Ship", { line: 0, ch: 8 });
+      const view = Object.assign(new MarkdownView(), {
+        editor,
+        file: { path: "bob.md" },
+      });
+      editor.emit("vim-mode-change", { mode });
+      assert.equal(command.editorCheckCallback(true, editor, view), true, `${commandId}: ${mode}`);
+    }
+  }
 });
 
 test("each managed line redirects to the owner's note slot", () => {

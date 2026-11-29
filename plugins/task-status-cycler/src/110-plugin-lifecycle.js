@@ -42,10 +42,10 @@ class TaskStatusCyclerPlugin extends Plugin {
 
     this.addCommand({
       id: "open-child-bullet-line-below",
-      name: "Open child bullet line below",
+      name: "Open note in task (legacy Ctrl+Shift+O id)",
       editorCheckCallback: (checking, editor, view) =>
         this.runTaskSettleAwareCommand(checking, editor, () =>
-          this.handleOpenChildBulletLineCommand(checking, editor, view, "below")),
+          this.handleOpenTaskNoteCommand(checking, editor, view)),
     });
 
     this.addCommand({
@@ -53,7 +53,7 @@ class TaskStatusCyclerPlugin extends Plugin {
       name: "Open child bullet line above",
       editorCheckCallback: (checking, editor, view) =>
         this.runTaskSettleAwareCommand(checking, editor, () =>
-          this.handleOpenChildBulletLineCommand(checking, editor, view, "above")),
+          this.handleOpenChildBulletLineCommand(checking, editor, view)),
     });
 
     this.addCommand({

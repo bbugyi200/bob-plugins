@@ -19602,10 +19602,10 @@ class TaskStatusCyclerPlugin extends Plugin {
 
     this.addCommand({
       id: "open-child-bullet-line-below",
-      name: "Open child bullet line below",
+      name: "Open note in task (legacy Ctrl+Shift+O id)",
       editorCheckCallback: (checking, editor, view) =>
         this.runTaskSettleAwareCommand(checking, editor, () =>
-          this.handleOpenChildBulletLineCommand(checking, editor, view, "below")),
+          this.handleOpenTaskNoteCommand(checking, editor, view)),
     });
 
     this.addCommand({
@@ -19613,7 +19613,7 @@ class TaskStatusCyclerPlugin extends Plugin {
       name: "Open child bullet line above",
       editorCheckCallback: (checking, editor, view) =>
         this.runTaskSettleAwareCommand(checking, editor, () =>
-          this.handleOpenChildBulletLineCommand(checking, editor, view, "above")),
+          this.handleOpenChildBulletLineCommand(checking, editor, view)),
     });
 
     this.addCommand({
@@ -26601,35 +26601,6 @@ class TaskStatusCyclerVimMixin {
     this.applyVimOpenLine(cm, "above");
   }
 
-  handleVimOpenChildBulletLineBelow(cm) {
-    if (
-      !cm ||
-      typeof cm.getCursor !== "function" ||
-      typeof cm.getLine !== "function" ||
-      typeof cm.replaceRange !== "function" ||
-      typeof cm.setCursor !== "function"
-    ) {
-      return;
-    }
-
-    const cursor = cm.getCursor();
-    if (!cursor || typeof cursor.line !== "number") {
-      return;
-    }
-
-    const lineText = cm.getLine(cursor.line) || "";
-    const childPrefix = getChildBulletOpenLinePrefix(lineText);
-    const targetLine = cursor.line + 1;
-    const targetCh = childPrefix.length;
-
-    cm.replaceRange("\n" + childPrefix, {
-      line: cursor.line,
-      ch: lineText.length,
-    });
-    cm.setCursor(targetLine, targetCh);
-    this.enterVimInsertMode(cm);
-  }
-
   handleVimOpenChildBulletLineAbove(cm) {
     if (
       !cm ||
@@ -27939,7 +27910,7 @@ class TaskStatusCyclerCommandsMixin {
     return this.toggleActivePlainBulletFormat(editor, bulletToggle);
   }
 
-  handleOpenChildBulletLineCommand(checking, editor, view, direction) {
+  handleOpenChildBulletLineCommand(checking, editor, view) {
     if (!(view instanceof MarkdownView)) {
       return false;
     }
@@ -27953,11 +27924,7 @@ class TaskStatusCyclerCommandsMixin {
       return true;
     }
 
-    if (direction === "above") {
-      this.handleVimOpenChildBulletLineAbove(cm);
-    } else {
-      this.handleVimOpenChildBulletLineBelow(cm);
-    }
+    this.handleVimOpenChildBulletLineAbove(cm);
     return true;
   }
 

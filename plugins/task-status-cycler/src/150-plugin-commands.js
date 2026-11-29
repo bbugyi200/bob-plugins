@@ -171,7 +171,7 @@ class TaskStatusCyclerCommandsMixin {
     return this.toggleActivePlainBulletFormat(editor, bulletToggle);
   }
 
-  handleOpenChildBulletLineCommand(checking, editor, view, direction) {
+  handleOpenChildBulletLineCommand(checking, editor, view) {
     if (!(view instanceof MarkdownView)) {
       return false;
     }
@@ -185,11 +185,7 @@ class TaskStatusCyclerCommandsMixin {
       return true;
     }
 
-    if (direction === "above") {
-      this.handleVimOpenChildBulletLineAbove(cm);
-    } else {
-      this.handleVimOpenChildBulletLineBelow(cm);
-    }
+    this.handleVimOpenChildBulletLineAbove(cm);
     return true;
   }
 

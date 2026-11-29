@@ -784,35 +784,6 @@ class TaskStatusCyclerVimMixin {
     this.applyVimOpenLine(cm, "above");
   }
 
-  handleVimOpenChildBulletLineBelow(cm) {
-    if (
-      !cm ||
-      typeof cm.getCursor !== "function" ||
-      typeof cm.getLine !== "function" ||
-      typeof cm.replaceRange !== "function" ||
-      typeof cm.setCursor !== "function"
-    ) {
-      return;
-    }
-
-    const cursor = cm.getCursor();
-    if (!cursor || typeof cursor.line !== "number") {
-      return;
-    }
-
-    const lineText = cm.getLine(cursor.line) || "";
-    const childPrefix = getChildBulletOpenLinePrefix(lineText);
-    const targetLine = cursor.line + 1;
-    const targetCh = childPrefix.length;
-
-    cm.replaceRange("\n" + childPrefix, {
-      line: cursor.line,
-      ch: lineText.length,
-    });
-    cm.setCursor(targetLine, targetCh);
-    this.enterVimInsertMode(cm);
-  }
-
   handleVimOpenChildBulletLineAbove(cm) {
     if (
       !cm ||

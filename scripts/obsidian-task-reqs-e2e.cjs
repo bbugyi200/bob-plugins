@@ -32,6 +32,10 @@ const TASKS_DATA = {
   },
 };
 const HOTKEYS = {
+  // Mirror the live vault: Ctrl+Shift+O is bound to this legacy command id,
+  // which must remain routed through the task note planner.
+  "task-status-cycler:open-child-bullet-line-below": [{ modifiers: ["Ctrl", "Shift"], key: "O" }],
+  "task-status-cycler:open-child-bullet-line-above": [],
   "task-status-cycler:toggle-task-checkbox-marker": [{ modifiers: ["Ctrl"], key: "]" }],
   "task-status-cycler:cycle-task-status-backward": [{ modifiers: ["Alt"], key: "[" }],
   "task-status-cycler:cycle-task-status-forward": [{ modifiers: ["Alt"], key: "]" }],
@@ -41,8 +45,8 @@ const HOTKEYS = {
   // The split command owns Ctrl+Shift+T in the vault; move Obsidian's
   // default reopen-pane chord out of the way in this isolated profile too.
   "workspace:undo-close-pane": [{ modifiers: ["Ctrl", "Shift"], key: "E" }],
-  // Vim owns Ctrl+O for file-aware jump history; move Quick Switcher aside.
-  "switcher:open": [{ modifiers: ["Ctrl", "Shift"], key: "O" }],
+  // The live vault does not bind Quick Switcher to Ctrl+Shift+O.
+  "switcher:open": [],
   // No Ctrl+Shift+P entry: it is also Obsidian's default command-palette
   // chord, so the owner-card scenario runs the nav command by id instead.
 };
@@ -176,6 +180,65 @@ const VIM_CASES = [
     caret: [0, 8],
     keys: ["Escape", "o", "Escape"],
     expect: { doc: "- [ ] #task Ship" },
+  },
+  {
+    name: "vim Ctrl+Shift+O on linked image lands after the embed",
+    autopair: true,
+    doc: [
+      "- [/] #task Fix bank note completion! ^fix-bank-note-cmpl",
+      "\t- 🪢 **LINKED FROM:** [[#^b]] (verified by)",
+      "\t- ![[img/x.png|400]]",
+      "\t- 🛠️ **WORK LOG**",
+      "\t\t- *2026-11-29 09:00* — 25m",
+    ].join("\n"),
+    caret: [0, 8],
+    keys: ["Escape", { key: "O", modifiers: CTRL | SHIFT }],
+    expect: {
+      doc: [
+        "- [/] #task Fix bank note completion! ^fix-bank-note-cmpl",
+        "\t- 🪢 **LINKED FROM:** [[#^b]] (verified by)",
+        "\t- ![[img/x.png|400]]",
+        "\t- ",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-11-29 09:00* — 25m",
+      ].join("\n"),
+      caret: [3, 3],
+    },
+  },
+  {
+    name: "vim Ctrl+Shift+O creates Notes for a req owner",
+    autopair: true,
+    doc: "- [ ] #task Ship\n\t- [ ] required\n\t- 🛠️ **WORK LOG**",
+    caret: [0, 8],
+    keys: ["Escape", { key: "O", modifiers: CTRL | SHIFT }],
+    expect: {
+      doc: "- [ ] #task Ship\n\t- [ ] required\n\t- **Notes**\n\t\t- \n\t- 🛠️ **WORK LOG**",
+      caret: [3, 4],
+    },
+  },
+  {
+    name: "vim insert Ctrl+Shift+O on linked image lands after the embed",
+    autopair: true,
+    doc: [
+      "- [/] #task Fix bank note completion! ^fix-bank-note-cmpl",
+      "\t- 🪢 **LINKED FROM:** [[#^b]] (verified by)",
+      "\t- ![[img/x.png|400]]",
+      "\t- 🛠️ **WORK LOG**",
+      "\t\t- *2026-11-29 09:00* — 25m",
+    ].join("\n"),
+    caret: [0, 8],
+    keys: [{ key: "O", modifiers: CTRL | SHIFT }],
+    expect: {
+      doc: [
+        "- [/] #task Fix bank note completion! ^fix-bank-note-cmpl",
+        "\t- 🪢 **LINKED FROM:** [[#^b]] (verified by)",
+        "\t- ![[img/x.png|400]]",
+        "\t- ",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-11-29 09:00* — 25m",
+      ].join("\n"),
+      caret: [3, 3],
+    },
   },
   {
     name: "vim Ctrl+Shift+O on a screencast block files inside Notes",
@@ -960,6 +1023,16 @@ function selfTest() {
   if (altBracket.windowsVirtualKeyCode !== 219 || altBracket.text) throw new Error("Alt+[ chord payload changed");
   const ctrlShiftEnter = keyPayload({ key: "Enter", modifiers: CTRL | SHIFT });
   if (ctrlShiftEnter.windowsVirtualKeyCode !== 13 || ctrlShiftEnter.text) throw new Error("Ctrl+Shift+Enter chord payload changed");
+  const legacyChord = JSON.stringify([{ modifiers: ["Ctrl", "Shift"], key: "O" }]);
+  const chordOwners = Object.entries(HOTKEYS).filter(([, bindings]) =>
+    JSON.stringify(bindings) === legacyChord,
+  );
+  if (JSON.stringify(HOTKEYS["task-status-cycler:open-child-bullet-line-below"]) !== legacyChord) {
+    throw new Error("HOTKEYS must mirror the live legacy Ctrl+Shift+O binding");
+  }
+  if (chordOwners.length !== 1 || chordOwners[0][0] !== "task-status-cycler:open-child-bullet-line-below") {
+    throw new Error("Ctrl+Shift+O must have exactly one owner in HOTKEYS");
+  }
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bob-task-reqs-e2e-self-"));
   try {
     const configHome = path.join(temp, "xdg");
