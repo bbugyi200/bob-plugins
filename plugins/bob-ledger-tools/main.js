@@ -75971,8 +75971,10 @@ function propertyCardCabinetHostRevealNavigation(plugin, event) {
     const root = active?.previewMode?.containerEl || active?.containerEl;
     const panel = root?.querySelector?.(`.${PROPERTY_CARD_CABINET_STACK_CLASS} [data-cabinet-kind="${kind}"][data-cabinet-source="${activePath}"]`)
       || root?.querySelector?.(`[data-cabinet-kind="${kind}"][data-cabinet-source="${activePath}"]`);
-    const storedRegion = root?.querySelector?.(`.bob-cabinet-absorbed[data-callout="${kind}"]`);
-    if (panel && storedRegion && propertyCardCabinetHostReveal(panel, activePath, kind)) {
+    // A closed, lazy cabinet may not have claimed its stored section yet. A
+    // same-note heading link still targets the mounted cabinet, so open it
+    // before Obsidian scrolls to the now-redundant stored heading.
+    if (panel && propertyCardCabinetHostReveal(panel, activePath, kind)) {
       event.preventDefault?.();
       event.stopPropagation?.();
       return true;
@@ -127050,8 +127052,9 @@ function cabinetProseHandleBuilt(plugin) {
         if (!mountPath) continue;
         const current = cabinetProseReadChildren(plugin, mountPath);
         const digest = cabinetProseDigestOf(current);
-        const last = cabinetProseLastDigests.get(mountPath) || "";
-        if (digest === last) continue;
+        const hasLast = cabinetProseLastDigests.has(mountPath);
+        const last = hasLast ? cabinetProseLastDigests.get(mountPath) : "";
+        if ((hasLast && digest === last) || (!hasLast && !digest)) continue;
         try {
           if (digest) cabinetProseLastDigests.set(mountPath, digest);
           else cabinetProseLastDigests.delete(mountPath);
@@ -127105,6 +127108,12 @@ function cabinetProseRegisterProvider(plugin) {
       if (typeof plugin.navGroupsTreeOnChange === "function") {
         onChangeRelease = plugin.navGroupsTreeOnChange(() => {
           try {
+            // A card can repaint while the index is cold and temporarily lose
+            // this derived cabinet. Mark every known host stale so the next
+            // completed build restores it even when membership is unchanged.
+            for (const path of cabinetProseLastDigests.keys()) {
+              cabinetProseLastDigests.set(path, null);
+            }
             if (typeof plugin.navGroupsTreeScheduleWarm === "function") plugin.navGroupsTreeScheduleWarm();
           } catch (_) {}
         });

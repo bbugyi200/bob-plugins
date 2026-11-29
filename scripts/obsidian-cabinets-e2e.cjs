@@ -763,12 +763,21 @@ async function findInEditor(client, query) {
   await sleep(250);
   const focused = await client.evaluate(`(() => {
     const view = app.workspace.activeLeaf?.view;
-    const editor = view?.editor?.cm?.dom;
-    const input = editor?.querySelector?.(".cm-panel.cm-search input")
-      || editor?.querySelector?.(".document-search-container input, .cm-textfield");
+    const scope = view?.contentEl || view?.containerEl || document;
+    const inputs = Array.from(new Set([
+      ...Array.from(scope?.querySelectorAll?.("input") || []),
+      ...Array.from(document.querySelectorAll("input") || []),
+    ])).filter((node) => !node.closest?.(".metadata-container, .metadata-property, .metadata-properties"));
+    const input = scope?.querySelector?.(".cm-panel.cm-search input, .document-search-container input, .cm-search input")
+      || inputs.find((node) => /search/i.test([
+        node.type, node.placeholder, node.getAttribute("aria-label"), node.title,
+        String(node.className || ""), String(node.parentElement?.className || ""),
+      ].join(" ")))
+      || inputs.find((node) => node.closest?.(".cm-panel.cm-search, .document-search-container"));
     if (!input) return { ok: false, path: view?.file?.path || null,
-      inputs: Array.from(editor?.querySelectorAll?.("input") || []).slice(0, 8).map((node) => ({
-        placeholder: node.placeholder, className: String(node.className || ""), aria: node.getAttribute("aria-label"),
+      inputs: inputs.slice(0, 12).map((node) => ({
+        placeholder: node.placeholder, type: node.type, className: String(node.className || ""),
+        parentClass: String(node.parentElement?.className || ""), aria: node.getAttribute("aria-label"),
       })) };
     input.focus();
     if (typeof input.select === "function") input.select();
@@ -820,6 +829,9 @@ async function placeEditorOnNeedle(client, needle) {
 }
 
 async function openOutlinePane(client, expectedHeading, notePath) {
+  // Outline stays bound to its original Markdown leaf when another note is
+  // activated. Reopen it for each target so we don't click stale headings.
+  await closeOutlinePane(client);
   await client.evaluate(`(() => { app.workspace.rightSplit?.expand?.(); return true; })()`);
   return settleEvaluate(client, `(async () => {
     const markdownLeaf = (app.workspace.getLeavesOfType("markdown") || [])
@@ -864,7 +876,10 @@ async function closeOutlinePane(client) {
 function cabinetHeadViewportSource(kind) {
   return `(() => {
     const view = app.workspace.activeLeaf?.view;
-    const root = view?.previewMode?.containerEl || view?.contentEl || view?.containerEl;
+    const mode = view?.getMode?.() === "preview" ? "reading"
+      : view?.getState?.().source ? "source" : "live";
+    const root = mode === "reading" ? (view?.previewMode?.containerEl || view?.containerEl)
+      : (view?.contentEl || view?.containerEl);
     const panel = root?.querySelector?.(${JSON.stringify(`[data-cabinet-kind="${kind}"]`)});
     const head = panel?.querySelector?.(".bob-cabinet-head") || panel?.querySelector?.(".bob-cabinet-toggle");
     if (!head) return { found: false, expanded: false, inViewport: false };
@@ -924,10 +939,14 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   const developmentRecords = probes.get("development-album")?.panels?.find((row) => row.kind === "records");
   check("threshold-development-album-records-open-at-one", developmentRecords?.expanded === true
     && developmentRecords?.appliedCount === 1, developmentRecords || probes.get("development-album"));
-  await openAndProbe(client, lib.THRESHOLD_PATHS.bob, "live");
+  const bobSpec = lib.THRESHOLD_CASES.find((row) => row.key === "bob");
+  await openAndSettleExpectedCard(client, bobSpec, "live", "bob project card before closed-fold check");
   const bobClosedFold = await client.evaluate(`(() => {
     const view = app.workspace.activeLeaf?.view;
-    const root = view?.previewMode?.containerEl || view?.contentEl || view?.containerEl;
+    const mode = view?.getMode?.() === "preview" ? "reading"
+      : view?.getState?.().source ? "source" : "live";
+    const root = mode === "reading" ? (view?.previewMode?.containerEl || view?.containerEl)
+      : (view?.contentEl || view?.containerEl);
     const button = root?.querySelector?.('.bob-property-card-cabinets [data-cabinet-kind="projects"] .bob-projects-closed-toggle');
     return { found: Boolean(button), expanded: button?.getAttribute("aria-expanded") === "true", label: String(button?.textContent || "").trim() };
   })()`);
@@ -1569,9 +1588,14 @@ async function run(args) {
       return true;
     })()`);
     const judgeAlbum = async (mode) => {
-      await openAndProbe(client, lib.PATHS.album, mode);
+      const albumSpec = lib.SPECS.find((row) => row.path === lib.PATHS.album);
+      await openAndSettleExpectedCard(client, albumSpec, mode, `eat ${mode} card before threshold fail-open check`);
+      await settleProbe(client, (value) => value?.path === lib.PATHS.album && value?.mode === mode
+        && value?.cardPresent && value?.cardKind === "album"
+        && value?.panels?.some((panel) => panel.kind === "records"),
+      `eat ${mode} Records cabinet before threshold fail-open check`, 10_000);
       let row = null;
-      for (let round = 0; round < 4; round += 1) {
+      for (let round = 0; round < 8; round += 1) {
         await scrollAlbum("end");
         await sleep(400);
         row = await refreshProbe(client);
@@ -1691,7 +1715,15 @@ async function run(args) {
       }, true);
       return true;
     })()`);
-    if (navigationTarget) await clickSelector(client, 'a.internal-link[href*="#Projects"]');
+    if (navigationTarget) await client.evaluate(`(() => {
+      const view = app.workspace.activeLeaf?.view;
+      const root = view?.previewMode?.containerEl || view?.containerEl;
+      const link = Array.from(root?.querySelectorAll?.("a.internal-link") || []).find((node) =>
+        (node.getAttribute("href") || "").includes("#Projects")
+        && String(node.textContent || "").includes("Jump to Projects"));
+      link?.click();
+      return Boolean(link);
+    })()`);
     const navigationClick = await client.evaluate("window.__bobCabinetNavigationClick || null");
     probe = await settleProbe(client, (value) => value?.path === lib.PATHS.area
       && value?.panels?.find((row) => row.kind === "projects")?.expanded === true,

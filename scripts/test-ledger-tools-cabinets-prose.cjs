@@ -324,6 +324,30 @@ test("a new plugin generation repaints a previously painted child after its inde
   resetProse();
 });
 
+test("a stable child digest repaints mounted hosts after the tree index is invalidated", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "kid.md": proseNote("[[Areas/work]]", { title: "Kid" }),
+  });
+  warm(h.plugin);
+  registerProse(h.plugin);
+  H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" });
+
+  const repaints = [];
+  const view = { name: "stable", dom: {} };
+  const stack = { isConnected: true, dispatchEvent: () => true, ownerDocument: { defaultView: {} } };
+  H.propertyCardCabinetRegisterMount(h.plugin, view, "Areas/work.md", stack, () => {
+    repaints.push("Areas/work.md");
+    return true;
+  });
+
+  h.plugin.navGroupsTreeBumpGeneration();
+  h.plugin.navGroupsTreeEnsureBuilt();
+  assert.deepEqual(repaints, ["Areas/work.md"]);
+  resetProse();
+});
+
 test("species gating: no cabinet on notebook, ref, or day cards", () => {
   resetProse();
   const h = makeHarness({

@@ -144,13 +144,14 @@ function pluginFor({ path, dest = {}, root, cm = {}, renderer = {} }) {
   };
 }
 
-function hostPanel(kind, path) {
+function hostPanel(kind, path, { includeAbsorbed = true } = {}) {
   const toggle = el("button", { class: "bob-cabinet-toggle", "aria-expanded": "false" }, kind);
   const head = el("div", { class: "bob-cabinet-head" }).append(toggle);
   const panel = el("div", { "data-cabinet-kind": kind, "data-cabinet-source": path }).append(head);
   const absorbed = el("div", { class: "bob-cabinet-absorbed", "data-callout": kind });
   const stack = el("div", { class: "bob-property-card-cabinets" }).append(panel);
-  const root = el("div").append(stack, absorbed);
+  const root = el("div").append(stack);
+  if (includeAbsorbed) root.append(absorbed);
   return { root, panel, toggle, head, absorbed };
 }
 
@@ -194,6 +195,19 @@ test("a same-note #Projects link and an Outline Projects item reveal the host ca
   assert.equal(H.propertyCardCabinetHostRevealNavigation(plugin, paneEvent), true);
   assert.equal(paneEvent.defaultPrevented, true);
   assert.equal(toggle.clicked, 1);
+});
+
+test("a same-note #Records link opens a mounted lazy cabinet before it claims its stored section", () => {
+  const { root, toggle, head } = hostPanel("records", "eat.md", { includeAbsorbed: false });
+  const plugin = pluginFor({ path: "eat.md", dest: { eat: { path: "eat.md" } }, root });
+  const link = el("a", { class: "internal-link", href: "eat#Records", "data-href": "eat#Records" }, "Jump to Records");
+  root.append(link);
+
+  const event = clickEvent(link);
+  assert.equal(H.propertyCardCabinetHostRevealNavigation(plugin, event), true);
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(toggle.clicked, 1);
+  assert.equal(head.scrolled, true);
 });
 
 test("#Records, eat#Records, and an Outline Records item call the Records reveal", () => {
