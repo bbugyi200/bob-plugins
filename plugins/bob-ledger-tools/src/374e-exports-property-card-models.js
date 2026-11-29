@@ -23,6 +23,8 @@ try {
       proseNoteCardModel,
       proseNoteCardBuildEl,
       proseNoteCardNumberingNode,
+      proseNoteCardAddSummaryNode,
+      proseNoteCardSectionSummary,
       proseNoteCardLeafStubIndices,
       proseNoteCardRoundedWords,
       proseNoteCardWordLabel,

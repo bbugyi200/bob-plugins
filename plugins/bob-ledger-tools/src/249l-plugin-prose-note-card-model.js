@@ -92,6 +92,7 @@ function proseNoteCardModel(input = {}) {
       initial: proseNoteCardInitial(title.text),
       dek: summary,
       summary,
+      summaryMissing: !summary,
       numbering,
       created: hasCreated ? frontmatter.created : null,
       createdPresent: hasCreated,

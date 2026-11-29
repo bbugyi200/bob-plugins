@@ -84,7 +84,12 @@ Child catalogs render as [cabinets](cabinets.md) above the Properties
 cabinet: Areas, Projects, Notebooks, Albums, and Prose, each starting closed
 with an honest summary. Projects leads with the open count
 (`4 open · 4 closed`); Areas, Notebooks, and Albums keep `N <noun>s · K
-nested`; Prose leads with `1 prose note` or `N prose notes`. `_` with one
+nested`; Prose leads with `1 prose note` or `N prose notes`. Each Prose row
+keeps the inline `link — summary` shape; a row without a summary ends in an
+inline `＋ Add summary` ghost that opens the child note and focuses `summary`.
+When any child lacks a summary the header carries a `⚠ no summary +N` chip
+(`N prose notes need a one-line summary`, problems `summary-missing:N`). `_`
+with one
 extra toggles it at once; with two or more it arms the numbered pick. A card
 whose only extra is Prose toggles it with a single `_`. The stored callouts
 stay in the note and show in Source mode and every fail-open context; Prose

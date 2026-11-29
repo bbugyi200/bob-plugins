@@ -2,6 +2,17 @@
 // filters Bob's cached values, rounds word counts, and paints text nodes.
 const PROSE_NOTE_CARD_OUTLINE_SLOT = "prose-outline";
 
+function proseNoteCardSectionSummary(section) {
+  try {
+    const summary = section && typeof section === "object" ? section.summary : null;
+    if (!summary || typeof summary !== "object") return "";
+    const text = typeof summary.text === "string" ? summary.text.trim() : "";
+    return text;
+  } catch (_) {
+    return "";
+  }
+}
+
 function proseNoteCardLeafStubIndices(sections) {
   const rows = Array.isArray(sections) ? sections : [];
   const indices = new Set();
@@ -254,6 +265,11 @@ function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
         const number = numbering && typeof section.number === "string" ? section.number : "";
         if (number) proseNoteCardCreateText(doc, rowNode, "span", "bob-prose-note-card-outline-number", number);
         proseNoteCardCreateText(doc, rowNode, "span", "bob-prose-note-card-outline-title", section.title || "");
+        const sectionSummary = proseNoteCardSectionSummary(section);
+        if (sectionSummary) {
+          const dek = proseNoteCardCreateText(doc, rowNode, "span", "bob-prose-note-card-outline-summary", sectionSummary);
+          try { dek.setAttribute("title", sectionSummary); } catch (_) {}
+        }
         const measure = stubIndices.has(index)
           ? "to write"
           : proseNoteCardWordLabel(typeof section.words === "number" ? section.words : null);

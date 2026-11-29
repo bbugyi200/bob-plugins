@@ -9,8 +9,9 @@ spelling) in desktop Reading view and Live Preview. When eligible, it
 replaces the in-document native Properties block. The **PROSE** kicker names
 the parent crumbs; the folio tile holds the title's initial (or the pilcrow
 icon). The title reads `title:`, then the first alias, then the verbatim
-file stem; the optional one-line `summary:` dek shows in italics. Absence
-of a dek is normal: no ghost, no nag.
+file stem; the required one-line `summary:` dek shows in italics. A missing
+summary shows a quiet `＋ Add summary` ghost where the dek would sit; clicking
+it opens the Property Editor on `summary`.
 
 When the file stem supplies the title, its tooltip says `Title from the file
 name — press = to set one`. The title uses Bob Prose's heading face only
@@ -39,7 +40,9 @@ its height while a snapshot is pending. A refusal shows Bob's message instead
 of empty measures. The foot lint chip counts Bob's findings. The Outline [cabinet](cabinets.md) is closed
 by default unless `cabinets:` opens it; `_` or a `to write` chip expands a bounded outline, followed by
 findings. Outline rows show Bob's number only when numbering is on, the
-de-numbered title, and `≈ words` or `to write`. A jump checks Bob's saved line
+de-numbered title, and `≈ words` or `to write`; a row whose section has a
+one-line section summary adds a second muted italic line with the full text in
+a tooltip. A section holding only its summary still shows `to write`. A jump checks Bob's saved line
 against the current buffer heading, then pairs by order with metadata-cache
 headings if the line no longer matches. Findings jump to their reported lines.
 An expanded empty Outline explains its state: it asks for Bob Prose when the

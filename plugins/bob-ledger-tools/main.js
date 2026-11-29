@@ -119224,6 +119224,7 @@ function proseNoteCardModel(input = {}) {
       initial: proseNoteCardInitial(title.text),
       dek: summary,
       summary,
+      summaryMissing: !summary,
       numbering,
       created: hasCreated ? frontmatter.created : null,
       createdPresent: hasCreated,
@@ -119254,6 +119255,21 @@ function proseNoteCardDomText(doc, node, value) {
   const text = value === null || value === undefined ? "" : String(value);
   if (text) node.appendChild(doc.createTextNode(text));
   return node;
+}
+
+function proseNoteCardAddSummaryNode(doc, model, options) {
+  if (!doc || typeof doc.createElement !== "function" || !model || model.summary) return null;
+  if (model.summaryMissing !== true && model.summary) return null;
+  const ghost = proseNoteCardDomEl(doc, "button", "bob-notebook-card-add-summary bob-prose-note-card-add-summary");
+  ghost.setAttribute("type", "button");
+  ghost.setAttribute("aria-label", "Add summary");
+  ghost.setAttribute("title", "Add a prose summary");
+  proseNoteCardDomText(doc, ghost, "＋ Add summary");
+  ghost.addEventListener?.("click", (event) => {
+    try { event?.preventDefault?.(); } catch (_) {}
+    try { options.onAddSummary?.(); } catch (_) {}
+  });
+  return ghost;
 }
 
 function proseNoteCardNumberingNode(doc, model, options) {
@@ -119314,6 +119330,18 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
       block.heading.setAttribute("title", "Title from the file name — press = to set one");
     }
     if (block.subtitle) block.subtitle.classList?.add?.("bob-prose-note-card-dek");
+    if (!block.subtitle) {
+      const ghost = proseNoteCardAddSummaryNode(doc, model, options);
+      if (ghost) {
+        try {
+          const main = block.heading?.parentNode?.parentNode || null;
+          if (main && typeof main.appendChild === "function") main.appendChild(ghost);
+          else block.element.appendChild(ghost);
+        } catch (_) {
+          block.element.appendChild(ghost);
+        }
+      }
+    }
     block.actions.appendChild(proseNoteCardNumberingNode(doc, model, options));
     card.appendChild(block.element);
 
@@ -119660,6 +119688,12 @@ class BobLedgerToolsProseNoteCardMixin {
     } catch (_) { return false; }
   }
 
+  proseNoteCardOpenSummary(path) {
+    const filePath = proseNoteCardPath(path);
+    if (!filePath || typeof this.openPropertyEditor !== "function") return false;
+    try { return this.openPropertyEditor({ filePath, key: "summary" }); } catch (_) { return false; }
+  }
+
   proseNoteCardOpenOptions(path, model, surface) {
     const sourcePath = proseNoteCardPath(path);
     const api = this.proseNoteCardEnsureApiSubscription();
@@ -119674,6 +119708,7 @@ class BobLedgerToolsProseNoteCardMixin {
       reducedMotion: propertyCardFootReducedMotion?.() === true,
       onToggleOutline: (next) => this.proseNoteCardSetExpanded(sourcePath, next),
       onToggleNumbering: () => this.proseNoteCardToggleNumbering(),
+      onAddSummary: () => { void this.proseNoteCardOpenSummary(sourcePath); },
       onJumpSection: (section, index) => this.proseNoteCardJumpSection(sourcePath, section, index),
       onJumpFinding: (line) => this.proseNoteCardJumpFinding(sourcePath, line),
       onLink: (target, event) => { void this.homeCardOpenPath?.(target, sourcePath, event); },
@@ -120275,6 +120310,17 @@ class BobLedgerToolsProseNoteCardFootMixin {
 // filters Bob's cached values, rounds word counts, and paints text nodes.
 const PROSE_NOTE_CARD_OUTLINE_SLOT = "prose-outline";
 
+function proseNoteCardSectionSummary(section) {
+  try {
+    const summary = section && typeof section === "object" ? section.summary : null;
+    if (!summary || typeof summary !== "object") return "";
+    const text = typeof summary.text === "string" ? summary.text.trim() : "";
+    return text;
+  } catch (_) {
+    return "";
+  }
+}
+
 function proseNoteCardLeafStubIndices(sections) {
   const rows = Array.isArray(sections) ? sections : [];
   const indices = new Set();
@@ -120527,6 +120573,11 @@ function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
         const number = numbering && typeof section.number === "string" ? section.number : "";
         if (number) proseNoteCardCreateText(doc, rowNode, "span", "bob-prose-note-card-outline-number", number);
         proseNoteCardCreateText(doc, rowNode, "span", "bob-prose-note-card-outline-title", section.title || "");
+        const sectionSummary = proseNoteCardSectionSummary(section);
+        if (sectionSummary) {
+          const dek = proseNoteCardCreateText(doc, rowNode, "span", "bob-prose-note-card-outline-summary", sectionSummary);
+          try { dek.setAttribute("title", sectionSummary); } catch (_) {}
+        }
         const measure = stubIndices.has(index)
           ? "to write"
           : proseNoteCardWordLabel(typeof section.words === "number" ? section.words : null);
@@ -127260,6 +127311,60 @@ function cabinetProseSummaryFor(count) {
   }
 }
 
+function cabinetProseMissingCount(plugin, children) {
+  try {
+    if (!Array.isArray(children)) return 0;
+    let missing = 0;
+    for (const child of children) {
+      try {
+        const childPath = child && typeof child.path === "string" ? child.path : "";
+        if (!childPath) continue;
+        if (!cabinetProseChildDek(plugin, childPath)) missing += 1;
+      } catch (_) {}
+    }
+    return missing;
+  } catch (_) {
+    return 0;
+  }
+}
+
+function cabinetProseAttentionFor(missing) {
+  try {
+    const total = Number(missing);
+    if (!Number.isInteger(total) || total <= 0) return null;
+    const title = total === 1
+      ? "1 prose note needs a one-line summary"
+      : `${total} prose notes need a one-line summary`;
+    return { icon: "⚠", word: "no summary", count: total, title };
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetProseProblemsFor(missing) {
+  try {
+    const total = Number(missing);
+    if (!Number.isInteger(total) || total <= 0) return "";
+    return `summary-missing:${total}`;
+  } catch (_) {
+    return "";
+  }
+}
+
+function cabinetProseOpenSummary(plugin, childPath, hostPath) {
+  try {
+    const target = typeof childPath === "string" ? childPath : "";
+    if (!target || !plugin) return false;
+    if (typeof plugin.apiNotebookOpenSummary === "function") {
+      void plugin.apiNotebookOpenSummary(target, typeof hostPath === "string" ? hostPath : "");
+      return true;
+    }
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
 // The provider applies result for one host card, or null when no cabinet
 // applies. Synchronous over the warmed index only: a host never seen warm
 // (cold index, no snapshot) or an empty ring returns null (no cabinet, no
@@ -127275,7 +127380,13 @@ function cabinetProseAppliesFor(plugin, context = {}) {
     const digest = cabinetProseDigestOf(children, plugin);
     if (!digest) return null;
     cabinetProseLastDigests.set(path, digest);
-    return { summary: cabinetProseSummaryFor(children.length), count: children.length };
+    const missing = cabinetProseMissingCount(plugin, children);
+    return {
+      summary: cabinetProseSummaryFor(children.length),
+      count: children.length,
+      attention: cabinetProseAttentionFor(missing),
+      problems: cabinetProseProblemsFor(missing),
+    };
   } catch (_) {
     return null;
   }
@@ -127396,6 +127507,26 @@ function cabinetProseBuildBody(plugin, options = {}) {
               else dekEl.textContent = ` — ${dek}`;
             } catch (_) {}
             row.appendChild(dekEl);
+          } catch (_) {}
+        } else {
+          try {
+            const ghost = doc.createElement("button");
+            try { ghost.setAttribute("class", "bob-cabinet-prose-add-summary"); } catch (_) {}
+            try { ghost.setAttribute("type", "button"); } catch (_) {}
+            try { ghost.setAttribute("aria-label", `Add summary to ${label}`); } catch (_) {}
+            try { ghost.setAttribute("title", "Open this prose note and edit its summary"); } catch (_) {}
+            try {
+              if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(ghost, "＋ Add summary");
+              else ghost.textContent = "＋ Add summary";
+            } catch (_) {}
+            try {
+              ghost.addEventListener?.("click", (event) => {
+                try { event?.preventDefault?.(); } catch (_) {}
+                try { event?.stopPropagation?.(); } catch (_) {}
+                cabinetProseOpenSummary(plugin, childPath, path);
+              });
+            } catch (_) {}
+            row.appendChild(ghost);
           } catch (_) {}
         }
         try { list.appendChild(row); } catch (_) {}
@@ -222382,6 +222513,8 @@ try {
       proseNoteCardModel,
       proseNoteCardBuildEl,
       proseNoteCardNumberingNode,
+      proseNoteCardAddSummaryNode,
+      proseNoteCardSectionSummary,
       proseNoteCardLeafStubIndices,
       proseNoteCardRoundedWords,
       proseNoteCardWordLabel,
@@ -222802,6 +222935,10 @@ try {
       cabinetProseDigestOf,
       cabinetProseReadChildren,
       cabinetProseSummaryFor,
+      cabinetProseMissingCount,
+      cabinetProseAttentionFor,
+      cabinetProseProblemsFor,
+      cabinetProseOpenSummary,
       cabinetProseAppliesFor,
       cabinetProsePaintKeyFor,
       cabinetProseChildDek,

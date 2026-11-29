@@ -479,3 +479,109 @@ test("the Prose Card subscribes once to api.prose v1 and only reads snapshots", 
   plugin.proseNoteCardUnbindApiSubscription();
   assert.equal(unsubscribes, 1);
 });
+
+test("a missing summary shows the shared ghost and routes to the summary field", () => {
+  const doc = miniDocument();
+  const missing = H.proseNoteCardModel({
+    path: "scripts/fixtures/note-cards/prose-no-summary.md",
+    frontmatter: fixtureFrontmatter("prose-no-summary.md"),
+  });
+  assert.equal(missing.summary, "");
+  assert.equal(missing.summaryMissing, true);
+  assert.equal(missing.dek, "");
+
+  const present = H.proseNoteCardModel({
+    path: "scripts/fixtures/note-cards/prose-with-title.md",
+    frontmatter: fixtureFrontmatter("prose-with-title.md"),
+  });
+  assert.equal(present.summaryMissing, false);
+  assert.match(present.summary, /short account/);
+
+  let added = 0;
+  const ghostCard = H.proseNoteCardBuildEl(doc, missing, {
+    onAddSummary: () => { added += 1; },
+  });
+  const ghost = tree(ghostCard).find((node) => node.classList?.contains("bob-prose-note-card-add-summary"));
+  assert.ok(ghost, "missing summary paints a ghost");
+  assert.equal(ghost.tagName, "BUTTON");
+  assert.equal(ghost.textContent, "＋ Add summary");
+  assert.equal(ghost.getAttribute("aria-label"), "Add summary");
+  // The ghost shares the Notebook Card ghost look instead of copying its CSS.
+  assert.ok(ghost.classList.contains("bob-notebook-card-add-summary"));
+  ghost.dispatch("click");
+  assert.equal(added, 1);
+
+  const fullCard = H.proseNoteCardBuildEl(doc, present, { onAddSummary: () => { added += 1; } });
+  const noGhost = tree(fullCard).find((node) => node.classList?.contains("bob-prose-note-card-add-summary"));
+  assert.equal(noGhost, undefined, "a set summary paints no ghost");
+  const dek = tree(fullCard).find((node) => node.classList?.contains("bob-prose-note-card-dek"));
+  assert.match(dek.textContent, /short account/);
+  assert.equal(added, 1);
+});
+
+test("the prose ghost opens the Property Editor on summary while = still focuses title", () => {
+  const opens = [];
+  const plugin = Object.create(H.BobLedgerToolsProseNoteCardMixin.prototype);
+  Object.assign(plugin, {
+    app: { commands: {} },
+    openPropertyEditor: (request) => { opens.push(request); return true; },
+  });
+  assert.equal(plugin.proseNoteCardOpenSummary("notes/Launch.md"), true);
+  assert.deepEqual(opens, [{ filePath: "notes/Launch.md", key: "summary" }]);
+  assert.equal(plugin.proseNoteCardOpenSummary(""), false);
+});
+
+test("outline rows show section summaries as a second muted line with a tooltip", () => {
+  const doc = miniDocument();
+  const model = H.proseNoteCardModel({ path: "notes/Measures.md", frontmatter: { type: "[[prose]]", title: "Measures" } });
+  const card = H.proseNoteCardBuildEl(doc, model, { expanded: true });
+  const snapshot = {
+    path: model.path,
+    generation: 1,
+    status: "ready",
+    numbering: false,
+    outline: {
+      numbering: false,
+      words: 120,
+      sections: [
+        { number: null, depth: 1, title: "With dek", words: 40, stub: false, line: 2, summary: { line: 3, text: "One line on what this says" } },
+        { number: null, depth: 1, title: "Plain", words: 30, stub: false, line: 6, summary: null },
+        { number: null, depth: 1, title: "Draft", words: 0, stub: true, line: 9, summary: { line: 10, text: "Just the plan" } },
+      ],
+    },
+    findings: [],
+    refusal: null,
+  };
+  assert.equal(H.proseNoteCardPaintSnapshot(card, snapshot, { expanded: true }), true);
+  const nodes = tree(card);
+  const rows = nodes.filter((node) => node.classList?.contains("bob-prose-note-card-outline-row"));
+  assert.equal(rows.length, 3);
+  const firstDek = rows[0].querySelector(".bob-prose-note-card-outline-summary");
+  assert.ok(firstDek, "a section summary paints a second line");
+  assert.equal(firstDek.textContent, "One line on what this says");
+  assert.equal(firstDek.getAttribute("title"), "One line on what this says");
+  assert.equal(rows[1].querySelector(".bob-prose-note-card-outline-summary"), null, "rows without one keep today's shape");
+  const draftDek = rows[2].querySelector(".bob-prose-note-card-outline-summary");
+  assert.equal(draftDek.textContent, "Just the plan");
+  assert.equal(rows[2].querySelector(".bob-prose-note-card-outline-measure").textContent, "to write", "a summary-only section still shows to write");
+
+  // Older bob without the summary key keeps today's single-line rows.
+  const legacyCard = H.proseNoteCardBuildEl(doc, model, { expanded: true });
+  const legacy = {
+    path: model.path,
+    generation: 2,
+    status: "ready",
+    numbering: false,
+    outline: {
+      numbering: false,
+      words: 80,
+      sections: [{ number: null, depth: 1, title: "Old", words: 20, stub: false, line: 2 }],
+    },
+    findings: [],
+    refusal: null,
+  };
+  assert.equal(H.proseNoteCardPaintSnapshot(legacyCard, legacy, { expanded: true }), true);
+  assert.equal(tree(legacyCard).filter((node) => node.classList?.contains("bob-prose-note-card-outline-summary")).length, 0);
+  assert.equal(H.proseNoteCardSectionSummary({ summary: { line: 3, text: "  spaced  " } }), "spaced");
+  assert.equal(H.proseNoteCardSectionSummary({}), "");
+});

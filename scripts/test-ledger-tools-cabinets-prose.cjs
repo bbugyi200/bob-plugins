@@ -741,6 +741,83 @@ test("title, alias, and summary edits invalidate signatures and bodies", () => {
   resetProse();
 });
 
+test("missing summaries paint an inline ghost, a header chip, and problems", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "a.md": proseNote("[[Areas/work]]", { title: "Alpha", summary: "Old dek" }),
+    "b.md": proseNote("[[Areas/work]]", { title: "Beta" }),
+  });
+  warm(h.plugin);
+  registerProse(h.plugin);
+  const applies = H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" });
+  assert.equal(applies.count, 2);
+  assert.equal(H.cabinetProseMissingCount(h.plugin, h.plugin.navGroupsTreeChildrenOf("prose", "Areas/work.md")), 1);
+  assert.deepEqual(applies.attention, {
+    icon: "⚠",
+    word: "no summary",
+    count: 1,
+    title: "1 prose note needs a one-line summary",
+  });
+  assert.equal(applies.problems, "summary-missing:1");
+
+  const doc = {
+    createElement: (tag) => new FakeNode(tag, doc),
+    createTextNode: (text) => ({ nodeType: 3, textContent: String(text), parentNode: null }),
+  };
+  const container = new FakeNode("div", doc);
+  H.cabinetProseBuildBody(h.plugin, { doc, path: "Areas/work.md", container });
+  const items = container.children.filter((node) => node.tag === "ul")[0]?.children || [];
+  assert.equal(items.length, 2);
+  const byHref = new Map();
+  for (const item of items) {
+    const link = item.children.find((node) => node.tag === "a");
+    byHref.set(link.attrs["data-href"], item);
+  }
+  const dekRow = byHref.get("a.md");
+  const dek = dekRow.children.find((node) => node.tag === "span");
+  assert.ok(dek);
+  assert.match(dek.textContent, /Old dek/);
+  assert.match(dek.attrs.class || "", /bob-cabinet-prose-dek/);
+  const ghostRow = byHref.get("b.md");
+  const ghost = ghostRow.children.find((node) => node.tag === "button");
+  assert.ok(ghost, "a row without a summary ends in an inline ghost");
+  assert.match(ghost.attrs.class || "", /bob-cabinet-prose-add-summary/);
+  assert.equal(ghost.textContent, "＋ Add summary");
+  assert.equal(ghost.attrs["aria-label"], "Add summary to Beta");
+  assert.equal(ghost.attrs.title, "Open this prose note and edit its summary");
+
+  // Filling the summary clears the chip and the ghost while keeping the cabinet.
+  h.setCache("b.md", proseNote("[[Areas/work]]", { title: "Beta", summary: "Fresh dek" }));
+  h.plugin.navGroupsTreeHandleChanged({ path: "b.md" }, h.caches.get("b.md"));
+  h.plugin.navGroupsTreeEnsureBuilt();
+  const full = H.cabinetProseAppliesFor(h.plugin, { path: "Areas/work.md", species: "area" });
+  assert.equal(full.attention, null);
+  assert.equal(full.problems, "");
+  resetProse();
+});
+
+test("the prose ghost opens the child and focuses its summary", () => {
+  resetProse();
+  const h = makeHarness({
+    "Areas/work.md": areaNote("[[area]]"),
+    "b.md": proseNote("[[Areas/work]]", { title: "Beta" }),
+  });
+  warm(h.plugin);
+  const calls = [];
+  h.plugin.apiNotebookOpenSummary = async (target, source) => {
+    calls.push([target, source]);
+    return { ok: true, focused: true };
+  };
+  assert.equal(H.cabinetProseOpenSummary(h.plugin, "b.md", "Areas/work.md"), true);
+  assert.deepEqual(calls, [["b.md", "Areas/work.md"]]);
+  assert.equal(H.cabinetProseOpenSummary(h.plugin, "", "Areas/work.md"), false);
+  assert.equal(H.cabinetProseProblemsFor(0), "");
+  assert.equal(H.cabinetProseProblemsFor(2), "summary-missing:2");
+  assert.equal(H.cabinetProseAttentionFor(0), null);
+  resetProse();
+});
+
 class FakeNode {
   constructor(tag, doc) {
     this.tag = tag;

@@ -19,6 +19,7 @@ share them; no fixture is read from the live vault.
 - `prose-article-legacy.md` — legacy `[[article]]` spelling, umbrella
   section with TODO subsections, mostly TODO leaves.
 - `prose-with-title.md` — `[[prose]]` with `title:` and `summary:`.
+- `prose-no-summary.md` — `[[prose]]` with a title but no `summary:` (the ＋ Add summary ghost).
 - `prose-unnumbered.md` — `section_numbers: false`.
 - `prose-invalid-numbering.md` — invalid `section_numbers:` value.
 - `prose-dual-spelling.md` — a list holding both spellings.

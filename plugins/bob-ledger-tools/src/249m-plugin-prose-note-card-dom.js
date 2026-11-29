@@ -14,6 +14,21 @@ function proseNoteCardDomText(doc, node, value) {
   return node;
 }
 
+function proseNoteCardAddSummaryNode(doc, model, options) {
+  if (!doc || typeof doc.createElement !== "function" || !model || model.summary) return null;
+  if (model.summaryMissing !== true && model.summary) return null;
+  const ghost = proseNoteCardDomEl(doc, "button", "bob-notebook-card-add-summary bob-prose-note-card-add-summary");
+  ghost.setAttribute("type", "button");
+  ghost.setAttribute("aria-label", "Add summary");
+  ghost.setAttribute("title", "Add a prose summary");
+  proseNoteCardDomText(doc, ghost, "＋ Add summary");
+  ghost.addEventListener?.("click", (event) => {
+    try { event?.preventDefault?.(); } catch (_) {}
+    try { options.onAddSummary?.(); } catch (_) {}
+  });
+  return ghost;
+}
+
 function proseNoteCardNumberingNode(doc, model, options) {
   const numbering = model?.numbering || { state: "numbered" };
   const valid = numbering.state === "numbered" || numbering.state === "unnumbered";
@@ -72,6 +87,18 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
       block.heading.setAttribute("title", "Title from the file name — press = to set one");
     }
     if (block.subtitle) block.subtitle.classList?.add?.("bob-prose-note-card-dek");
+    if (!block.subtitle) {
+      const ghost = proseNoteCardAddSummaryNode(doc, model, options);
+      if (ghost) {
+        try {
+          const main = block.heading?.parentNode?.parentNode || null;
+          if (main && typeof main.appendChild === "function") main.appendChild(ghost);
+          else block.element.appendChild(ghost);
+        } catch (_) {
+          block.element.appendChild(ghost);
+        }
+      }
+    }
     block.actions.appendChild(proseNoteCardNumberingNode(doc, model, options));
     card.appendChild(block.element);
 

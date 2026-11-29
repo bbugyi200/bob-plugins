@@ -149,7 +149,10 @@ cabinet away. Every mounted view of the same parent repaints together when
 children are added, removed, or reparented; a failed repaint retries without
 an endless loop. Title, first-alias, and one-line summary edits invalidate the
 derived digest and the rendered link/dek, so mounted area, project, and prose
-hosts update without touching the parent.
+hosts update without touching the parent. A Prose row without a summary ends
+in an inline `＋ Add summary` ghost; when any child lacks one the header
+carries `⚠ no summary +N` (`summary-missing:N`), which never opens the
+cabinet.
 
 Fail-open is total: Source mode, embeds, hover previews, canvas, print,
 mobile, a failed mount, uncertain evidence, and any denied context show the

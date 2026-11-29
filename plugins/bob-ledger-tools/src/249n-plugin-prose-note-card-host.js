@@ -309,6 +309,12 @@ class BobLedgerToolsProseNoteCardMixin {
     } catch (_) { return false; }
   }
 
+  proseNoteCardOpenSummary(path) {
+    const filePath = proseNoteCardPath(path);
+    if (!filePath || typeof this.openPropertyEditor !== "function") return false;
+    try { return this.openPropertyEditor({ filePath, key: "summary" }); } catch (_) { return false; }
+  }
+
   proseNoteCardOpenOptions(path, model, surface) {
     const sourcePath = proseNoteCardPath(path);
     const api = this.proseNoteCardEnsureApiSubscription();
@@ -323,6 +329,7 @@ class BobLedgerToolsProseNoteCardMixin {
       reducedMotion: propertyCardFootReducedMotion?.() === true,
       onToggleOutline: (next) => this.proseNoteCardSetExpanded(sourcePath, next),
       onToggleNumbering: () => this.proseNoteCardToggleNumbering(),
+      onAddSummary: () => { void this.proseNoteCardOpenSummary(sourcePath); },
       onJumpSection: (section, index) => this.proseNoteCardJumpSection(sourcePath, section, index),
       onJumpFinding: (line) => this.proseNoteCardJumpFinding(sourcePath, line),
       onLink: (target, event) => { void this.homeCardOpenPath?.(target, sourcePath, event); },
