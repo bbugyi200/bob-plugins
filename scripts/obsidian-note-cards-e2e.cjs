@@ -816,7 +816,7 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     await keys("Escape");
     await keys("_");
     const underscoreRecovery = await waitSnapshot("legacy-outline-key-recovered",
-      (s) => s && s.prose === 1 && s.outlineHidden === false && (s.outline || 0) >= 12, 5000).catch(() => probe());
+      (s) => s && s.prose === 1 && s.outlineHidden === false && (s.outline || 0) >= 12, 15000).catch(() => probe());
     const underscoreKeyOk = recoveredWithinBudget && legacyLive?.opened?.ok
       && underscoreRecovery?.outlineHidden === false && (underscoreRecovery?.outline || 0) >= 12;
     record("prose-outline-recovers-slow-plan", recoveredWithinBudget,

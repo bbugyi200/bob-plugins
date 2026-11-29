@@ -76176,6 +76176,33 @@ function propertyCardCabinetHostReveal(panel, path, kind) {
   }
 }
 
+function propertyCardCabinetHostNavigationPanel(plugin, active, path, kind, roots, mode) {
+  try {
+    const selector = `.${PROPERTY_CARD_CABINET_STACK_CLASS} [data-cabinet-kind="${kind}"][data-cabinet-source="${path}"], [data-cabinet-kind="${kind}"][data-cabinet-source="${path}"]`;
+    const direct = Array.from(new Set((Array.isArray(roots) ? roots : []).filter(Boolean)))
+      .map((root) => root?.querySelector?.(selector) || null)
+      .find((candidate) => candidate && candidate.isConnected !== false);
+    if (direct) return direct;
+
+    // A view can retain a connected stale renderer while Obsidian replaces
+    // its card surface. Resolve through the mount registry and the active
+    // mode's exact renderer so a claim never opens a detached/hidden panel.
+    const views = mode === "reading"
+      ? [active, active?.previewMode?.renderer]
+      : [active?.editor?.cm];
+    const mounts = typeof propertyCardCabinetMounts !== "undefined"
+      ? Array.from(propertyCardCabinetMounts || []) : [];
+    for (const view of views) {
+      if (!view) continue;
+      const mount = mounts.find((entry) => entry?.plugin === plugin && entry.path === path
+        && entry.view === view && entry.stack?.isConnected !== false);
+      const panel = mount?.stack?.querySelector?.(`[data-cabinet-kind="${kind}"][data-cabinet-source="${path}"]`);
+      if (panel && panel.isConnected !== false) return panel;
+    }
+  } catch (_) {}
+  return null;
+}
+
 function propertyCardCabinetHostMountClaim(kind, plugin, context = {}) {
   try {
     const { path, view, panel, applied, source, readingScope } = context;
@@ -76316,21 +76343,11 @@ function propertyCardCabinetHostRevealNavigation(plugin, event) {
     const roots = mode === "reading"
       ? [active?.previewMode?.containerEl, active?.containerEl, active?.contentEl]
       : [active?.contentEl, active?.containerEl, active?.editor?.cm?.dom];
-    const selector = `.${PROPERTY_CARD_CABINET_STACK_CLASS} [data-cabinet-kind="${kind}"][data-cabinet-source="${activePath}"], [data-cabinet-kind="${kind}"][data-cabinet-source="${activePath}"]`;
-    const panel = Array.from(new Set(roots.filter(Boolean)))
-      .map((root) => root?.querySelector?.(selector) || null)
-      .find((candidate) => candidate && candidate.isConnected !== false) || null;
+    const panel = propertyCardCabinetHostNavigationPanel(plugin, active, activePath, kind, roots, mode);
     // A closed, lazy cabinet may not have claimed its stored section yet. A
     // same-note heading link still targets the mounted cabinet, so open it
     // before Obsidian scrolls to the now-redundant stored heading.
     if (panel && propertyCardCabinetHostReveal(panel, activePath, kind)) {
-      event.preventDefault?.();
-      event.stopPropagation?.();
-      return true;
-    }
-    const candidates = [active, active?.editor?.cm, active?.previewMode?.renderer].filter(Boolean);
-    for (const view of candidates) {
-      if (!propertyCardCatalogRevealClaim(view, activePath, kind)) continue;
       event.preventDefault?.();
       event.stopPropagation?.();
       return true;

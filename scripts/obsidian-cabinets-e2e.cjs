@@ -431,7 +431,10 @@ async function setActiveViewScroll(client, edge = "top") {
     ].filter(Boolean);
     const scrollers = [...new Set(candidates)].filter((node) => {
       const style = getComputedStyle(node);
+      const rect = node.getBoundingClientRect();
       return node.scrollHeight > node.clientHeight + 1
+        && rect.width > 0 && rect.height > 0
+        && style.display !== "none" && style.visibility !== "hidden"
         && /(auto|scroll)/.test(String(style.overflowY || "") + " " + String(style.overflow || ""));
     });
     for (const scroller of scrollers) {
@@ -803,7 +806,12 @@ async function findInEditor(client, query) {
   if (focused?.ok) {
     await sleep(120);
     const next = await client.evaluate(`(() => {
-      const panel = document.querySelector(".document-search-container, .cm-panel.cm-search");
+      const input = document.activeElement;
+      const view = app.workspace.activeLeaf?.view;
+      const scope = view?.contentEl || view?.containerEl || document;
+      const panel = input?.closest?.(".document-search-container, .cm-panel.cm-search")
+        || scope?.querySelector?.(".document-search-container, .cm-panel.cm-search")
+        || view?.containerEl?.querySelector?.(".document-search-container, .cm-panel.cm-search");
       const buttons = Array.from(panel?.querySelectorAll?.("button, .clickable-icon, [role=button]") || []);
       const node = buttons.find((item) => /next/i.test(String(item.getAttribute("aria-label") || item.title || item.textContent || "")));
       if (!node) return null;
@@ -904,9 +912,12 @@ function cabinetHeadViewportSource(kind) {
     const view = app.workspace.activeLeaf?.view;
     const mode = view?.getMode?.() === "preview" ? "reading"
       : view?.getState?.().source ? "source" : "live";
-    const root = mode === "reading" ? (view?.previewMode?.containerEl || view?.containerEl)
-      : (view?.contentEl || view?.containerEl);
-    const panel = root?.querySelector?.(${JSON.stringify(`[data-cabinet-kind="${kind}"]`)});
+    const roots = mode === "reading"
+      ? [view?.previewMode?.containerEl, view?.containerEl, view?.contentEl]
+      : [view?.contentEl, view?.containerEl, view?.editor?.cm?.dom];
+    const panel = Array.from(new Set(roots.filter(Boolean)))
+      .map((root) => root.querySelector?.(${JSON.stringify(`[data-cabinet-kind="${kind}"]`)}))
+      .find((candidate) => candidate && candidate.isConnected !== false) || null;
     const head = panel?.querySelector?.(".bob-cabinet-head") || panel?.querySelector?.(".bob-cabinet-toggle");
     if (!head) return { found: false, expanded: false, inViewport: false };
     const rect = head.getBoundingClientRect();
@@ -968,7 +979,8 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   const bobSpec = lib.THRESHOLD_CASES.find((row) => row.key === "bob");
   const bobClosedFoldSource = `(() => {
     const view = app.workspace.activeLeaf?.view;
-    const panels = Array.from(document.querySelectorAll('[data-cabinet-kind="projects"]'));
+    const roots = [view?.previewMode?.containerEl, view?.contentEl, view?.containerEl, view?.editor?.cm?.dom].filter(Boolean);
+    const panels = Array.from(new Set(roots.flatMap((root) => Array.from(root.querySelectorAll?.('[data-cabinet-kind="projects"]') || []))));
     const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path)
       || panels.find((node) => node.isConnected && node.closest?.("[data-card-kind]"));
     const head = panel?.querySelector?.(".bob-cabinet-toggle") || null;
@@ -1001,7 +1013,8 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
       && collapsed.expanded === false && collapsed.generatedPeek === false, collapsed);
     await client.evaluate(`(() => {
       const view = app.workspace.activeLeaf?.view;
-      const panels = Array.from(document.querySelectorAll('[data-cabinet-kind="projects"]'));
+      const roots = [view?.previewMode?.containerEl, view?.contentEl, view?.containerEl, view?.editor?.cm?.dom].filter(Boolean);
+      const panels = Array.from(new Set(roots.flatMap((root) => Array.from(root.querySelectorAll?.('[data-cabinet-kind="projects"]') || []))));
       const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path)
         || panels.find((node) => node.isConnected && node.closest?.("[data-card-kind]"));
       panel?.querySelector?.(".bob-projects-stored-closed-toggle")?.click?.();
@@ -1014,7 +1027,8 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
       && expanded.openRows.length === 4 && expanded.storedVisible === 4 && expanded.expanded === true, expanded);
     await client.evaluate(`(() => {
       const view = app.workspace.activeLeaf?.view;
-      const panels = Array.from(document.querySelectorAll('[data-cabinet-kind="projects"]'));
+      const roots = [view?.previewMode?.containerEl, view?.contentEl, view?.containerEl, view?.editor?.cm?.dom].filter(Boolean);
+      const panels = Array.from(new Set(roots.flatMap((root) => Array.from(root.querySelectorAll?.('[data-cabinet-kind="projects"]') || []))));
       const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path)
         || panels.find((node) => node.isConnected && node.closest?.("[data-card-kind]"));
       panel?.querySelector?.(".bob-projects-stored-closed-toggle")?.click?.();
@@ -1030,13 +1044,20 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   await openAndSettleExpectedCard(client, proseParent, "live", "prose parent before two-pane check");
   const proseCountSource = `(() => {
     const view = app.workspace.activeLeaf?.view;
-    const panels = Array.from(document.querySelectorAll('[data-cabinet-kind="prose"]'));
-    const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path)
-      || panels.find((node) => node.isConnected && node.closest?.("[data-card-kind]"));
-    const body = panel?.querySelector?.(".bob-cabinet-provider-content, .bob-cabinet-content") || panel;
-    return { found: Boolean(panel),
-      linkCount: body?.querySelectorAll?.("a.internal-link")?.length || 0,
-      text: String(body?.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 400) };
+    const path = view?.file?.path || "";
+    const views = Array.from(new Set([view, ...(app.workspace.getLeavesOfType?.("markdown") || []).map((leaf) => leaf?.view)]))
+      .filter((candidate) => candidate?.file?.path === path);
+    const panels = Array.from(new Set(views.flatMap((candidate) => {
+      const roots = [candidate?.previewMode?.containerEl, candidate?.contentEl, candidate?.containerEl, candidate?.editor?.cm?.dom].filter(Boolean);
+      return roots.flatMap((root) => Array.from(root.querySelectorAll?.('[data-cabinet-kind="prose"]') || []));
+    }))).filter((node) => node.getAttribute("data-cabinet-source") === path);
+    const snapshots = panels.map((panel) => {
+      const body = panel?.querySelector?.(".bob-cabinet-provider-content, .bob-cabinet-content") || panel;
+      return { linkCount: body?.querySelectorAll?.("a.internal-link")?.length || 0,
+        text: String(body?.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 400) };
+    });
+    const primary = snapshots[0] || { linkCount: 0, text: "" };
+    return { found: snapshots.length > 0, linkCount: primary.linkCount, text: primary.text, panels: snapshots };
   })()`;
   const proseBefore = await settleEvaluate(client, proseCountSource,
     (value) => value?.found === true && value?.linkCount >= 1, "prose parent cabinet painted", 8_000);
@@ -1050,16 +1071,22 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
     return true;
   })()`);
   const proseAfterAddLive = await settleEvaluate(client, proseCountSource,
-    (value) => value?.found === true && value?.linkCount === proseBefore.linkCount + 1,
+    (value) => value?.found === true && value.panels?.length > 0
+      && value.panels.every((panel) => panel.linkCount === proseBefore.linkCount + 1),
     "prose parent gains second child in live", 10_000);
   check("threshold-prose-two-pane-same-parent-live", proseAfterAddLive.found
-    && proseAfterAddLive.linkCount === proseBefore.linkCount + 1, { before: proseBefore, after: proseAfterAddLive });
+    && proseAfterAddLive.panels?.length > 0
+    && proseAfterAddLive.panels.every((panel) => panel.linkCount === proseBefore.linkCount + 1),
+    { before: proseBefore, after: proseAfterAddLive });
   await openAndSettleExpectedCard(client, proseParent, "reading", "prose parent in reading after add");
   const proseAfterAddReading = await settleEvaluate(client, proseCountSource,
-    (value) => value?.found === true && value?.linkCount === proseBefore.linkCount + 1,
+    (value) => value?.found === true && value.panels?.length > 0
+      && value.panels.every((panel) => panel.linkCount === proseBefore.linkCount + 1),
     "prose parent gains second child in reading", 10_000);
   check("threshold-prose-two-pane-same-parent-reading", proseAfterAddReading.found
-    && proseAfterAddReading.linkCount === proseBefore.linkCount + 1, { before: proseBefore, after: proseAfterAddReading });
+    && proseAfterAddReading.panels?.length > 0
+    && proseAfterAddReading.panels.every((panel) => panel.linkCount === proseBefore.linkCount + 1),
+    { before: proseBefore, after: proseAfterAddReading });
   await client.evaluate(`(async () => {
     const extra = ${JSON.stringify(extraPath)};
     const file = app.vault.getAbstractFileByPath(extra);
@@ -1068,10 +1095,13 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   })()`);
   await openAndSettleExpectedCard(client, proseParent, "live", "prose parent after extra removal");
   const proseAfterRemove = await settleEvaluate(client, proseCountSource,
-    (value) => value?.found === true && value?.linkCount === proseBefore.linkCount,
+    (value) => value?.found === true && value.panels?.length > 0
+      && value.panels.every((panel) => panel.linkCount === proseBefore.linkCount),
     "prose parent loses extra child", 10_000);
   check("threshold-prose-two-pane-same-parent-remove", proseAfterRemove.found
-    && proseAfterRemove.linkCount === proseBefore.linkCount, { before: proseBefore, after: proseAfterRemove });
+    && proseAfterRemove.panels?.length > 0
+    && proseAfterRemove.panels.every((panel) => panel.linkCount === proseBefore.linkCount),
+    { before: proseBefore, after: proseAfterRemove });
   const grandchildPath = lib.THRESHOLD_PATHS.proseGrandchild;
   const grandchildBefore = await client.evaluate(`(async () => {
     const file = app.vault.getAbstractFileByPath(${JSON.stringify(grandchildPath)});
@@ -1084,10 +1114,12 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
     return true;
   })()`);
   const proseAfterMeta = await settleEvaluate(client, proseCountSource,
-    (value) => value?.found === true && /Renamed title/.test(value?.text || "") && /New dek/.test(value?.text || ""),
+    (value) => value?.found === true && value.panels?.length > 0
+      && value.panels.every((panel) => /Renamed title/.test(panel.text || "") && /New dek/.test(panel.text || "")),
     "prose child metadata refreshes cabinet", 10_000);
   check("threshold-prose-child-metadata-refresh", proseAfterMeta.found
-    && /Renamed title/.test(proseAfterMeta.text || "") && /New dek/.test(proseAfterMeta.text || ""), proseAfterMeta);
+    && proseAfterMeta.panels?.length > 0
+    && proseAfterMeta.panels.every((panel) => /Renamed title/.test(panel.text || "") && /New dek/.test(panel.text || "")), proseAfterMeta);
   await client.evaluate(`(async () => {
     const file = app.vault.getAbstractFileByPath(${JSON.stringify(grandchildPath)});
     if (!file) return false;
@@ -1095,10 +1127,12 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
     return true;
   })()`);
   const proseAfterRestore = await settleEvaluate(client, proseCountSource,
-    (value) => value?.found === true && !/Renamed title/.test(value?.text || ""),
+    (value) => value?.found === true && value.panels?.length > 0
+      && value.panels.every((panel) => !/Renamed title/.test(panel.text || "")),
     "prose child metadata restores", 10_000);
   check("threshold-prose-child-metadata-restore", proseAfterRestore.found
-    && !/Renamed title/.test(proseAfterRestore.text || ""), proseAfterRestore);
+    && proseAfterRestore.panels?.length > 0
+    && proseAfterRestore.panels.every((panel) => !/Renamed title/.test(panel.text || "")), proseAfterRestore);
   for (const [key, expectedCount] of [["movies", 12], ["eat", 106]]) {
     const records = probes.get(key)?.panels?.find((row) => row.kind === "records");
     check(`threshold-${key}-records-count-and-closed`, records?.expanded === false
@@ -1979,17 +2013,25 @@ async function run(args) {
     const recordsScroll = await setActiveViewScroll(client, "bottom");
     const recordsTarget = await settleEvaluate(client, `(() => {
       const view = app.workspace.activeLeaf?.view;
-      const roots = [view?.previewMode?.containerEl, view?.containerEl, view?.contentEl, document].filter(Boolean);
+      const roots = [view?.previewMode?.containerEl, view?.containerEl, view?.contentEl].filter(Boolean);
       const links = Array.from(new Set(roots.flatMap((root) => Array.from(root.querySelectorAll?.("a.internal-link, a[data-href]") || []))));
-      const link = links.find((node) => {
+      const matches = links.filter((node) => {
         const href = node.getAttribute("data-href") || node.getAttribute("href") || "";
         return href.toLowerCase().includes("#records") && String(node.textContent || "").includes("Jump to Records");
       });
-      if (!link) return null;
+      const link = matches.find((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0
+          && rect.top >= 0 && rect.bottom <= window.innerHeight;
+      }) || null;
+      if (!link) return { found: false, candidates: links.map((node) => ({
+        text: String(node.textContent || "").trim(),
+        href: node.getAttribute("data-href") || node.getAttribute("href") || "",
+      })).filter((row) => /Records/i.test(row.text + " " + row.href)).slice(0, 12) };
       const rect = link.getBoundingClientRect();
-      return { href: link.getAttribute("data-href") || link.getAttribute("href"), text: String(link.textContent || "").trim(),
+      return { found: true, href: link.getAttribute("data-href") || link.getAttribute("href"), text: String(link.textContent || "").trim(),
         x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width, height: rect.height };
-    })()`, (value) => Boolean(value && value.width > 0 && value.height > 0), 8_000);
+    })()`, (value) => value?.found === true && value.width > 0 && value.height > 0, 8_000);
     await client.evaluate(`(() => {
       window.__bobCabinetRecordsClick = null;
       document.addEventListener("click", (event) => {
@@ -2003,7 +2045,7 @@ async function run(args) {
       }, true);
       return true;
     })()`);
-    if (recordsTarget) {
+    if (recordsTarget?.found === true) {
       await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: recordsTarget.x, y: recordsTarget.y });
       await client.call("Input.dispatchMouseEvent", { type: "mousePressed", x: recordsTarget.x, y: recordsTarget.y, button: "left", clickCount: 1 });
       await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: recordsTarget.x, y: recordsTarget.y, button: "left", clickCount: 1 });
@@ -2014,7 +2056,7 @@ async function run(args) {
     "same-note heading link revealed the Records cabinet", 5_000);
     const recordsHead = await client.evaluate(cabinetHeadViewportSource("records"));
     await captureCheckShot(client, outDir, report, "records-link-reveals-cabinet", "reading");
-    check("records-link-reveals-cabinet", Boolean(recordsTarget) && probe.path === lib.PATHS.album
+    check("records-link-reveals-cabinet", recordsTarget?.found === true && probe.path === lib.PATHS.album
       && recordsClick?.href?.includes("#Records") && recordsClick.defaultPrevented === true
       && probe.panels.find((row) => row.kind === "records")?.expanded === true
       && recordsHead?.found === true && recordsHead?.inViewport === true,
