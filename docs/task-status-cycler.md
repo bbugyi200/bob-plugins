@@ -474,8 +474,10 @@ headings, frontmatter, fences, and empty lines stay byte-for-byte today's
 
 Leaving insert, blurring, or switching leaf while the scaffold still holds
 no typed text removes it, including a Notes drawer created only for that
-scaffold. `Ctrl+Shift+]` refuses managed link, Cancel Log, and managed log
-lines with a short notice.
+scaffold. The removal rewrites only the changed lines and puts the cursor
+back where `o`/`O` was pressed. A cursor moved elsewhere keeps its line.
+`Ctrl+Shift+]` refuses managed link, Cancel Log, and managed log lines with
+a short notice.
 
 ### Ctrl+Shift+O notes
 
@@ -502,7 +504,9 @@ nested note at the end of a req's subtree, a new last entry of a drawer
 children. Outside a task block — Pomodoro entries, Task Links, bank rows,
 plain bullets, prose — it inserts today's child bullet
 (`getChildBulletOpenLinePrefix`) on the next line. Leaving the new note empty
-removes the scaffold and any Notes drawer or section created for it.
+removes the scaffold and any Notes drawer or section created for it. That
+removal rewrites only the changed lines and puts the cursor back where
+`Ctrl+Shift+O` was pressed. A cursor moved elsewhere keeps its line.
 
 When `- [` plus Space expands on a direct child bullet below task notes or
 drawers, the new requirement moves into the reqs zone. If it is the task's

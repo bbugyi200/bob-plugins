@@ -26711,20 +26711,21 @@ class TaskStatusCyclerOpenLineMixin {
     return taskReqDocument(contents).texts.length;
   }
 
+  replaceCodeMirrorTextMinimally(cm, nextText) {
+    if (!cm || typeof cm.replaceRange !== "function") return false;
+    const current = this.getCodeMirrorContents(cm);
+    const replacement = openLineHunkReplacement(current, String(nextText == null ? "" : nextText));
+    if (!replacement) return false;
+    cm.replaceRange(replacement.text, replacement.from, replacement.to);
+    return true;
+  }
+
   applyOpenLinePlanToCodeMirror(cm, plan) {
     if (!plan || !cm || typeof cm.replaceRange !== "function") {
       return false;
     }
     if (plan.kind === "replace") {
-      const last = this.getCodeMirrorLineCount(cm) - 1;
-      const lastText = last >= 0 && typeof cm.getLine === "function" ? cm.getLine(last) || "" : "";
-      cm.replaceRange(String(plan.updated == null ? "" : plan.updated), {
-        line: 0,
-        ch: 0,
-      }, {
-        line: Math.max(last, 0),
-        ch: lastText.length,
-      });
+      this.replaceCodeMirrorTextMinimally(cm, plan.updated);
       if (typeof cm.setCursor === "function") {
         cm.setCursor(plan.cursorLine, plan.cursorCh);
       }
@@ -26762,7 +26763,7 @@ class TaskStatusCyclerOpenLineMixin {
     }
   }
 
-  armOpenLineScaffold(cm, plan, path, editor) {
+  armOpenLineScaffold(cm, plan, path, editor, origin) {
     this.disarmOpenLineScaffold();
     if (!plan || !plan.scaffold) return;
     if (plan.kind !== "insert" && plan.kind !== "replace") return;
@@ -26771,6 +26772,9 @@ class TaskStatusCyclerOpenLineMixin {
       editor: editor || cm,
       path: path || null,
       scaffold: plan.scaffold,
+      origin: origin && typeof origin.line === "number"
+        ? { line: origin.line, ch: origin.ch || 0 }
+        : null,
     };
     const onMode = (args) => {
       const mode = args && args.mode;
@@ -26840,9 +26844,13 @@ class TaskStatusCyclerOpenLineMixin {
     const contents = this.getCodeMirrorContents(cm);
     const pruned = pruneOpenLineScaffold(contents, pending.scaffold);
     if (pruned !== null) {
-      const last = this.getCodeMirrorLineCount(cm) - 1;
-      const lastText = last >= 0 ? cm.getLine(last) || "" : "";
-      cm.replaceRange(pruned, { line: 0, ch: 0 }, { line: Math.max(last, 0), ch: lastText.length });
+      const liveCursor = typeof cm.getCursor === "function"
+        ? cm.getCursor()
+        : { line: 0, ch: 0 };
+      this.replaceCodeMirrorTextMinimally(cm, pruned);
+      const next = openLinePrunedCursor(contents, pruned, liveCursor, pending.origin);
+      const ch = this.getCodeMirrorLineClampedCh(cm, next.line, next.ch);
+      this.setCodeMirrorCursor(cm, next.line, ch);
       return true;
     }
     const editor = pending.editor && typeof pending.editor.getValue === "function"
@@ -26911,7 +26919,10 @@ class TaskStatusCyclerOpenLineMixin {
       : null;
     const path = (view && view.file && view.file.path) || null;
     this.recordOpenLineJump(plan, path);
-    this.armOpenLineScaffold(cm, plan, path, view && view.editor);
+    this.armOpenLineScaffold(cm, plan, path, view && view.editor, {
+      line: cursor.line,
+      ch: cursor.ch || 0,
+    });
     this.enterVimInsertMode(cm);
   }
 
@@ -26940,7 +26951,10 @@ class TaskStatusCyclerOpenLineMixin {
     const path = (view && view.file && view.file.path)
       || (editor && editor.file && editor.file.path)
       || null;
-    this.armOpenLineScaffold(cm, plan, path, editor || (view && view.editor));
+    this.armOpenLineScaffold(cm, plan, path, editor || (view && view.editor), {
+      line: cursor.line,
+      ch: cursor.ch || 0,
+    });
     const mode = typeof this.getCurrentVimMode === "function"
       ? this.getCurrentVimMode(cm)
       : "normal";
@@ -42623,6 +42637,128 @@ function pruneOpenLineScaffold(contents, scaffold) {
   }
   return openLineJoin(contents, next);
 }
+
+function openLineSplitLines(text) {
+  return String(text == null ? "" : text).split(/\r?\n/);
+}
+
+function openLineTextHunk(before, after) {
+  const beforeText = String(before == null ? "" : before);
+  const afterText = String(after == null ? "" : after);
+  if (beforeText === afterText) return null;
+  const oldAll = openLineSplitLines(beforeText);
+  const newAll = openLineSplitLines(afterText);
+  const oldCount = oldAll.length;
+  const newCount = newAll.length;
+  const shared = Math.min(oldCount, newCount);
+  let prefix = 0;
+  while (prefix < shared && oldAll[prefix] === newAll[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < shared - prefix &&
+    oldAll[oldCount - 1 - suffix] === newAll[newCount - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const fromLine = prefix;
+  const oldEndLine = oldCount - suffix;
+  const newEndLine = newCount - suffix;
+  if (fromLine === oldEndLine && fromLine === newEndLine) return null;
+  return {
+    fromLine,
+    oldEndLine,
+    newEndLine,
+    oldLines: oldAll.slice(fromLine, oldEndLine),
+    newLines: newAll.slice(fromLine, newEndLine),
+    lineEnding: taskBlockDocumentLineEnding(beforeText),
+  };
+}
+
+function openLineHunkReplacement(before, after) {
+  const hunk = openLineTextHunk(before, after);
+  if (!hunk) return null;
+  const beforeLines = openLineSplitLines(before);
+  const { fromLine, oldEndLine, newEndLine, newLines, lineEnding } = hunk;
+  const text = newLines.join(lineEnding);
+  const endOfLine = (line) => ({
+    line,
+    ch: String(beforeLines[line] || "").length,
+  });
+  if (fromLine < oldEndLine && fromLine < newEndLine) {
+    return {
+      text,
+      from: { line: fromLine, ch: 0 },
+      to: endOfLine(oldEndLine - 1),
+    };
+  }
+  if (fromLine < newEndLine) {
+    if (fromLine > 0) {
+      return {
+        text: `${lineEnding}${text}`,
+        from: endOfLine(fromLine - 1),
+        to: endOfLine(fromLine - 1),
+      };
+    }
+    return {
+      text: `${text}${lineEnding}`,
+      from: { line: 0, ch: 0 },
+      to: { line: 0, ch: 0 },
+    };
+  }
+  if (fromLine < oldEndLine) {
+    if (oldEndLine < beforeLines.length) {
+      return {
+        text: "",
+        from: { line: fromLine, ch: 0 },
+        to: { line: oldEndLine, ch: 0 },
+      };
+    }
+    if (fromLine > 0) {
+      return {
+        text: "",
+        from: endOfLine(fromLine - 1),
+        to: endOfLine(oldEndLine - 1),
+      };
+    }
+    return {
+      text: "",
+      from: { line: 0, ch: 0 },
+      to: endOfLine(oldEndLine - 1),
+    };
+  }
+  return null;
+}
+
+function openLineClampCursor(after, position) {
+  const lines = openLineSplitLines(after);
+  const last = Math.max(lines.length - 1, 0);
+  const line = Math.max(0, Math.min(Number(position && position.line) || 0, last));
+  const ch = Math.max(
+    0,
+    Math.min(Number(position && position.ch) || 0, String(lines[line] || "").length),
+  );
+  return { line, ch };
+}
+
+function openLinePrunedCursor(before, after, cursor, origin) {
+  const hunk = openLineTextHunk(before, after);
+  if (!hunk) return openLineClampCursor(after, cursor || { line: 0, ch: 0 });
+  const line = cursor && typeof cursor.line === "number" ? cursor.line : 0;
+  const ch = cursor && typeof cursor.ch === "number" ? cursor.ch : 0;
+  if (line < hunk.fromLine) return openLineClampCursor(after, { line, ch });
+  if (line >= hunk.oldEndLine) {
+    return openLineClampCursor(after, {
+      line: line + (hunk.newEndLine - hunk.oldEndLine),
+      ch,
+    });
+  }
+  if (origin && typeof origin.line === "number") {
+    return openLineClampCursor(after, origin);
+  }
+  const afterLines = openLineSplitLines(after);
+  const last = Math.max(afterLines.length - 1, 0);
+  return { line: Math.min(hunk.fromLine, last), ch: 0 };
+}
 // ---- src/199d-open-note-key-plan.js ----
 // Ctrl+Shift+O note-key planner (bob-cli-q4.12 follow-up). Pure: no Obsidian,
 // no clock, no `this`. Headlines and managed lines use the task note home;
@@ -43795,6 +43931,9 @@ module.exports.helpers = {
   planOpenLine,
   applyOpenLinePlanToLines,
   pruneOpenLineScaffold,
+  openLineTextHunk,
+  openLineHunkReplacement,
+  openLinePrunedCursor,
   openLineClassify,
   openLineManagedRefuse,
   formatOpenLineTaskLine,

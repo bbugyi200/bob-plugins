@@ -33,20 +33,21 @@ class TaskStatusCyclerOpenLineMixin {
     return taskReqDocument(contents).texts.length;
   }
 
+  replaceCodeMirrorTextMinimally(cm, nextText) {
+    if (!cm || typeof cm.replaceRange !== "function") return false;
+    const current = this.getCodeMirrorContents(cm);
+    const replacement = openLineHunkReplacement(current, String(nextText == null ? "" : nextText));
+    if (!replacement) return false;
+    cm.replaceRange(replacement.text, replacement.from, replacement.to);
+    return true;
+  }
+
   applyOpenLinePlanToCodeMirror(cm, plan) {
     if (!plan || !cm || typeof cm.replaceRange !== "function") {
       return false;
     }
     if (plan.kind === "replace") {
-      const last = this.getCodeMirrorLineCount(cm) - 1;
-      const lastText = last >= 0 && typeof cm.getLine === "function" ? cm.getLine(last) || "" : "";
-      cm.replaceRange(String(plan.updated == null ? "" : plan.updated), {
-        line: 0,
-        ch: 0,
-      }, {
-        line: Math.max(last, 0),
-        ch: lastText.length,
-      });
+      this.replaceCodeMirrorTextMinimally(cm, plan.updated);
       if (typeof cm.setCursor === "function") {
         cm.setCursor(plan.cursorLine, plan.cursorCh);
       }
@@ -84,7 +85,7 @@ class TaskStatusCyclerOpenLineMixin {
     }
   }
 
-  armOpenLineScaffold(cm, plan, path, editor) {
+  armOpenLineScaffold(cm, plan, path, editor, origin) {
     this.disarmOpenLineScaffold();
     if (!plan || !plan.scaffold) return;
     if (plan.kind !== "insert" && plan.kind !== "replace") return;
@@ -93,6 +94,9 @@ class TaskStatusCyclerOpenLineMixin {
       editor: editor || cm,
       path: path || null,
       scaffold: plan.scaffold,
+      origin: origin && typeof origin.line === "number"
+        ? { line: origin.line, ch: origin.ch || 0 }
+        : null,
     };
     const onMode = (args) => {
       const mode = args && args.mode;
@@ -162,9 +166,13 @@ class TaskStatusCyclerOpenLineMixin {
     const contents = this.getCodeMirrorContents(cm);
     const pruned = pruneOpenLineScaffold(contents, pending.scaffold);
     if (pruned !== null) {
-      const last = this.getCodeMirrorLineCount(cm) - 1;
-      const lastText = last >= 0 ? cm.getLine(last) || "" : "";
-      cm.replaceRange(pruned, { line: 0, ch: 0 }, { line: Math.max(last, 0), ch: lastText.length });
+      const liveCursor = typeof cm.getCursor === "function"
+        ? cm.getCursor()
+        : { line: 0, ch: 0 };
+      this.replaceCodeMirrorTextMinimally(cm, pruned);
+      const next = openLinePrunedCursor(contents, pruned, liveCursor, pending.origin);
+      const ch = this.getCodeMirrorLineClampedCh(cm, next.line, next.ch);
+      this.setCodeMirrorCursor(cm, next.line, ch);
       return true;
     }
     const editor = pending.editor && typeof pending.editor.getValue === "function"
@@ -233,7 +241,10 @@ class TaskStatusCyclerOpenLineMixin {
       : null;
     const path = (view && view.file && view.file.path) || null;
     this.recordOpenLineJump(plan, path);
-    this.armOpenLineScaffold(cm, plan, path, view && view.editor);
+    this.armOpenLineScaffold(cm, plan, path, view && view.editor, {
+      line: cursor.line,
+      ch: cursor.ch || 0,
+    });
     this.enterVimInsertMode(cm);
   }
 
@@ -262,7 +273,10 @@ class TaskStatusCyclerOpenLineMixin {
     const path = (view && view.file && view.file.path)
       || (editor && editor.file && editor.file.path)
       || null;
-    this.armOpenLineScaffold(cm, plan, path, editor || (view && view.editor));
+    this.armOpenLineScaffold(cm, plan, path, editor || (view && view.editor), {
+      line: cursor.line,
+      ch: cursor.ch || 0,
+    });
     const mode = typeof this.getCurrentVimMode === "function"
       ? this.getCurrentVimMode(cm)
       : "normal";

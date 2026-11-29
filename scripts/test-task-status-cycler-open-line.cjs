@@ -19,6 +19,9 @@ const {
   planOpenTaskNote,
   applyOpenLinePlanToLines,
   pruneOpenLineScaffold,
+  openLineTextHunk,
+  openLineHunkReplacement,
+  openLinePrunedCursor,
   openLineClassify,
   openLineManagedRefuse,
   formatOpenLineTaskLine,
@@ -238,6 +241,102 @@ function runRegisteredNoteCommand(commandId, text, cursor = { line: 0, ch: 8 }) 
   });
   assert.equal(command.editorCheckCallback(false, editor, view), true);
   return { text: editor.getValue(), cursor: editor.getCursor() };
+}
+
+function documentNewline(text) {
+  return String(text).includes("\r\n") ? "\r\n" : "\n";
+}
+
+function positionOffset(text, position) {
+  const newline = documentNewline(text);
+  const lines = String(text).split(newline);
+  return lines
+    .slice(0, position.line)
+    .reduce((sum, line) => sum + line.length + newline.length, 0) + position.ch;
+}
+
+function offsetToPosition(text, offset) {
+  const newline = documentNewline(text);
+  const lines = String(text).split(newline);
+  let remain = Math.max(0, offset);
+  for (let index = 0; index < lines.length; index += 1) {
+    const lineLen = lines[index].length;
+    const breakLen = index < lines.length - 1 ? newline.length : 0;
+    if (remain <= lineLen) return { line: index, ch: remain };
+    remain -= lineLen + breakLen;
+  }
+  const last = Math.max(lines.length - 1, 0);
+  return { line: last, ch: (lines[last] || "").length };
+}
+
+function mapChangeDescPos(pos, from, to, insertLen) {
+  if (pos < from) return pos;
+  if (from === to) return pos === from ? from : pos + insertLen;
+  if (pos < to) return from;
+  return pos + insertLen - (to - from);
+}
+
+function applyReplacementToText(text, replacement) {
+  if (!replacement) return text;
+  const start = positionOffset(text, replacement.from);
+  const end = positionOffset(text, replacement.to);
+  return `${text.slice(0, start)}${replacement.text}${text.slice(end)}`;
+}
+
+function wrapMappingEditor(text, cursor) {
+  const editor = wrapEditor(text, cursor);
+  const originalReplace = editor.replaceRange.bind(editor);
+  editor.replaceRange = (replacement, from, to = from) => {
+    const insert = String(replacement == null ? "" : replacement);
+    const current = editor.getValue();
+    const fromOff = positionOffset(current, from);
+    const toOff = positionOffset(current, to);
+    const mapped = mapChangeDescPos(
+      positionOffset(current, editor.getCursor()),
+      fromOff,
+      toOff,
+      insert.length,
+    );
+    originalReplace(insert, from, to);
+    const next = offsetToPosition(editor.getValue(), mapped);
+    editor.setCursor(next.line, next.ch);
+  };
+  return editor;
+}
+
+function spyReplaceRange(editor) {
+  const calls = [];
+  const original = editor.replaceRange.bind(editor);
+  editor.replaceRange = (...args) => {
+    calls.push({
+      text: args[0],
+      from: args[1],
+      to: args[2] === undefined ? args[1] : args[2],
+    });
+    return original(...args);
+  };
+  return calls;
+}
+
+function padBelowFrontmatter(body) {
+  return [
+    "---",
+    "type: map",
+    "id: bob",
+    "cssclasses:",
+    "  - bob-home",
+    "aliases: []",
+    "tags: []",
+    "created: 2026-01-01",
+    "updated: 2026-11-29",
+    "---",
+    "",
+    "## Tasks",
+    "",
+    "- [ ] #task Earlier task ^earlier",
+    "",
+    body,
+  ].join("\n");
 }
 
 for (const unit of ["\t", "  "]) {
@@ -1103,4 +1202,159 @@ test("O on headlines is unchanged, and O on a req opens a req above", () => {
     lines: ["\t- [ ] "],
     scaffoldKind: "req",
   });
+});
+
+test("mapping wrapper sends a whole-document replace to {0, 0}", () => {
+  const text = padBelowFrontmatter("- [ ] #task Ship");
+  const headline = lineIndex(text, "#task Ship");
+  const editor = wrapMappingEditor(text, { line: headline, ch: 8 });
+  editor.replaceRange("x", { line: 0, ch: 0 }, {
+    line: editor.lastLine(),
+    ch: editor.getLine(editor.lastLine()).length,
+  });
+  assert.deepEqual(editor.getCursor(), { line: 0, ch: 0 });
+});
+
+test("screencast scoop o then Esc restores origin cursor with a minimal range", () => {
+  const plugin = makePlugin("bob.md");
+  const body = [
+    "- [/] #task Fix bank note completion! ^fix-bank-note-cmpl",
+    "\t- 🪢 **LINKED FROM:** [[#^src|Src]]",
+    "\t- ![[img/shot.png|400]]",
+    "\t- 🛠️ **WORK LOG**",
+    "\t\t- *2026-01-03 09:00* — 25m",
+  ].join("\n");
+  const text = padBelowFrontmatter(body);
+  const headline = lineIndex(text, "^fix-bank-note-cmpl");
+  const editor = wrapMappingEditor(text, { line: headline, ch: 8 });
+  const applyCalls = spyReplaceRange(editor);
+  plugin.applyVimOpenLine(editor, "below");
+  assert.equal(applyCalls.length, 1);
+  assert.ok(applyCalls[0].from.line > headline);
+  assert.ok(applyCalls[0].to.line < editor.lastLine());
+  assert.match(editor.getValue(), /\t- \[ \] \n\t- \*\*Notes\*\*\n\t\t- !\[\[img\/shot\.png\|400\]\]/);
+  assert.equal(notices.at(-1), "◇ First requirement · filed 1 note under NOTES");
+  const reqLine = lineIndex(editor.getValue(), "\t- [ ] ");
+  assert.deepEqual(editor.getCursor(), { line: reqLine, ch: "\t- [ ] ".length });
+
+  applyCalls.length = 0;
+  editor.emit("vim-mode-change", { mode: "normal" });
+  assert.equal(editor.getValue(), text);
+  assert.equal(applyCalls.length, 1);
+  assert.ok(applyCalls[0].from.line > headline);
+  assert.ok(applyCalls[0].to.line < linesOf(text).length - 1 || applyCalls[0].from.line > 0);
+  assert.deepEqual(editor.getCursor(), { line: headline, ch: 8 });
+});
+
+test("insert-path prune keeps a minimal range and returns the pressed cursor", () => {
+  const plugin = makePlugin("Daily.md");
+  plugin.getCreatedDateString = () => TODAY;
+  const withReqs = padBelowFrontmatter("- [ ] #task Ship\n\t- [ ] existing req\nTrailing");
+  const reqOrigin = lineIndex(withReqs, "#task Ship");
+  const reqEditor = wrapMappingEditor(withReqs, { line: reqOrigin, ch: 8 });
+  plugin.applyVimOpenLine(reqEditor, "below");
+  const reqCalls = spyReplaceRange(reqEditor);
+  reqEditor.emit("vim-mode-change", { mode: "normal" });
+  assert.equal(reqEditor.getValue(), withReqs);
+  assert.equal(reqCalls.length, 1);
+  assert.ok(reqCalls[0].to.line - reqCalls[0].from.line <= 1);
+  assert.ok(reqCalls[0].from.line > 0);
+  assert.deepEqual(reqEditor.getCursor(), { line: reqOrigin, ch: 8 });
+
+  const root = padBelowFrontmatter("- [ ] #task Ship\nTrailing");
+  const rootOrigin = lineIndex(root, "#task Ship");
+  const rootEditor = wrapMappingEditor(root, { line: rootOrigin, ch: 8 });
+  plugin.applyVimOpenLine(rootEditor, "above");
+  const rootCalls = spyReplaceRange(rootEditor);
+  rootEditor.emit("vim-mode-change", { mode: "normal" });
+  assert.equal(rootEditor.getValue(), root);
+  assert.equal(rootCalls.length, 1);
+  assert.ok(rootCalls[0].to.line - rootCalls[0].from.line <= 1);
+  assert.ok(rootCalls[0].from.line > 0);
+  assert.deepEqual(rootEditor.getCursor(), { line: rootOrigin, ch: 8 });
+});
+
+test("cursor moved off the empty scaffold keeps its mapped line", () => {
+  const plugin = makePlugin("Daily.md");
+  const text = padBelowFrontmatter("- [ ] #task Ship\n\t- [ ] existing req\n\nTrailing prose");
+  const headline = lineIndex(text, "#task Ship");
+  const belowEditor = wrapMappingEditor(text, { line: headline, ch: 8 });
+  plugin.applyVimOpenLine(belowEditor, "below");
+  const opened = belowEditor.getValue();
+  const trailing = lineIndex(opened, "Trailing prose");
+  belowEditor.setCursor(trailing, 3);
+  belowEditor.emit("blur");
+  assert.equal(belowEditor.getValue(), text);
+  const trailingAfter = lineIndex(text, "Trailing prose");
+  assert.deepEqual(belowEditor.getCursor(), { line: trailingAfter, ch: 3 });
+  assert.equal(trailingAfter, trailing + (linesOf(text).length - linesOf(opened).length));
+
+  const aboveEditor = wrapMappingEditor(text, { line: headline, ch: 8 });
+  plugin.applyVimOpenLine(aboveEditor, "below");
+  aboveEditor.setCursor(2, 1);
+  aboveEditor.emit("blur");
+  assert.equal(aboveEditor.getValue(), text);
+  assert.deepEqual(aboveEditor.getCursor(), { line: 2, ch: 1 });
+});
+
+test("Ctrl+Shift+O created-drawer prune returns the pressed cursor", () => {
+  const plugin = makePlugin("Daily.md");
+  const text = padBelowFrontmatter("- [ ] #task Ship\n\t- [ ] req");
+  const origin = lineIndex(text, "#task Ship");
+  const editor = wrapMappingEditor(text, { line: origin, ch: 8 });
+  const view = Object.assign(new MarkdownView(), { editor, file: { path: "Daily.md" } });
+  assert.equal(plugin.applyOpenNoteKey(editor, view.editor || editor), true);
+  assert.match(editor.getValue(), /\t- \*\*Notes\*\*\n\t\t- /);
+  editor.emit("vim-mode-change", { mode: "normal" });
+  assert.equal(editor.getValue(), text);
+  assert.deepEqual(editor.getCursor(), { line: origin, ch: 8 });
+});
+
+test("openLineHunkReplacement round-trips a single contiguous hunk", () => {
+  const cases = [
+    { before: "a\nb\nc\nd", after: "a\nX\nY\nd", name: "middle replace" },
+    { before: "a\nc\nd", after: "a\nb\nc\nd", name: "pure insert" },
+    { before: "a\nb\nc\nd", after: "a\nc\nd", name: "pure delete" },
+    { before: "a\nb", after: "a\nb\nc", name: "end without final newline" },
+    { before: "a\nb\n", after: "a\nb\nc\n", name: "end with final newline" },
+    { before: "# Project\n", after: "# Project\n\n## Notes\n- ", name: "prj notes append" },
+    { before: "a\r\nb\r\nc", after: "a\r\nX\r\nc", name: "CRLF" },
+  ];
+  for (const { before, after, name } of cases) {
+    const hunk = openLineHunkReplacement(before, after);
+    assert.ok(hunk, name);
+    assert.equal(applyReplacementToText(before, hunk), after, name);
+    const textHunk = openLineTextHunk(before, after);
+    assert.ok(textHunk, name);
+    assert.ok(Number.isInteger(textHunk.fromLine));
+    assert.ok(textHunk.fromLine <= textHunk.oldEndLine);
+  }
+  assert.equal(openLineHunkReplacement("same", "same"), null);
+  assert.equal(openLineTextHunk("same", "same"), null);
+});
+
+test("openLinePrunedCursor maps above, inside, below, and clamps", () => {
+  const before = "keep\nscaffold\nbelow";
+  const after = "keep\nbelow";
+  const origin = { line: 0, ch: 2 };
+  assert.deepEqual(
+    openLinePrunedCursor(before, after, { line: 0, ch: 3 }, origin),
+    { line: 0, ch: 3 },
+  );
+  assert.deepEqual(
+    openLinePrunedCursor(before, after, { line: 1, ch: 4 }, origin),
+    origin,
+  );
+  assert.deepEqual(
+    openLinePrunedCursor(before, after, { line: 1, ch: 4 }, null),
+    { line: 1, ch: 0 },
+  );
+  assert.deepEqual(
+    openLinePrunedCursor(before, after, { line: 2, ch: 3 }, origin),
+    { line: 1, ch: 3 },
+  );
+  assert.deepEqual(
+    openLinePrunedCursor(before, after, { line: 1, ch: 0 }, { line: 99, ch: 40 }),
+    { line: 1, ch: 5 },
+  );
 });

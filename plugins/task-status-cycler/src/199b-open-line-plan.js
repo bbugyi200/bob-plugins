@@ -659,3 +659,125 @@ function pruneOpenLineScaffold(contents, scaffold) {
   }
   return openLineJoin(contents, next);
 }
+
+function openLineSplitLines(text) {
+  return String(text == null ? "" : text).split(/\r?\n/);
+}
+
+function openLineTextHunk(before, after) {
+  const beforeText = String(before == null ? "" : before);
+  const afterText = String(after == null ? "" : after);
+  if (beforeText === afterText) return null;
+  const oldAll = openLineSplitLines(beforeText);
+  const newAll = openLineSplitLines(afterText);
+  const oldCount = oldAll.length;
+  const newCount = newAll.length;
+  const shared = Math.min(oldCount, newCount);
+  let prefix = 0;
+  while (prefix < shared && oldAll[prefix] === newAll[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < shared - prefix &&
+    oldAll[oldCount - 1 - suffix] === newAll[newCount - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const fromLine = prefix;
+  const oldEndLine = oldCount - suffix;
+  const newEndLine = newCount - suffix;
+  if (fromLine === oldEndLine && fromLine === newEndLine) return null;
+  return {
+    fromLine,
+    oldEndLine,
+    newEndLine,
+    oldLines: oldAll.slice(fromLine, oldEndLine),
+    newLines: newAll.slice(fromLine, newEndLine),
+    lineEnding: taskBlockDocumentLineEnding(beforeText),
+  };
+}
+
+function openLineHunkReplacement(before, after) {
+  const hunk = openLineTextHunk(before, after);
+  if (!hunk) return null;
+  const beforeLines = openLineSplitLines(before);
+  const { fromLine, oldEndLine, newEndLine, newLines, lineEnding } = hunk;
+  const text = newLines.join(lineEnding);
+  const endOfLine = (line) => ({
+    line,
+    ch: String(beforeLines[line] || "").length,
+  });
+  if (fromLine < oldEndLine && fromLine < newEndLine) {
+    return {
+      text,
+      from: { line: fromLine, ch: 0 },
+      to: endOfLine(oldEndLine - 1),
+    };
+  }
+  if (fromLine < newEndLine) {
+    if (fromLine > 0) {
+      return {
+        text: `${lineEnding}${text}`,
+        from: endOfLine(fromLine - 1),
+        to: endOfLine(fromLine - 1),
+      };
+    }
+    return {
+      text: `${text}${lineEnding}`,
+      from: { line: 0, ch: 0 },
+      to: { line: 0, ch: 0 },
+    };
+  }
+  if (fromLine < oldEndLine) {
+    if (oldEndLine < beforeLines.length) {
+      return {
+        text: "",
+        from: { line: fromLine, ch: 0 },
+        to: { line: oldEndLine, ch: 0 },
+      };
+    }
+    if (fromLine > 0) {
+      return {
+        text: "",
+        from: endOfLine(fromLine - 1),
+        to: endOfLine(oldEndLine - 1),
+      };
+    }
+    return {
+      text: "",
+      from: { line: 0, ch: 0 },
+      to: endOfLine(oldEndLine - 1),
+    };
+  }
+  return null;
+}
+
+function openLineClampCursor(after, position) {
+  const lines = openLineSplitLines(after);
+  const last = Math.max(lines.length - 1, 0);
+  const line = Math.max(0, Math.min(Number(position && position.line) || 0, last));
+  const ch = Math.max(
+    0,
+    Math.min(Number(position && position.ch) || 0, String(lines[line] || "").length),
+  );
+  return { line, ch };
+}
+
+function openLinePrunedCursor(before, after, cursor, origin) {
+  const hunk = openLineTextHunk(before, after);
+  if (!hunk) return openLineClampCursor(after, cursor || { line: 0, ch: 0 });
+  const line = cursor && typeof cursor.line === "number" ? cursor.line : 0;
+  const ch = cursor && typeof cursor.ch === "number" ? cursor.ch : 0;
+  if (line < hunk.fromLine) return openLineClampCursor(after, { line, ch });
+  if (line >= hunk.oldEndLine) {
+    return openLineClampCursor(after, {
+      line: line + (hunk.newEndLine - hunk.oldEndLine),
+      ch,
+    });
+  }
+  if (origin && typeof origin.line === "number") {
+    return openLineClampCursor(after, origin);
+  }
+  const afterLines = openLineSplitLines(after);
+  const last = Math.max(afterLines.length - 1, 0);
+  return { line: Math.min(hunk.fromLine, last), ch: 0 };
+}
