@@ -788,16 +788,21 @@ xvfb-run -a node scripts/obsidian-cabinets-e2e.cjs \
 ```
 
 The runner creates a scratch Git vault and owned Obsidian profile with synthetic
-area, project, album, bank, prose, notebook, record, ref, and period notes.
-Cabinets are always on, so the runner is gate-free: it seeds no plugin data,
-never opens the live vault, and puts a refusing `bob` shim first on `PATH`. The
-report records every Live Preview and Reading species, keyboard and fail-open
-checks (Source mode, embeds, hover, print, a forced mount error, and plugin
-disable), Find strict-inside reveal of a hidden catalog, Outline-pane reveal
-of Projects and Records, same-note `#Records` heading-link reveal, content
-parity of each cabinet body against the stored callout rows in the note's
-bytes, cabinet paint timings, markdown hashes, unexpected Bob spawns, and
-each captured screenshot's hash and dimensions. The
+area, project, album, bank, prose, notebook, record, ref, and period notes. It
+writes the accepted `open_up_to: 5` defaults and album Schema choice into the
+profile's isolated Bob config; it never opens or writes the live vault. Named
+fixtures cover `love.md`, `dev.md`, `sase.md`, `bob.md`, `sase_blog.md`,
+`sase_blog_contents.md`, `movies.md`, and `eat.md`, including the first-paint
+thresholds, the Projects open/closed header counts, the Prose/Outline key pick,
+the Records threshold, the six-notebook session latch and reload, and config
+change re-resolution. The runner puts a refusing `bob` shim first on `PATH`.
+The report records every Live Preview and Reading species, keyboard and
+fail-open checks (Source mode, embeds, hover, print, a forced mount error, and
+plugin disable), Find strict-inside reveal of a hidden catalog, Outline-pane
+reveal of Projects and Records, same-note `#Records` heading-link reveal,
+content parity of each cabinet body against the stored callout rows in the
+note's bytes, cabinet paint timings, markdown hashes, unexpected Bob spawns,
+and each captured screenshot's hash and dimensions. The
 cabinet-vs-inline perf budget needed the closed preview gate, so it retired at
 go-live; the acceptance GO evidence on `bob-cli-qq.8` holds it.
 

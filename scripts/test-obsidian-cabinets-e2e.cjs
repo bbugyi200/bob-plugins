@@ -35,8 +35,17 @@ test("fixtures cover every property-card species and high-content catalogs", () 
   lib.selfTest();
   const notes = lib.fixtureNotes();
   assert.equal(lib.SPECS.length, 16);
+  assert.equal(lib.THRESHOLD_CASES.length, 10);
+  assert.match(lib.CABINET_DEFAULTS_YAML, /records: \{ open_up_to: 5 \}/);
+  assert.match(lib.CABINET_DEFAULTS_YAML, /schema: open/);
   for (const spec of lib.SPECS) assert.ok(notes[spec.path], spec.key);
-  assert.equal(lib.countCatalogRows(notes[lib.PATHS.project], "Projects"), 64);
+  for (const spec of lib.THRESHOLD_CASES) assert.ok(notes[spec.path], spec.key);
+  assert.equal(lib.countCatalogRows(notes[lib.PATHS.project], "Projects"), 61);
+  assert.equal(lib.countCatalogRows(notes[lib.THRESHOLD_PATHS.love], "Notebooks"), 5);
+  assert.equal(lib.countCatalogRows(notes[lib.THRESHOLD_PATHS.dev], "Notebooks"), 18);
+  assert.equal(lib.countCatalogRows(notes[lib.THRESHOLD_PATHS.bob], "Projects"), 8);
+  assert.equal(lib.countCatalogRows(notes[lib.THRESHOLD_PATHS.movies], "Records"), 12);
+  assert.equal(lib.countCatalogRows(notes[lib.THRESHOLD_PATHS.developmentAlbum], "Records"), 1);
   assert.equal(lib.countCatalogRows(notes[lib.PATHS.album], "Records"), 106);
   assert.match(notes[lib.PATHS.album], /## Notes\s*\n+\[\[eat#Records\|Jump to Records\]\]/);
   assert.match(notes[lib.PATHS.area], /\[!areas\]/);
@@ -48,7 +57,7 @@ test("fixtures cover every property-card species and high-content catalogs", () 
 
 test("screenshot inventory covers the full theme, width, mode, and state matrix", () => {
   const needs = lib.screenshotNeeds();
-  assert.equal(needs.length, 70);
+  assert.equal(needs.length, 78);
   assert.equal(new Set(needs).size, needs.length);
   for (const name of [
     "area-live-light-narrow", "area-reading-dark-wide", "area-live-dark-narrow-armed",
@@ -58,6 +67,8 @@ test("screenshot inventory covers the full theme, width, mode, and state matrix"
     "ref-live-light-wide", "ref-reading-dark-narrow", "area-source-light-wide",
     "find-strict-inside-reveals-stored-source", "outline-pane-reveals-cabinet",
     "records-link-reveals-cabinet",
+    "threshold-love", "threshold-dev", "threshold-sase", "threshold-bob",
+    "threshold-sase-blog", "threshold-sase-blog-contents", "threshold-movies", "threshold-eat",
   ]) assert.ok(needs.includes(name), name);
 });
 
@@ -71,19 +82,26 @@ test("browser probe is valid and runner covers acceptance-critical interactions"
     "hover-shows-stored-catalog", "print-media-reveals-stored-catalog",
     "closed-group-catalog-absorbed-with-kept-heading", "live-preview-hides-managed-headings-and-callouts",
     "live-preview-absorption-survives-cabinet-repaint", "cabinet-heads-left-aligned-single-line",
-    "cabinet-paint-106-record-album-completes", "cabinet-paint-64-line-projects-host-completes",
+    "cabinet-paint-106-record-album-completes", "cabinet-paint-61-row-projects-host-completes",
     "area-reading-ready-after-plugin-reload", "area-reading-absorbed-after-plugin-reload", "source-shows-stored-section",
     "forced-mount-error-reveals-native-section", "plugin-disable-restores-stored-section",
     "vim-motions-and-arrows-no-invisible-cursor", "cursor-motions-no-console-errors",
     "no-console-errors", "areas-cabinet-single-title-row", "passive-actions-zero-bob-spawns",
     "passive-actions-zero-markdown-writes", "screenshot-matrix-captured",
-    "reading-reload-loop-zero-misses", "reading-hides-album-records-section",
-    "live-preview-hides-album-records-section-after-reading",
+    "reading-reload-loop-zero-misses", "records-threshold-keeps-stored-section-visible-reading",
+    "records-threshold-keeps-stored-section-visible-live",
     "find-strict-inside-reveals-stored-source", "outline-pane-reveals-cabinet",
     "records-link-reveals-cabinet",
     "pick-overlay-whole-in-window", "armed footer overlay is not whole inside the window",
+    "threshold-sase-open-closed-header-count", "threshold-bob-closed-fold-collapsed",
+    "threshold-sase-blog-contents-underscore-arms-pick",
+    "threshold-sase-blog-contents-double-underscore-toggles-outline",
+    "threshold-latch-sixth-notebook-stays-open", "threshold-latch-resets-closed-after-plugin-reload",
+    "threshold-config-edit-starts-closed-at-five", "threshold-config-edit-re-resolves-untouched-card",
   ]) assert.ok(source.includes(check), `runner includes ${check}`);
   assert.match(source, /runReadingReloadLoop/);
+  assert.match(source, /runCabinetThresholdAcceptance/);
+  assert.match(source, /writeCabinetConfig/);
   // Gate-free: the runner seeds no preview keys and never closes a gate.
   for (const retired of ["cabinetsPreview", "cardPreviewKinds", "refCardPreview", "gate-closed-inline-baseline",
     "perf-106-record-album-within-budget", "area-content-parity-gate-closed"]) {
@@ -121,7 +139,7 @@ test("420px cabinet overlay sheds esc and keeps fixed labels and keycaps", () =>
 test("report fixtures provide valid read-only catalog data for the visual matrix", () => {
   const albums = runner.FIXTURE_BOB_REPORTS.albums;
   assert.equal(albums.ok, true);
-  assert.deepEqual(albums.albums.map((entry) => entry.path), ["eat.md", "empty.md", "subscriptions.md"]);
+  assert.deepEqual(albums.albums.map((entry) => entry.path), ["eat.md", "empty.md", "subscriptions.md", "dev-album.md", "movies.md"]);
   assert.ok(albums.albums.every((entry) => Array.isArray(entry.fields) && entry.index.state === "current"));
   assert.equal(runner.FIXTURE_BOB_REPORTS.bank.state, "valid");
   assert.equal(runner.FIXTURE_BOB_REPORTS.bank.accounts[0].alias, "checking");
@@ -136,7 +154,7 @@ test("report fixtures provide valid read-only catalog data for the visual matrix
   assert.equal(areas.report.catalogsByHostPath.has("cash.md"), true);
   assert.equal(projects.ok, true);
   assert.equal(projects.report.catalogsByHostPath.has("cash.md"), true);
-  assert.equal(projects.report.projects.length, 66);
+  assert.equal(projects.report.projects.length, 72);
   assert.equal(notebooks.ok, true);
   assert.equal(notebooks.report.catalogsByHostPath.has("cash.md"), true);
   // Both property contracts, as the shipped bob advertises them, so the

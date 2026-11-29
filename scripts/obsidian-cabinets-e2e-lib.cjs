@@ -45,9 +45,48 @@ const PATHS = Object.freeze({
   embed: "embed-host.md",
 });
 
+const THRESHOLD_PATHS = Object.freeze({
+  love: "love.md",
+  dev: "dev.md",
+  bob: "bob.md",
+  saseBlog: "sase_blog.md",
+  saseBlogContents: "sase_blog_contents.md",
+  proseGrandchild: "sase_blog_contents_notes.md",
+  developmentAlbum: "dev-album.md",
+  movies: "movies.md",
+  thresholdEdit: "threshold-edit.md",
+});
+
+const THRESHOLD_CASES = Object.freeze([
+  { key: "love", path: THRESHOLD_PATHS.love, kind: "area", cabinets: ["areas", "notebooks", "properties"], open: { areas: true, notebooks: true } },
+  { key: "dev", path: THRESHOLD_PATHS.dev, kind: "area", cabinets: ["projects", "notebooks", "albums", "prose", "properties"], open: { projects: true, notebooks: false, albums: true, prose: true } },
+  { key: "development-album", path: THRESHOLD_PATHS.developmentAlbum, kind: "album", cabinets: ["records", "schema", "properties"], open: { records: true, schema: true } },
+  { key: "sase", path: PATHS.project, kind: "project", cabinets: ["projects", "notebooks", "properties"], open: { projects: false, notebooks: true } },
+  { key: "bob", path: THRESHOLD_PATHS.bob, kind: "project", cabinets: ["projects", "properties"], open: { projects: true } },
+  { key: "sase-blog", path: THRESHOLD_PATHS.saseBlog, kind: "prose", cabinets: ["prose", "outline", "properties"], open: { prose: true, outline: false } },
+  { key: "sase-blog-contents", path: THRESHOLD_PATHS.saseBlogContents, kind: "prose", cabinets: ["prose", "outline", "properties"], open: { prose: true, outline: false } },
+  { key: "movies", path: THRESHOLD_PATHS.movies, kind: "album", cabinets: ["records", "schema", "properties"], open: { records: false, schema: true } },
+  { key: "eat", path: PATHS.album, kind: "album", cabinets: ["records", "schema", "properties"], open: { records: false, schema: true } },
+  { key: "threshold-edit", path: THRESHOLD_PATHS.thresholdEdit, kind: "area", cabinets: ["notebooks", "properties"], open: { notebooks: false } },
+]);
+
+const CABINET_DEFAULTS_YAML = [
+  "cabinets:",
+  "  all:",
+  "    areas: { open_up_to: 5 }",
+  "    projects: { open_up_to: 5 } # counts open projects; Closed is excluded",
+  "    notebooks: { open_up_to: 5 }",
+  "    albums: { open_up_to: 5 }",
+  "    prose: { open_up_to: 5 }",
+  "    records: { open_up_to: 5 }",
+  "  album:",
+  "    schema: open",
+  "",
+].join("\n");
+
 const SPECS = Object.freeze([
-  { key: "area", path: PATHS.area, kind: "area", cabinets: ["areas", "projects", "notebooks", "albums", "properties"] },
-  { key: "project", path: PATHS.project, kind: "project", cabinets: ["projects", "properties"] },
+  { key: "area", path: PATHS.area, kind: "area", cabinets: ["areas", "projects", "notebooks", "albums", "prose", "properties"] },
+  { key: "project", path: PATHS.project, kind: "project", cabinets: ["projects", "notebooks", "properties"] },
   { key: "leaf", path: PATHS.leaf, kind: "project", cabinets: ["properties"] },
   { key: "single-area", path: PATHS.singleArea, kind: "area", cabinets: ["projects", "properties"] },
   { key: "album", path: PATHS.album, kind: "album", cabinets: ["records", "schema", "properties"] },
@@ -75,8 +114,9 @@ const SCREENSHOT_HOSTS = Object.freeze([
   { key: "footer", path: PATHS.area, mode: "live", state: "armed" },
 ]);
 
-// The sase-like project host lists 64 sub-projects; the last two are closed.
-const PROJECT_OPEN_ROWS = 62;
+// The named SASE project host has 23 open and 38 closed sub-projects.
+const PROJECT_OPEN_ROWS = 23;
+const PROJECT_CLOSED_ROWS = 38;
 
 function quote(value) { return JSON.stringify(String(value)); }
 
@@ -107,14 +147,30 @@ function fixtureNotes() {
     "## Notebooks", "", callout("notebooks", ["**[[tools|Tools]]** — Notes about tools."]), "",
     "## Albums", "", callout("albums", ["**[[eat|Eat]]** — Places to try."]), "",
   ].join("\n");
-  const projectRows = Array.from({ length: 64 }, (_, i) =>
+  const projectRows = Array.from({ length: PROJECT_OPEN_ROWS + PROJECT_CLOSED_ROWS }, (_, i) =>
     `**[[sase-row-${String(i + 1).padStart(2, "0")}|Project row ${String(i + 1).padStart(2, "0")}]]** — synthetic project row ${i + 1}.`);
-  // End the 64-row catalog the way bob's projects writer does: closed rows
+  // End the named SASE catalog the way bob's projects writer does: closed rows
   // nest under its link-free `**Closed**` group label, which must still absorb.
   const projectCallout = callout("projects", projectRows.slice(0, PROJECT_OPEN_ROWS))
     + ["> - **Closed**", ...projectRows.slice(PROJECT_OPEN_ROWS).map((row) => `>   - ✅ ${row}`)].join("\n") + "\n";
-  const projectCatalog = ["## Projects", "", projectCallout, "", "Authored prose stays visible below this kept heading.", ""]
+  const projectCatalog = ["## Projects", "", projectCallout, "", "Authored prose stays visible below this kept heading.", "",
+    "## Notebooks", "", callout("notebooks", ["**[[sase-notebook|SASE notebook]]** — Project notes."]), ""]
     .join("\n");
+  const linkedRows = (prefix, count, noun) => Array.from({ length: count }, (_, index) =>
+    `**[[${prefix}-${String(index + 1).padStart(2, "0")}|${noun} ${index + 1}]]** — ${noun} fixture ${index + 1}.`);
+  const loveCatalogs = [
+    "## Areas", "", callout("areas", linkedRows("love-area", 5, "Area")), "",
+    "## Notebooks", "", callout("notebooks", linkedRows("love-notebook", 5, "Notebook")), "",
+  ].join("\n");
+  const devCatalogs = [
+    "## Projects", "", callout("projects", linkedRows("dev-project", 1, "Project")), "",
+    "## Notebooks", "", callout("notebooks", linkedRows("dev-notebook", 18, "Notebook")), "",
+    "## Albums", "", callout("albums", ["**[[dev-album|Development]]** — Development records."]), "",
+  ].join("\n");
+  const bobOpenRows = linkedRows("bob-open", 4, "Open project");
+  const bobClosedRows = linkedRows("bob-closed", 4, "Closed project");
+  const bobCatalog = callout("projects", bobOpenRows)
+    + ["> - **Closed**", ...bobClosedRows.map((row) => `>   - ✅ ${row}`)].join("\n") + "\n";
   const recordFields = {
     status: "{required: true, values: {to_try: To try, liked: Liked}}",
     location: "{required: true, suggest: true}",
@@ -144,7 +200,36 @@ function fixtureNotes() {
     [PATHS.duplicate]: '---\ntype: "[[area]]"\n---\n\n# Duplicate\n\n## Projects\n\n' + callout("projects", ["[[one]]"]) + "\n## Projects\n\n" + callout("projects", ["[[two]]"]),
     [PATHS.ordinary]: '---\ntype: "[[note]]"\n---\n\n# Ordinary\n\n![[cash]]\n\n[[cash]]\n',
     [PATHS.embed]: '---\ntype: "[[note]]"\n---\n\n# Embed host\n\n![[cash]]\n\n[[cash]]\n',
+    [THRESHOLD_PATHS.love]: areaNote({ title: "Love", catalogs: loveCatalogs }),
+    [THRESHOLD_PATHS.dev]: areaNote({ title: "Dev", catalogs: devCatalogs }),
+    [THRESHOLD_PATHS.bob]: projectNote("Bob", { catalogs: `## Projects\n\n${bobCatalog}` }),
+    [THRESHOLD_PATHS.saseBlog]: '---\ntype: "[[prose]]"\nparent: "[[dev]]"\n---\n\n# SASE Blog\n\n## Outline\n\n- Blog contents\n\n## Blog contents\n\nSASE blog body.\n',
+    [THRESHOLD_PATHS.saseBlogContents]: '---\ntype: "[[prose]]"\nparent: "[[sase_blog]]"\n---\n\n# SASE Blog Contents\n\n## Outline\n\n- Posts\n\n## Posts\n\nContents body.\n',
+    [THRESHOLD_PATHS.proseGrandchild]: '---\ntype: "[[prose]]"\nparent: "[[sase_blog_contents]]"\n---\n\n# SASE Blog Contents Notes\n\nA child prose note for the Prose cabinet.\n',
+    [THRESHOLD_PATHS.developmentAlbum]: records.albumNote({ title: "Development", parent: "dev", noun: "project", fields: recordFields,
+      extra: "## Records\n\n" + callout("records", ["**[[dev-album/one|Development record]]**"]) }),
+    [THRESHOLD_PATHS.movies]: records.albumNote({ title: "Movies", parent: "cash", noun: "movie", fields: recordFields,
+      extra: "## Records\n\n" + callout("records", linkedRows("movies/record", 12, "Movie")) }),
+    [THRESHOLD_PATHS.thresholdEdit]: areaNote({ title: "Threshold Edit", catalogs:
+      `## Notebooks\n\n${callout("notebooks", linkedRows("threshold-edit-notebook", 6, "Notebook"))}` }),
   };
+  const notebookNote = (stem, title, parent) => `---\ntype: "[[notebook]]"\nparent: "[[${parent}]]"\n---\n\n# ${title}\n\nNotebook fixture.\n`;
+  for (let index = 1; index <= 5; index += 1) {
+    const suffix = String(index).padStart(2, "0");
+    notes[`love-area-${suffix}.md`] = areaNote({ title: `Area ${index}`, parent: "love" });
+    notes[`love-notebook-${suffix}.md`] = notebookNote(`love-notebook-${suffix}`, `Notebook ${index}`, "love");
+  }
+  for (let index = 1; index <= 18; index += 1) {
+    const suffix = String(index).padStart(2, "0");
+    notes[`dev-notebook-${suffix}.md`] = notebookNote(`dev-notebook-${suffix}`, `Notebook ${index}`, "dev");
+  }
+  notes["dev-project-01.md"] = projectNote("Development project", { parent: "dev" });
+  notes["sase-notebook.md"] = notebookNote("sase-notebook", "SASE notebook", "sase");
+  for (let index = 1; index <= 4; index += 1) {
+    const suffix = String(index).padStart(2, "0");
+    notes[`bob-open-${suffix}.md`] = projectNote(`Bob open project ${index}`, { parent: "bob" });
+    notes[`bob-closed-${suffix}.md`] = projectNote(`Bob closed project ${index}`, { parent: "bob" });
+  }
   notes[PATHS.record] = records.recordNote({
     title: "Place 001", album: "eat", fields: { status: "to_try", location: "Downtown", category: "Dinner" },
     body: "## Notes\n\nRecord body sentinel.",
@@ -190,6 +275,9 @@ function screenshotNeeds() {
   result.push("find-strict-inside-reveals-stored-source");
   result.push("outline-pane-reveals-cabinet");
   result.push("records-link-reveals-cabinet");
+  for (const key of ["love", "dev", "sase", "bob", "sase-blog", "sase-blog-contents", "movies", "eat"]) {
+    result.push(`threshold-${key}`);
+  }
   return result;
 }
 
@@ -247,16 +335,22 @@ function selfTest() {
   for (const spec of SPECS) assert.ok(notes[spec.path], `fixture for ${spec.key}`);
   assert.equal(countCatalogRows(notes[PATHS.area], "Areas"), 1);
   assert.equal(countCatalogRows(notes[PATHS.area], "Projects"), 1);
-  assert.equal(countCatalogRows(notes[PATHS.project], "Projects"), 64);
+  assert.equal(countCatalogRows(notes[PATHS.project], "Projects"), PROJECT_OPEN_ROWS + PROJECT_CLOSED_ROWS);
   assert.equal(countCatalogRows(notes[PATHS.album], "Records"), 106);
   assert.deepEqual(storedCatalogRows(notes[PATHS.area], "areas"), [{ label: "Home", text: "Household systems." }]);
   for (const kind of ["projects", "notebooks", "albums"]) assert.equal(storedCatalogRows(notes[PATHS.area], kind).length, 1, kind);
-  assert.equal(storedCatalogRows(notes[PATHS.project], "projects").length, 64);
+  assert.equal(storedCatalogRows(notes[PATHS.project], "projects").length, PROJECT_OPEN_ROWS + PROJECT_CLOSED_ROWS);
+  for (const spec of THRESHOLD_CASES) assert.ok(notes[spec.path], `threshold fixture for ${spec.key}`);
+  assert.equal(countCatalogRows(notes[THRESHOLD_PATHS.love], "Areas"), 5);
+  assert.equal(countCatalogRows(notes[THRESHOLD_PATHS.love], "Notebooks"), 5);
+  assert.equal(countCatalogRows(notes[THRESHOLD_PATHS.dev], "Notebooks"), 18);
+  assert.equal(countCatalogRows(notes[THRESHOLD_PATHS.developmentAlbum], "Records"), 1);
+  assert.equal(countCatalogRows(notes[THRESHOLD_PATHS.thresholdEdit], "Notebooks"), 6);
   assert.doesNotMatch(notes[PATHS.untyped], /^type:/m);
   assert.match(notes[PATHS.duplicate], /## Projects[\s\S]*## Projects/);
   assert.ok(notes["cabinet-context.canvas"]);
   assert.equal(SPECS.length, 16);
-  assert.equal(screenshotNeeds().length, 70);
+  assert.equal(screenshotNeeds().length, 78);
   assert.match(notes[PATHS.album], /## Notes\s*\n+\[\[eat#Records\|Jump to Records\]\]/);
   assert.doesNotMatch(notes[PATHS.album].split("## Notes")[0], /\[\[eat#Records/);
   assert.match(notes[PATHS.area], /Project catalog sentinel/);
@@ -268,12 +362,14 @@ function selfTest() {
   assert.throws(() => parseArgs(["--unknown"]), /Unknown/);
   assert.deepEqual(parseArgs(["--reload-loop"]).reloadLoop, 20);
   assert.deepEqual(parseArgs(["-L", "25"]).reloadLoop, 25);
-  assert.deepEqual(SPECS.find((x) => x.key === "area").cabinets, ["areas", "projects", "notebooks", "albums", "properties"]);
+  assert.deepEqual(SPECS.find((x) => x.key === "area").cabinets, ["areas", "projects", "notebooks", "albums", "prose", "properties"]);
+  assert.deepEqual(SPECS.find((x) => x.key === "project").cabinets, ["projects", "notebooks", "properties"]);
   assert.deepEqual(SPECS.find((x) => x.key === "album").cabinets, ["records", "schema", "properties"]);
   return true;
 }
 
 module.exports = {
-  HELP_TEXT, PATHS, SPECS, SCREENSHOT_HOSTS, fixtureNotes, screenshotNeeds, parseArgs,
+  HELP_TEXT, PATHS, SPECS, THRESHOLD_PATHS, THRESHOLD_CASES, CABINET_DEFAULTS_YAML,
+  SCREENSHOT_HOSTS, fixtureNotes, screenshotNeeds, parseArgs,
   countCatalogRows, storedCatalogRows, selfTest,
 };

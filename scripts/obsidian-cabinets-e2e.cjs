@@ -65,9 +65,17 @@ const FIXTURE_BOB_REPORTS = Object.freeze({
           { value: "monthly", label: "Monthly" }, { value: "yearly", label: "Yearly" },
         ] },
       ]),
+      albumFixture("dev-album", "Development", "project", 1, [
+        { key: "status", label: "Status", kind: "enum", required: false, list: false, choices: [] },
+      ], "dev"),
+      albumFixture("movies", "Movies", "movie", 12, [
+        { key: "status", label: "Status", kind: "enum", required: true, list: false, choices: [
+          { value: "to_watch", label: "To watch" }, { value: "watched", label: "Watched" },
+        ] },
+      ]),
     ],
     catalogs: [],
-    counts: { albums: 3, records: 108, roots: 3 },
+    counts: { albums: 5, records: 121, roots: 5 },
   },
   bank: {
     schema_version: 1,
@@ -100,40 +108,77 @@ const FIXTURE_BOB_REPORTS = Object.freeze({
   areas: {
     schema_version: 1, ok: true, command: "list",
     root: { state: "found", path: "cash.md", stem: "cash" },
-    areas: [areaEntry({ stem: "home", title: "Home", parent: "cash.md", depth: 1, summary: "Household systems." })],
-    catalogs: [{ host: "cash", path: "cash.md", kind: "root", state: "current",
-      rows: [{ path: "home.md", link: "[[home]]", depth: 1 }], issues: [] }],
+    areas: [
+      areaEntry({ stem: "home", title: "Home", parent: "cash.md", depth: 1, summary: "Household systems." }),
+      ...Array.from({ length: 5 }, (_, index) => areaEntry({ stem: `love-area-${String(index + 1).padStart(2, "0")}`,
+        title: `Area ${index + 1}`, parent: "love.md", depth: 1 })),
+    ],
+    catalogs: [
+      { host: "cash", path: "cash.md", kind: "root", state: "current",
+        rows: [{ path: "home.md", link: "[[home]]", depth: 1 }], issues: [] },
+      { host: "love", path: "love.md", kind: "area", state: "current",
+        rows: Array.from({ length: 5 }, (_, index) => ({ path: `love-area-${String(index + 1).padStart(2, "0")}.md`,
+          link: `[[love-area-${String(index + 1).padStart(2, "0")}]]`, depth: 1 })), issues: [] },
+    ],
     findings: [],
-    counts: { areas: 1, top_level: 1, hosts: 1, errors: 0, warnings: 0,
+    counts: { areas: 6, top_level: 1, hosts: 2, errors: 0, warnings: 0,
       catalogs: { current: 1, missing: 0, stale: 0, damaged: 0 } },
   },
   projects: (() => {
-    // Rows 63 and 64 are closed, matching the stored catalog's Closed group.
-    const rows = Array.from({ length: 64 }, (_, index) => {
+    // The named sase.md acceptance note has 23 open projects and 38 closed.
+    const rows = Array.from({ length: 61 }, (_, index) => {
       const entry = projectEntry(`sase-row-${String(index + 1).padStart(2, "0")}`, "sase.md");
-      return index < 62 ? entry : { ...entry, status: "done", state: "done", closed_on: "2026-11-20" };
+      return index < 23 ? entry : { ...entry, status: "done", state: "done", closed_on: "2026-11-20" };
     });
+    const extraRows = [
+      projectEntry("dev-project-01", "dev.md"),
+      ...Array.from({ length: 4 }, (_, index) => projectEntry(`bob-open-${String(index + 1).padStart(2, "0")}`, "bob.md")),
+      ...Array.from({ length: 4 }, (_, index) => ({ ...projectEntry(`bob-closed-${String(index + 1).padStart(2, "0")}`, "bob.md"),
+        status: "done", state: "done", closed_on: "2026-11-20" })),
+    ];
     return {
       schema_version: 1, ok: true, command: "list", today: "2026-11-27",
-      projects: [projectEntry("sase", "cash.md"), projectEntry("leaf", "cash.md"), ...rows],
+      projects: [projectEntry("sase", "cash.md"), projectEntry("leaf", "cash.md"), ...rows, ...extraRows],
       catalogs: [
         { host: "cash", path: "cash.md", kind: "area", state: "current",
           rows: { open: 1, blocked: 0, warning: 0, closed: 0 }, issues: [] },
         { host: "single", path: "single.md", kind: "area", state: "current",
           rows: { open: 1, blocked: 0, warning: 0, closed: 0 }, issues: [] },
         { host: "sase", path: "sase.md", kind: "project", state: "current",
-          rows: { open: 62, blocked: 0, warning: 0, closed: 2 }, issues: [] },
+          rows: { open: 23, blocked: 0, warning: 0, closed: 38 }, issues: [] },
+        { host: "dev", path: "dev.md", kind: "area", state: "current",
+          rows: { open: 1, blocked: 0, warning: 0, closed: 0 }, issues: [] },
+        { host: "bob", path: "bob.md", kind: "project", state: "current",
+          rows: { open: 4, blocked: 0, warning: 0, closed: 4 }, issues: [] },
       ],
-      findings: [], counts: { projects: 66, catalogs: 3, errors: 0, warnings: 0 },
+      findings: [], counts: { projects: 72, catalogs: 5, errors: 0, warnings: 0 },
     };
   })(),
   notebooks: {
     schema_version: 1, ok: true,
-    notebooks: [{ stem: "tools", path: "tools.md", title: "Tools", summary: "Tools and workflow.",
-      parent: "cash", parent_kind: "area", owner: "cash", root: "cash", breadcrumb: ["Cash"],
-      children: [], notes: 0, sections: [], last_note: null, issues: [] }],
-    catalogs: [{ host: "cash", path: "cash.md", root: "cash", state: "current", notebooks: 1, issues: [] }],
-    counts: { notebooks: 1, roots: 1, errors: 0, warnings: 0 }, findings: [],
+    notebooks: [
+      { stem: "tools", path: "tools.md", title: "Tools", summary: "Tools and workflow.",
+        parent: "cash", parent_kind: "area", owner: "cash", root: "cash", breadcrumb: ["Cash"],
+        children: [], notes: 0, sections: [], last_note: null, issues: [] },
+      ...Array.from({ length: 5 }, (_, index) => ({ stem: `love-notebook-${String(index + 1).padStart(2, "0")}`,
+        path: `love-notebook-${String(index + 1).padStart(2, "0")}.md`, title: `Notebook ${index + 1}`, summary: null,
+        parent: "love", parent_kind: "area", owner: "love", root: "love", breadcrumb: ["Love"],
+        children: [], notes: 0, sections: [], last_note: null, issues: [] })),
+      ...Array.from({ length: 18 }, (_, index) => ({ stem: `dev-notebook-${String(index + 1).padStart(2, "0")}`,
+        path: `dev-notebook-${String(index + 1).padStart(2, "0")}.md`, title: `Notebook ${index + 1}`, summary: null,
+        parent: "dev", parent_kind: "area", owner: "dev", root: "dev", breadcrumb: ["Dev"],
+        children: [], notes: 0, sections: [], last_note: null, issues: [] })),
+      { stem: "sase-notebook", path: "sase-notebook.md", title: "SASE notebook", summary: null,
+        parent: "sase", parent_kind: "project", owner: "sase", root: "sase", breadcrumb: ["SASE"],
+        children: [], notes: 0, sections: [], last_note: null, issues: [] },
+    ],
+    catalogs: [
+      { host: "cash", path: "cash.md", root: "cash", state: "current", notebooks: 1, issues: [] },
+      { host: "love", path: "love.md", root: "love", state: "current", notebooks: 5, issues: [] },
+      { host: "dev", path: "dev.md", root: "dev", state: "current", notebooks: 18, issues: [] },
+      { host: "sase", path: "sase.md", root: "sase", state: "current", notebooks: 1, issues: [] },
+    ],
+    counts: { notebooks: 25, roots: 4, errors: 0, warnings: 0 }, findings: [],
   },
   // The features the shipped bob binary advertises. Without
   // props_ref_contract_v1 the contract probe never parks and spawns
@@ -143,12 +188,12 @@ const FIXTURE_BOB_REPORTS = Object.freeze({
   ] },
 });
 
-function albumFixture(stem, title, noun, records, fields) {
+function albumFixture(stem, title, noun, records, fields, parent = "cash") {
   return {
     stem, path: `${stem}.md`, title, emoji: null, summary: null, noun,
     label: null, plural: null, singular: null, dated_notes: false, legacy: [],
-    schema_fingerprint: `sha256:${stem}-schema`, parent: "cash", parent_kind: "area",
-    owner: "cash", root: "cash", breadcrumb: ["Cash"], fields,
+    schema_fingerprint: `sha256:${stem}-schema`, parent, parent_kind: "area",
+    owner: parent, root: parent, breadcrumb: [parent === "dev" ? "Dev" : "Cash"], fields,
     group_field: null, index_by: null, index_facets: [], records, groups: [],
     needs_status: 0, last_record: null, index: { state: "current" }, issues: [],
   };
@@ -163,6 +208,17 @@ function obsidianChildEnvironment(profile, shimDir, inherited = process.env) {
     PATH: shimDir + path.delimiter + (env.PATH || ""),
     TMPDIR: env.TMPDIR || os.tmpdir(),
   };
+}
+
+function cabinetConfigPath(profileDir) {
+  return path.join(profileDir, ".config", "bob", "config.yml");
+}
+
+function writeCabinetConfig(profileDir, yaml = lib.CABINET_DEFAULTS_YAML) {
+  const configPath = cabinetConfigPath(profileDir);
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  fs.writeFileSync(configPath, yaml, "utf8");
+  return configPath;
 }
 
 const PROBE_SOURCE = `(() => {
@@ -205,6 +261,8 @@ const PROBE_SOURCE = `(() => {
     return {
       kind: panel.getAttribute("data-cabinet-kind"),
       expanded: button?.getAttribute("aria-expanded") === "true",
+      appliedCount: Number.isInteger(panel.__bobCabinetProviderMount?.applied?.count)
+        ? panel.__bobCabinetProviderMount.applied.count : null,
       buttonText: String(button?.textContent || "").replace(/\\s+/g, " ").trim(),
       summary: String(summary?.textContent || "").replace(/\\s+/g, " ").trim(),
       attention: String(attention?.textContent || "").replace(/\\s+/g, " ").trim(),
@@ -307,9 +365,11 @@ function writeBobFixture(profileDir) {
 function installVault(vault, profileDir) {
   const notes = lib.fixtureNotes();
   for (const [notePath, content] of Object.entries(notes)) writeNote(vault, notePath, content);
+  writeCabinetConfig(profileDir);
   const obsidian = path.join(vault, ".obsidian");
   fs.mkdirSync(obsidian, { recursive: true });
-  // Gate-free: cabinets are always on, so no plugin data is seeded.
+  // Threshold defaults come from the isolated Bob config. No preview key data
+  // or state is seeded in the test profile.
   for (const id of PLUGIN_IDS) copyPlugin(vault, id);
   fs.writeFileSync(path.join(obsidian, "community-plugins.json"), JSON.stringify(PLUGIN_IDS, null, 2) + "\n");
   fs.writeFileSync(path.join(obsidian, "core-plugins.json"), JSON.stringify([
@@ -458,7 +518,7 @@ function footerOverlayWhole(overlay) {
 }
 
 function emptyOpenCabinets(probe) {
-  const content = new Set(["areas", "projects", "notebooks", "albums", "records"]);
+  const content = new Set(["areas", "projects", "notebooks", "albums", "prose", "records"]);
   return (probe?.panels || []).filter((row) => content.has(row.kind) && row.expanded && !row.error
     && String(row.text || "").trim() === "").map((row) => row.kind);
 }
@@ -481,14 +541,22 @@ async function measureCatalogPaint(client, notePath, kind, expectRows) {
       observer = new PerformanceObserver((list) => { for (const entry of list.getEntries()) longTasks.push(Math.round(entry.duration)); });
       observer.observe({ type: "longtask" });
     } catch (_) {}
+    await leaf.openFile(file, { state });
     const rows = () => {
       const root = leaf.view?.previewMode?.containerEl || leaf.view?.containerEl;
       if (!root) return 0;
       const body = root.querySelector(${JSON.stringify(`.bob-property-card-cabinets [data-cabinet-kind="${kind}"] .bob-cabinet-provider-content`)});
       return body ? body.querySelectorAll("li").length : 0;
     };
+    const toggleUntil = performance.now() + 10000;
+    let toggle = null;
+    while (!toggle && performance.now() < toggleUntil) {
+      toggle = leaf.view?.containerEl?.querySelector?.(${JSON.stringify(`.bob-property-card-cabinets [data-cabinet-kind="${kind}"] .bob-cabinet-toggle`)});
+      if (!toggle) await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    if (!toggle) return { elapsed: null, rows: 0, longTasks: [], maxLongTask: 0, error: "cabinet toggle did not mount" };
     const started = performance.now();
-    await leaf.openFile(file, { state });
+    if (toggle.getAttribute("aria-expanded") !== "true") toggle.click();
     let elapsed = null;
     while (performance.now() - started < 15000) {
       if (rows() >= ${Number(expectRows)}) { elapsed = performance.now() - started; break; }
@@ -735,7 +803,9 @@ async function placeEditorOnNeedle(client, needle) {
 async function openOutlinePane(client, expectedHeading) {
   await client.evaluate(`(() => { app.workspace.rightSplit?.expand?.(); return true; })()`);
   return settleEvaluate(client, `(async () => {
-    const markdownLeaf = (app.workspace.getLeavesOfType("markdown") || []).find((leaf) => leaf?.view?.file);
+    const activeLeaf = app.workspace.activeLeaf;
+    const markdownLeaf = activeLeaf?.view?.file ? activeLeaf
+      : (app.workspace.getLeavesOfType("markdown") || []).find((leaf) => leaf?.view?.file);
     if (markdownLeaf) app.workspace.setActiveLeaf(markdownLeaf, { focus: true });
     const ran = app.commands.executeCommandById("outline:open");
     await new Promise((resolve) => setTimeout(resolve, 350));
@@ -799,6 +869,137 @@ async function captureCheckShot(client, outDir, report, name, mode) {
   return shot;
 }
 
+async function runCabinetThresholdAcceptance({ client, outDir, report, check, notes, vault, profileDir }) {
+  const configPath = cabinetConfigPath(profileDir);
+  report.cabinetDefaults = { config: "Bob config in the owned scratch profile", path: path.basename(configPath), threshold: 5 };
+  const screenshots = new Set(["love", "dev", "sase", "bob", "sase-blog", "sase-blog-contents", "movies", "eat"]);
+  const probes = new Map();
+  for (const spec of lib.THRESHOLD_CASES) {
+    await openAndProbe(client, spec.path, "live");
+    const probe = await settleProbe(client, (value) => value?.path === spec.path && value?.mode === "live"
+      && value?.cardPresent && value?.cardKind === spec.kind
+      && JSON.stringify(value?.cabinetKinds || []) === JSON.stringify(spec.cabinets),
+    `threshold defaults on ${spec.path}`, 12_000);
+    probes.set(spec.key, probe);
+    const mounted = probe?.cardPresent && probe.cardKind === spec.kind
+      && JSON.stringify(probe.cabinetKinds || []) === JSON.stringify(spec.cabinets);
+    check(`threshold-${spec.key}-cabinet-stack`, mounted, probe);
+    for (const [kind, expectedOpen] of Object.entries(spec.open)) {
+      const panel = probe?.panels?.find((row) => row.kind === kind);
+      check(`threshold-${spec.key}-${kind}-${expectedOpen ? "open" : "closed"}`,
+        Boolean(panel) && panel.expanded === expectedOpen, panel || probe);
+    }
+    if (screenshots.has(spec.key)) {
+      const shot = await captureCheckShot(client, outDir, report, `threshold-${spec.key}`, "live");
+      shot.notePath = spec.path;
+      shot.cabinets = (probe.panels || []).map((row) => ({ kind: row.kind, expanded: row.expanded, summary: row.summary }));
+      for (const row of emptyOpenCabinets(probe)) shot.captureFailures.push(`open ${row} cabinet shows an empty body`);
+    }
+  }
+
+  const saseProjects = probes.get("sase")?.panels?.find((row) => row.kind === "projects");
+  check("threshold-sase-open-closed-header-count", /23 open · 38 closed/.test(`${saseProjects?.buttonText || ""} ${saseProjects?.summary || ""}`),
+    saseProjects || probes.get("sase"));
+  const developmentRecords = probes.get("development-album")?.panels?.find((row) => row.kind === "records");
+  check("threshold-development-album-records-open-at-one", developmentRecords?.expanded === true
+    && developmentRecords?.appliedCount === 1, developmentRecords || probes.get("development-album"));
+  await openAndProbe(client, lib.THRESHOLD_PATHS.bob, "live");
+  const bobClosedFold = await client.evaluate(`(() => {
+    const button = document.querySelector('.bob-property-card-cabinets [data-cabinet-kind="projects"] .bob-projects-closed-toggle');
+    return { found: Boolean(button), expanded: button?.getAttribute("aria-expanded") === "true", label: String(button?.textContent || "").trim() };
+  })()`);
+  check("threshold-bob-closed-fold-collapsed", bobClosedFold.found && !bobClosedFold.expanded, bobClosedFold);
+  for (const [key, expectedCount] of [["movies", 12], ["eat", 106]]) {
+    const records = probes.get(key)?.panels?.find((row) => row.kind === "records");
+    check(`threshold-${key}-records-count-and-closed`, records?.expanded === false
+      && records?.appliedCount === expectedCount, records || probes.get(key));
+  }
+
+  // On the child Prose note, `_` arms the numbered choice and the `_` alias
+  // (`__`) still dispatches Outline while Prose remains cabinet number two.
+  const contents = lib.THRESHOLD_CASES.find((row) => row.key === "sase-blog-contents");
+  await openAndProbe(client, contents.path, "live");
+  await resetPanels(client);
+  await sendKey(client, "_");
+  let keyProbe = await settleProbe(client, (value) => value?.path === contents.path && value?.armed === true,
+    "SASE Blog Contents arms the child-cabinet picker", 5_000);
+  check("threshold-sase-blog-contents-underscore-arms-pick", keyProbe.armed === true, keyProbe);
+  await sendKey(client, "_");
+  keyProbe = await settleProbe(client, (value) => value?.path === contents.path && value?.armed === false
+    && value?.panels?.find((row) => row.kind === "outline")?.expanded === true,
+  "SASE Blog Contents double underscore toggles Outline", 5_000);
+  check("threshold-sase-blog-contents-double-underscore-toggles-outline",
+    keyProbe.armed === false && keyProbe.panels.find((row) => row.kind === "outline")?.expanded === true
+      && keyProbe.panels.find((row) => row.kind === "prose")?.expanded === false,
+    { panels: keyProbe.panels, armed: keyProbe.armed });
+
+  // Add the sixth notebook only to the isolated love.md scratch note. The
+  // open choice stays latched until the plugin reload clears session state.
+  const lovePath = lib.THRESHOLD_PATHS.love;
+  const loveFive = notes[lovePath];
+  const fifth = "> - **[[love-notebook-05|Notebook 5]]** — Notebook fixture 5.";
+  const sixth = "> - **[[love-notebook-06|Notebook 6]]** — Notebook fixture 6.";
+  if (!loveFive.includes(fifth)) throw new Error("love.md fixture is missing its fifth notebook row");
+  const loveSix = loveFive.replace(fifth, `${fifth}\n${sixth}`);
+  await openAndProbe(client, lovePath, "live");
+  const added = await client.evaluate(`(async () => {
+    const file = app.vault.getAbstractFileByPath(${JSON.stringify(lovePath)});
+    if (!file) return false;
+    await app.vault.modify(file, ${JSON.stringify(loveSix)});
+    return true;
+  })()`);
+  const latch = await settleProbe(client, (value) => value?.path === lovePath
+    && value?.panels?.find((row) => row.kind === "notebooks")?.expanded === true
+    && value?.panels?.find((row) => row.kind === "notebooks")?.linkCount === 6,
+  "sixth notebook keeps the open cabinet latched", 10_000);
+  check("threshold-latch-sixth-notebook-stays-open", added
+    && latch.panels.find((row) => row.kind === "notebooks")?.expanded === true
+    && latch.panels.find((row) => row.kind === "notebooks")?.linkCount === 6,
+    { added, notebookPanel: latch.panels.find((row) => row.kind === "notebooks") });
+  const changedFixtures = Object.keys(notes).filter((notePath) => {
+    const expected = notePath === lovePath ? loveSix : notes[notePath];
+    return fs.readFileSync(path.join(vault, notePath), "utf8") !== expected;
+  });
+  check("threshold-latch-only-changes-love-fixture", changedFixtures.length === 0,
+    { changedFixtures, expectedChangedNote: lovePath });
+  report.cabinetLatch = { notePath: lovePath, before: 5, after: 6, changedFixtures };
+
+  await client.evaluate(`app.plugins.disablePlugin(${JSON.stringify(PLUGIN_ID)})`);
+  await sleep(200);
+  await client.evaluate(`app.plugins.enablePlugin(${JSON.stringify(PLUGIN_ID)})`);
+  await sleep(900);
+  await openAndProbe(client, lovePath, "live");
+  const afterReload = await settleProbe(client, (value) => value?.path === lovePath
+    && value?.panels?.find((row) => row.kind === "notebooks")?.summary === "6 notebooks",
+  "six-notebook cabinet after plugin reload", 10_000);
+  const reopenedPanel = afterReload.panels.find((row) => row.kind === "notebooks");
+  check("threshold-latch-resets-closed-after-plugin-reload", reopenedPanel?.expanded === false
+    && reopenedPanel?.summary === "6 notebooks", reopenedPanel || afterReload);
+  report.cabinetLatch.afterReload = { expanded: reopenedPanel?.expanded, summary: reopenedPanel?.summary };
+
+  const editSpec = lib.THRESHOLD_CASES.find((row) => row.key === "threshold-edit");
+  await openAndProbe(client, editSpec.path, "live");
+  let editProbe = await settleProbe(client, (value) => value?.path === editSpec.path
+    && value?.panels?.find((row) => row.kind === "notebooks")?.summary === "6 notebooks",
+  "six-notebook threshold-edit card before config edit", 10_000);
+  const beforeEditPanel = editProbe.panels.find((row) => row.kind === "notebooks");
+  check("threshold-config-edit-starts-closed-at-five", beforeEditPanel?.expanded === false
+    && beforeEditPanel?.summary === "6 notebooks", beforeEditPanel || editProbe);
+  const configAtSix = lib.CABINET_DEFAULTS_YAML.replace("notebooks: { open_up_to: 5 }", "notebooks: { open_up_to: 6 }")
+    + "# acceptance config fingerprint change\n";
+  fs.writeFileSync(configPath, configAtSix, "utf8");
+  await openAndProbe(client, lib.PATHS.leaf, "live");
+  await openAndProbe(client, editSpec.path, "live");
+  editProbe = await settleProbe(client, (value) => value?.path === editSpec.path
+    && value?.panels?.find((row) => row.kind === "notebooks")?.linkCount === 6,
+  "untouched six-notebook card after config edit", 10_000);
+  const afterEditPanel = editProbe.panels.find((row) => row.kind === "notebooks");
+  check("threshold-config-edit-re-resolves-untouched-card", afterEditPanel?.expanded === true
+    && afterEditPanel?.linkCount === 6, afterEditPanel || editProbe);
+  report.cabinetDefaults.afterConfigEdit = { notebookThreshold: 6, notePath: editSpec.path, expanded: afterEditPanel?.expanded };
+  return shared.markdownFilesHash(vault);
+}
+
 async function setMode(client, notePath, mode) {
   return openAndProbe(client, notePath, mode);
 }
@@ -844,7 +1045,7 @@ async function run(args) {
   fs.mkdirSync(profile, { recursive: true });
   const notes = installVault(vault, profile);
   const { shimDir, logPath } = writeBobFixture(profile);
-  const protectedHashes = shared.markdownFilesHash(vault);
+  let protectedHashes = shared.markdownFilesHash(vault);
   const report = {
     startedAt: new Date().toISOString(),
     verdict: "NO-GO",
@@ -987,7 +1188,7 @@ async function run(args) {
     let probe = await openAndProbe(client, lib.PATHS.album, "live");
     const recordsPanel = probe.panels.find((row) => row.kind === "records");
     const schemaPanel = probe.panels.find((row) => row.kind === "schema");
-    check("album-records-closed-schema-closed", recordsPanel?.expanded === false && schemaPanel?.expanded === false,
+    check("album-records-closed-schema-open", recordsPanel?.expanded === false && schemaPanel?.expanded === true,
       { records: recordsPanel, schema: schemaPanel });
     probe = await openAndProbe(client, lib.PATHS.bank, "live");
     check("bank-setup-default-closed", probe.panels.find((row) => row.kind === "setup")?.expanded === false, probe.panels);
@@ -995,12 +1196,23 @@ async function run(args) {
     check("outline-default-closed", probe.panels.find((row) => row.kind === "outline")?.expanded === false, probe.panels);
     probe = await openAndProbe(client, lib.PATHS.area, "live");
     const areaPanels = probe.panels.filter((row) => row.kind !== "properties");
-    check("area-summaries-visible", areaPanels.length === 4 && areaPanels.every((row) => row.summary || row.attention), areaPanels);
+    check("area-summaries-visible", areaPanels.length === 5 && areaPanels.every((row) => row.summary || row.attention), areaPanels);
     probe = await openAndProbe(client, lib.PATHS.project, "live");
     const projectPanel = probe.panels.find((row) => row.kind === "projects");
-    check("project-64-line-summary-and-attention", Boolean(projectPanel && (projectPanel.summary || projectPanel.attention)), projectPanel);
+    check("project-61-row-summary-and-attention", Boolean(projectPanel && (projectPanel.summary || projectPanel.attention)), projectPanel);
 
-    // Perf: the 106-record album (Records closed by default) and the 64-row
+    // The render matrix deliberately opens closed cabinets to prove their
+    // lazy bodies paint. Reset session choices so the named threshold notes
+    // exercise their first-paint defaults, especially sase.md Projects.
+    await client.evaluate(`app.plugins.disablePlugin(${JSON.stringify(PLUGIN_ID)})`);
+    await sleep(250);
+    await client.evaluate(`app.plugins.enablePlugin(${JSON.stringify(PLUGIN_ID)})`);
+    await sleep(900);
+    protectedHashes = await runCabinetThresholdAcceptance({
+      client, outDir, report, check, notes, vault, profileDir: profile,
+    });
+
+    // Perf: the 106-record album (Records closed by default) and the 61-row
     // Projects host with its Projects cabinet open. The cabinet-vs-inline 2x
     // budget needed the closed gate, so it retired at switch-on; acceptance's
     // retained GO evidence (bob-cli-qq.8) holds it. Each cabinet body must
@@ -1010,12 +1222,12 @@ async function run(args) {
     if (probe.panels.find((row) => row.kind === "projects")?.expanded === false) await clickCabinetToggle(client, "projects");
     const perfCabinet = {
       album: await measureCatalogRounds(client, lib.PATHS.album, "records", 106),
-      project: await measureCatalogRounds(client, lib.PATHS.project, "projects", 64),
+      project: await measureCatalogRounds(client, lib.PATHS.project, "projects", 61),
     };
     report.perf = { cabinet: perfCabinet,
       budget: "inline comparison retired at switch-on (needed the closed gate); see bob-cli-qq.8 GO evidence" };
     check("cabinet-paint-106-record-album-completes", perfCabinet.album.complete, perfCabinet.album);
-    check("cabinet-paint-64-line-projects-host-completes", perfCabinet.project.complete, perfCabinet.project);
+    check("cabinet-paint-61-row-projects-host-completes", perfCabinet.project.complete, perfCabinet.project);
 
     // A plugin reload brings the area Reading card back (the reading-miss fix).
     await client.evaluate(`app.plugins.disablePlugin(${JSON.stringify(PLUGIN_ID)})`);
@@ -1130,14 +1342,14 @@ async function run(args) {
     await sendKey(client, "_");
     probe = await settleProbe(client, (value) => value?.armed === true,
       "area cabinet picker armed", 5_000);
-    keyCheck("multi-extra-underscore-arms", probe.armed && probe.badges.includes("1") && probe.badges.includes("4"), probe);
+    keyCheck("multi-extra-underscore-arms", probe.armed && probe.badges.includes("1") && probe.badges.includes("5"), probe);
     await sleep(175);
     probe = await refreshProbe(client);
     keyCheck("pick-overlay-after-150ms", probe.armed && Boolean(probe.footerText), probe.footerText);
     keyCheck("pick-overlay-whole-in-window", probe.armed && footerOverlayWhole(probe.footerOverlay), probe.footerOverlay);
-    const areaOrder = ["areas", "projects", "notebooks", "albums"];
+    const areaOrder = ["areas", "projects", "notebooks", "albums", "prose"];
     const numbered = areaOrder.slice().reverse();
-    for (let digit = 1; digit <= 4; digit += 1) {
+    for (let digit = 1; digit <= 5; digit += 1) {
       if (probe.armed) {
         await sendKey(client, "Escape");
         probe = await settleProbe(client, (value) => value?.armed === false,
@@ -1172,14 +1384,14 @@ async function run(args) {
       await sendKey(client, key);
       if (key === "_") {
         probe = await settleProbe(client, (value) => !value?.armed
-          && value?.panels?.find((row) => row.kind === "albums")?.expanded === true,
+          && value?.panels?.find((row) => row.kind === "prose")?.expanded === true,
         "double underscore toggled the first cabinet", 5_000);
       } else {
         probe = await settleProbe(client, (value) => !value?.armed && value?.propertyExpanded,
           "armed minus toggled Properties", 5_000);
       }
       keyCheck(key === "_" ? "double-underscore-toggles-number-one" : "armed-minus-toggles-properties",
-        !probe.armed && (key === "_" ? probe.panels.find((row) => row.kind === "albums")?.expanded === true : probe.propertyExpanded), probe);
+        !probe.armed && (key === "_" ? probe.panels.find((row) => row.kind === "prose")?.expanded === true : probe.propertyExpanded), probe);
     }
     for (const [name, key, modifiers] of [
       ["escape", "Escape", 0], ["q", "q", 0], ["Q", "Q", 0], ["ctrl-bracket", "[", 2],
@@ -1208,18 +1420,20 @@ async function run(args) {
     keyCheck("reading-palette-arms-pick", command !== false && probe.armed, { command, probe });
     if (probe.armed) {
       probe = await settleProbe(client, (value) => value?.armed === true
-        && value.footerText.includes("1 Albums") && value.footerText.includes("2 Notebooks")
-        && value.footerText.includes("3 Projects") && value.footerText.includes("4 Areas"),
+        && value.footerText.includes("1 Prose") && value.footerText.includes("2 Albums")
+        && value.footerText.includes("3 Notebooks") && value.footerText.includes("4 Projects")
+        && value.footerText.includes("5 Areas"),
       "Reading pick overlay lists numbered kinds", 5_000);
       keyCheck("reading-pick-overlay-lists-numbered-kinds",
-        probe.armed && probe.footerText.includes("1 Albums") && probe.footerText.includes("2 Notebooks")
-          && probe.footerText.includes("3 Projects") && probe.footerText.includes("4 Areas"), probe.footerText);
+        probe.armed && probe.footerText.includes("1 Prose") && probe.footerText.includes("2 Albums")
+          && probe.footerText.includes("3 Notebooks") && probe.footerText.includes("4 Projects")
+          && probe.footerText.includes("5 Areas"), probe.footerText);
       await sendKey(client, "1");
       probe = await settleProbe(client, (value) => !value?.armed
-        && value?.panels?.find((row) => row.kind === "albums")?.expanded === true,
-      "Reading digit one opened Albums", 5_000);
+        && value?.panels?.find((row) => row.kind === "prose")?.expanded === true,
+      "Reading digit one opened Prose", 5_000);
       keyCheck("reading-palette-number-picks-and-disarms",
-        !probe.armed && probe.panels.find((row) => row.kind === "albums")?.expanded === true, probe);
+        !probe.armed && probe.panels.find((row) => row.kind === "prose")?.expanded === true, probe);
     }
     // Status bar hidden: the view-local fallback stays available for the armed pick.
     await client.evaluate(`document.querySelector(".status-bar")?.style.setProperty("display", "none", "important")`);
@@ -1311,14 +1525,14 @@ async function run(args) {
     // The open Records cabinet stands in for the album's stored Records
     // section in Reading, and in the leaf's Live Preview editor reached from
     // Reading (that editor claimed while hidden behind the Reading view).
-    const albumRecordsAbsorbed = (row, mode) => {
+    const albumRecordsVisibleAtThreshold = (row, mode) => {
       const stored = row.callouts.filter((callout) => callout.kind === "records");
       const headings = row.headings.filter((heading) => heading.text.replace(/^#+\s*/, "").trim() === "Records");
       const cabinet = row.panels.find((panel) => panel.kind === "records");
       return {
-        ok: Boolean(cabinet) && cabinet.expanded && !cabinet.error && stored.every((callout) => !callout.visible)
-          && (mode === "live" || stored.length === 1 && stored.every((callout) => callout.absorbed))
-          && headings.every((heading) => !heading.visible),
+        ok: Boolean(cabinet) && !cabinet.expanded && !cabinet.error
+          && stored.length === 1 && stored.every((callout) => callout.visible && !callout.absorbed)
+          && headings.some((heading) => heading.visible),
         detail: { mode, stored, headings, cabinet: cabinet && { ...cabinet, text: undefined, callouts: undefined } },
       };
     };
@@ -1340,15 +1554,15 @@ async function run(args) {
         await scrollAlbum("end");
         await sleep(400);
         row = await refreshProbe(client);
-        if (albumRecordsAbsorbed(row, mode).ok) break;
+        if (albumRecordsVisibleAtThreshold(row, mode).ok) break;
       }
       await scrollAlbum("top");
-      return albumRecordsAbsorbed(row, mode);
+      return albumRecordsVisibleAtThreshold(row, mode);
     };
     const albumReading = await judgeAlbum("reading");
-    failOpenCheck("reading-hides-album-records-section", albumReading.ok, albumReading.detail);
+    failOpenCheck("records-threshold-keeps-stored-section-visible-reading", albumReading.ok, albumReading.detail);
     const albumLive = await judgeAlbum("live");
-    failOpenCheck("live-preview-hides-album-records-section-after-reading", albumLive.ok, albumLive.detail);
+    failOpenCheck("records-threshold-keeps-stored-section-visible-live", albumLive.ok, albumLive.detail);
     await openAndProbe(client, lib.PATHS.area, "source");
     probe = await refreshProbe(client);
     failOpenCheck("source-shows-stored-section", !probe.stackPresent && probe.headings.some((row) => row.text.includes("## Projects") && row.visible), probe);
