@@ -355,8 +355,52 @@ function projectsPaintStoredClosedGroups(content, context) {
             button.setAttribute("data-focus-key", "closed");
             button.setAttribute("aria-expanded", folded ? "false" : "true");
             notebookBindAction(button, () => {
+              let newFolded = !folded;
               try {
-                context?.handlers?.toggleClosed?.(!folded);
+                if (typeof projectsCardIsClosedFolded === "function") {
+                  const current = projectsCardIsClosedFolded(context?.folds, context?.hostPath);
+                  newFolded = !current;
+                }
+              } catch (_) {}
+              try {
+                context?.handlers?.toggleClosed?.(newFolded);
+              } catch (_) {}
+              try {
+                try { button.setAttribute("aria-expanded", newFolded ? "false" : "true"); } catch (_) {}
+                try {
+                  const peek = PROJECTS_CLOSED_PEEK_COUNT;
+                  for (let index = 0; index < rows.length; index += 1) {
+                    const row = rows[index];
+                    const hide = newFolded && index >= peek;
+                    try {
+                      if (hide) {
+                        try { row.setAttribute?.("data-bob-closed-collapsed", "true"); } catch (_) {}
+                        try {
+                          if (row.style && typeof row.style === "object") row.style.display = "none";
+                          else if (typeof row.setAttribute === "function") {
+                            const prev = row.getAttribute?.("style") || "";
+                            if (!/display\s*:\s*none/.test(prev)) row.setAttribute("style", (prev ? `${prev}; ` : "") + "display: none");
+                          }
+                        } catch (_) {}
+                        try { row.setAttribute?.("hidden", ""); } catch (_) {}
+                        try { row.setAttribute?.("aria-hidden", "true"); } catch (_) {}
+                      } else {
+                        try { row.removeAttribute?.("data-bob-closed-collapsed"); } catch (_) {}
+                        try {
+                          if (row.style && typeof row.style === "object") { try { row.style.display = ""; } catch (_) {} }
+                          const current = row.getAttribute?.("style") || "";
+                          if (/display\s*:\s*none/.test(current)) {
+                            const cleaned = current.replace(/display\s*:\s*none\s*;?/g, "").trim().replace(/;{2,}/g, ";").replace(/^;|;$/g, "").trim();
+                            if (cleaned) row.setAttribute("style", cleaned);
+                            else row.removeAttribute?.("style");
+                          }
+                        } catch (_) {}
+                        try { row.removeAttribute?.("hidden"); } catch (_) {}
+                        try { row.removeAttribute?.("aria-hidden"); } catch (_) {}
+                      }
+                    } catch (_) {}
+                  }
+                } catch (_) {}
               } catch (_) {}
             });
           }

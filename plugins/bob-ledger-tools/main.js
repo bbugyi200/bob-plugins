@@ -72831,8 +72831,52 @@ function projectsPaintStoredClosedGroups(content, context) {
             button.setAttribute("data-focus-key", "closed");
             button.setAttribute("aria-expanded", folded ? "false" : "true");
             notebookBindAction(button, () => {
+              let newFolded = !folded;
               try {
-                context?.handlers?.toggleClosed?.(!folded);
+                if (typeof projectsCardIsClosedFolded === "function") {
+                  const current = projectsCardIsClosedFolded(context?.folds, context?.hostPath);
+                  newFolded = !current;
+                }
+              } catch (_) {}
+              try {
+                context?.handlers?.toggleClosed?.(newFolded);
+              } catch (_) {}
+              try {
+                try { button.setAttribute("aria-expanded", newFolded ? "false" : "true"); } catch (_) {}
+                try {
+                  const peek = PROJECTS_CLOSED_PEEK_COUNT;
+                  for (let index = 0; index < rows.length; index += 1) {
+                    const row = rows[index];
+                    const hide = newFolded && index >= peek;
+                    try {
+                      if (hide) {
+                        try { row.setAttribute?.("data-bob-closed-collapsed", "true"); } catch (_) {}
+                        try {
+                          if (row.style && typeof row.style === "object") row.style.display = "none";
+                          else if (typeof row.setAttribute === "function") {
+                            const prev = row.getAttribute?.("style") || "";
+                            if (!/display\s*:\s*none/.test(prev)) row.setAttribute("style", (prev ? `${prev}; ` : "") + "display: none");
+                          }
+                        } catch (_) {}
+                        try { row.setAttribute?.("hidden", ""); } catch (_) {}
+                        try { row.setAttribute?.("aria-hidden", "true"); } catch (_) {}
+                      } else {
+                        try { row.removeAttribute?.("data-bob-closed-collapsed"); } catch (_) {}
+                        try {
+                          if (row.style && typeof row.style === "object") { try { row.style.display = ""; } catch (_) {} }
+                          const current = row.getAttribute?.("style") || "";
+                          if (/display\s*:\s*none/.test(current)) {
+                            const cleaned = current.replace(/display\s*:\s*none\s*;?/g, "").trim().replace(/;{2,}/g, ";").replace(/^;|;$/g, "").trim();
+                            if (cleaned) row.setAttribute("style", cleaned);
+                            else row.removeAttribute?.("style");
+                          }
+                        } catch (_) {}
+                        try { row.removeAttribute?.("hidden"); } catch (_) {}
+                        try { row.removeAttribute?.("aria-hidden"); } catch (_) {}
+                      }
+                    } catch (_) {}
+                  }
+                } catch (_) {}
               } catch (_) {}
             });
           }
@@ -73214,10 +73258,56 @@ class BobLedgerToolsProjectsCatalogMixin {
       toggleClosed: (folded) => {
         projectsCardFoldMap(folds).set(projectsCardClosedFoldKey(sourcePath), Boolean(folded));
         repaintSurface();
+        try {
+          if (typeof propertyCardCabinetRequestRepaint === "function") {
+            try {
+              const mounts = typeof propertyCardCabinetMounts !== "undefined" ? propertyCardCabinetMounts : null;
+              if (mounts && typeof mounts[Symbol.iterator] === "function") {
+                for (const mount of Array.from(mounts)) {
+                  try {
+                    if (!mount || mount.path !== sourcePath) continue;
+                    let mountFolds = null;
+                    try {
+                      if (this.projectsCatalogFoldByView instanceof WeakMap) mountFolds = this.projectsCatalogFoldByView.get(mount.view);
+                    } catch (_) {}
+                    if (mountFolds !== folds) continue;
+                    propertyCardCabinetRequestRepaint(mount.view, sourcePath, "projects");
+                  } catch (_) {}
+                }
+              }
+            } catch (_) {}
+          }
+        } catch (_) {}
+        try {
+          if (typeof this.scheduleHomeCardRefresh === "function") this.scheduleHomeCardRefresh();
+        } catch (_) {}
       },
       toggleChild: (childPath, expanded) => {
         projectsCardFoldMap(folds).set(projectsCardChildFoldKey(sourcePath, childPath), Boolean(expanded));
         repaintSurface();
+        try {
+          if (typeof propertyCardCabinetRequestRepaint === "function") {
+            try {
+              const mounts = typeof propertyCardCabinetMounts !== "undefined" ? propertyCardCabinetMounts : null;
+              if (mounts && typeof mounts[Symbol.iterator] === "function") {
+                for (const mount of Array.from(mounts)) {
+                  try {
+                    if (!mount || mount.path !== sourcePath) continue;
+                    let mountFolds = null;
+                    try {
+                      if (this.projectsCatalogFoldByView instanceof WeakMap) mountFolds = this.projectsCatalogFoldByView.get(mount.view);
+                    } catch (_) {}
+                    if (mountFolds !== folds) continue;
+                    propertyCardCabinetRequestRepaint(mount.view, sourcePath, "projects");
+                  } catch (_) {}
+                }
+              }
+            } catch (_) {}
+          }
+        } catch (_) {}
+        try {
+          if (typeof this.scheduleHomeCardRefresh === "function") this.scheduleHomeCardRefresh();
+        } catch (_) {}
       },
     };
   }
@@ -127681,6 +127771,21 @@ function cabinetProseHandleBuilt(plugin) {
     if (!affected.length) return 0;
     let requested = 0;
     const succeededPaths = new Map();
+    const refreshedHosts = new Set();
+    const scheduleHostRefresh = () => {
+      try {
+        if (plugin && typeof plugin.scheduleProseNoteCardRefresh === "function" && !refreshedHosts.has("prose")) {
+          refreshedHosts.add("prose");
+          try { plugin.scheduleProseNoteCardRefresh(); } catch (_) {}
+        }
+      } catch (_) {}
+      try {
+        if (plugin && typeof plugin.scheduleHomeCardRefresh === "function" && !refreshedHosts.has("home")) {
+          refreshedHosts.add("home");
+          try { plugin.scheduleHomeCardRefresh(); } catch (_) {}
+        }
+      } catch (_) {}
+    };
     for (const item of affected) {
       let ok = false;
       try {
@@ -127690,12 +127795,42 @@ function cabinetProseHandleBuilt(plugin) {
       } catch (_) {
         ok = false;
       }
+      try {
+        const hasRepaint = Boolean(item.mount && typeof item.mount.repaint === "function");
+        if (!hasRepaint) scheduleHostRefresh();
+        else if (ok) scheduleHostRefresh();
+      } catch (_) {}
+      try {
+        const stack = item.mount && item.mount.stack;
+        const panel = stack && typeof stack.querySelector === "function"
+          ? stack.querySelector('[data-cabinet-kind="prose"]')
+          : null;
+        const container = panel && typeof panel.querySelector === "function"
+          ? panel.querySelector(".bob-cabinet-provider-content, .bob-cabinet-content")
+          : null;
+        if (container && container.ownerDocument && typeof cabinetProseBuildBody === "function") {
+          const current = cabinetProseReadChildren(plugin, item.mountPath);
+          if (Array.isArray(current)) {
+            cabinetProseBuildBody(plugin, { doc: container.ownerDocument, container, path: item.mountPath });
+          }
+        }
+      } catch (_) {}
       if (ok) {
         requested += 1;
         try {
           item.mount.__bobProseLastDigest = item.digest;
         } catch (_) {}
         if (!succeededPaths.has(item.mountPath)) succeededPaths.set(item.mountPath, item.digest);
+      } else {
+        try {
+          if (refreshedHosts.size) {
+            requested += 1;
+            try {
+              item.mount.__bobProseLastDigest = item.digest;
+            } catch (_) {}
+            if (!succeededPaths.has(item.mountPath)) succeededPaths.set(item.mountPath, item.digest);
+          }
+        } catch (_) {}
       }
     }
     try {
