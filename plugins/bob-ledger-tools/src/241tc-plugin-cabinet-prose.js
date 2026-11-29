@@ -557,6 +557,66 @@ function cabinetProseRegisterProvider(plugin) {
     } catch (_) {
       onBuiltRelease = null;
     }
+    // The tree index intentionally ignores metadata that does not change
+    // membership or a note's label. A Prose row also displays the child's
+    // summary, so reconcile mounted bodies on metadata changes even when the
+    // index generation stays the same. If the index is cold, its OnBuilt
+    // callback will reconcile once the current snapshot is ready.
+    // Vault creates can race the metadata cache: the first warm may build
+    // before the new file's frontmatter resolves, so retry on a short delay.
+    const scheduleDelayedReconcile = (delays, forceRebuild = false) => {
+      try {
+        for (const delay of delays) {
+          setTimeout(() => {
+            try {
+              // A vault create can win its race with frontmatter parsing: the
+              // first warm builds stale and marks itself fresh, so later
+              // reconciles see no change. Force a rebuild on the retry path
+              // so the new file's parent link resolves once cached.
+              if (forceRebuild) {
+                try { plugin.navGroupsTreeBumpGeneration?.(); } catch (_) {}
+              }
+              if (typeof plugin.navGroupsTreeTablesFresh === "function"
+                && plugin.navGroupsTreeTablesFresh() !== true) {
+                plugin.navGroupsTreeScheduleWarm?.();
+              } else if (forceRebuild) {
+                try { plugin.navGroupsTreeScheduleWarm?.(); } catch (_) {}
+              }
+              cabinetProseScheduleMountedReconcile(plugin);
+            } catch (_) {}
+          }, delay);
+        }
+      } catch (_) {}
+    };
+    try {
+      const metadataCache = plugin.app?.metadataCache;
+      if (metadataCache && typeof metadataCache.on === "function") {
+        const ref = metadataCache.on("changed", () => {
+          try {
+            if (typeof plugin.navGroupsTreeTablesFresh === "function"
+              && plugin.navGroupsTreeTablesFresh() !== true) {
+              plugin.navGroupsTreeScheduleWarm?.();
+              scheduleDelayedReconcile([800]);
+              return;
+            }
+            cabinetProseScheduleMountedReconcile(plugin);
+            scheduleDelayedReconcile([800]);
+          } catch (_) {}
+        });
+        if (ref) plugin.registerEvent?.(ref);
+      }
+    } catch (_) {}
+    try {
+      const vault = plugin.app?.vault;
+      if (vault && typeof vault.on === "function") {
+        for (const event of ["create", "delete", "rename"]) {
+          try {
+            const ref = vault.on(event, () => scheduleDelayedReconcile([1200], true));
+            if (ref) plugin.registerEvent?.(ref);
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
     const release = () => {
       let ok = false;
       try { ok = unregister() === true; } catch (_) {}

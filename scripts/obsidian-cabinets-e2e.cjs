@@ -777,6 +777,24 @@ function absorbFindProbeSource() {
 async function findInEditor(client, query) {
   const opened = await client.evaluate(`app.commands.executeCommandById("editor:open-search")`);
   await sleep(250);
+  const inputTarget = await client.evaluate(`(() => {
+    const view = app.workspace.activeLeaf?.view;
+    const scope = view?.contentEl || view?.containerEl || document;
+    const input = scope?.querySelector?.(".cm-panel.cm-search input, .document-search-container input, .cm-search input")
+      || null;
+    if (!input) return null;
+    const rect = input.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
+      width: rect.width, height: rect.height, path: view?.file?.path || null };
+  })()`);
+  if (inputTarget?.width > 0 && inputTarget?.height > 0) {
+    await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: inputTarget.x, y: inputTarget.y });
+    await client.call("Input.dispatchMouseEvent", { type: "mousePressed", x: inputTarget.x, y: inputTarget.y, button: "left", clickCount: 1 });
+    await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: inputTarget.x, y: inputTarget.y, button: "left", clickCount: 1 });
+    await client.call("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", modifiers: 2, windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65 });
+    await client.call("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", modifiers: 2, windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65 });
+    await client.call("Input.insertText", { text: query });
+  }
   const focused = await client.evaluate(`(() => {
     const view = app.workspace.activeLeaf?.view;
     const scope = view?.contentEl || view?.containerEl || document;
@@ -843,16 +861,9 @@ async function findInEditor(client, query) {
             label: String(node.getAttribute("aria-label") || node.title || node.textContent || "").trim() }
         : null;
     })()`);
-    if (next) {
-      await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: next.x, y: next.y });
-      await client.call("Input.dispatchMouseEvent", { type: "mousePressed", x: next.x, y: next.y, button: "left", clickCount: 1 });
-      await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: next.x, y: next.y, button: "left", clickCount: 1 });
-      focused.jumped = `next button: ${next.label}`;
-    } else {
-      await client.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
-      await client.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
-      focused.jumped = "Enter in Find";
-    }
+    await client.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+    await client.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+    focused.jumped = next ? `Enter in Find (${next.label})` : "Enter in Find";
     await sleep(280);
   }
   return { opened, focused };
@@ -888,9 +899,13 @@ async function openOutlinePane(client, expectedHeading, notePath) {
   await closeOutlinePane(client);
   await client.evaluate(`(() => { app.workspace.rightSplit?.expand?.(); return true; })()`);
   return settleEvaluate(client, `(async () => {
-    const markdownLeaf = (app.workspace.getLeavesOfType("markdown") || [])
-      .find((leaf) => leaf?.view?.file?.path === ${JSON.stringify(notePath)});
+    const leaves = app.workspace.getLeavesOfType("markdown") || [];
+    const activeLeaf = app.workspace.activeLeaf;
+    const markdownLeaf = activeLeaf?.view?.file?.path === ${JSON.stringify(notePath)}
+      ? activeLeaf
+      : leaves.find((leaf) => leaf?.view?.file?.path === ${JSON.stringify(notePath)});
     if (!markdownLeaf) return { ran: false, items: [], notePath: null };
+    window.__bobCabinetAcceptanceOutlineLeaf = markdownLeaf;
     app.workspace.setActiveLeaf(markdownLeaf, { focus: true });
     await new Promise((resolve) => setTimeout(resolve, 100));
     const ran = app.commands.executeCommandById("outline:open");
@@ -924,6 +939,7 @@ async function closeOutlinePane(client) {
   await client.evaluate(`(() => {
     for (const leaf of app.workspace.getLeavesOfType("outline") || []) leaf.detach();
     app.workspace.rightSplit?.collapse?.();
+    window.__bobCabinetAcceptanceOutlineLeaf = null;
     return true;
   })()`);
   await sleep(200);
@@ -931,15 +947,17 @@ async function closeOutlinePane(client) {
 
 function cabinetHeadViewportSource(kind) {
   return `(() => {
-    const view = app.workspace.activeLeaf?.view;
+    const view = window.__bobCabinetAcceptanceOutlineLeaf?.view || app.workspace.activeLeaf?.view;
     const mode = view?.getMode?.() === "preview" ? "reading"
       : view?.getState?.().source ? "source" : "live";
+    const path = view?.file?.path || "";
     const roots = mode === "reading"
       ? [view?.previewMode?.containerEl, view?.containerEl, view?.contentEl]
       : [view?.contentEl, view?.containerEl, view?.editor?.cm?.dom];
     const panel = Array.from(new Set(roots.filter(Boolean)))
-      .map((root) => root.querySelector?.(${JSON.stringify(`[data-cabinet-kind="${kind}"]`)}))
-      .find((candidate) => candidate && candidate.isConnected !== false) || null;
+      .flatMap((root) => Array.from(root.querySelectorAll?.(${JSON.stringify(`[data-cabinet-kind="${kind}"]`)}) || []))
+      .find((candidate) => candidate && candidate.isConnected !== false
+        && (!path || candidate.getAttribute?.("data-cabinet-source") === path)) || null;
     const head = panel?.querySelector?.(".bob-cabinet-head") || panel?.querySelector?.(".bob-cabinet-toggle");
     if (!head) return { found: false, expanded: false, inViewport: false };
     const rect = head.getBoundingClientRect();
@@ -1026,6 +1044,14 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   })()`;
   for (const mode of ["live", "reading"]) {
     await openAndSettleExpectedCard(client, bobSpec, mode, `bob project card before Closed fold check (${mode})`);
+    let drawerState = await refreshProbe(client);
+    const projectsDrawer = drawerState?.panels?.find((row) => row.kind === "projects");
+    if (projectsDrawer && !projectsDrawer.expanded) {
+      await clickCabinetToggle(client, "projects");
+      drawerState = await settleProbe(client, (value) => value?.path === bobSpec.path
+        && value?.panels?.find((row) => row.kind === "projects")?.expanded === true,
+      `Bob Projects drawer opened before Closed fold check (${mode})`, 8_000);
+    }
     const collapsed = await settleEvaluate(client, bobClosedFoldSource,
       (value) => value?.found === true && value?.storedToggle === true, 8_000);
     check(`threshold-bob-closed-fold-collapsed-${mode}`, collapsed.found
@@ -2000,12 +2026,16 @@ async function run(args) {
         return true;
       })()`);
       const click = opened?.items?.includes(heading) ? await clickOutlineHeading(client, heading) : null;
-      probe = await settleProbe(client, (value) => value?.path === notePath
-        && value?.panels?.find((row) => row.kind === kind)?.expanded === true,
-      `outline ${heading} revealed ${kind} in ${mode}`, 5_000);
-      const head = await client.evaluate(cabinetHeadViewportSource(kind));
+      const head = await settleEvaluate(client, cabinetHeadViewportSource(kind),
+        (value) => value?.found === true && value?.expanded === true,
+        `outline ${heading} revealed ${kind} in ${mode}`, 5_000);
+      const afterPanels = await client.evaluate(`(() => Array.from(document.querySelectorAll("[data-cabinet-kind]"))
+        .map((panel) => ({ kind: panel.getAttribute("data-cabinet-kind"), source: panel.getAttribute("data-cabinet-source"),
+          expanded: panel.querySelector(".bob-cabinet-toggle")?.getAttribute("aria-expanded") === "true",
+          connected: panel.isConnected, root: panel.closest(".markdown-preview-view, .markdown-source-view")?.className || "" }))
+        .filter((row) => row.source === ${JSON.stringify(notePath)}))()`);
       const clickEvent = await client.evaluate("window.__bobCabinetOutlineClick || null");
-      return { mode, opened, click, clickEvent, expanded: probe.panels.find((row) => row.kind === kind)?.expanded === true, head };
+      return { mode, opened, click, clickEvent, expanded: head?.expanded === true, head, afterPanels };
     };
     const outlineProjectsReading = await outlineReveal(lib.PATHS.area, "Projects", "projects", "reading");
     const outlineProjectsLive = await outlineReveal(lib.PATHS.area, "Projects", "projects", "live");
@@ -2068,12 +2098,17 @@ async function run(args) {
       && value?.panels?.find((row) => row.kind === "records")?.expanded === true,
     "same-note heading link revealed the Records cabinet", 5_000);
     const recordsHead = await client.evaluate(cabinetHeadViewportSource("records"));
+    const recordsAfterPanels = await client.evaluate(`(() => Array.from(document.querySelectorAll('[data-cabinet-kind="records"]'))
+      .map((panel) => ({ source: panel.getAttribute("data-cabinet-source"),
+        expanded: panel.querySelector(".bob-cabinet-toggle")?.getAttribute("aria-expanded") === "true",
+        connected: panel.isConnected, root: panel.closest(".markdown-preview-view, .markdown-source-view")?.className || "" }))
+      .filter((row) => row.source === ${JSON.stringify(lib.PATHS.album)}))()`);
     await captureCheckShot(client, outDir, report, "records-link-reveals-cabinet", "reading");
     check("records-link-reveals-cabinet", recordsTarget?.found === true && probe.path === lib.PATHS.album
       && recordsClick?.href?.includes("#Records") && recordsClick.defaultPrevented === true
       && probe.panels.find((row) => row.kind === "records")?.expanded === true
       && recordsHead?.found === true && recordsHead?.inViewport === true,
-    { recordsScroll, recordsTarget, recordsClick, recordsHead, probe });
+    { recordsScroll, recordsTarget, recordsClick, recordsHead, recordsAfterPanels, probe });
 
     await openAndProbe(client, lib.PATHS.area, "reading");
     await client.call("Emulation.setEmulatedMedia", { media: "print" });

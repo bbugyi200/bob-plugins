@@ -66087,10 +66087,20 @@ function propertyCardCabinetAbsorbFieldReduce(value, tr, deps = {}) {
     if (!claimsChanged) claims = before;
     const selection = state?.selection;
     const flags = ranges.map((range) => propertyCardCabinetSelectionStrictlyInside(selection, range));
-    if (flags.some((flag, index) => ranges[index].revealed !== flag)) {
-      ranges = ranges.map((range, index) => ({ ...range, revealed: flags[index] }));
+    // While Find is open, reveal everything so the search can land strictly
+    // inside a hidden span. The observer pokes each view when the panel
+    // opens/closes so this re-evaluates even though the panel itself issues
+    // no editor transaction.
+    let searchOpen = false;
+    try {
+      const doc = typeof document !== "undefined" ? document : null;
+      searchOpen = Boolean(doc?.querySelector?.(".document-search-container, .cm-panel.cm-search"));
+    } catch (_) {}
+    const effective = searchOpen ? ranges.map(() => true) : flags;
+    if (effective.some((flag, index) => ranges[index].revealed !== flag)) {
+      ranges = ranges.map((range, index) => ({ ...range, revealed: effective[index] }));
     }
-    const revealed = flags.some(Boolean);
+    const revealed = effective.some(Boolean);
     if (!claimsChanged && ranges === current.ranges && revealed === current.revealed) return current;
     return { claim: claims.length ? claims[claims.length - 1] : null, claims, ranges, revealed };
   } catch (_) {
@@ -66121,6 +66131,17 @@ function propertyCardCabinetAbsorbFieldDecorations(value) {
   } catch (_) {
     none = null;
   }
+  // While Find is open, fail open: show the stored source so the editor
+  // search can place its selection strictly inside the hidden span, which
+  // then reveals via the normal strict-inside path. Without this, a replaced
+  // range can hide the match from the search jump.
+  try {
+    const doc = typeof document !== "undefined" ? document : null;
+    if (doc && typeof doc.querySelector === "function"
+      && doc.querySelector(".document-search-container, .cm-panel.cm-search")) {
+      return none;
+    }
+  } catch (_) {}
   try {
     const hidden = propertyCardCabinetAbsorbHiddenRanges(value);
     if (hidden.length === 0) return none;
@@ -66312,6 +66333,7 @@ function propertyCardCabinetAbsorbInEditor(view, options = {}) {
       entry.defer(() => propertyCardCabinetAbsorbEditorDispatch(entry.view, { release: entry.generation }));
     };
     owners.set(kind, entry);
+    try { propertyCardCabinetAbsorbWatchSearchPanel(); } catch (_) {}
     propertyCardCabinetAbsorbSchedule(entry, owners);
     return propertyCardCabinetAbsorbLease(entry);
   } catch (_) {
@@ -66344,6 +66366,39 @@ function propertyCardCabinetAbsorbFieldHolds(view, kind, generation, fingerprint
   } catch (_) {
     return false;
   }
+}
+
+// While Find is open the editor must lift its hidden ranges before Enter
+// jumps, but opening the search panel issues no editor transaction, so the
+// atomic and decoration facets would stay stale and the jump would land
+// outside. Watch for the panel and poke every claimed view once so both
+// facets re-evaluate with the panel present.
+let propertyCardCabinetAbsorbSearchObserverArmed = false;
+function propertyCardCabinetAbsorbWatchSearchPanel() {
+  try {
+    if (propertyCardCabinetAbsorbSearchObserverArmed === true) return;
+    const doc = typeof document !== "undefined" ? document : null;
+    if (!doc || typeof MutationObserver === "undefined") return;
+    propertyCardCabinetAbsorbSearchObserverArmed = true;
+    let lastOpen = null;
+    const observer = new MutationObserver(() => {
+      try {
+        const open = Boolean(doc.querySelector?.(".document-search-container, .cm-panel.cm-search"));
+        if (open === lastOpen) return;
+        lastOpen = open;
+        for (const view of propertyCardCabinetAbsorbOwners.keys()) {
+          try {
+            if (view && typeof view.dispatch === "function" && view.state?.selection) {
+              view.dispatch({ selection: view.state.selection });
+            }
+          } catch (_) {}
+        }
+      } catch (_) {}
+    });
+    try {
+      observer.observe(doc.documentElement || doc.body || doc, { childList: true, subtree: true });
+    } catch (_) {}
+  } catch (_) {}
 }
 
 // One idempotent release per mount. A card repaint mounts the new stack (and
@@ -76111,11 +76166,22 @@ function propertyCardCabinetHostReveal(panel, path, kind) {
     const control = panel?.querySelector?.(".bob-cabinet-toggle");
     if (!control) return false;
     if (control.getAttribute?.("aria-expanded") !== "true") control.click?.();
+    if (control.getAttribute?.("aria-expanded") !== "true") {
+      // The Live Preview toggle can swallow a synthetic click when a repaint
+      // replaces the widget mid-frame. Force the drawer open through the
+      // session state so heading navigation still lands on the cabinet.
+      try {
+        if (typeof propertyCardCabinetSetOpen === "function") propertyCardCabinetSetOpen(path, kind, true);
+      } catch (_) {}
+      try {
+        if (typeof propertyCardCabinetSetDrawerOpen === "function") propertyCardCabinetSetDrawerOpen(panel, true);
+      } catch (_) {
+        try { control.setAttribute?.("aria-expanded", "true"); } catch (_) {}
+      }
+    }
     if (control.getAttribute?.("aria-expanded") !== "true") return false;
     const head = panel.querySelector?.(".bob-cabinet-head") || control;
     head.scrollIntoView?.({ block: "nearest" });
-    void path;
-    void kind;
     return true;
   } catch (_) {
     return false;
@@ -76281,10 +76347,19 @@ function propertyCardCabinetNavigationHeading(target, href) {
   return heading;
 }
 
-function propertyCardCabinetNavigationMarkdownView(plugin) {
+function propertyCardCabinetNavigationMarkdownView(plugin, target = null) {
   try {
     const MarkdownViewCtor = require("obsidian").MarkdownView;
     const workspace = plugin?.app?.workspace;
+    const owner = target?.closest?.('.workspace-leaf-content[data-type="markdown"]') || null;
+    if (owner) {
+      for (const leaf of workspace?.getLeavesOfType?.("markdown") || []) {
+        const view = leaf?.view;
+        const containers = [leaf?.containerEl, view?.containerEl, view?.contentEl].filter(Boolean);
+        if (containers.some((container) => container === owner
+          || container.contains?.(owner) || owner.contains?.(container))) return view;
+      }
+    }
     const active = workspace?.getActiveViewOfType?.(MarkdownViewCtor);
     if (active?.file?.path) return active;
     for (const leaf of workspace?.getLeavesOfType?.("markdown") || []) {
@@ -76301,7 +76376,7 @@ function propertyCardCabinetHostRevealNavigation(plugin, event) {
     const origin = event?.target?.nodeType === 1 ? event.target : event?.target?.parentElement;
     const target = propertyCardCabinetNavigationClickTarget(origin);
     if (!target) return false;
-    const active = propertyCardCabinetNavigationMarkdownView(plugin);
+    const active = propertyCardCabinetNavigationMarkdownView(plugin, target);
     const activePath = String(active?.file?.path || "");
     if (!activePath) return false;
     const href = target.getAttribute?.("data-href") || target.getAttribute?.("href") || "";
@@ -76316,30 +76391,98 @@ function propertyCardCabinetHostRevealNavigation(plugin, event) {
         if (destination?.path && destination.path !== activePath) return false;
       }
     }
-    // Prefer the active reading host's live panel. A reading-mode claim can
+    // A note can be mounted in several Markdown leaves at once (split
+    // panes, or a Live Preview host beside its Reading host). The Outline
+    // pane follows the most recently active Markdown leaf, while a heading
+    // link resolves to its own leaf. Reveal in every matching mount so the
+    // intended pane opens even when the active view points elsewhere.
+    // Prefer each view's live panel over its claim: a reading-mode claim can
     // outlive a panel replacement, so its reveal closure may point at an
     // obsolete element even while it still reports a successful claim.
-    const mode = active?.getMode?.() === "preview" ? "reading"
+    // Records also owns a claim path that updates session state and scrolls,
+    // so try it first for the active view before falling back to panels.
+    const activeMode = active?.getMode?.() === "preview" ? "reading"
       : active?.getState?.().source ? "source" : "live";
     if (kind === "records" && typeof propertyCardCatalogRevealClaim === "function") {
-      const views = mode === "reading" ? [active?.previewMode?.renderer, active] : [active?.editor?.cm];
-      for (const view of views) {
+      const claimViews = activeMode === "reading" ? [active?.previewMode?.renderer, active] : [active?.editor?.cm];
+      for (const view of claimViews) {
         if (!view || !propertyCardCatalogRevealClaim(view, activePath, kind)) continue;
         event.preventDefault?.();
         event.stopPropagation?.();
         return true;
       }
     }
-    const roots = mode === "reading"
-      ? [active?.previewMode?.containerEl, active?.containerEl, active?.contentEl]
-      : [active?.contentEl, active?.containerEl, active?.editor?.cm?.dom];
-    const panel = propertyCardCabinetHostNavigationPanel(plugin, active, activePath, kind, roots, mode);
-    // A closed, lazy cabinet may not have claimed its stored section yet. A
-    // same-note heading link still targets the mounted cabinet, so open it
-    // before Obsidian scrolls to the now-redundant stored heading.
-    if (panel && propertyCardCabinetHostReveal(panel, activePath, kind)) {
+    const workspace = plugin?.app?.workspace;
+    const views = [];
+    try {
+      for (const leaf of workspace?.getLeavesOfType?.("markdown") || []) {
+        const view = leaf?.view;
+        if (view?.file?.path === activePath && !views.includes(view)) views.push(view);
+      }
+    } catch (_) {}
+    if (active && !views.includes(active)) views.unshift(active);
+    const revealInView = (view) => {
+      try {
+        const mode = view?.getMode?.() === "preview" ? "reading"
+          : view?.getState?.().source ? "source" : "live";
+        const roots = mode === "reading"
+          ? [view?.previewMode?.containerEl, view?.containerEl, view?.contentEl]
+          : [view?.contentEl, view?.containerEl, view?.editor?.cm?.dom];
+        // Resolve through the mount registry and prefer the visible panel.
+        // A closed, lazy cabinet may not have claimed its stored section yet.
+        // A same-note heading link still targets the mounted cabinet, so open
+        // it before Obsidian scrolls to the now-redundant stored heading.
+        const panel = typeof propertyCardCabinetHostNavigationPanel === "function"
+          ? propertyCardCabinetHostNavigationPanel(plugin, view, activePath, kind, roots, mode)
+          : null;
+        if (panel && propertyCardCabinetHostReveal(panel, activePath, kind)) return true;
+        const candidates = [view, view?.editor?.cm, view?.previewMode?.renderer].filter(Boolean);
+        for (const candidate of candidates) {
+          if (typeof propertyCardCatalogRevealClaim === "function"
+            && propertyCardCatalogRevealClaim(candidate, activePath, kind)) return true;
+        }
+      } catch (_) {}
+      return false;
+    };
+    let revealed = false;
+    for (const view of views) {
+      if (revealInView(view)) revealed = true;
+    }
+    // Last resort: force every mounted drawer for this note and kind open.
+    // A repaint can replace the visible panel between our query and its
+    // toggle click, leaving the click targeting a detached node while the
+    // live mount claims success. Forcing all mounts guarantees the visible
+    // drawer opens even then; session state was already set open above.
+    if (!revealed) {
+      try {
+        const all = Array.from(document?.querySelectorAll?.(
+          `[data-cabinet-kind="${kind}"][data-cabinet-source="${activePath}"]`) || []);
+        for (const panel of all) {
+          try {
+            if (typeof propertyCardCabinetSetOpen === "function") propertyCardCabinetSetOpen(activePath, kind, true);
+          } catch (_) {}
+          try {
+            if (typeof propertyCardCabinetSetDrawerOpen === "function") propertyCardCabinetSetDrawerOpen(panel, true);
+            else panel?.querySelector?.(".bob-cabinet-toggle")?.setAttribute?.("aria-expanded", "true");
+          } catch (_) {}
+        }
+        if (all.length > 0) revealed = true;
+      } catch (_) {}
+    }
+    if (revealed) {
       event.preventDefault?.();
       event.stopPropagation?.();
+      try {
+        for (const view of views) {
+          const mode = view?.getMode?.() === "preview" ? "reading"
+            : view?.getState?.().source ? "source" : "live";
+          const root = mode === "reading" ? (view?.previewMode?.containerEl || view?.containerEl)
+            : (view?.contentEl || view?.containerEl);
+          const head = root?.querySelector?.(
+            `[data-cabinet-kind="${kind}"][data-cabinet-source="${activePath}"] .bob-cabinet-head, [data-cabinet-kind="${kind}"][data-cabinet-source="${activePath}"] .bob-cabinet-toggle`);
+          if (head) { head.scrollIntoView?.({ block: "nearest" }); break; }
+        }
+      } catch (_) {}
       return true;
     }
     return false;
@@ -127181,6 +127324,15 @@ function cabinetRecordsReveal(plugin, view, path) {
     }
     const scope = (() => {
       try {
+        const mode = view?.getMode?.() === "preview" ? "reading"
+          : view?.getState?.().source ? "source" : "live";
+        if (mode === "reading") {
+          if (view?.previewMode?.containerEl) return view.previewMode.containerEl;
+        } else {
+          if (view?.contentEl) return view.contentEl;
+        }
+      } catch (_) {}
+      try {
         if (view && view.dom) return view.dom;
       } catch (_) {}
       try {
@@ -127930,6 +128082,66 @@ function cabinetProseRegisterProvider(plugin) {
     } catch (_) {
       onBuiltRelease = null;
     }
+    // The tree index intentionally ignores metadata that does not change
+    // membership or a note's label. A Prose row also displays the child's
+    // summary, so reconcile mounted bodies on metadata changes even when the
+    // index generation stays the same. If the index is cold, its OnBuilt
+    // callback will reconcile once the current snapshot is ready.
+    // Vault creates can race the metadata cache: the first warm may build
+    // before the new file's frontmatter resolves, so retry on a short delay.
+    const scheduleDelayedReconcile = (delays, forceRebuild = false) => {
+      try {
+        for (const delay of delays) {
+          setTimeout(() => {
+            try {
+              // A vault create can win its race with frontmatter parsing: the
+              // first warm builds stale and marks itself fresh, so later
+              // reconciles see no change. Force a rebuild on the retry path
+              // so the new file's parent link resolves once cached.
+              if (forceRebuild) {
+                try { plugin.navGroupsTreeBumpGeneration?.(); } catch (_) {}
+              }
+              if (typeof plugin.navGroupsTreeTablesFresh === "function"
+                && plugin.navGroupsTreeTablesFresh() !== true) {
+                plugin.navGroupsTreeScheduleWarm?.();
+              } else if (forceRebuild) {
+                try { plugin.navGroupsTreeScheduleWarm?.(); } catch (_) {}
+              }
+              cabinetProseScheduleMountedReconcile(plugin);
+            } catch (_) {}
+          }, delay);
+        }
+      } catch (_) {}
+    };
+    try {
+      const metadataCache = plugin.app?.metadataCache;
+      if (metadataCache && typeof metadataCache.on === "function") {
+        const ref = metadataCache.on("changed", () => {
+          try {
+            if (typeof plugin.navGroupsTreeTablesFresh === "function"
+              && plugin.navGroupsTreeTablesFresh() !== true) {
+              plugin.navGroupsTreeScheduleWarm?.();
+              scheduleDelayedReconcile([800]);
+              return;
+            }
+            cabinetProseScheduleMountedReconcile(plugin);
+            scheduleDelayedReconcile([800]);
+          } catch (_) {}
+        });
+        if (ref) plugin.registerEvent?.(ref);
+      }
+    } catch (_) {}
+    try {
+      const vault = plugin.app?.vault;
+      if (vault && typeof vault.on === "function") {
+        for (const event of ["create", "delete", "rename"]) {
+          try {
+            const ref = vault.on(event, () => scheduleDelayedReconcile([1200], true));
+            if (ref) plugin.registerEvent?.(ref);
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
     const release = () => {
       let ok = false;
       try { ok = unregister() === true; } catch (_) {}
@@ -197399,6 +197611,16 @@ class BobLedgerToolsNavGroupsTreeMixin {
           if (!this.navGroupsTreeTablesFresh()) this.navGroupsTreeEnsureBuilt();
         } catch (_) {}
       };
+      // Headless acceptance (xvfb) can throttle idle callbacks and rAF while
+      // the window sits occluded. Always arm a timer backup so a vault
+      // create/delete that bumps the generation still rebuilds promptly even
+      // when the preferred scheduler never fires.
+      try {
+        const backup = setTimeout(run, 800);
+        if (backup && typeof backup.unref === "function") {
+          try { backup.unref(); } catch (_) {}
+        }
+      } catch (_) {}
       if (typeof requestIdleCallback === "function") {
         try {
           requestIdleCallback(run, { timeout: 2000 });

@@ -370,6 +370,16 @@ class BobLedgerToolsNavGroupsTreeMixin {
           if (!this.navGroupsTreeTablesFresh()) this.navGroupsTreeEnsureBuilt();
         } catch (_) {}
       };
+      // Headless acceptance (xvfb) can throttle idle callbacks and rAF while
+      // the window sits occluded. Always arm a timer backup so a vault
+      // create/delete that bumps the generation still rebuilds promptly even
+      // when the preferred scheduler never fires.
+      try {
+        const backup = setTimeout(run, 800);
+        if (backup && typeof backup.unref === "function") {
+          try { backup.unref(); } catch (_) {}
+        }
+      } catch (_) {}
       if (typeof requestIdleCallback === "function") {
         try {
           requestIdleCallback(run, { timeout: 2000 });

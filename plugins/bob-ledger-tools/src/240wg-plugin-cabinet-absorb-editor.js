@@ -164,10 +164,20 @@ function propertyCardCabinetAbsorbFieldReduce(value, tr, deps = {}) {
     if (!claimsChanged) claims = before;
     const selection = state?.selection;
     const flags = ranges.map((range) => propertyCardCabinetSelectionStrictlyInside(selection, range));
-    if (flags.some((flag, index) => ranges[index].revealed !== flag)) {
-      ranges = ranges.map((range, index) => ({ ...range, revealed: flags[index] }));
+    // While Find is open, reveal everything so the search can land strictly
+    // inside a hidden span. The observer pokes each view when the panel
+    // opens/closes so this re-evaluates even though the panel itself issues
+    // no editor transaction.
+    let searchOpen = false;
+    try {
+      const doc = typeof document !== "undefined" ? document : null;
+      searchOpen = Boolean(doc?.querySelector?.(".document-search-container, .cm-panel.cm-search"));
+    } catch (_) {}
+    const effective = searchOpen ? ranges.map(() => true) : flags;
+    if (effective.some((flag, index) => ranges[index].revealed !== flag)) {
+      ranges = ranges.map((range, index) => ({ ...range, revealed: effective[index] }));
     }
-    const revealed = flags.some(Boolean);
+    const revealed = effective.some(Boolean);
     if (!claimsChanged && ranges === current.ranges && revealed === current.revealed) return current;
     return { claim: claims.length ? claims[claims.length - 1] : null, claims, ranges, revealed };
   } catch (_) {
@@ -198,6 +208,17 @@ function propertyCardCabinetAbsorbFieldDecorations(value) {
   } catch (_) {
     none = null;
   }
+  // While Find is open, fail open: show the stored source so the editor
+  // search can place its selection strictly inside the hidden span, which
+  // then reveals via the normal strict-inside path. Without this, a replaced
+  // range can hide the match from the search jump.
+  try {
+    const doc = typeof document !== "undefined" ? document : null;
+    if (doc && typeof doc.querySelector === "function"
+      && doc.querySelector(".document-search-container, .cm-panel.cm-search")) {
+      return none;
+    }
+  } catch (_) {}
   try {
     const hidden = propertyCardCabinetAbsorbHiddenRanges(value);
     if (hidden.length === 0) return none;
@@ -389,6 +410,7 @@ function propertyCardCabinetAbsorbInEditor(view, options = {}) {
       entry.defer(() => propertyCardCabinetAbsorbEditorDispatch(entry.view, { release: entry.generation }));
     };
     owners.set(kind, entry);
+    try { propertyCardCabinetAbsorbWatchSearchPanel(); } catch (_) {}
     propertyCardCabinetAbsorbSchedule(entry, owners);
     return propertyCardCabinetAbsorbLease(entry);
   } catch (_) {
@@ -421,6 +443,39 @@ function propertyCardCabinetAbsorbFieldHolds(view, kind, generation, fingerprint
   } catch (_) {
     return false;
   }
+}
+
+// While Find is open the editor must lift its hidden ranges before Enter
+// jumps, but opening the search panel issues no editor transaction, so the
+// atomic and decoration facets would stay stale and the jump would land
+// outside. Watch for the panel and poke every claimed view once so both
+// facets re-evaluate with the panel present.
+let propertyCardCabinetAbsorbSearchObserverArmed = false;
+function propertyCardCabinetAbsorbWatchSearchPanel() {
+  try {
+    if (propertyCardCabinetAbsorbSearchObserverArmed === true) return;
+    const doc = typeof document !== "undefined" ? document : null;
+    if (!doc || typeof MutationObserver === "undefined") return;
+    propertyCardCabinetAbsorbSearchObserverArmed = true;
+    let lastOpen = null;
+    const observer = new MutationObserver(() => {
+      try {
+        const open = Boolean(doc.querySelector?.(".document-search-container, .cm-panel.cm-search"));
+        if (open === lastOpen) return;
+        lastOpen = open;
+        for (const view of propertyCardCabinetAbsorbOwners.keys()) {
+          try {
+            if (view && typeof view.dispatch === "function" && view.state?.selection) {
+              view.dispatch({ selection: view.state.selection });
+            }
+          } catch (_) {}
+        }
+      } catch (_) {}
+    });
+    try {
+      observer.observe(doc.documentElement || doc.body || doc, { childList: true, subtree: true });
+    } catch (_) {}
+  } catch (_) {}
 }
 
 // One idempotent release per mount. A card repaint mounts the new stack (and

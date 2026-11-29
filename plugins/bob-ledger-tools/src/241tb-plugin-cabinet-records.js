@@ -695,6 +695,15 @@ function cabinetRecordsReveal(plugin, view, path) {
     }
     const scope = (() => {
       try {
+        const mode = view?.getMode?.() === "preview" ? "reading"
+          : view?.getState?.().source ? "source" : "live";
+        if (mode === "reading") {
+          if (view?.previewMode?.containerEl) return view.previewMode.containerEl;
+        } else {
+          if (view?.contentEl) return view.contentEl;
+        }
+      } catch (_) {}
+      try {
         if (view && view.dom) return view.dom;
       } catch (_) {}
       try {
