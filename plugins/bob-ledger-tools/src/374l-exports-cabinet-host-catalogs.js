@@ -14,6 +14,8 @@ try {
       propertyCardCabinetHostStableValue,
       propertyCardCabinetHostStatusParts,
       propertyCardCabinetHostPaintOptions,
+      propertyCardCabinetHostFoldHandlers,
+      propertyCardCabinetHostCleanChrome,
       propertyCardCabinetHostBuildBody,
       propertyCardCabinetHostPaintKey,
       propertyCardCabinetHostMountClaim,

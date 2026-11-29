@@ -411,21 +411,6 @@ function cabinetProseHandleBuilt(plugin) {
     if (!affected.length) return 0;
     let requested = 0;
     const succeededPaths = new Map();
-    const refreshedHosts = new Set();
-    const scheduleHostRefresh = () => {
-      try {
-        if (plugin && typeof plugin.scheduleProseNoteCardRefresh === "function" && !refreshedHosts.has("prose")) {
-          refreshedHosts.add("prose");
-          try { plugin.scheduleProseNoteCardRefresh(); } catch (_) {}
-        }
-      } catch (_) {}
-      try {
-        if (plugin && typeof plugin.scheduleHomeCardRefresh === "function" && !refreshedHosts.has("home")) {
-          refreshedHosts.add("home");
-          try { plugin.scheduleHomeCardRefresh(); } catch (_) {}
-        }
-      } catch (_) {}
-    };
     for (const item of affected) {
       let ok = false;
       try {
@@ -435,42 +420,12 @@ function cabinetProseHandleBuilt(plugin) {
       } catch (_) {
         ok = false;
       }
-      try {
-        const hasRepaint = Boolean(item.mount && typeof item.mount.repaint === "function");
-        if (!hasRepaint) scheduleHostRefresh();
-        else if (ok) scheduleHostRefresh();
-      } catch (_) {}
-      try {
-        const stack = item.mount && item.mount.stack;
-        const panel = stack && typeof stack.querySelector === "function"
-          ? stack.querySelector('[data-cabinet-kind="prose"]')
-          : null;
-        const container = panel && typeof panel.querySelector === "function"
-          ? panel.querySelector(".bob-cabinet-provider-content, .bob-cabinet-content")
-          : null;
-        if (container && container.ownerDocument && typeof cabinetProseBuildBody === "function") {
-          const current = cabinetProseReadChildren(plugin, item.mountPath);
-          if (Array.isArray(current)) {
-            cabinetProseBuildBody(plugin, { doc: container.ownerDocument, container, path: item.mountPath });
-          }
-        }
-      } catch (_) {}
       if (ok) {
         requested += 1;
         try {
           item.mount.__bobProseLastDigest = item.digest;
         } catch (_) {}
         if (!succeededPaths.has(item.mountPath)) succeededPaths.set(item.mountPath, item.digest);
-      } else {
-        try {
-          if (refreshedHosts.size) {
-            requested += 1;
-            try {
-              item.mount.__bobProseLastDigest = item.digest;
-            } catch (_) {}
-            if (!succeededPaths.has(item.mountPath)) succeededPaths.set(item.mountPath, item.digest);
-          }
-        } catch (_) {}
       }
     }
     try {

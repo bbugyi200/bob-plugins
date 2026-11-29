@@ -1211,7 +1211,9 @@ test("notebookCatalogFragmentRender never throws and gates on cache frontmatter"
   assert.equal(notebookCatalogFragmentRender(root, { sourcePath: "body.md", containerEl: container }, "anything", null), true);
 });
 
-test("stored Closed group folds render-only with a two-row peek", () => {
+// bob.md-shaped stored callout: four open rows plus a stored `Closed` group
+// of four, every closed row listed in the stored bytes.
+function storedClosedFixture() {
   const doc = makeDoc();
   const openRow = (target, title) => el(doc, "li", {}, [
     el(doc, "strong", {}, [el(doc, "a", { class: "internal-link", "data-href": target }, [title])]), ` — ${title}.`]);
@@ -1264,7 +1266,11 @@ test("stored Closed group folds render-only with a two-row peek", () => {
     },
     folds,
   };
-  const beforeHtml = root.textContent;
+  return { doc, callout, root, closedGroup, folds, options };
+}
+
+test("stored Closed group folds render-only with a two-row peek", () => {
+  const { callout, root, closedGroup, options } = storedClosedFixture();
   helpers.projectsPaintCallout(callout, options);
   const toggle = callout.querySelector(".bob-projects-stored-closed-toggle");
   assert.ok(toggle, "stored Closed disclosure renders");
@@ -1287,6 +1293,66 @@ test("stored Closed group folds render-only with a two-row peek", () => {
   assert.equal(callout.querySelector(".bob-projects-stored-closed-toggle").getAttribute("aria-expanded"), "false");
   assert.ok(!callout.querySelector(".bob-projects-closed"), "no generated peek when all closed are stored");
   assert.equal(callout.querySelectorAll("li").length, root.querySelectorAll("li").length, "source rows preserved");
+});
+
+test("a cabinet body repaints its stored Closed group in place on toggle", () => {
+  // The inline handlers repaint only inline catalog surfaces; inside a
+  // cabinet the wrapped handlers must repaint the body itself, with no
+  // other paint between the click and the expanded rows.
+  const { callout, closedGroup, folds, options } = storedClosedFixture();
+  let inlineRepaints = 0;
+  const inline = options.handlers.toggleClosed;
+  options.handlers.toggleClosed = (folded) => { inline(folded); inlineRepaints += 1; };
+  options.cabinetBody = true;
+  options.handlers = helpers.propertyCardCabinetHostFoldHandlers(options.handlers,
+    () => helpers.projectsPaintCallout(callout, options));
+  helpers.projectsPaintCallout(callout, options);
+  const hidden = () => Array.from(closedGroup.querySelectorAll("li"))
+    .filter((li) => li.getAttribute("hidden") !== null || /display:\s*none/.test(li.getAttribute("style") || "")).length;
+  const toggle = () => callout.querySelector(".bob-projects-stored-closed-toggle");
+  assert.equal(toggle().getAttribute("aria-expanded"), "false");
+  assert.equal(hidden(), 2, "folded by default with a two-row peek");
+  toggle().fire("click");
+  assert.equal(folds.get("closed:body.md"), false, "the pane fold map records the expansion");
+  assert.equal(inlineRepaints, 1, "the inline handler still runs");
+  assert.equal(toggle().getAttribute("aria-expanded"), "true", "the body repainted its disclosure");
+  assert.equal(hidden(), 0, "all four closed rows show without another paint");
+  toggle().fire("click");
+  assert.equal(toggle().getAttribute("aria-expanded"), "false");
+  assert.equal(hidden(), 2, "collapsing restores the bounded peek");
+  assert.equal(closedGroup.querySelectorAll("li").length, 4, "stored rows are never duplicated or dropped");
+  const passthrough = { retry() {} };
+  assert.equal(helpers.propertyCardCabinetHostFoldHandlers(passthrough, () => {}).retry, passthrough.retry,
+    "non-fold handlers pass through unchanged");
+  assert.equal(helpers.propertyCardCabinetHostFoldHandlers(null, () => {}), null);
+});
+
+test("a cabinet body rebinds fold controls a postprocessor painted first", () => {
+  // Live Preview renders a cabinet body through MarkdownRenderer, so the
+  // Reading postprocessor paints it first with its own pane state. Matching
+  // paint keys keep existing chrome, so the cabinet strips it before its paint.
+  const { callout, closedGroup, folds, options } = storedClosedFixture();
+  const postprocessorFolds = new Map();
+  let postprocessorToggles = 0;
+  helpers.projectsPaintCallout(callout, { ...options, folds: postprocessorFolds, handlers: {
+    ...options.handlers,
+    toggleClosed: (folded) => { postprocessorFolds.set("closed:body.md", Boolean(folded)); postprocessorToggles += 1; },
+  } });
+  const cabinet = { ...options, cabinetBody: true };
+  cabinet.handlers = helpers.propertyCardCabinetHostFoldHandlers(options.handlers,
+    () => helpers.projectsPaintCallout(callout, cabinet));
+  helpers.propertyCardCabinetHostCleanChrome("projects", callout);
+  helpers.projectsPaintCallout(callout, cabinet);
+  callout.querySelector(".bob-projects-stored-closed-toggle").fire("click");
+  assert.equal(postprocessorToggles, 0, "the postprocessor's handler no longer owns the control");
+  assert.equal(folds.get("closed:body.md"), false, "the cabinet's pane state records the expansion");
+  assert.equal(callout.querySelector(".bob-projects-stored-closed-toggle").getAttribute("aria-expanded"), "true");
+  const hidden = Array.from(closedGroup.querySelectorAll("li"))
+    .filter((li) => li.getAttribute("hidden") !== null || /display:\s*none/.test(li.getAttribute("style") || "")).length;
+  assert.equal(hidden, 0, "the cabinet body shows every closed row");
+  assert.equal(callout.querySelectorAll(".bob-projects-stored-closed").length, 1, "one disclosure, never a duplicate");
+  helpers.propertyCardCabinetHostCleanChrome("albums", callout);
+  assert.ok(callout.querySelector(".bob-projects-stored-closed-toggle"), "other kinds leave projects chrome alone");
 });
 
 test("stored Closed fold handles zero-open hosts without rewriting source", () => {

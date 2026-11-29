@@ -437,6 +437,37 @@ function propertyCardCabinetHostRepaintNative(plugin, kind) {
   } catch (_) {}
 }
 
+// Interior folds (the Projects Closed group and child rows) live in the
+// pane's fold map, and the inline handlers repaint only the inline catalog
+// surfaces that share it. A cabinet body is a separate rendered copy, so
+// each fold toggle also repaints that body in place. albumReplaceChrome
+// keeps focus on the toggled control across the repaint.
+function propertyCardCabinetHostFoldHandlers(handlers, repaint) {
+  if (!handlers || typeof handlers !== "object" || typeof repaint !== "function") return handlers;
+  const wrapped = { ...handlers };
+  for (const name of ["toggleClosed", "toggleChild"]) {
+    const original = handlers[name];
+    if (typeof original !== "function") continue;
+    wrapped[name] = (...args) => {
+      const result = original(...args);
+      try { repaint(); } catch (_) {}
+      return result;
+    };
+  }
+  return wrapped;
+}
+
+// Live Preview's MarkdownRenderer runs the Reading postprocessors over a
+// freshly rendered body before this paint, and the projects postprocessor
+// binds the Closed and child fold controls to its own pane state. A chrome
+// whose paint key matches is kept as is, so strip that chrome first: every
+// control in a cabinet body then binds to this cabinet's handlers.
+function propertyCardCabinetHostCleanChrome(kind, callout) {
+  try {
+    if (kind === "projects" && typeof projectsCleanCatalogDom === "function") projectsCleanCatalogDom(callout);
+  } catch (_) {}
+}
+
 function propertyCardCabinetHostPainter(kind) {
   return kind === "areas" ? areasPaintCallout
     : kind === "projects" ? projectsPaintCallout
@@ -500,6 +531,11 @@ async function propertyCardCabinetHostBuildBody(plugin, kind, context = {}) {
       }
       options.view = context.view || null;
       options.cabinetBody = true;
+      options.handlers = propertyCardCabinetHostFoldHandlers(options.handlers, () => {
+        painter(callout, options);
+        propertyCardCabinetHostRemoveInlineStatus(callout, kind);
+      });
+      propertyCardCabinetHostCleanChrome(kind, callout);
       await painter(callout, options);
       propertyCardCabinetHostRemoveInlineStatus(callout, kind);
     },

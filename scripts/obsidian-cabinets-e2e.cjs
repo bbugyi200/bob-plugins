@@ -527,6 +527,7 @@ async function openAndSettleExpectedCard(client, spec, mode, label) {
 }
 
 async function settleEvaluate(client, expression, predicate, timeout = 5_000) {
+  if (!Number.isFinite(timeout)) throw new TypeError(`settleEvaluate timeout must be a number, got ${JSON.stringify(timeout)}`);
   const deadline = Date.now() + timeout;
   let latest = null;
   do {
@@ -981,8 +982,7 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
     const view = app.workspace.activeLeaf?.view;
     const roots = [view?.previewMode?.containerEl, view?.contentEl, view?.containerEl, view?.editor?.cm?.dom].filter(Boolean);
     const panels = Array.from(new Set(roots.flatMap((root) => Array.from(root.querySelectorAll?.('[data-cabinet-kind="projects"]') || []))));
-    const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path)
-      || panels.find((node) => node.isConnected && node.closest?.("[data-card-kind]"));
+    const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path && node.getClientRects().length > 0) || null;
     const head = panel?.querySelector?.(".bob-cabinet-toggle") || null;
     const visible = (node) => {
       if (!node?.getBoundingClientRect) return false;
@@ -1006,7 +1006,7 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   for (const mode of ["live", "reading"]) {
     await openAndSettleExpectedCard(client, bobSpec, mode, `bob project card before Closed fold check (${mode})`);
     const collapsed = await settleEvaluate(client, bobClosedFoldSource,
-      (value) => value?.found === true && value?.storedToggle === true, `Bob stored Closed fold mounted (${mode})`, 8_000);
+      (value) => value?.found === true && value?.storedToggle === true, 8_000);
     check(`threshold-bob-closed-fold-collapsed-${mode}`, collapsed.found
       && /4 open · 4 closed/.test(collapsed.headText) && !/nested/.test(collapsed.headText)
       && collapsed.openRows.length === 4 && collapsed.storedTotal === 4 && collapsed.storedVisible <= 2
@@ -1015,28 +1015,24 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
       const view = app.workspace.activeLeaf?.view;
       const roots = [view?.previewMode?.containerEl, view?.contentEl, view?.containerEl, view?.editor?.cm?.dom].filter(Boolean);
       const panels = Array.from(new Set(roots.flatMap((root) => Array.from(root.querySelectorAll?.('[data-cabinet-kind="projects"]') || []))));
-      const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path)
-        || panels.find((node) => node.isConnected && node.closest?.("[data-card-kind]"));
+      const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path && node.getClientRects().length > 0) || null;
       panel?.querySelector?.(".bob-projects-stored-closed-toggle")?.click?.();
       return true;
     })()`);
     const expanded = await settleEvaluate(client, bobClosedFoldSource,
-      (value) => value?.found === true && value?.expanded === true && value?.storedVisible === 4,
-      `Bob stored Closed fold expanded (${mode})`, 8_000);
+      (value) => value?.found === true && value?.expanded === true && value?.storedVisible === 4, 8_000);
     check(`threshold-bob-closed-fold-expanded-${mode}`, expanded.found
       && expanded.openRows.length === 4 && expanded.storedVisible === 4 && expanded.expanded === true, expanded);
     await client.evaluate(`(() => {
       const view = app.workspace.activeLeaf?.view;
       const roots = [view?.previewMode?.containerEl, view?.contentEl, view?.containerEl, view?.editor?.cm?.dom].filter(Boolean);
       const panels = Array.from(new Set(roots.flatMap((root) => Array.from(root.querySelectorAll?.('[data-cabinet-kind="projects"]') || []))));
-      const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path)
-        || panels.find((node) => node.isConnected && node.closest?.("[data-card-kind]"));
+      const panel = panels.find((node) => node.getAttribute("data-cabinet-source") === view?.file?.path && node.getClientRects().length > 0) || null;
       panel?.querySelector?.(".bob-projects-stored-closed-toggle")?.click?.();
       return true;
     })()`);
     const recollapsed = await settleEvaluate(client, bobClosedFoldSource,
-      (value) => value?.found === true && value?.expanded === false && value?.storedVisible <= 2,
-      `Bob stored Closed fold recollapsed (${mode})`, 8_000);
+      (value) => value?.found === true && value?.expanded === false && value?.storedVisible <= 2, 8_000);
     check(`threshold-bob-closed-fold-recollapsed-${mode}`, recollapsed.found
       && recollapsed.storedVisible <= 2 && recollapsed.expanded === false, recollapsed);
   }
@@ -1050,7 +1046,7 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
     const panels = Array.from(new Set(views.flatMap((candidate) => {
       const roots = [candidate?.previewMode?.containerEl, candidate?.contentEl, candidate?.containerEl, candidate?.editor?.cm?.dom].filter(Boolean);
       return roots.flatMap((root) => Array.from(root.querySelectorAll?.('[data-cabinet-kind="prose"]') || []));
-    }))).filter((node) => node.getAttribute("data-cabinet-source") === path);
+    }))).filter((node) => node.getAttribute("data-cabinet-source") === path && node.getClientRects().length > 0);
     const snapshots = panels.map((panel) => {
       const body = panel?.querySelector?.(".bob-cabinet-provider-content, .bob-cabinet-content") || panel;
       return { linkCount: body?.querySelectorAll?.("a.internal-link")?.length || 0,
@@ -1060,7 +1056,7 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
     return { found: snapshots.length > 0, linkCount: primary.linkCount, text: primary.text, panels: snapshots };
   })()`;
   const proseBefore = await settleEvaluate(client, proseCountSource,
-    (value) => value?.found === true && value?.linkCount >= 1, "prose parent cabinet painted", 8_000);
+    (value) => value?.found === true && value?.linkCount >= 1, 8_000);
   check("threshold-prose-two-pane-same-parent-before", proseBefore.found && proseBefore.linkCount >= 1, proseBefore);
   const extraPath = "sase_blog_contents_extra.md";
   await client.evaluate(`(async () => {
@@ -1072,8 +1068,7 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   })()`);
   const proseAfterAddLive = await settleEvaluate(client, proseCountSource,
     (value) => value?.found === true && value.panels?.length > 0
-      && value.panels.every((panel) => panel.linkCount === proseBefore.linkCount + 1),
-    "prose parent gains second child in live", 10_000);
+      && value.panels.every((panel) => panel.linkCount === proseBefore.linkCount + 1), 10_000);
   check("threshold-prose-two-pane-same-parent-live", proseAfterAddLive.found
     && proseAfterAddLive.panels?.length > 0
     && proseAfterAddLive.panels.every((panel) => panel.linkCount === proseBefore.linkCount + 1),
@@ -1081,8 +1076,7 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   await openAndSettleExpectedCard(client, proseParent, "reading", "prose parent in reading after add");
   const proseAfterAddReading = await settleEvaluate(client, proseCountSource,
     (value) => value?.found === true && value.panels?.length > 0
-      && value.panels.every((panel) => panel.linkCount === proseBefore.linkCount + 1),
-    "prose parent gains second child in reading", 10_000);
+      && value.panels.every((panel) => panel.linkCount === proseBefore.linkCount + 1), 10_000);
   check("threshold-prose-two-pane-same-parent-reading", proseAfterAddReading.found
     && proseAfterAddReading.panels?.length > 0
     && proseAfterAddReading.panels.every((panel) => panel.linkCount === proseBefore.linkCount + 1),
@@ -1096,8 +1090,7 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   await openAndSettleExpectedCard(client, proseParent, "live", "prose parent after extra removal");
   const proseAfterRemove = await settleEvaluate(client, proseCountSource,
     (value) => value?.found === true && value.panels?.length > 0
-      && value.panels.every((panel) => panel.linkCount === proseBefore.linkCount),
-    "prose parent loses extra child", 10_000);
+      && value.panels.every((panel) => panel.linkCount === proseBefore.linkCount), 10_000);
   check("threshold-prose-two-pane-same-parent-remove", proseAfterRemove.found
     && proseAfterRemove.panels?.length > 0
     && proseAfterRemove.panels.every((panel) => panel.linkCount === proseBefore.linkCount),
@@ -1115,8 +1108,7 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   })()`);
   const proseAfterMeta = await settleEvaluate(client, proseCountSource,
     (value) => value?.found === true && value.panels?.length > 0
-      && value.panels.every((panel) => /Renamed title/.test(panel.text || "") && /New dek/.test(panel.text || "")),
-    "prose child metadata refreshes cabinet", 10_000);
+      && value.panels.every((panel) => /Renamed title/.test(panel.text || "") && /New dek/.test(panel.text || "")), 10_000);
   check("threshold-prose-child-metadata-refresh", proseAfterMeta.found
     && proseAfterMeta.panels?.length > 0
     && proseAfterMeta.panels.every((panel) => /Renamed title/.test(panel.text || "") && /New dek/.test(panel.text || "")), proseAfterMeta);
@@ -1128,8 +1120,7 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   })()`);
   const proseAfterRestore = await settleEvaluate(client, proseCountSource,
     (value) => value?.found === true && value.panels?.length > 0
-      && value.panels.every((panel) => !/Renamed title/.test(panel.text || "")),
-    "prose child metadata restores", 10_000);
+      && value.panels.every((panel) => !/Renamed title/.test(panel.text || "")), 10_000);
   check("threshold-prose-child-metadata-restore", proseAfterRestore.found
     && proseAfterRestore.panels?.length > 0
     && proseAfterRestore.panels.every((panel) => !/Renamed title/.test(panel.text || "")), proseAfterRestore);

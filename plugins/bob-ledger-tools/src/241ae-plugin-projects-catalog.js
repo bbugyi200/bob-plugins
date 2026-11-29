@@ -91,56 +91,10 @@ class BobLedgerToolsProjectsCatalogMixin {
       toggleClosed: (folded) => {
         projectsCardFoldMap(folds).set(projectsCardClosedFoldKey(sourcePath), Boolean(folded));
         repaintSurface();
-        try {
-          if (typeof propertyCardCabinetRequestRepaint === "function") {
-            try {
-              const mounts = typeof propertyCardCabinetMounts !== "undefined" ? propertyCardCabinetMounts : null;
-              if (mounts && typeof mounts[Symbol.iterator] === "function") {
-                for (const mount of Array.from(mounts)) {
-                  try {
-                    if (!mount || mount.path !== sourcePath) continue;
-                    let mountFolds = null;
-                    try {
-                      if (this.projectsCatalogFoldByView instanceof WeakMap) mountFolds = this.projectsCatalogFoldByView.get(mount.view);
-                    } catch (_) {}
-                    if (mountFolds !== folds) continue;
-                    propertyCardCabinetRequestRepaint(mount.view, sourcePath, "projects");
-                  } catch (_) {}
-                }
-              }
-            } catch (_) {}
-          }
-        } catch (_) {}
-        try {
-          if (typeof this.scheduleHomeCardRefresh === "function") this.scheduleHomeCardRefresh();
-        } catch (_) {}
       },
       toggleChild: (childPath, expanded) => {
         projectsCardFoldMap(folds).set(projectsCardChildFoldKey(sourcePath, childPath), Boolean(expanded));
         repaintSurface();
-        try {
-          if (typeof propertyCardCabinetRequestRepaint === "function") {
-            try {
-              const mounts = typeof propertyCardCabinetMounts !== "undefined" ? propertyCardCabinetMounts : null;
-              if (mounts && typeof mounts[Symbol.iterator] === "function") {
-                for (const mount of Array.from(mounts)) {
-                  try {
-                    if (!mount || mount.path !== sourcePath) continue;
-                    let mountFolds = null;
-                    try {
-                      if (this.projectsCatalogFoldByView instanceof WeakMap) mountFolds = this.projectsCatalogFoldByView.get(mount.view);
-                    } catch (_) {}
-                    if (mountFolds !== folds) continue;
-                    propertyCardCabinetRequestRepaint(mount.view, sourcePath, "projects");
-                  } catch (_) {}
-                }
-              }
-            } catch (_) {}
-          }
-        } catch (_) {}
-        try {
-          if (typeof this.scheduleHomeCardRefresh === "function") this.scheduleHomeCardRefresh();
-        } catch (_) {}
       },
     };
   }
