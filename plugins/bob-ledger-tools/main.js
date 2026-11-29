@@ -75339,19 +75339,57 @@ function propertyCardCabinetHostCatalog(state, kind, path) {
   return null;
 }
 
-function propertyCardCabinetHostSourceCounts(region) {
-  const result = { direct: 0, nested: 0 };
+function propertyCardCabinetHostSourceCounts(region, kind) {
+  const result = { direct: 0, nested: 0, closed: 0 };
   try {
     const lines = Array.isArray(region?.lines) ? region.lines.slice(1) : [];
+    let inClosed = false;
     for (const raw of lines) {
       const line = String(raw).replace(/^ {0,3}>\s?/, "");
-      const match = /^(\s*)[-+*]\s+.*\[\[[^\]]+\]\]/.exec(line);
+      const match = /^(\s*)[-+*]\s+(.*)$/.exec(line);
       if (!match) continue;
-      if (match[1].length === 0) result.direct += 1;
+      const indent = match[1].length;
+      const rest = String(match[2] || "").trim();
+      if (kind === "projects" && indent === 0 && /^\*\*Closed\*\*\s*$/.test(rest)) {
+        inClosed = true;
+        continue;
+      }
+      // Owner-group bullets (🧩 [[proj]]) are catalog structure, not members.
+      if (/^🧩/u.test(rest)) continue;
+      if (!/\[\[[^\]]+\]\]/.test(rest)) continue;
+      if (kind === "projects" && inClosed) result.closed += 1;
+      else if (indent === 0) result.direct += 1;
       else result.nested += 1;
     }
   } catch (_) {}
   return result;
+}
+
+function propertyCardCabinetHostTallyTotal(tally) {
+  if (!tally) return 0;
+  return (Number(tally.direct) || 0) + (Number(tally.nested) || 0) + (Number(tally.closed) || 0);
+}
+
+function propertyCardCabinetHostCountFor(kind, counts) {
+  if (!counts) return null;
+  if (kind === "projects") return (Number(counts.direct) || 0) + (Number(counts.nested) || 0);
+  const total = (Number(counts.direct) || 0) + (Number(counts.nested) || 0);
+  return Number.isFinite(total) ? total : null;
+}
+
+function propertyCardCabinetHostSummaryFor(kind, counts) {
+  const nested = Number(counts?.nested) || 0;
+  const closed = Number(counts?.closed) || 0;
+  if (kind === "projects") {
+    const open = (Number(counts?.direct) || 0) + nested;
+    const parts = [`${open} open`, `${closed} closed`];
+    if (nested > 0) parts.push(`${nested} nested`);
+    return parts.join(" · ");
+  }
+  const noun = kind === "areas" ? "area" : kind === "notebooks" ? "notebook" : "album";
+  const total = (Number(counts?.direct) || 0) + nested;
+  const phrase = `${total} ${total === 1 ? noun : `${noun}s`}`;
+  return nested > 0 ? `${phrase} · ${nested} nested` : phrase;
 }
 
 function propertyCardCabinetHostReportRows(plugin, kind, state, path) {
@@ -75375,23 +75413,29 @@ function propertyCardCabinetHostReportTally(kind, state, path, rows) {
       const catalog = propertyCardCabinetHostCatalog(state, kind, path);
       const direct = rows.filter((row) => Number(row?.depth || 0) === 0).length;
       const nested = rows.length - direct;
-      if (rows.length) return { direct, nested, meta: nested ? `${direct} direct · ${nested} nested` : "" };
+      if (rows.length) return { direct, nested, closed: 0, meta: nested ? `${direct} direct · ${nested} nested` : "" };
       const stored = Number.isInteger(catalog?.rows?.length) ? catalog.rows.length : null;
-      return stored === null ? null : { direct: stored, nested: 0, meta: "" };
+      return stored === null ? null : { direct: stored, nested: 0, closed: 0, meta: "" };
     }
     if (kind === "projects") {
-      const tally = projectsCardTally(projectsCardPartition(rows));
-      return { direct: rows.length, nested: 0, meta: rows.length ? tally.full : "" };
+      const partition = projectsCardPartition(rows);
+      const tally = projectsCardTally(partition);
+      return {
+        direct: partition.open.length,
+        nested: 0,
+        closed: partition.closed.length,
+        meta: rows.length ? tally.full : "",
+      };
     }
     if (kind === "notebooks") {
       const catalog = propertyCardCabinetHostCatalog(state, kind, path);
       return Number.isInteger(catalog?.notebooks)
-        ? { direct: catalog.notebooks, nested: 0, meta: "" } : null;
+        ? { direct: catalog.notebooks, nested: 0, closed: 0, meta: "" } : null;
     }
     if (kind === "albums") {
       const catalog = propertyCardCabinetHostCatalog(state, kind, path);
       return Number.isInteger(catalog?.albums)
-        ? { direct: catalog.albums, nested: 0, meta: "" } : null;
+        ? { direct: catalog.albums, nested: 0, closed: 0, meta: "" } : null;
     }
   } catch (_) {}
   return null;
@@ -75492,9 +75536,9 @@ function propertyCardCabinetHostApply(plugin, kind, context = {}) {
     const catalog = propertyCardCabinetHostCatalog(state, kind, path);
     const rows = propertyCardCabinetHostReportRows(plugin, kind, state, path);
     const tally = propertyCardCabinetHostReportTally(kind, state, path, rows);
-    const stored = propertyCardCabinetHostSourceCounts(region);
-    const reportCount = tally ? tally.direct + tally.nested : 0;
-    const storedCount = stored.direct + stored.nested;
+    const stored = propertyCardCabinetHostSourceCounts(region, kind);
+    const reportCount = propertyCardCabinetHostTallyTotal(tally);
+    const storedCount = propertyCardCabinetHostTallyTotal(stored);
     const hasUsefulRegion = Boolean(region && storedCount > 0);
     const hasReportChildren = reportCount > 0;
     const catalogState = String(catalog?.state || "");
@@ -75502,11 +75546,9 @@ function propertyCardCabinetHostApply(plugin, kind, context = {}) {
     const needsRefresh = ["missing", "stale"].includes(catalogState);
     if (!hasUsefulRegion && !hasReportChildren && !damaged && !needsRefresh) return null;
 
-    const counts = storedCount > 0 ? stored : (tally || { direct: reportCount, nested: 0 });
-    const noun = kind === "areas" ? "area" : kind === "projects" ? "project" : kind === "notebooks" ? "notebook" : "album";
-    const total = counts.direct + counts.nested;
-    const phrase = `${total} ${total === 1 ? noun : `${noun}s`}`;
-    const summary = counts.nested > 0 ? `${phrase} · ${counts.nested} nested` : phrase;
+    const counts = storedCount > 0 ? stored : (tally || { direct: 0, nested: 0, closed: 0 });
+    const summary = propertyCardCabinetHostSummaryFor(kind, counts);
+    const count = propertyCardCabinetHostCountFor(kind, counts);
     const paintOptions = propertyCardCabinetHostPaintOptions(plugin, kind, path, null, state);
     const statusParts = propertyCardCabinetHostStatusParts(
       plugin, kind, state, path, catalog, scan, reportCount, paintOptions.handlers,
@@ -75514,6 +75556,7 @@ function propertyCardCabinetHostApply(plugin, kind, context = {}) {
     const meta = kind === "projects" && tally?.meta ? tally.meta : "";
     return {
       summary,
+      count,
       meta,
       metaTitle: meta,
       attention: statusParts.attention,
@@ -98767,6 +98810,15 @@ function propertyCardCabinetStateResetForTests() {
 // A late teardown from an older registration cannot erase its replacement.
 // `applies` stays synchronous and may use only confirmed source and cached
 // reports; `buildBody` is the separately lazy, potentially async operation.
+//
+// Contract for an `applies` result (object or null): `summary` is the closed
+// header line, and `count` is the integer that line leads with — or `null`
+// when the count is unknown. Both come from one snapshot; never parse a
+// localized string or inspect the DOM. Host catalogs count listed member
+// rows (Projects: open rows only, outside the Closed fold). Records parses
+// the leading integer of the stored `[!records]` head, else its `[[…]]`
+// record rows. Other fields (`meta`, `attention`, `actions`, `problems`)
+// stay optional.
 const propertyCardCabinetProviders = new Map();
 let propertyCardCabinetProviderGeneration = 0;
 
@@ -125944,6 +125996,27 @@ function cabinetRecordsHeadTitle(region) {
   }
 }
 
+// The number the closed Records header leads with: the leading integer of
+// the stored `[!records]` head, else its `[[…]]` record rows. Group labels
+// without a link do not count.
+function cabinetRecordsCountFor(headTitle, regionSource) {
+  try {
+    const match = /^(\d+)\b/.exec(String(headTitle || "").trim());
+    if (match) {
+      const value = Number(match[1]);
+      if (Number.isInteger(value) && value >= 0) return value;
+    }
+    let count = 0;
+    for (const raw of String(regionSource || "").split("\n")) {
+      const line = String(raw).replace(/^ {0,3}>\s?/, "");
+      if (/^\s*[-+*]\s+.*\[\[[^\]]+\]\]/.test(line)) count += 1;
+    }
+    return count;
+  } catch (_) {
+    return 0;
+  }
+}
+
 function cabinetRecordsReportAlbum(plugin, path) {
   try {
     const state = typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
@@ -126038,7 +126111,11 @@ function cabinetRecordsAppliesFor(plugin, context = {}) {
       }
     } catch (_) {}
     cabinetRecordsLastApplies.set(path, record);
-    const result = { summary: found.summary };
+    const headTitle = cabinetRecordsHeadTitle({ lines: String(found.regionSource || "").split("\n") });
+    const result = {
+      summary: found.summary,
+      count: cabinetRecordsCountFor(headTitle, found.regionSource),
+    };
     if (meta.stale) {
       result.attention = { icon: "⚠", word: "stale", title: "Albums report is stale; sync to refresh" };
       result.actions = [{
@@ -221612,6 +221689,7 @@ try {
     module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
       CABINET_RECORDS_KIND,
       cabinetRecordsHeadTitle,
+      cabinetRecordsCountFor,
       cabinetRecordsReportAlbum,
       cabinetRecordsGroupingSuffix,
       cabinetRecordsRegionForSource,
@@ -221644,6 +221722,8 @@ try {
       PROPERTY_CARD_NAVIGATION_HEADINGS,
       propertyCardCabinetHostSourceCounts,
       propertyCardCabinetHostReportTally,
+      propertyCardCabinetHostCountFor,
+      propertyCardCabinetHostSummaryFor,
       propertyCardCabinetHostApply,
       propertyCardCabinetHostDigest,
       propertyCardCabinetHostStableValue,

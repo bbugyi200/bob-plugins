@@ -287,6 +287,23 @@ test("record sheet assembles its Properties foot into the shared cabinet stack",
 test("album Schema is closed when healthy and still resurfaces on problems", () => {
   const plugin = Object.create(LedgerToolsPlugin.prototype);
   plugin.albumHeaderExpanded = new Map();
-  assert.equal(plugin.albumHeaderIsExpanded("eat.md", { schemaInvalid: false, issues: [] }), false);
-  assert.equal(plugin.albumHeaderIsExpanded("eat.md", { schemaInvalid: true, issues: [{ severity: "error", message: "bad schema" }] }), true);
+  const healthy = { schemaInvalid: false, issues: [], fields: [{ key: "status" }], noun: "restaurant", records: 3 };
+  const broken = { schemaInvalid: true, issues: [{ severity: "error", message: "bad schema" }] };
+  assert.equal(plugin.albumHeaderIsExpanded("eat.md", healthy), false);
+  assert.equal(plugin.albumHeaderIsExpanded("eat.md", broken), false,
+    "problems never open a cabinet");
+  const attention = H.albumHeaderFoldAttention(broken);
+  assert.equal(attention.icon, "✗");
+  assert.equal(attention.word, "1 problem");
+  assert.equal(H.albumHeaderSummaryText(broken), "bad schema");
+  const doc = new Document();
+  const fold = H.propertyCardBuildFoldRow(doc, {
+    kind: "album", path: "eat.md", noun: "Schema",
+    summary: H.albumHeaderSummaryText(broken),
+    open: false,
+    attention,
+  });
+  assert.equal(fold.control.getAttribute("aria-expanded"), "false");
+  assert.match(fold.element.textContent, /1 problem/);
+  assert.match(fold.element.textContent, /bad schema/);
 });

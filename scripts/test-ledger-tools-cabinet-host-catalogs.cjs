@@ -43,13 +43,14 @@ const REGION = [
 test("host catalog source summaries count direct and nested links", () => {
   const scans = H.propertyCardCatalogRegions(REGION);
   const counts = H.propertyCardCabinetHostSourceCounts(scans.notebooks.regions[0]);
-  assert.deepEqual(counts, { direct: 1, nested: 1 });
+  assert.deepEqual(counts, { direct: 1, nested: 1, closed: 0 });
 
   const plugin = notebookPlugin({ state: "current", notebooks: 2 });
   const applied = H.propertyCardCabinetHostApply(plugin, "notebooks", {
     path: "Areas/work.md", species: "area", source: REGION,
   });
   assert.equal(applied.summary, "2 notebooks · 1 nested");
+  assert.equal(applied.count, 2);
   assert.equal(applied.attention, null);
   assert.equal(applied.problems, "");
   assert.equal(applied.actions.length, 0);
@@ -62,6 +63,7 @@ test("missing, stale, and damaged host catalogs stay actionable, including empty
     { path: "Areas/work.md", species: "area", source: "# Work\n" },
   );
   assert.equal(missing.summary, "0 notebooks");
+  assert.equal(missing.count, 0);
   assert.equal(missing.attention.word, "missing");
   assert.match(missing.actions[0].label, /Sync/);
 
@@ -207,4 +209,123 @@ test("a superseded Reading mount leaves its replacement's absorption tags in pla
   assert.deepEqual(absorbed(), [true, true]);
   lone();
   assert.deepEqual(absorbed(), [false, false]);
+});
+
+function wrapCatalog(kind, body) {
+  const heading = kind[0].toUpperCase() + kind.slice(1);
+  return ["---", 'type: "[[area]]"', "---", "", `# Host`, "", `## ${heading}`, "", `> [!${kind}]`, ">", ...body, ""].join("\n");
+}
+
+function projectsPlugin(rows) {
+  const projectsByPath = new Map();
+  for (const row of rows) projectsByPath.set(row.path, row);
+  return {
+    projectsReportState: () => ({
+      report: {
+        projectsByPath,
+        catalogsByHostPath: new Map([["host.md", { state: "current", host: "host" }]]),
+      },
+      stale: false,
+      refreshing: false,
+      syncBusy: false,
+    }),
+    projectsCatalogOptions: () => ({ handlers: { sync() {}, retry() {} } }),
+    projectsCatalogFoldMap: () => new Map(),
+  };
+}
+
+test("notebook and album counters skip owner-group bullets and keep nested members", () => {
+  const source = wrapCatalog("notebooks", [
+    "> - [[Direct]]",
+    "> - 🧩 [[proj]]",
+    ">   - [[Nested One]]",
+    ">   - [[Nested Two]]",
+  ]);
+  const scans = H.propertyCardCatalogRegions(source);
+  assert.deepEqual(H.propertyCardCabinetHostSourceCounts(scans.notebooks.regions[0], "notebooks"), {
+    direct: 1, nested: 2, closed: 0,
+  });
+  const applied = H.propertyCardCabinetHostApply({}, "notebooks", {
+    path: "dev.md", species: "area", source,
+  });
+  assert.equal(applied.summary, "3 notebooks · 2 nested");
+  assert.equal(applied.count, 3);
+
+  const albums = wrapCatalog("albums", [
+    "> - 🧩 [[owner]]",
+    ">   - [[Movies]]",
+    "> - [[Loose]]",
+  ]);
+  const albumApplied = H.propertyCardCabinetHostApply({}, "albums", {
+    path: "dev.md", species: "area", source: albums,
+  });
+  assert.equal(albumApplied.summary, "2 albums · 1 nested");
+  assert.equal(albumApplied.count, 2);
+});
+
+test("projects headers lead with the open count and treat Closed rows as closed", () => {
+  const bob = wrapCatalog("projects", [
+    "> - **[[alpha]]**",
+    "> - **[[beta]]**",
+    ">   - **[[nested-open]]**",
+    "> - **[[gamma]]**",
+    "> - **Closed**",
+    ">   - ✅ **[[done-a]]** — shipped",
+    ">   - ✅ **[[done-b]]**",
+    ">   - ✅ **[[done-c]]**",
+    ">   - ✅ **[[done-d]]**",
+  ]);
+  const bobScans = H.propertyCardCatalogRegions(bob);
+  assert.deepEqual(H.propertyCardCabinetHostSourceCounts(bobScans.projects.regions[0], "projects"), {
+    direct: 3, nested: 1, closed: 4,
+  });
+  const bobApplied = H.propertyCardCabinetHostApply({}, "projects", {
+    path: "bob.md", species: "project", source: bob,
+  });
+  assert.equal(bobApplied.summary, "4 open · 4 closed · 1 nested");
+  assert.equal(bobApplied.count, 4);
+
+  const saseLines = [];
+  for (let index = 1; index <= 23; index += 1) saseLines.push(`> - **[[open-${index}]]**`);
+  saseLines.push("> - **Closed**");
+  for (let index = 1; index <= 38; index += 1) saseLines.push(`>   - ✅ **[[closed-${index}]]**`);
+  const sase = wrapCatalog("projects", saseLines);
+  const saseApplied = H.propertyCardCabinetHostApply({}, "projects", {
+    path: "sase.md", species: "project", source: sase,
+  });
+  assert.equal(saseApplied.summary, "23 open · 38 closed");
+  assert.equal(saseApplied.count, 23);
+
+  const emptyOpen = wrapCatalog("projects", [
+    "> - **Closed**",
+    ">   - ✅ **[[only-closed]]**",
+  ]);
+  const emptyApplied = H.propertyCardCabinetHostApply({}, "projects", {
+    path: "quiet.md", species: "area", source: emptyOpen,
+  });
+  assert.equal(emptyApplied.summary, "0 open · 1 closed");
+  assert.equal(emptyApplied.count, 0);
+});
+
+test("projects report fallback uses the open/closed partition and keeps tally meta", () => {
+  const plugin = projectsPlugin([
+    { path: "open.md", parent: "host.md", state: "open", stem: "open" },
+    { path: "blocked.md", parent: "host.md", state: "blocked", stem: "blocked" },
+    { path: "done.md", parent: "host.md", state: "done", stem: "done", closed_on: "2026-11-20" },
+  ]);
+  const applied = H.propertyCardCabinetHostApply(plugin, "projects", {
+    path: "host.md", species: "area", source: "# Host\n",
+  });
+  assert.equal(applied.summary, "2 open · 1 closed");
+  assert.equal(applied.count, 2);
+  assert.equal(applied.meta, "2 open · 1 blocked · 1 closed");
+
+  const quiet = projectsPlugin([
+    { path: "done.md", parent: "host.md", state: "done", stem: "done", closed_on: "2026-11-20" },
+  ]);
+  const quietApplied = H.propertyCardCabinetHostApply(quiet, "projects", {
+    path: "host.md", species: "area", source: "# Host\n",
+  });
+  assert.equal(quietApplied.summary, "0 open · 1 closed");
+  assert.equal(quietApplied.count, 0);
 });

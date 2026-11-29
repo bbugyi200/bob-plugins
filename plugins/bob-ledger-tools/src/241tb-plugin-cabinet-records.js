@@ -134,6 +134,27 @@ function cabinetRecordsHeadTitle(region) {
   }
 }
 
+// The number the closed Records header leads with: the leading integer of
+// the stored `[!records]` head, else its `[[…]]` record rows. Group labels
+// without a link do not count.
+function cabinetRecordsCountFor(headTitle, regionSource) {
+  try {
+    const match = /^(\d+)\b/.exec(String(headTitle || "").trim());
+    if (match) {
+      const value = Number(match[1]);
+      if (Number.isInteger(value) && value >= 0) return value;
+    }
+    let count = 0;
+    for (const raw of String(regionSource || "").split("\n")) {
+      const line = String(raw).replace(/^ {0,3}>\s?/, "");
+      if (/^\s*[-+*]\s+.*\[\[[^\]]+\]\]/.test(line)) count += 1;
+    }
+    return count;
+  } catch (_) {
+    return 0;
+  }
+}
+
 function cabinetRecordsReportAlbum(plugin, path) {
   try {
     const state = typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
@@ -228,7 +249,11 @@ function cabinetRecordsAppliesFor(plugin, context = {}) {
       }
     } catch (_) {}
     cabinetRecordsLastApplies.set(path, record);
-    const result = { summary: found.summary };
+    const headTitle = cabinetRecordsHeadTitle({ lines: String(found.regionSource || "").split("\n") });
+    const result = {
+      summary: found.summary,
+      count: cabinetRecordsCountFor(headTitle, found.regionSource),
+    };
     if (meta.stale) {
       result.attention = { icon: "⚠", word: "stale", title: "Albums report is stale; sync to refresh" };
       result.actions = [{

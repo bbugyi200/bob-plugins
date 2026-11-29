@@ -43,9 +43,12 @@ Every cabinet starts closed the first time a note shows in a session. A closed
 header still carries an honest summary — the count, the field tally, or the
 first diagnostic — plus any attention chip and Sync action, so nothing hides
 silently. Problems never open a cabinet: they show only in the closed header's
-chip, summary, and Sync action. Open or closed is session-only view state:
-never frontmatter, never a vault write, and never a bob spawn. A session
-choice always wins over config.
+chip, summary, and Sync action. A Projects header leads with the open count
+(`4 open · 4 closed`), adding ` · K nested` only for nested open rows. Areas,
+Notebooks, and Albums keep `N <noun>s · K nested`. Records leads with the
+integer on the stored `[!records]` head. Open or closed is session-only view
+state: never frontmatter, never a vault write, and never a bob spawn. A
+session choice always wins over config.
 
 ## Configuring defaults
 

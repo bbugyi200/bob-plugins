@@ -7,6 +7,8 @@ try {
       PROPERTY_CARD_NAVIGATION_HEADINGS,
       propertyCardCabinetHostSourceCounts,
       propertyCardCabinetHostReportTally,
+      propertyCardCabinetHostCountFor,
+      propertyCardCabinetHostSummaryFor,
       propertyCardCabinetHostApply,
       propertyCardCabinetHostDigest,
       propertyCardCabinetHostStableValue,

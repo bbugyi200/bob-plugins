@@ -2,6 +2,15 @@
 // A late teardown from an older registration cannot erase its replacement.
 // `applies` stays synchronous and may use only confirmed source and cached
 // reports; `buildBody` is the separately lazy, potentially async operation.
+//
+// Contract for an `applies` result (object or null): `summary` is the closed
+// header line, and `count` is the integer that line leads with — or `null`
+// when the count is unknown. Both come from one snapshot; never parse a
+// localized string or inspect the DOM. Host catalogs count listed member
+// rows (Projects: open rows only, outside the Closed fold). Records parses
+// the leading integer of the stored `[!records]` head, else its `[[…]]`
+// record rows. Other fields (`meta`, `attention`, `actions`, `problems`)
+// stay optional.
 const propertyCardCabinetProviders = new Map();
 let propertyCardCabinetProviderGeneration = 0;
 

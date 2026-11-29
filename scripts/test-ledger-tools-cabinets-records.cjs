@@ -232,6 +232,7 @@ test("applies on album cards reads the stored tally plus grouping", () => {
   const applied = H.propertyCardCabinetProviderApplies("records", { path: "eat.md", species: "album", source: ALBUM_SOURCE, frontmatter: {} });
   assert.ok(applied);
   assert.equal(applied.summary, "3 restaurants · 🍕 2 italian · by Status");
+  assert.equal(applied.count, 3);
   assert.equal(applied.attention, undefined);
   resetCabinets();
 });
@@ -243,6 +244,7 @@ test("applies covers the empty album, rejects other species, missing regions, an
   const empty = H.propertyCardCabinetProviderApplies("records", { path: "new.md", species: "album", source: EMPTY_SOURCE, frontmatter: {} });
   assert.ok(empty);
   assert.equal(empty.summary, "No restaurants yet");
+  assert.equal(empty.count, 0);
   assert.equal(H.propertyCardCabinetProviderApplies("records", { path: "cash.md", species: "area", source: ALBUM_SOURCE, frontmatter: {} }), null);
   assert.equal(H.propertyCardCabinetProviderApplies("records", { path: "eat.md", species: "album", source: "# Eat\n", frontmatter: {} }), null);
   const duplicate = H.propertyCardCabinetProviderApplies("records", {
@@ -252,6 +254,30 @@ test("applies covers the empty album, rejects other species, missing regions, an
     frontmatter: {},
   });
   assert.equal(duplicate, null);
+  resetCabinets();
+});
+
+test("records count prefers the head integer and otherwise counts record rows", () => {
+  resetCabinets();
+  const plugin = fakePlugin();
+  registerRecords(plugin);
+  const eat = ALBUM_SOURCE.replace("3 restaurants · 🍕 2 italian", "106 restaurants · 🔖 12 to try");
+  const eatApplied = H.propertyCardCabinetProviderApplies("records", {
+    path: "eat.md", species: "album", source: eat, frontmatter: {},
+  });
+  assert.equal(eatApplied.count, 106);
+  assert.equal(H.cabinetRecordsCountFor("106 restaurants · 🔖 12 to try", eat), 106);
+
+  const untitled = [
+    "---", "type: album", "---", "", "# Untitled", "",
+    "## Records", "> [!records]", ">", "> - **Italian** · 2", ">   - [[Pizza-A]]", ">   - [[Pizza-B]]", "",
+  ].join("\n");
+  const untitledApplied = H.propertyCardCabinetProviderApplies("records", {
+    path: "eat.md", species: "album", source: untitled, frontmatter: {},
+  });
+  assert.equal(untitledApplied.count, 2);
+  assert.equal(H.cabinetRecordsCountFor("", untitled), 2);
+  assert.equal(H.cabinetRecordsCountFor("No restaurants yet", EMPTY_SOURCE), 0);
   resetCabinets();
 });
 

@@ -4,6 +4,7 @@ try {
     module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
       CABINET_RECORDS_KIND,
       cabinetRecordsHeadTitle,
+      cabinetRecordsCountFor,
       cabinetRecordsReportAlbum,
       cabinetRecordsGroupingSuffix,
       cabinetRecordsRegionForSource,
