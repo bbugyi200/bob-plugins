@@ -925,16 +925,23 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
       const view = app.workspace.activeLeaf?.view;
       const scope = view?.editor?.cm?.dom || document;
       const rows = Array.from(scope.querySelectorAll(".bob-prose-note-card .bob-prose-note-card-outline-row"));
-      if (!rows[0]) return { ok: false, reason: "no first row", count: rows.length };
       const before = view?.editor?.getCursor?.() || null;
-      rows[0].click();
+      const lines = String(view?.editor?.getValue?.() || "").split(/\r?\n/);
+      const candidates = rows.map((row) => {
+        const title = row.querySelector(".bob-prose-note-card-outline-title")?.textContent?.trim() || "";
+        return { row, title, line: lines.findIndex((line) => title && line.includes(title)) };
+      });
+      const target = candidates.find((candidate) => candidate.line >= 0 && candidate.line !== before?.line);
+      if (!target) return { ok: false, reason: "no outline row targets a different heading", before,
+        candidates: candidates.map(({ title, line }) => ({ title, line })) };
+      target.row.click();
       await new Promise((resolve) => setTimeout(resolve, 600));
       const after = view?.editor?.getCursor?.() || null;
-      return { ok: true, before, after };
+      return { ok: true, before, after, target: { title: target.title, line: target.line } };
     })()`, 15000).catch((error) => ({ ok: false, reason: String(error?.message || error) }));
     const jumpMissing = [];
     if (!jumpOk?.ok) jumpMissing.push("eval-failed:" + JSON.stringify(jumpOk));
-    else if (!jumpOk.after || jumpOk.after.line === jumpOk.before?.line) jumpMissing.push("cursor-did-not-move:" + JSON.stringify(jumpOk));
+    else if (!jumpOk.after || jumpOk.after.line !== jumpOk.target?.line) jumpMissing.push("cursor-did-not-reach-heading:" + JSON.stringify(jumpOk));
     record("prose-outline-jump", jumpMissing.length === 0, JSON.stringify({ missing: jumpMissing, jump: jumpOk }));
     // Finding jump: the body-finding fixture reports broken-heading-link on line 10.
     await openProbe("prose-with-body-finding.md", "live");
