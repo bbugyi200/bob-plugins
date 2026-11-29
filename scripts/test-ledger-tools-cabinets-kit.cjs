@@ -164,6 +164,49 @@ test("content state carries by path and kind across rename and prunes on delete"
   assert.equal(H.propertyCardCabinetOpenStates.has("Areas/renamed.md\u0000records"), false);
 });
 
+test("threshold defaults latch once per config fingerprint and follow cabinet session state", () => {
+  H.propertyCardCabinetStateResetForTests();
+  H.resetPropertyCardCabinetDefaultsCache();
+  let stat = { mtimeMs: 1, size: 10 };
+  let parsed = { cabinets: { area: { areas: { open_up_to: 5 } } } };
+  const options = {
+    configPath: "/tmp/cabinet-latch/config.yml",
+    fsModule: { readFileSync: () => "dummy", statSync: () => ({ ...stat }) },
+    parseYaml: () => parsed,
+    species: "area",
+  };
+
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/unknown.md", "areas", options), false);
+  assert.equal(H.propertyCardCabinetOpenLatches.size, 0, "unknown count does not latch closed");
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/unknown.md", "areas", { ...options, count: 1 }), true,
+    "the first known count can resolve the threshold");
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/unknown.md", "areas", { ...options, count: 6 }), true,
+    "a count change alone never re-folds the cabinet");
+  H.propertyCardCabinetSetOpen("Areas/unknown.md", "areas", false);
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/unknown.md", "areas", { ...options, count: 1 }), false,
+    "an explicit session choice wins over the automatic latch");
+
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/config-change.md", "areas", { ...options, count: 1 }), true);
+  parsed = { cabinets: { area: { areas: "closed" } } };
+  stat = { mtimeMs: 2, size: 11 };
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/config-change.md", "areas", { ...options, count: 1 }), false,
+    "a config fingerprint change re-resolves an untouched cabinet");
+
+  parsed = { cabinets: { area: { areas: { open_up_to: 5 } } } };
+  stat = { mtimeMs: 3, size: 12 };
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/rename.md", "areas", { ...options, count: 1 }), true);
+  assert.equal(H.propertyCardCabinetRenamePath("Areas/rename.md", "Areas/moved.md"), true);
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/moved.md", "areas", { ...options, count: 6 }), true,
+    "rename carries the latch");
+  assert.equal(H.propertyCardCabinetReleasePath("Areas/moved.md"), true);
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/moved.md", "areas", { ...options, count: 6 }), false,
+    "delete prunes the latch");
+
+  assert.equal(H.propertyCardCabinetStateReleasePlugin({}), true);
+  assert.equal(H.propertyCardCabinetOpenLatches.size, 0, "plugin release clears latches");
+  H.propertyCardCabinetStateResetForTests();
+});
+
 test("property-foot adapter binds cabinet rename and delete state cleanup", () => {
   H.propertyCardCabinetStateResetForTests();
   const handlers = new Map();

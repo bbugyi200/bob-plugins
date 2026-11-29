@@ -2,6 +2,7 @@
 // Existing fold registrations and the Properties foot remain their state
 // owners; this map is only for content cabinets.
 const propertyCardCabinetOpenStates = new Map();
+const propertyCardCabinetOpenLatches = new Map();
 const propertyCardCabinetStateListeners = new Set();
 const propertyCardCabinetMounts = new Set();
 let propertyCardCabinetStateOwner = null;
@@ -24,6 +25,35 @@ function propertyCardCabinetProblemSignature(problems) {
   return typeof problems === "string" ? problems : "";
 }
 
+function propertyCardCabinetLatchedDefaultOpen(path, kind, options = {}) {
+  const key = propertyCardCabinetStateKey(path, kind);
+  if (!key) return propertyCardCabinetDefaultOpen(kind, options);
+  let snapshot = null;
+  try {
+    snapshot = typeof loadPropertyCardCabinetDefaults === "function"
+      ? loadPropertyCardCabinetDefaults(options)
+      : null;
+  } catch (_) {}
+  const fingerprint = snapshot?.fingerprint || snapshot?.configPath || "bob/config.yml";
+  const existing = propertyCardCabinetOpenLatches.get(key);
+  if (existing?.fingerprint === fingerprint && typeof existing.open === "boolean") return existing.open;
+  if (existing) propertyCardCabinetOpenLatches.delete(key);
+
+  let rule = null;
+  try {
+    rule = typeof propertyCardCabinetConfiguredRule === "function"
+      ? propertyCardCabinetConfiguredRule(options.species, kind, options)
+      : null;
+  } catch (_) {}
+  if (rule?.type === "fixed") return rule.open === true;
+  if (rule?.type !== "upTo") return false;
+  const count = options && options.count;
+  if (!Number.isInteger(count) || count < 0) return false;
+  const open = count >= 1 && count <= rule.max;
+  propertyCardCabinetOpenLatches.set(key, { open, fingerprint });
+  return open;
+}
+
 function propertyCardCabinetIsOpen(path, kind, options = {}) {
   const spec = PROPERTY_CARD_CABINET_KINDS[kind];
   const key = propertyCardCabinetStateKey(path, kind);
@@ -38,6 +68,9 @@ function propertyCardCabinetIsOpen(path, kind, options = {}) {
       choice = stored;
     }
   } catch (_) {}
+  const defaultOpen = choice
+    ? choice.open === true
+    : propertyCardCabinetLatchedDefaultOpen(path, kind, options);
   try {
     const restamped = typeof propertyCardFoldRestamp === "function"
       ? propertyCardFoldRestamp(choice, "")
@@ -52,11 +85,11 @@ function propertyCardCabinetIsOpen(path, kind, options = {}) {
       return propertyCardFoldResolve({
         choice,
         problems: "",
-        foldDefault: propertyCardCabinetDefaultOpen(kind, options),
+        foldDefault: defaultOpen,
       }) === true;
     }
   } catch (_) {}
-  return choice?.open === true || (!choice && propertyCardCabinetDefaultOpen(kind, options));
+  return choice?.open === true || (!choice && defaultOpen);
 }
 
 function propertyCardCabinetSetOpen(path, kind, open, options = {}) {
@@ -93,6 +126,11 @@ function propertyCardCabinetRenamePath(oldPath, newPath) {
     propertyCardCabinetOpenStates.set(`${to}${key.slice(from.length)}`, value);
     propertyCardCabinetOpenStates.delete(key);
   }
+  for (const [key, value] of Array.from(propertyCardCabinetOpenLatches.entries())) {
+    if (!key.startsWith(prefix)) continue;
+    propertyCardCabinetOpenLatches.set(`${to}${key.slice(from.length)}`, value);
+    propertyCardCabinetOpenLatches.delete(key);
+  }
   for (const mount of propertyCardCabinetMounts) {
     if (mount.path === from) mount.path = to;
   }
@@ -105,6 +143,9 @@ function propertyCardCabinetReleasePath(path) {
   const prefix = `${normalized}\u0000`;
   for (const key of Array.from(propertyCardCabinetOpenStates.keys())) {
     if (key.startsWith(prefix)) propertyCardCabinetOpenStates.delete(key);
+  }
+  for (const key of Array.from(propertyCardCabinetOpenLatches.keys())) {
+    if (key.startsWith(prefix)) propertyCardCabinetOpenLatches.delete(key);
   }
   for (const mount of Array.from(propertyCardCabinetMounts)) {
     if (mount.path === normalized) propertyCardCabinetMountUnregister(mount);
@@ -196,6 +237,7 @@ function propertyCardCabinetStateBind(plugin) {
 function propertyCardCabinetStateReleasePlugin(plugin) {
   if (propertyCardCabinetStateOwner && propertyCardCabinetStateOwner !== plugin) return false;
   propertyCardCabinetOpenStates.clear();
+  propertyCardCabinetOpenLatches.clear();
   propertyCardCabinetStateListeners.clear();
   propertyCardCabinetMounts.clear();
   propertyCardCabinetStateOwner = null;
@@ -205,6 +247,7 @@ function propertyCardCabinetStateReleasePlugin(plugin) {
 
 function propertyCardCabinetStateResetForTests() {
   propertyCardCabinetOpenStates.clear();
+  propertyCardCabinetOpenLatches.clear();
   propertyCardCabinetStateListeners.clear();
   propertyCardCabinetMounts.clear();
   propertyCardCabinetStateOwner = null;

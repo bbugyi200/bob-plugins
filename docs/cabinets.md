@@ -39,28 +39,47 @@ keeps `_` for its own details fold.
 
 ## Defaults
 
-Every cabinet starts closed the first time a note shows in a session. A closed
-header still carries an honest summary — the count, the field tally, or the
-first diagnostic — plus any attention chip and Sync action, so nothing hides
-silently. Problems never open a cabinet: they show only in the closed header's
-chip, summary, and Sync action. A Projects header leads with the open count
-(`4 open · 4 closed`), adding ` · K nested` only for nested open rows. Areas,
-Notebooks, and Albums keep `N <noun>s · K nested`. Records leads with the
-integer on the stored `[!records]` head. Open or closed is session-only view
-state: never frontmatter, never a vault write, and never a bob spawn. A
-session choice always wins over config.
+Every cabinet starts closed the first time a note shows in a session unless a
+configured default opens it. A closed header still carries an honest summary —
+the count, the field tally, or the first diagnostic — plus any attention chip
+and Sync action, so nothing hides silently. Problems never open a cabinet: they
+show only in the closed header's chip, summary, and Sync action. A Projects
+header leads with the open count (`4 open · 4 closed`), adding ` · K nested`
+only for nested open rows. Areas, Notebooks, and Albums keep `N <noun>s · K
+nested`. Records leads with the integer on the stored `[!records]` head. Open
+or closed is session-only view state: never frontmatter, never a vault write,
+and never a bob spawn. An explicit session choice always wins over config.
+
+A threshold rule decides the cabinet's first paint in a session. Its result is
+latched until the config changes; a later count change does not re-fold the
+cabinet while it is being read. Fixed `open` and `closed` rules are not
+count-dependent. A config edit re-resolves untouched cabinets on their next
+paint.
+
+| Cabinet | Count compared with `open_up_to` |
+| --- | --- |
+| Areas | Direct and nested rows in the stored `[!areas]` callout, or report rows when there is no stored callout |
+| Projects | Open rows outside the Closed fold, including nested open rows |
+| Notebooks and Albums | Member rows, direct and nested, excluding 🧩 owner-group bullets |
+| Records | Leading integer on the stored `[!records]` head, or its `[[…]]` record rows |
+| Prose | Direct child prose notes |
+| Outline, Schema, Setup, Properties | No count in v1; threshold rules resolve closed |
 
 ## Configuring defaults
 
 A `cabinets:` block in Bob's config opens (or closes) chosen cabinets per card
-type. Map a card type (or `all`) to cabinets (or `all`) and `open` or `closed`.
-The most specific entry wins, and a card-type entry beats an `all` one. The
-CLI ignores this block.
+type. Map a card type (or `all`) to cabinets (or `all`) and `open`, `closed`,
+or a one-key `{ open_up_to: N }` rule. `N` is a nonnegative YAML integer. A
+threshold opens only when its cabinet has a known count from 1 through `N`;
+zero never opens, and `open_up_to: 0` never auto-opens. The CLI ignores this
+block.
 
 ```yaml
 # Property-card cabinets (bob-ledger-tools; "Defaults" above). Every cabinet
 # starts closed the first time a note shows in a session.
 cabinets:
+  all:
+    notebooks: { open_up_to: 5 }
   album:
     schema: open
 ```
@@ -69,14 +88,25 @@ Card-type keys are the property-card kinds (`album`, `record`, `day`,
 `week`, `quarter`, `year`, `bank`, `area`, `project`, `notebook`, `prose`,
 `ref`) plus `all`, with `article` as an alias of `prose`. Cabinet keys are
 `areas`, `projects`, `notebooks`, `albums`, `records`, `outline`, `schema`,
-`setup`, `properties`, plus `all`. Values are `open` or `closed`, trimmed and
-case-insensitive. Precedence, first match wins: (type, cabinet), then (type,
-`all`), then (`all`, cabinet), then (`all`, `all`), then the built-in closed.
-A valid pair a card never shows (for example `area.records`) is harmless.
-If `cabinets` is not a mapping, the whole block is ignored; a bad key or
-value ignores only that entry and keeps the rest, logging one warning per
-config. Mobile, a missing file, or a parse error all fall back to closed. A
-config edit reaches a cabinet with no session choice on its next paint.
+`setup`, `properties`, plus `all`. Values are `open`, `closed`, or a mapping
+with exactly one `open_up_to` key. Other mappings, bare numbers, quoted
+numbers, floats, negative numbers, and extra keys are invalid. Precedence,
+first match wins: (type, cabinet), then (type, `all`), then (`all`, cabinet),
+then (`all`, `all`), then the built-in closed. A matched rule is final: if its
+threshold does not open the cabinet, a broader `open` rule does not apply. A
+valid pair a card never shows (for example `area.records`) is harmless.
+
+Thresholds are accepted for every cabinet kind, but v1 supplies counts only
+for Areas, Projects, Notebooks, Albums, Records, and Prose. Outline, Schema,
+Setup, and Properties have no count and therefore stay closed under a
+threshold rule. Avoid a broad `all: { all: { open_up_to: N } }` rule: it
+applies to every cabinet and can open every counted collection at once.
+
+If `cabinets` is not a mapping, the whole block is ignored; a bad key or value
+ignores only that entry and keeps the rest, logging one warning per config.
+Mobile, a missing file, or a parse error all fall back to closed. A config edit
+reaches untouched cabinets on their next paint and invalidates their threshold
+latches.
 
 ## The `_` pick
 

@@ -91,6 +91,56 @@ test("each precedence rung wins in order", () => {
   assert.equal(H.propertyCardCabinetConfiguredOpen("bank", "schema", injected3), false, "unlisted type stays closed");
 });
 
+test("open_up_to rules use inclusive positive counts and expose frozen winning descriptors", () => {
+  H.resetPropertyCardCabinetDefaultsCache();
+  const injected = optsFor({
+    parsed: { cabinets: { all: { areas: { open_up_to: 3 } } } },
+    configPath: "/tmp/up-to/config.yml",
+  });
+  const rule = H.propertyCardCabinetConfiguredRule("area", "areas", injected);
+  assert.deepEqual(rule, { type: "upTo", max: 3 });
+  assert.equal(Object.isFrozen(rule), true);
+  assert.equal(H.propertyCardCabinetConfiguredOpen("area", "areas", injected), false, "unknown count is closed");
+  for (const [count, expected] of [[0, false], [1, true], [3, true], [4, false]]) {
+    assert.equal(H.propertyCardCabinetConfiguredOpen("area", "areas", { ...injected, count }), expected, `count ${count}`);
+  }
+
+  H.resetPropertyCardCabinetDefaultsCache();
+  const never = optsFor({
+    parsed: { cabinets: { area: { areas: { open_up_to: 0 } } } },
+    configPath: "/tmp/up-to-zero/config.yml",
+  });
+  assert.deepEqual(H.propertyCardCabinetConfiguredRule("area", "areas", never), { type: "upTo", max: 0 });
+  assert.equal(H.propertyCardCabinetConfiguredOpen("area", "areas", { ...never, count: 1 }), false);
+});
+
+test("a matched threshold is final and wins by the existing precedence", () => {
+  H.resetPropertyCardCabinetDefaultsCache();
+  const injected = optsFor({
+    parsed: { cabinets: { all: { records: "open" }, album: { all: { open_up_to: 2 } } } },
+    configPath: "/tmp/up-to-precedence/config.yml",
+  });
+  assert.deepEqual(H.propertyCardCabinetConfiguredRule("album", "records", injected), { type: "upTo", max: 2 });
+  assert.equal(H.propertyCardCabinetConfiguredOpen("album", "records", { ...injected, count: 2 }), true);
+  assert.equal(H.propertyCardCabinetConfiguredOpen("album", "records", { ...injected, count: 3 }), false,
+    "a failed type-wide threshold does not fall through to all.records: open");
+  assert.equal(H.propertyCardCabinetConfiguredOpen("bank", "records", { ...injected, count: 1 }), true,
+    "the broader rule still applies when no more-specific rule matches");
+});
+
+test("thresholds on fold-owned and foot kinds stay closed without a count", () => {
+  H.resetPropertyCardCabinetDefaultsCache();
+  const injected = optsFor({
+    parsed: { cabinets: { all: { all: { open_up_to: 5 } } } },
+    configPath: "/tmp/up-to-countless/config.yml",
+  });
+  for (const kind of ["outline", "schema", "setup", "properties"]) {
+    assert.equal(H.propertyCardCabinetConfiguredOpen("prose", kind, injected), false, `${kind} has no count`);
+    assert.equal(H.propertyCardCabinetDefaultOpen(kind, { ...injected, species: "prose" }), false, `${kind} default stays closed`);
+  }
+  assert.equal(H.propertyCardCabinetIsOpen("Articles/example.md", "outline", { ...injected, species: "prose" }), false);
+});
+
 test("article is an alias of prose with trim and case-insensitive values", () => {
   H.resetPropertyCardCabinetDefaultsCache();
   const injected = optsFor({
@@ -127,6 +177,40 @@ test("a bad key or value is ignored on its own while siblings still apply, with 
     const second = H.loadPropertyCardCabinetDefaults(injected);
     assert.equal(warnings.length, 1, "second read with same fingerprint does not warn again");
     assert.ok(second.warnings.length >= 2);
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test("invalid threshold shapes and values drop only their own entries", () => {
+  H.resetPropertyCardCabinetDefaultsCache();
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => { warnings.push(args.join(" ")); };
+  try {
+    const injected = optsFor({
+      parsed: { cabinets: { album: {
+        schema: 5,
+        areas: { open_up_to: -1 },
+        projects: { open_up_to: 1.5 },
+        notebooks: { open_up_to: "5" },
+        albums: { open_up_to: 2, extra: true },
+        records: { limit: 2 },
+        setup: " open ",
+        outline: { open_up_to: 0 },
+      } } },
+      configPath: "/tmp/up-to-invalid/config.yml",
+    });
+    assert.equal(H.propertyCardCabinetConfiguredOpen("album", "schema", { ...injected, count: 1 }), false);
+    for (const kind of ["areas", "projects", "notebooks", "albums", "records"]) {
+      assert.equal(H.propertyCardCabinetConfiguredRule("album", kind, injected), null, `${kind} was dropped`);
+    }
+    assert.equal(H.propertyCardCabinetConfiguredOpen("album", "setup", injected), true, "valid sibling still applies");
+    assert.equal(H.propertyCardCabinetConfiguredOpen("album", "outline", { ...injected, count: 1 }), false, "zero is valid and never opens");
+    assert.equal(warnings.length, 1);
+    for (const path of ["schema", "areas", "projects", "notebooks", "albums", "records"]) {
+      assert.match(warnings[0], new RegExp(`cabinets\\.album\\.${path}`));
+    }
   } finally {
     console.warn = originalWarn;
   }

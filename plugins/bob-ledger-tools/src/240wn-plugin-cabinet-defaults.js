@@ -50,6 +50,18 @@ function propertyCardCabinetDefaultsNormalizeOpen(raw) {
   return null;
 }
 
+function propertyCardCabinetDefaultsNormalizeRule(raw) {
+  const open = propertyCardCabinetDefaultsNormalizeOpen(raw);
+  if (open !== null) return Object.freeze({ type: "fixed", open });
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  let keys = [];
+  try { keys = Object.keys(raw); } catch (_) { return null; }
+  if (keys.length !== 1 || keys[0] !== "open_up_to" || !Object.prototype.hasOwnProperty.call(raw, "open_up_to")) return null;
+  const max = raw.open_up_to;
+  if (typeof max !== "number" || !Number.isInteger(max) || max < 0) return null;
+  return Object.freeze({ type: "upTo", max });
+}
+
 let propertyCardCabinetDefaultsCache = { key: null, result: null };
 const propertyCardCabinetDefaultsWarned = new Set();
 
@@ -70,11 +82,12 @@ function propertyCardCabinetDefaultsConfigPath(options = {}) {
 
 function loadPropertyCardCabinetDefaults(options = {}) {
   const configPath = propertyCardCabinetDefaultsConfigPath(options);
+  const fallbackFingerprint = configPath;
   const platform = options.Platform === undefined
     ? (typeof Platform !== "undefined" ? Platform : undefined)
     : options.Platform;
   if (platform && platform.isDesktopApp === false) {
-    return { rules: {}, invalid: false, warnings: [], configPath };
+    return { rules: {}, invalid: false, warnings: [], configPath, fingerprint: fallbackFingerprint };
   }
   let fsModule = null;
   try {
@@ -85,7 +98,7 @@ function loadPropertyCardCabinetDefaults(options = {}) {
     fsModule = null;
   }
   if (!fsModule || typeof fsModule.readFileSync !== "function") {
-    return { rules: {}, invalid: false, warnings: [], configPath };
+    return { rules: {}, invalid: false, warnings: [], configPath, fingerprint: fallbackFingerprint };
   }
   let yamlParser = null;
   try {
@@ -96,7 +109,7 @@ function loadPropertyCardCabinetDefaults(options = {}) {
     yamlParser = null;
   }
   if (typeof yamlParser !== "function") {
-    return { rules: {}, invalid: false, warnings: [], configPath };
+    return { rules: {}, invalid: false, warnings: [], configPath, fingerprint: fallbackFingerprint };
   }
   let statKey = null;
   try {
@@ -104,7 +117,8 @@ function loadPropertyCardCabinetDefaults(options = {}) {
   } catch (_) {
     statKey = null;
   }
-  const cacheKey = statKey === null ? null : `${configPath}\n${statKey}`;
+  const fingerprint = statKey === null ? fallbackFingerprint : `${configPath}\n${statKey}`;
+  const cacheKey = statKey === null ? null : fingerprint;
   if (cacheKey !== null && propertyCardCabinetDefaultsCache.key === cacheKey && propertyCardCabinetDefaultsCache.result) {
     return propertyCardCabinetDefaultsCache.result;
   }
@@ -119,21 +133,22 @@ function loadPropertyCardCabinetDefaults(options = {}) {
         invalid: missing ? false : true,
         warnings: [],
         configPath,
+        fingerprint,
       };
     }
     let parsed = null;
     try {
       parsed = yamlParser(rawConfig);
     } catch (_) {
-      return { rules: {}, invalid: true, warnings: [], configPath };
+      return { rules: {}, invalid: true, warnings: [], configPath, fingerprint };
     }
     const root = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
     const block = root && root.cabinets !== undefined ? root.cabinets : undefined;
     if (block === undefined) {
-      return { rules: {}, invalid: false, warnings: [], configPath };
+      return { rules: {}, invalid: false, warnings: [], configPath, fingerprint };
     }
     if (!block || typeof block !== "object" || Array.isArray(block)) {
-      const result = { rules: {}, invalid: true, warnings: ["cabinets"], configPath };
+      const result = { rules: {}, invalid: true, warnings: ["cabinets"], configPath, fingerprint };
       propertyCardCabinetDefaultsWarnOnce(cacheKey || configPath, configPath, result.warnings);
       return result;
     }
@@ -148,16 +163,18 @@ function loadPropertyCardCabinetDefaults(options = {}) {
       }
       for (const rawCabinet of Object.keys(typeValue)) {
         const kind = propertyCardCabinetDefaultsNormalizeKind(rawCabinet);
-        const open = propertyCardCabinetDefaultsNormalizeOpen(typeValue[rawCabinet]);
-        if (kind === null || open === null) {
+        const rule = propertyCardCabinetDefaultsNormalizeRule(typeValue[rawCabinet]);
+        if (kind === null || rule === null) {
           warnings.push(`cabinets.${String(rawType).trim() || rawType}.${String(rawCabinet).trim() || rawCabinet}`);
           continue;
         }
         if (!rules[type]) rules[type] = {};
-        rules[type][kind] = open;
+        rules[type][kind] = rule;
       }
     }
-    const result = { rules, invalid: warnings.length > 0, warnings, configPath };
+    for (const type of Object.keys(rules)) Object.freeze(rules[type]);
+    Object.freeze(rules);
+    const result = { rules, invalid: warnings.length > 0, warnings, configPath, fingerprint };
     if (warnings.length > 0) {
       propertyCardCabinetDefaultsWarnOnce(cacheKey || configPath, configPath, warnings);
     }
@@ -180,10 +197,10 @@ function propertyCardCabinetDefaultsWarnOnce(fingerprint, configPath, warnings) 
   } catch (_) {}
 }
 
-function propertyCardCabinetConfiguredOpen(species, kind, options = {}) {
+function propertyCardCabinetConfiguredRule(species, kind, options = {}) {
   const normalizedKind = typeof kind === "string" ? kind.trim().toLowerCase() : "";
   if (!normalizedKind || !Object.prototype.hasOwnProperty.call(PROPERTY_CARD_CABINET_KINDS, normalizedKind)) {
-    return false;
+    return null;
   }
   let effective = null;
   try {
@@ -210,13 +227,23 @@ function propertyCardCabinetConfiguredOpen(species, kind, options = {}) {
   };
   if (effective) {
     const direct = at(effective, normalizedKind);
-    if (direct !== undefined) return direct === true;
+    if (direct !== undefined) return direct;
     const typeAll = at(effective, "all");
-    if (typeAll !== undefined) return typeAll === true;
+    if (typeAll !== undefined) return typeAll;
   }
   const allKind = at("all", normalizedKind);
-  if (allKind !== undefined) return allKind === true;
+  if (allKind !== undefined) return allKind;
   const allAll = at("all", "all");
-  if (allAll !== undefined) return allAll === true;
+  if (allAll !== undefined) return allAll;
+  return null;
+}
+
+function propertyCardCabinetConfiguredOpen(species, kind, options = {}) {
+  const rule = propertyCardCabinetConfiguredRule(species, kind, options);
+  if (rule?.type === "fixed") return rule.open === true;
+  if (rule?.type === "upTo") {
+    const count = options && options.count;
+    return Number.isInteger(count) && count >= 1 && count <= rule.max;
+  }
   return false;
 }

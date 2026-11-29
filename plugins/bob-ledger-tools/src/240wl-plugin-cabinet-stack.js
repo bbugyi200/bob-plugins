@@ -236,7 +236,7 @@ function propertyCardCabinetBuildProviderPanel(doc, path, species, kind, provide
   if (!provider) return null;
   const summary = applied.summary === null || applied.summary === undefined ? "" : String(applied.summary);
   const problems = typeof applied.problems === "string" ? applied.problems : "";
-  const open = propertyCardCabinetIsOpen(path, kind, { problems, species });
+  const open = propertyCardCabinetIsOpen(path, kind, { problems, species, count: applied.count });
   const bodyId = propertyCardFoldNextId();
   const panel = propertyCardCabinetCreateEl(doc, "section", `bob-cabinet-panel bob-cabinet-panel-${kind}`);
   if (!panel) return null;
@@ -260,7 +260,7 @@ function propertyCardCabinetBuildProviderPanel(doc, path, species, kind, provide
     open, keyLive: context?.keyLive === true || context?.spec?.keyLive === true, restKey: "_",
     tooltip: `Toggle ${PROPERTY_CARD_CABINET_KINDS[kind]?.noun || kind} cabinet (_)`,
     onToggle: (next) => {
-      const previous = propertyCardCabinetIsOpen(path, kind, { problems, species });
+      const previous = propertyCardCabinetIsOpen(path, kind, { problems, species, count: applied.count });
       if (previous === next) return;
       propertyCardCabinetSetOpen(path, kind, next, { problems, species });
       const bodyState = propertyCardCabinetProviderBody(panel, provider, context, kind, path, paintKey, next);
