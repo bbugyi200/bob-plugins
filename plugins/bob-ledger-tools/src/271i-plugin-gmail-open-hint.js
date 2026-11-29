@@ -99,6 +99,31 @@ class BobLedgerToolsGmailOpenHintMixin {
     }
   }
 
+  // One ⌘↵ cue at a time: Highlights runs before Gmail in the key chain,
+  // including muted error kinds the key explains rather than opening.
+  gmailOpenHintHighlightsCueApi() {
+    try {
+      const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+      const nav = plugins && plugins["bob-navigation-hotkeys"];
+      const api = nav && nav.api && nav.api.highlightsCue;
+      if (!api || !(Number(api.version) >= 1)) return null;
+      return api;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  gmailOpenHintYieldsToHighlightsCue(view) {
+    try {
+      const api = this.gmailOpenHintHighlightsCueApi();
+      if (!api || typeof api.claimsCursor !== "function") return false;
+      const state = view && view.state;
+      return Boolean(api.claimsCursor(state));
+    } catch (error) {
+      return false;
+    }
+  }
+
   setupGmailOpenHintListeners() {
     try {
       if (typeof this.registerEvent !== "function") return;
@@ -172,6 +197,18 @@ class BobLedgerToolsGmailOpenHintMixin {
         const before = update.startState.field(editorInfoField);
         const after = update.state.field(editorInfoField);
         if ((before && before.file && before.file.path) !== (after && after.file && after.file.path)) return true;
+      }
+      try {
+        const api = this.gmailOpenHintHighlightsCueApi();
+        const field = api && api.field;
+        if (field && update.startState && update.state &&
+          typeof update.startState.field === "function" &&
+          typeof update.state.field === "function" &&
+          update.startState.field(field, false) !== update.state.field(field, false)) {
+          return true;
+        }
+      } catch (error) {
+        // Feature-detect only; an older nav keeps today's rebuild.
       }
       return false;
     } catch (error) {
@@ -313,6 +350,7 @@ class BobLedgerToolsGmailOpenHintMixin {
         return Decoration.none;
       }
       if (this.gmailOpenHintYieldsToCommandChip(view)) return Decoration.none;
+      if (this.gmailOpenHintYieldsToHighlightsCue(view)) return Decoration.none;
       let tree = null;
       try {
         if (syntaxTree && typeof syntaxTree === "function" && view.state) tree = syntaxTree(view.state);

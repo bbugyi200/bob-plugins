@@ -663,6 +663,21 @@ class BobNavigationHotkeysPlugin extends Plugin {
       this.registerEditorExtension(bobHighlightsRailField);
     }
 
+    try {
+      const highlightsOpenCueExtension =
+        typeof createHighlightsOpenCueExtension === "function"
+          ? createHighlightsOpenCueExtension()
+          : null;
+      if (
+        highlightsOpenCueExtension &&
+        typeof this.registerEditorExtension === "function"
+      ) {
+        this.registerEditorExtension(highlightsOpenCueExtension);
+      }
+    } catch (error) {
+      // The inline Highlights cue never blocks startup.
+    }
+
     this.reviewAnchor = null;
     this.reviewLanding = null;
     this.reviewWalkCurrent = null;

@@ -391,6 +391,7 @@ The root `bob-navigation-hotkeys.api` is version 3:
 | `taskSplit` | 1 | Carry one task requirement into its own task through `carryReq`. |
 | `blocks` | 1 | Open the reverse Blocks stage or remove a dependent. |
 | `relations` | 0 | Remove a LINKS edge (`removeLink`). `openStage` opens the Links direction; the reverse direction settles `{ ok: false }` until both stage directions ship. |
+| `highlightsCue` | 1 | Synchronous `claimsCursor(state)` and the cue `field` so Gmail yields whenever ⌘↵ would open or explain Highlights. |
 | `openReferencePdf(path)` | Additive member | Open a vault-relative PDF in Highlights; resolves `{ ok, reason? }`. |
 | `openFileInActiveLeaf(file)` | Additive member | Save and verify the current note before opening a Markdown file in the active leaf; reports `{ ok, reason? }` and checks for a clobbered landing. |
 | `openDependencyStage(ref)` | Root method | Open the task's dependency stage. |
@@ -398,6 +399,14 @@ The root `bob-navigation-hotkeys.api` is version 3:
 | `claimReviewWalkCompletion(editor)` | Root method | Claim completion handoff for a landed review row. |
 | `recordJump(from, to)` | Additive member | Record one origin→destination transition on the same file-aware Vim jump history `Ctrl+O` uses. Synchronous, never throws, returns `true` when recorded. Feature-detect the method; the root `version` stays 3. |
 | `landOnTask(target, options?)` | Additive member | Re-find a task by identity (`{path, blockId?, text?, line?, description?, label?}`). Resolves `{ok, reason?, line?}`. Records a Vim jump and flashes the line. Never stamps or touches the walk. |
+
+`api.highlightsCue` is namespace version 1. It is frozen and never throws.
+`claimsCursor(state)` is synchronous and returns true when the cue field holds
+a claim (any non-`none`, non-yielded Highlights target) anchored on the line of
+`state.selection.main.head`. `field` is the CM6 `StateField` so a consumer can
+rebuild in the same transaction the claim lands. Feature-detect the namespace;
+the root `version` stays 3. Bob Ledger Tools' `⌘↵ Gmail` capsule yields when
+it claims, matching the key chain Run > Highlights > Gmail.
 
 `mailCloseGuard.classify(targets)` resolves to the target rows that are Gmail Tasks.
 Each target is `{ path, line, lineText?, before, after }`: `line` is one-based,

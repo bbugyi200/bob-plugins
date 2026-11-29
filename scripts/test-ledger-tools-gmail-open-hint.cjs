@@ -360,6 +360,77 @@ test("GO16 hop-then-child-hop target shows the chip", () => {
   assert.equal(h.gmailOpenHintCanOpen(dailyLine, [dailyLine], 0, "2026/20261113.md", resolvers), true);
 });
 
+test("GO18 the chip yields when a Highlights cue claims the line", () => {
+  const line = `- [ ] #task ${LINK}`;
+  const field = { _highlightsCue: true };
+  let held = null;
+  const withCue = (version, claim) => {
+    const plugin = pluginWithHint();
+    if (version != null) {
+      plugin.app.plugins.plugins["bob-navigation-hotkeys"] = {
+        api: {
+          highlightsCue: {
+            version,
+            field,
+            claimsCursor: (state) => {
+              try {
+                return Boolean(state && state.field(field, false) && state.field(field, false).claim);
+              } catch (error) {
+                return false;
+              }
+            },
+          },
+        },
+      };
+    }
+    held = claim ? { claim: true, anchor: 0, cue: null } : null;
+    return plugin;
+  };
+  const viewFor = (plugin) => {
+    const view = makeView(line, 0);
+    const original = view.state.field.bind(view.state);
+    view.state.field = (candidate, required) => {
+      if (candidate === field) return held;
+      return original(candidate, required);
+    };
+    return view;
+  };
+  assert.equal(withCue(1, true).buildGmailOpenHintDecorations(viewFor()), StubDecoration.none);
+  assert.equal(addsLength(withCue(1, false).buildGmailOpenHintDecorations(viewFor())), 1);
+  assert.equal(addsLength(withCue(null).buildGmailOpenHintDecorations(makeView(line, 0))), 1, "nav absent");
+  const throwing = pluginWithHint();
+  throwing.app.plugins.plugins["bob-navigation-hotkeys"] = {
+    api: { highlightsCue: { version: 1, field, claimsCursor: () => { throw new Error("boom"); } } },
+  };
+  assert.equal(addsLength(throwing.buildGmailOpenHintDecorations(makeView(line, 0))), 1);
+});
+
+test("the Gmail chip rebuilds in the same transaction as a Highlights claim change", () => {
+  const plugin = pluginWithHint();
+  const field = { _highlightsCue: true };
+  plugin.app.plugins.plugins["bob-navigation-hotkeys"] = {
+    api: { highlightsCue: { version: 1, field, claimsCursor: () => false } },
+  };
+  const update = {
+    docChanged: false,
+    viewportChanged: false,
+    selectionSet: false,
+    transactions: [],
+    startState: { field: (candidate) => (candidate === field ? null : undefined) },
+    state: { field: (candidate) => (candidate === field ? { claim: true } : undefined) },
+  };
+  assert.equal(plugin.gmailOpenHintShouldRebuild(update), true);
+  const held = { claim: true };
+  const unchanged = {
+    ...update,
+    startState: { field: (candidate) => (candidate === field ? held : undefined) },
+    state: { field: (candidate) => (candidate === field ? held : undefined) },
+  };
+  assert.equal(plugin.gmailOpenHintShouldRebuild(unchanged), false);
+  const absent = pluginWithHint();
+  assert.equal(absent.gmailOpenHintShouldRebuild(update), false, "nav absent");
+});
+
 test("GO17 the chip yields when ⌘↵ would act on a command chip instead", () => {
   const line = `- [ ] #task ${LINK} \`run: bob plan\``;
   const withChips = (flag, targetAt) => {

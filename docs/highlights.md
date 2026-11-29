@@ -45,6 +45,20 @@ stays hidden off macOS, in Reading view, with no Markdown editor, and while
 The rail paints a 2px highlighter-ink stripe on the active editor's source
 lines for the current block, piece, caption, or single task/bookmark line.
 
+An inline `⌘↵ Highlights` cue sits at the end of the cursor line in the same
+slot as `⌘↵ Gmail` and `⌘↵ Run`. It shows when the dry resolve is openable
+(`reading` or `page`), `Toggle Highlights hints` is on, the platform is macOS
+desktop, the view is a Markdown editing view, no command chip claims the
+cursor, and a ⌘↵ binding exists. A `reading` target labels `⌘↵ Highlights`; a
+`page` target with a known page labels `⌘↵ Highlights · p. N`. Removed,
+missing-highlight, missing-PDF, and `none` targets never show it — the
+status-bar chip keeps those muted explanations. The capsule is the family's
+quiet grey (interface font `0.8em`, muted ink and wash); the rail already
+paints highlighter ink on the line. It fades in over 120 ms (opacity,
+ease-out) with the hint settle, and not under `prefers-reduced-motion:
+reduce`. One cue at a time: Run > Highlights > Gmail. `Toggle Highlights
+hints` hides the cue with the chip and rail.
+
 ## Page behavior
 
 The resolver follows bookmark hops, Task Link hops, and managed-block

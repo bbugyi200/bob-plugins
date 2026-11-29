@@ -57,14 +57,31 @@ Module._load = function loadWithObsidianStubs(request, parent, isMain) {
   }
   if (request === "@codemirror/view") {
     class EditorView {}
-    EditorView.decorations = { from: (field) => ({ field }) };
+    EditorView.decorations = {
+      from: (field, get) => ({ field, get }),
+    };
+    class WidgetType {
+      eq() {
+        return false;
+      }
+      toDOM() {
+        return null;
+      }
+      ignoreEvent() {
+        return true;
+      }
+    }
     const emptyDecoration = { map: () => emptyDecoration };
     const Decoration = {
       none: emptyDecoration,
       line: (spec) => ({ range: (from) => ({ from, spec }) }),
+      widget: (spec) => ({
+        spec,
+        range: (from) => ({ from, to: from, spec }),
+      }),
       set: (ranges) => ({ ranges, map: () => ({ ranges }) }),
     };
-    return { EditorView, Decoration };
+    return { EditorView, Decoration, WidgetType };
   }
   if (request === "@codemirror/state") {
     const StateEffect = {
@@ -81,7 +98,10 @@ Module._load = function loadWithObsidianStubs(request, parent, isMain) {
     const StateField = {
       define: (spec) => Object.freeze({ ...spec }),
     };
-    return { StateEffect, StateField };
+    const Prec = {
+      highest: (extension) => ({ prec: "highest", extension }),
+    };
+    return { StateEffect, StateField, Prec };
   }
   return originalLoad.call(this, request, parent, isMain);
 };

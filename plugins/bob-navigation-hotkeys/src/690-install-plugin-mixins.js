@@ -93,6 +93,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysRefPdfOpenMixin,
   BobNavigationHotkeysRefPdfTargetResolverMixin,
   BobNavigationHotkeysHighlightsHintsMixin,
+  BobNavigationHotkeysHighlightsOpenCueMixin,
   BobNavigationHotkeysCommandChipDispatchMixin,
   BobNavigationHotkeysTemplaterTriggerMixin,
   BobNavigationHotkeysImageZoomMixin,

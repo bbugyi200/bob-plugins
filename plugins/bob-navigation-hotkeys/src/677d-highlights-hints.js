@@ -803,6 +803,9 @@ class BobNavigationHotkeysHighlightsHintsMixin {
       rawTarget && rawTarget.kind !== "none" && this.commandChipClaimsCursor && this.commandChipClaimsCursor(context)
         ? null
         : rawTarget;
+    if (typeof this._paintHighlightsOpenCue === "function") {
+      try { this._paintHighlightsOpenCue(context, target); } catch (_error) { /* cue is best-effort */ }
+    }
     const keycap = formatHighlightsHotkey(
       getHighlightsCommandHotkey(this.app),
     );
@@ -919,6 +922,9 @@ class BobNavigationHotkeysHighlightsHintsMixin {
 
   clearHighlightsHints() {
     this._highlightsHintTarget = null;
+    if (typeof this.clearHighlightsOpenCue === "function") {
+      try { this.clearHighlightsOpenCue(); } catch (_error) { /* cue is best-effort */ }
+    }
     this.highlightsChipPaintKey = null;
     this._highlightsChipWasVisible = false;
     if (this.highlightsChipEl) {
