@@ -29,6 +29,32 @@ const STATS_BOB_CANDIDATES = [
   "/usr/local/bin/bob",
 ];
 
+// A bare `date`/`gdate` DATE value means "live clock" to bob: every clock
+// read would spawn a subprocess (the dotfiles export DATE=gdate on macOS).
+// The plugins never pass an explicit clock, so drop the bare command and
+// let bob read its own clock. Any other DATE value (an explicit override
+// callers set on purpose) passes through untouched. Never throws.
+function isBareDateCommandValue(value) {
+  try {
+    if (typeof value !== "string") return false;
+    const text = value.trim();
+    return text === "date" || text === "gdate";
+  } catch (error) {
+    return false;
+  }
+}
+
+function bobSpawnWithoutBareDateCommand(env) {
+  try {
+    if (env && typeof env === "object" && isBareDateCommandValue(env.DATE)) {
+      delete env.DATE;
+    }
+  } catch (error) {
+    // Environment cleanup is best-effort.
+  }
+  return env;
+}
+
 function statsExpandHome(rawPath, home) {
   const text = typeof rawPath === "string" ? rawPath : "";
   if (text === "~") {
@@ -548,6 +574,7 @@ function bobSpawnJson(args, decode, options = {}) {
         env.BOB_DIR = vaultPath;
       }
       env.NO_COLOR = "1";
+      bobSpawnWithoutBareDateCommand(env);
     } catch (error) {
       // Environment augmentation is best-effort.
     }

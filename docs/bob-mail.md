@@ -96,8 +96,9 @@ The tooltip names the archive date, the exact recorded message count, and
 the receipt label when Bob's offline snapshot is available. That snapshot is
 one coalesced `bob gmail list -a -f json` call, refreshed when mail notes
 or the archive journal change, after an undo completes, and when a mail
-note becomes active; the banner never spawns per-row processes or Gmail
-requests, and it never writes the vault itself. An unavailable or older
+note becomes active with a snapshot older than a minute; the banner never
+spawns per-row processes or Gmail requests, and it never writes the vault
+itself. An unavailable or older
 `bob` shows the banner with a details-unavailable tooltip instead of
 guessed counts; older versions show the quiet notice
 **Update bob to use Bob Mail**. Only mail notes whose source carries Bob's

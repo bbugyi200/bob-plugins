@@ -693,3 +693,144 @@ test("unload clears banner hosts, views, and pending bits", async () => {
   assert.equal(plugin.mailArchiveReadingViews.size, 0);
   assert.equal(plugin.mailArchivePending.size, 0);
 });
+
+// --- Snapshot gating (mail-observer) -----------------------------------------------------------
+
+function gatingApp(entries) {
+  const app = makeArchiveApp(entries);
+  const handlers = {};
+  app.metadataCache.on = (name, fn) => {
+    (handlers[`metadata:${name}`] ||= []).push(fn);
+    return fn;
+  };
+  app.vault.on = (name, fn) => {
+    (handlers[`vault:${name}`] ||= []).push(fn);
+    return fn;
+  };
+  app.workspace.on = (name, fn) => {
+    (handlers[`workspace:${name}`] ||= []).push(fn);
+    return fn;
+  };
+  app.archiveHandlers = handlers;
+  return app;
+}
+
+function listCallsOf(calls) {
+  return calls.filter((args) => args[1] === "list");
+}
+
+test("snapshot subscribes changed with a relevance filter, never resolved", async () => {
+  const app = gatingApp({
+    "Projects/t.md": {
+      frontmatter: { type: "[[mail]]", gmail_account: "me@example.com", gmail_thread_id: "aabbcc" },
+      markdown: "",
+    },
+  });
+  const plugin = new BobMailPlugin(app);
+  const calls = [];
+  plugin.mailCall = async (args) => {
+    calls.push([...args]);
+    return { ok: true, document: { schema_version: 1, ok: true, threads: [] } };
+  };
+  await plugin.onload();
+  try {
+    assert.deepEqual(
+      Object.keys(app.archiveHandlers).filter((name) => name.startsWith("metadata:")).sort(),
+      ["metadata:changed"],
+    );
+    // An unrelated save schedules no whole-vault snapshot.
+    app.archiveHandlers["metadata:changed"][0]({ path: "notes/plain.md" });
+    assert.equal(plugin.mailArchiveSnapshotTimer, null);
+    // A mail journal path schedules the coalesced snapshot.
+    app.archiveHandlers["metadata:changed"][0]({ path: "mail/2026/x.md" });
+    assert.notEqual(plugin.mailArchiveSnapshotTimer, null);
+    clearTimeout(plugin.mailArchiveSnapshotTimer);
+    plugin.mailArchiveSnapshotTimer = null;
+    // A Gmail thread identity outside the journal paths counts too.
+    app.archiveHandlers["metadata:changed"][0]({ path: "Projects/t.md" });
+    assert.notEqual(plugin.mailArchiveSnapshotTimer, null);
+    clearTimeout(plugin.mailArchiveSnapshotTimer);
+    plugin.mailArchiveSnapshotTimer = null;
+    assert.equal(listCallsOf(calls).length, 0);
+  } finally {
+    plugin.onunload();
+  }
+});
+
+test("shared api refresh rides the freshness gate and coalesces waiters", async () => {
+  assert.equal(mail.MAIL_ARCHIVE_SNAPSHOT_FRESH_MS, 60000);
+  const calls = [];
+  const plugin = await archivePlugin({}, calls);
+  try {
+    plugin.mailArchiveCache = {
+      status: "ready",
+      byNote: new Map(),
+      unavailable: new Set(),
+      updatedAt: Date.now(),
+    };
+    const fresh = await plugin.api.mailArchive.refresh();
+    assert.equal(fresh, plugin.mailArchiveCache);
+    assert.equal(listCallsOf(calls).length, 0);
+    plugin.mailArchiveCache.updatedAt = 0;
+    const first = plugin.api.mailArchive.refresh();
+    const second = plugin.api.mailArchive.refresh();
+    assert.equal(first, second, "concurrent api readers share one run");
+    const settled = await first;
+    assert.equal(settled.status, "ready");
+    assert.equal(listCallsOf(calls).length, 1);
+  } finally {
+    plugin.onunload();
+  }
+});
+
+test("activation reuses a fresh snapshot; undo jumps the queue", async () => {
+  const calls = [];
+  const plugin = await archivePlugin({}, calls);
+  try {
+    plugin.mailArchiveCache = {
+      status: "ready",
+      byNote: new Map(),
+      unavailable: new Set(),
+      updatedAt: Date.now(),
+    };
+    const fresh = await plugin.mailArchiveScheduleSnapshotRefresh("activation");
+    assert.equal(fresh, plugin.mailArchiveCache);
+    assert.equal(listCallsOf(calls).length, 0);
+    plugin.mailArchiveCache.updatedAt = 0;
+    plugin.mailArchiveScheduleSnapshotRefresh("undo");
+    await flushArchiveAsync(60);
+    assert.equal(listCallsOf(calls).length, 1);
+  } finally {
+    plugin.onunload();
+  }
+});
+
+test("spawn strips bare DATE clock commands, keeps real overrides", () => {
+  assert.equal(mail.mailIsBareDateCommandValue("date"), true);
+  assert.equal(mail.mailIsBareDateCommandValue("gdate"), true);
+  assert.equal(mail.mailIsBareDateCommandValue("  gdate  "), true);
+  assert.equal(mail.mailIsBareDateCommandValue(""), false);
+  assert.equal(mail.mailIsBareDateCommandValue("2026-11-30"), false);
+  assert.equal(mail.mailIsBareDateCommandValue("gdate -u"), false);
+  assert.equal(mail.mailIsBareDateCommandValue(null), false);
+  assert.equal(mail.mailSpawnWithoutBareDateCommand({ DATE: "gdate", BOB_DIR: "/v" }).DATE, undefined);
+  assert.equal(
+    mail.mailSpawnWithoutBareDateCommand({ DATE: "2026-11-30", BOB_DIR: "/v" }).DATE,
+    "2026-11-30",
+  );
+});
+
+test("mailRunBob never leaks a bare DATE clock command to the child", async () => {
+  const seen = {};
+  const result = await mail.mailRunBob("bob", ["gmail", "list"], {
+    vaultPath: "/vault",
+    env: { DATE: "gdate", HOME: "/tmp" },
+    execFile: (binary, args, options, callback) => {
+      seen.options = options;
+      callback(null, JSON.stringify({ schema_version: 1, ok: true, threads: [] }), "");
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.ok(!("DATE" in seen.options.env), "bare gdate never reaches the child");
+  assert.equal(seen.options.env.BOB_DIR, "/vault");
+});

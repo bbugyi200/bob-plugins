@@ -120,6 +120,17 @@ const {
   propertyCardCabinetSelectionStrictlyInside,
   propertyCardCabinetAbsorbFieldReduce,
   propertyCardCabinetAbsorbFieldDecorations,
+  PROPERTY_CARD_CABINET_ABSORB_SEARCH_SELECTOR,
+  propertyCardCabinetAbsorbNodeIsSearchPanel,
+  propertyCardCabinetAbsorbSubtreeHoldsSearchPanel,
+  propertyCardCabinetAbsorbSearchRecordTouchesPanel,
+  propertyCardCabinetAbsorbSearchRecordsTouchPanel,
+  propertyCardCabinetAbsorbSearchRoots,
+  propertyCardCabinetAbsorbWatchSearchPanel,
+  propertyCardCabinetAbsorbUnwatchSearchPanel,
+  propertyCardCabinetAbsorbTeardownSearchPanel,
+  propertyCardCabinetAbsorbScheduleSearchFlush,
+  propertyCardCabinetAbsorbFlushSearchPanel,
   propertyCardCabinetAbsorbSearchPanelOpen,
   propertyCardCabinetAbsorbAtomicRanges,
   propertyCardCabinetAbsorbAtomicRangeSet,
@@ -802,4 +813,134 @@ test("renderer: paints, binds links, re-uses, and fails open", async () => {
   const empty = await propertyCardCabinetRenderCatalog({ plugin, doc, container: doc.createElement("div"), path: "Cash.md", regionSource: "  " });
   assert.equal(empty.failed, true);
   assert.deepEqual(await propertyCardCabinetRenderCatalog({}), { reused: false, failed: true });
+});
+
+// --- Find-panel watcher (mail-observer): scoped, record-driven, disconnecting ---
+
+test("search panel matching spots the global and in-editor panels", () => {
+  assert.equal(
+    PROPERTY_CARD_CABINET_ABSORB_SEARCH_SELECTOR,
+    ".document-search-container, .cm-panel.cm-search",
+  );
+  const doc = fakeDoc();
+  for (const cls of ["document-search-container", "cm-panel cm-search"]) {
+    const panel = new FakeNode("div", doc);
+    panel.setAttribute("class", cls);
+    assert.equal(propertyCardCabinetAbsorbNodeIsSearchPanel(panel), true);
+  }
+  const plain = new FakeNode("div", doc);
+  plain.setAttribute("class", "cm-editor");
+  assert.equal(propertyCardCabinetAbsorbNodeIsSearchPanel(plain), false);
+  assert.equal(propertyCardCabinetAbsorbNodeIsSearchPanel(new FakeNode("", doc, "hi")), false);
+  assert.equal(propertyCardCabinetAbsorbNodeIsSearchPanel(null), false);
+  const host = new FakeNode("div", doc);
+  const panel = new FakeNode("div", doc);
+  panel.setAttribute("class", "cm-panel cm-search");
+  host.appendChild(panel);
+  assert.equal(propertyCardCabinetAbsorbSubtreeHoldsSearchPanel(host), true);
+  host.removeChild(panel);
+  assert.equal(propertyCardCabinetAbsorbSubtreeHoldsSearchPanel(host), false);
+  assert.equal(
+    propertyCardCabinetAbsorbSearchRecordTouchesPanel({ target: plain, addedNodes: [panel], removedNodes: [] }),
+    true,
+  );
+  assert.equal(
+    propertyCardCabinetAbsorbSearchRecordTouchesPanel({ target: plain, addedNodes: [], removedNodes: [panel] }),
+    true,
+  );
+  assert.equal(propertyCardCabinetAbsorbSearchRecordTouchesPanel({ target: panel }), true);
+  assert.equal(
+    propertyCardCabinetAbsorbSearchRecordTouchesPanel({ target: plain, addedNodes: [], removedNodes: [] }),
+    false,
+  );
+  assert.equal(propertyCardCabinetAbsorbSearchRecordTouchesPanel(null), false);
+  assert.equal(propertyCardCabinetAbsorbSearchRecordsTouchPanel([
+    { target: plain, addedNodes: [], removedNodes: [] },
+    { target: plain, addedNodes: [panel], removedNodes: [] },
+  ]), true);
+  assert.equal(propertyCardCabinetAbsorbSearchRecordsTouchPanel([
+    { target: plain, addedNodes: [], removedNodes: [] },
+  ]), false);
+  assert.equal(propertyCardCabinetAbsorbSearchRecordsTouchPanel(null), false);
+});
+
+test("find watcher observes claimed editor roots, pokes on panel transitions, then disconnects", async () => {
+  propertyCardCabinetAbsorbTeardownSearchPanel();
+  const seen = { observes: [], disconnects: 0, callback: null };
+  const priorObserver = globalThis.MutationObserver;
+  globalThis.MutationObserver = class {
+    constructor(callback) { seen.callback = callback; }
+    observe(node, options) { seen.observes.push({ node, options }); }
+    disconnect() { seen.disconnects += 1; }
+  };
+  try {
+    const doc = {
+      createElement: (tag) => new FakeNode(tag, doc),
+      createTextNode: (text) => new FakeNode("", doc, String(text)),
+      body: null,
+      defaultView: {},
+      _open: false,
+      _panel: null,
+      querySelector() { return this._open ? this._panel : null; },
+    };
+    doc.body = new FakeNode("body", doc);
+    doc._panel = new FakeNode("div", doc);
+    doc._panel.setAttribute("class", "cm-panel cm-search");
+    const host = new FakeNode("div", doc);
+    host.setAttribute("class", "cm-editor");
+    doc.body.appendChild(host);
+    const poked = [];
+    const view = {
+      dom: host,
+      state: { selection: { anchor: 1, head: 1 } },
+      dispatch(tr) { poked.push(tr); },
+    };
+    const plan = propertyCardCatalogRegionForHide(AREAS_NOTE, "areas");
+    const release = propertyCardCabinetAbsorbInEditor(view, {
+      path: "Cash.md",
+      kind: "areas",
+      fingerprint: plan.fingerprint,
+      defer: (fn) => { fn(); },
+    });
+    assert.ok(release, "the Live Preview editor carries the claim");
+    try {
+      const roots = propertyCardCabinetAbsorbSearchRoots();
+      assert.equal(roots.length, 2);
+      assert.deepEqual(
+        seen.observes.map((entry) => entry.options),
+        [{ childList: true, subtree: true }, { childList: true, subtree: false }],
+      );
+      assert.ok(seen.observes.some((entry) => entry.node === host), "editor root is scoped");
+      assert.ok(seen.observes.some((entry) => entry.node === doc.body), "body is shallow");
+      assert.ok(
+        seen.observes.every((entry) => entry.node === host || entry.node === doc.body),
+        "nothing document-wide is observed",
+      );
+      const selectionPokes = () => poked.filter((tr) => tr && tr.selection);
+      doc._open = true;
+      seen.callback([{ target: doc.body, addedNodes: [doc._panel], removedNodes: [] }]);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(selectionPokes().length, 1, "opening the panel pokes the claimed view");
+      // An unrelated mutation schedules no poke.
+      seen.callback([{ target: host, addedNodes: [], removedNodes: [] }]);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(selectionPokes().length, 1, "unrelated mutations stay silent");
+      // A duplicate open transitions nothing.
+      seen.callback([{ target: doc.body, addedNodes: [doc._panel], removedNodes: [] }]);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(selectionPokes().length, 1, "a steady panel issues no second poke");
+      doc._open = false;
+      seen.callback([{ target: doc.body, addedNodes: [], removedNodes: [doc._panel] }]);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(selectionPokes().length, 2, "closing the panel pokes again");
+    } finally {
+      release();
+    }
+    assert.equal(seen.disconnects, 1, "the last release disconnects the observer");
+    assert.deepEqual(propertyCardCabinetAbsorbSearchRoots(), []);
+  } finally {
+    propertyCardCabinetAbsorbTeardownSearchPanel();
+    if (priorObserver === undefined) delete globalThis.MutationObserver;
+    else globalThis.MutationObserver = priorObserver;
+  }
 });

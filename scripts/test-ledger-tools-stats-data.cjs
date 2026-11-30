@@ -15,6 +15,8 @@ const {
   STATS_MAX_CLEAN_AGE_MS,
   STATS_MAX_PENDING_KEYS,
   STATS_SCHEMA_VERSION,
+  bobSpawnWithoutBareDateCommand,
+  isBareDateCommandValue,
   statsBlockViewIsShown,
   statsBobCandidatePaths,
   statsBobTriedList,
@@ -854,6 +856,62 @@ test("stats queue outcomes carry fetchedAt", async () => {
       assert.equal(missOutcome.report, null, "miss carries no report");
       assert.equal(missOutcome.fetchedAt, null, "miss carries a null stamp");
     } finally {
+      plugin.onunload();
+    }
+  });
+});
+
+test("spawn env strips bare DATE clock commands, keeps real overrides", () => {
+  assert.equal(isBareDateCommandValue("date"), true);
+  assert.equal(isBareDateCommandValue("gdate"), true);
+  assert.equal(isBareDateCommandValue("  gdate  "), true);
+  assert.equal(isBareDateCommandValue(""), false);
+  assert.equal(isBareDateCommandValue("2026-11-30"), false);
+  assert.equal(isBareDateCommandValue("2026-11-30T08:00:00-05:00"), false);
+  assert.equal(isBareDateCommandValue("gdate -u"), false);
+  assert.equal(isBareDateCommandValue(null), false);
+  assert.equal(isBareDateCommandValue(undefined), false);
+  assert.equal(bobSpawnWithoutBareDateCommand({ DATE: "gdate", BOB_DIR: "/vault" }).DATE, undefined);
+  assert.equal(
+    bobSpawnWithoutBareDateCommand({ DATE: "2026-11-30", BOB_DIR: "/vault" }).DATE,
+    "2026-11-30",
+  );
+  assert.equal(bobSpawnWithoutBareDateCommand(null), null);
+});
+
+test("stats spawn never leaks a bare DATE clock command to the child", async () => {
+  await withMissingConfig(async () => {
+    const plugin = makePlugin();
+    const prior = process.env.DATE;
+    try {
+      process.env.DATE = "gdate";
+      const seen = {};
+      const stubExec = (path, args, options, callback) => {
+        seen.options = options;
+        callback(null, JSON.stringify(okReport()), "");
+      };
+      const stripped = await plugin.statsSpawnFetch(["stats", "show"], {
+        execFile: stubExec,
+        resolved: { path: "bob", source: "path" },
+        tried: ["tried"],
+        vaultPath: "/vault",
+      });
+      assert.equal(stripped.ok, true);
+      assert.ok(!("DATE" in seen.options.env), "bare gdate never reaches the child");
+      assert.equal(seen.options.env.BOB_DIR, "/vault");
+      assert.equal(seen.options.env.NO_COLOR, "1");
+      process.env.DATE = "2026-11-30T08:00:00-05:00";
+      const kept = await plugin.statsSpawnFetch(["stats", "show"], {
+        execFile: stubExec,
+        resolved: { path: "bob", source: "path" },
+        tried: ["tried"],
+        vaultPath: "/vault",
+      });
+      assert.equal(kept.ok, true);
+      assert.equal(seen.options.env.DATE, "2026-11-30T08:00:00-05:00");
+    } finally {
+      if (prior === undefined) delete process.env.DATE;
+      else process.env.DATE = prior;
       plugin.onunload();
     }
   });

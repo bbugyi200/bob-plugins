@@ -2,6 +2,10 @@
 // Display-only reply badge after a task's mail wikilink. Owned by
 // bob-cli `docs/mail-link-marks.md`.
 
+// Note switches must not re-run the whole-vault `bob gmail list` while the
+// last settled snapshot is still fresh. Matches the bob-mail banner cache.
+const MAIL_ARCHIVE_RECEIPT_REFRESH_TTL_MS = 60000;
+
 let mailLinkMarksRefreshEffect = null;
 function ensureMailLinkMarksRefresh() {
   if (mailLinkMarksRefreshEffect) return mailLinkMarksRefreshEffect;
@@ -145,13 +149,17 @@ class BobLedgerToolsMailLinkMarksMixin {
       }
       this.mailArchiveReceiptRefreshTimer = null;
       this.mailArchiveReceiptSnapshotStale = true;
+      this.mailArchiveReceiptLastRefreshAt = 0;
       const register = typeof this.registerEvent === "function";
       const metadataCache = this.app && this.app.metadataCache;
       if (register && metadataCache && typeof metadataCache.on === "function") {
+        // `changed` carries the file, so the relevance filter gates the
+        // whole-vault `bob gmail list` run. `resolved` carries no file and
+        // fires after every save, so it stays unsubscribed: any real receipt
+        // change also fires `changed` (or a vault journal event) first.
         this.registerEvent(metadataCache.on("changed", (file) => {
           if (this.mailArchiveReceiptRelevantFile(file)) this.mailArchiveScheduleReceiptRefresh("metadata");
         }));
-        this.registerEvent(metadataCache.on("resolved", () => this.mailArchiveScheduleReceiptRefresh("metadata")));
       }
       const vault = this.app && this.app.vault;
       if (register && vault && typeof vault.on === "function") {
@@ -194,7 +202,12 @@ class BobLedgerToolsMailLinkMarksMixin {
 
   mailArchiveScheduleReceiptRefresh(reason) {
     try {
-      const explicit = reason === "startup" || reason === "activation" || reason === "sync" || reason === "undo";
+      // Note switches are the hottest trigger: serve them from the snapshot
+      // while it is fresh instead of re-running the whole-vault list.
+      if (reason === "activation" && !this.mailArchiveReceiptRefreshDue()) {
+        return;
+      }
+      const explicit = reason === "startup" || reason === "sync" || reason === "undo";
       this.mailArchiveReceiptSnapshotStale = true;
       if (!this.mailArchiveReceiptCache || typeof this.mailArchiveReceiptCache !== "object") {
         this.mailArchiveReceiptCache = mailArchiveReceiptCacheCreate();
@@ -216,6 +229,20 @@ class BobLedgerToolsMailLinkMarksMixin {
     }
   }
 
+  mailArchiveReceiptRefreshDue() {
+    // True when the snapshot needs a re-read: it is stale, it never loaded,
+    // or the last settled read is older than the receipt TTL. Fail-open so
+    // a clock or bookkeeping fault still refreshes. Never throws.
+    try {
+      if (this.mailArchiveReceiptSnapshotStale) return true;
+      const last = Number(this.mailArchiveReceiptLastRefreshAt) || 0;
+      if (!last) return true;
+      return Date.now() - last >= MAIL_ARCHIVE_RECEIPT_REFRESH_TTL_MS;
+    } catch (error) {
+      return true;
+    }
+  }
+
   mailArchiveRefreshReceiptSnapshot(reason) {
     try {
       this.mailArchiveSubscribeSharedApi();
@@ -224,11 +251,13 @@ class BobLedgerToolsMailLinkMarksMixin {
         return Promise.resolve(api.refresh())
           .then(() => {
             this.mailArchiveReceiptSnapshotStale = false;
+            this.mailArchiveReceiptLastRefreshAt = Date.now();
             this.scheduleMailLinkMarksRefresh();
             return api;
           })
           .catch(() => {
             this.mailArchiveReceiptSnapshotStale = false;
+            this.mailArchiveReceiptLastRefreshAt = Date.now();
             this.scheduleMailLinkMarksRefresh();
             return api;
           });
@@ -248,6 +277,7 @@ class BobLedgerToolsMailLinkMarksMixin {
         },
       )).then((cache) => {
         this.mailArchiveReceiptSnapshotStale = false;
+        this.mailArchiveReceiptLastRefreshAt = Date.now();
         this.scheduleMailLinkMarksRefresh();
         return cache;
       });
@@ -543,6 +573,45 @@ class BobLedgerToolsMailLinkMarksMixin {
     }
   }
 
+  refreshMailLinkMarksEditorEffects() {
+    // Both effects ride one dispatch per leaf: a single editor update cycle
+    // repaints the reply badges and the no-reply pills together instead of
+    // running the whole update pass twice back to back. Never throws.
+    try {
+      const effects = [];
+      const mail = ensureMailLinkMarksRefresh();
+      if (mail) effects.push(mail.of(null));
+      if (typeof ensureNoReplyPillsRefresh === "function") {
+        const pills = ensureNoReplyPillsRefresh();
+        if (pills) effects.push(pills.of(null));
+      }
+      return effects;
+    } catch (error) {
+      return [];
+    }
+  }
+
+  refreshMailLinkMarksEditorsCombined() {
+    try {
+      const effects = this.refreshMailLinkMarksEditorEffects();
+      if (!effects.length) return;
+      const workspace = this.app && this.app.workspace;
+      const leaves = workspace && typeof workspace.getLeavesOfType === "function"
+        ? workspace.getLeavesOfType("markdown") || []
+        : [];
+      for (const leaf of leaves) {
+        try {
+          const cm = leaf && leaf.view && leaf.view.editor && leaf.view.editor.cm;
+          if (cm && typeof cm.dispatch === "function") cm.dispatch({ effects });
+        } catch (error) {
+          continue;
+        }
+      }
+    } catch (error) {
+      // Editor refresh is best-effort.
+    }
+  }
+
   scheduleMailLinkMarksRefresh() {
     try {
       if (this.mailLinkMarksTimer !== null && this.mailLinkMarksTimer !== undefined) return;
@@ -551,15 +620,12 @@ class BobLedgerToolsMailLinkMarksMixin {
         : setTimeout;
       this.mailLinkMarksTimer = schedule(() => {
         this.mailLinkMarksTimer = null;
-        this.refreshMailLinkMarksEditors();
+        this.refreshMailLinkMarksEditorsCombined();
         if (typeof this.refreshMailLinkMarksReadingViews === "function") {
           this.refreshMailLinkMarksReadingViews();
         }
         if (typeof this.scheduleBlockMarksRefresh === "function") {
           this.scheduleBlockMarksRefresh();
-        }
-        if (typeof this.refreshNoReplyPillsEditors === "function") {
-          this.refreshNoReplyPillsEditors();
         }
       }, 120);
     } catch (error) {

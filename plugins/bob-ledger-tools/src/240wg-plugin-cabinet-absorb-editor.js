@@ -408,9 +408,21 @@ function propertyCardCabinetAbsorbInEditor(view, options = {}) {
       if (owners.get(kind) !== entry) return;
       owners.delete(kind);
       entry.defer(() => propertyCardCabinetAbsorbEditorDispatch(entry.view, { release: entry.generation }));
+      if (!owners.size) {
+        // The view holds no claims anymore: stop watching it, and stop the
+        // shared observer once no claimed view remains.
+        try {
+          propertyCardCabinetAbsorbOwners.delete(entry.view);
+          propertyCardCabinetAbsorbSearchViews.delete(entry.view);
+          propertyCardCabinetAbsorbWatchSearchPanel();
+        } catch (_) {}
+      }
     };
     owners.set(kind, entry);
-    try { propertyCardCabinetAbsorbWatchSearchPanel(); } catch (_) {}
+    try {
+      propertyCardCabinetAbsorbSearchViews.add(view);
+      propertyCardCabinetAbsorbWatchSearchPanel();
+    } catch (_) {}
     propertyCardCabinetAbsorbSchedule(entry, owners);
     return propertyCardCabinetAbsorbLease(entry);
   } catch (_) {
@@ -450,31 +462,232 @@ function propertyCardCabinetAbsorbFieldHolds(view, kind, generation, fingerprint
 // atomic and decoration facets would stay stale and the jump would land
 // outside. Watch for the panel and poke every claimed view once so both
 // facets re-evaluate with the panel present.
-let propertyCardCabinetAbsorbSearchObserverArmed = false;
+//
+// The watcher stays scoped: it observes each claimed view's editor root
+// (subtree, where the in-editor `.cm-panel.cm-search` mounts) plus each
+// observed document's body (shallow, where the global
+// `.document-search-container` mounts) — never the whole document. The
+// callback inspects only the mutation records, coalesces bursts behind one
+// animation frame, and disconnects once the last claim releases. Never
+// throws.
+const PROPERTY_CARD_CABINET_ABSORB_SEARCH_SELECTOR = ".document-search-container, .cm-panel.cm-search";
+let propertyCardCabinetAbsorbSearchObserver = null;
+let propertyCardCabinetAbsorbSearchObserved = null;
+const propertyCardCabinetAbsorbSearchViews = new Set();
+const propertyCardCabinetAbsorbSearchOpenByDoc = new Map();
+let propertyCardCabinetAbsorbSearchFlushScheduled = false;
+
+function propertyCardCabinetAbsorbNodeIsSearchPanel(node) {
+  try {
+    if (!node || node.nodeType !== 1) return false;
+    if (typeof node.matches === "function") {
+      try {
+        if (node.matches(PROPERTY_CARD_CABINET_ABSORB_SEARCH_SELECTOR)) return true;
+      } catch (_) {
+        // Comma selectors are unsupported in this host; fall through to
+        // the per-class check below.
+      }
+    }
+    let raw = "";
+    try {
+      raw = typeof node.getAttribute === "function" ? node.getAttribute("class") : "";
+    } catch (_) {
+      raw = "";
+    }
+    const classes = String(raw || "").split(/\s+/).filter(Boolean);
+    if (classes.includes("document-search-container")) return true;
+    return classes.includes("cm-panel") && classes.includes("cm-search");
+  } catch (_) {
+    return false;
+  }
+}
+
+function propertyCardCabinetAbsorbSubtreeHoldsSearchPanel(node) {
+  try {
+    if (propertyCardCabinetAbsorbNodeIsSearchPanel(node)) return true;
+    if (!node || typeof node.querySelectorAll !== "function") return false;
+    const found = node.querySelectorAll(".document-search-container, .cm-panel, .cm-search");
+    const list = Array.isArray(found) ? found : Array.from(found || []);
+    return list.some((candidate) => propertyCardCabinetAbsorbNodeIsSearchPanel(candidate));
+  } catch (_) {
+    return false;
+  }
+}
+
+function propertyCardCabinetAbsorbSearchRecordTouchesPanel(record) {
+  try {
+    if (!record || typeof record !== "object") return false;
+    if (propertyCardCabinetAbsorbNodeIsSearchPanel(record.target)) return true;
+    for (const key of ["addedNodes", "removedNodes"]) {
+      let nodes = null;
+      try {
+        nodes = record[key];
+      } catch (_) {
+        nodes = null;
+      }
+      const items = !nodes ? [] : (Array.isArray(nodes) ? nodes : Array.from(nodes));
+      for (const node of items) {
+        if (propertyCardCabinetAbsorbSubtreeHoldsSearchPanel(node)) return true;
+      }
+    }
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
+function propertyCardCabinetAbsorbSearchRecordsTouchPanel(records) {
+  try {
+    const list = Array.isArray(records) ? records : Array.from(records || []);
+    return list.some((record) => propertyCardCabinetAbsorbSearchRecordTouchesPanel(record));
+  } catch (_) {
+    return false;
+  }
+}
+
+function propertyCardCabinetAbsorbSearchRoots() {
+  const roots = [];
+  const seen = new Set();
+  const add = (node, options) => {
+    if (!node || typeof node !== "object" || seen.has(node)) return;
+    seen.add(node);
+    roots.push({ node, options });
+  };
+  try {
+    for (const view of propertyCardCabinetAbsorbSearchViews) {
+      try {
+        const host = view?.dom || view?.contentDOM;
+        if (host) add(host, { childList: true, subtree: true });
+        const doc = host?.ownerDocument;
+        if (doc?.body) add(doc.body, { childList: true, subtree: false });
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return roots;
+}
+
+function propertyCardCabinetAbsorbSearchObserverCtor() {
+  try {
+    for (const view of propertyCardCabinetAbsorbSearchViews) {
+      try {
+        const host = view?.dom || view?.contentDOM;
+        const ctor = host?.ownerDocument?.defaultView?.MutationObserver;
+        if (typeof ctor === "function") return ctor;
+      } catch (_) {}
+    }
+  } catch (_) {}
+  try {
+    if (typeof MutationObserver === "function") return MutationObserver;
+  } catch (_) {}
+  return null;
+}
+
+function propertyCardCabinetAbsorbUnwatchSearchPanel() {
+  try {
+    if (propertyCardCabinetAbsorbSearchObserver &&
+      typeof propertyCardCabinetAbsorbSearchObserver.disconnect === "function") {
+      propertyCardCabinetAbsorbSearchObserver.disconnect();
+    }
+  } catch (_) {}
+  propertyCardCabinetAbsorbSearchObserver = null;
+  propertyCardCabinetAbsorbSearchObserved = null;
+  try {
+    propertyCardCabinetAbsorbSearchOpenByDoc.clear();
+  } catch (_) {}
+  propertyCardCabinetAbsorbSearchFlushScheduled = false;
+}
+
+function propertyCardCabinetAbsorbTeardownSearchPanel() {
+  try {
+    propertyCardCabinetAbsorbSearchViews.clear();
+  } catch (_) {}
+  propertyCardCabinetAbsorbUnwatchSearchPanel();
+}
+
 function propertyCardCabinetAbsorbWatchSearchPanel() {
   try {
-    if (propertyCardCabinetAbsorbSearchObserverArmed === true) return;
-    const doc = typeof document !== "undefined" ? document : null;
-    if (!doc || typeof MutationObserver === "undefined") return;
-    propertyCardCabinetAbsorbSearchObserverArmed = true;
-    let lastOpen = null;
-    const observer = new MutationObserver(() => {
+    if (!propertyCardCabinetAbsorbSearchViews.size) {
+      propertyCardCabinetAbsorbUnwatchSearchPanel();
+      return;
+    }
+    const ObserverCtor = propertyCardCabinetAbsorbSearchObserverCtor();
+    if (!ObserverCtor) return;
+    const roots = propertyCardCabinetAbsorbSearchRoots();
+    if (!roots.length) return;
+    propertyCardCabinetAbsorbUnwatchSearchPanel();
+    const observer = new ObserverCtor((records) => {
       try {
-        const open = Boolean(doc.querySelector?.(".document-search-container, .cm-panel.cm-search"));
-        if (open === lastOpen) return;
-        lastOpen = open;
-        for (const view of propertyCardCabinetAbsorbOwners.keys()) {
-          try {
-            if (view && typeof view.dispatch === "function" && view.state?.selection) {
-              view.dispatch({ selection: view.state.selection });
-            }
-          } catch (_) {}
-        }
+        if (!propertyCardCabinetAbsorbSearchRecordsTouchPanel(records)) return;
+        propertyCardCabinetAbsorbScheduleSearchFlush();
       } catch (_) {}
     });
+    for (const { node, options } of roots) {
+      try {
+        observer.observe(node, options);
+      } catch (_) {}
+    }
+    propertyCardCabinetAbsorbSearchObserver = observer;
+    propertyCardCabinetAbsorbSearchObserved = roots;
+  } catch (_) {}
+}
+
+function propertyCardCabinetAbsorbScheduleSearchFlush() {
+  try {
+    if (propertyCardCabinetAbsorbSearchFlushScheduled) return;
+    propertyCardCabinetAbsorbSearchFlushScheduled = true;
+    const run = () => {
+      propertyCardCabinetAbsorbSearchFlushScheduled = false;
+      propertyCardCabinetAbsorbFlushSearchPanel();
+    };
+    let raf = null;
     try {
-      observer.observe(doc.documentElement || doc.body || doc, { childList: true, subtree: true });
+      raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : null;
+    } catch (_) {
+      raf = null;
+    }
+    if (raf) {
+      try {
+        raf(run);
+        return;
+      } catch (_) {}
+    }
+    propertyCardCabinetAbsorbDefer(run);
+  } catch (_) {
+    try {
+      propertyCardCabinetAbsorbSearchFlushScheduled = false;
     } catch (_) {}
+  }
+}
+
+function propertyCardCabinetAbsorbFlushSearchPanel() {
+  try {
+    const byDoc = new Map();
+    for (const view of propertyCardCabinetAbsorbSearchViews) {
+      try {
+        const host = view?.dom || view?.contentDOM;
+        const doc = host?.ownerDocument || (typeof document !== "undefined" ? document : null);
+        if (!doc) continue;
+        if (!byDoc.has(doc)) byDoc.set(doc, []);
+        byDoc.get(doc).push(view);
+      } catch (_) {}
+    }
+    for (const [doc, views] of byDoc) {
+      let open = false;
+      try {
+        open = Boolean(doc.querySelector?.(PROPERTY_CARD_CABINET_ABSORB_SEARCH_SELECTOR));
+      } catch (_) {
+        continue;
+      }
+      if (open === propertyCardCabinetAbsorbSearchOpenByDoc.get(doc)) continue;
+      propertyCardCabinetAbsorbSearchOpenByDoc.set(doc, open);
+      for (const view of views) {
+        try {
+          if (view && typeof view.dispatch === "function" && view.state?.selection) {
+            view.dispatch({ selection: view.state.selection });
+          }
+        } catch (_) {}
+      }
+    }
   } catch (_) {}
 }
 

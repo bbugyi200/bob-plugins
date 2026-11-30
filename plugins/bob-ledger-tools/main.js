@@ -49132,6 +49132,32 @@ const STATS_BOB_CANDIDATES = [
   "/usr/local/bin/bob",
 ];
 
+// A bare `date`/`gdate` DATE value means "live clock" to bob: every clock
+// read would spawn a subprocess (the dotfiles export DATE=gdate on macOS).
+// The plugins never pass an explicit clock, so drop the bare command and
+// let bob read its own clock. Any other DATE value (an explicit override
+// callers set on purpose) passes through untouched. Never throws.
+function isBareDateCommandValue(value) {
+  try {
+    if (typeof value !== "string") return false;
+    const text = value.trim();
+    return text === "date" || text === "gdate";
+  } catch (error) {
+    return false;
+  }
+}
+
+function bobSpawnWithoutBareDateCommand(env) {
+  try {
+    if (env && typeof env === "object" && isBareDateCommandValue(env.DATE)) {
+      delete env.DATE;
+    }
+  } catch (error) {
+    // Environment cleanup is best-effort.
+  }
+  return env;
+}
+
 function statsExpandHome(rawPath, home) {
   const text = typeof rawPath === "string" ? rawPath : "";
   if (text === "~") {
@@ -49651,6 +49677,7 @@ function bobSpawnJson(args, decode, options = {}) {
         env.BOB_DIR = vaultPath;
       }
       env.NO_COLOR = "1";
+      bobSpawnWithoutBareDateCommand(env);
     } catch (error) {
       // Environment augmentation is best-effort.
     }
@@ -66331,9 +66358,21 @@ function propertyCardCabinetAbsorbInEditor(view, options = {}) {
       if (owners.get(kind) !== entry) return;
       owners.delete(kind);
       entry.defer(() => propertyCardCabinetAbsorbEditorDispatch(entry.view, { release: entry.generation }));
+      if (!owners.size) {
+        // The view holds no claims anymore: stop watching it, and stop the
+        // shared observer once no claimed view remains.
+        try {
+          propertyCardCabinetAbsorbOwners.delete(entry.view);
+          propertyCardCabinetAbsorbSearchViews.delete(entry.view);
+          propertyCardCabinetAbsorbWatchSearchPanel();
+        } catch (_) {}
+      }
     };
     owners.set(kind, entry);
-    try { propertyCardCabinetAbsorbWatchSearchPanel(); } catch (_) {}
+    try {
+      propertyCardCabinetAbsorbSearchViews.add(view);
+      propertyCardCabinetAbsorbWatchSearchPanel();
+    } catch (_) {}
     propertyCardCabinetAbsorbSchedule(entry, owners);
     return propertyCardCabinetAbsorbLease(entry);
   } catch (_) {
@@ -66373,31 +66412,232 @@ function propertyCardCabinetAbsorbFieldHolds(view, kind, generation, fingerprint
 // atomic and decoration facets would stay stale and the jump would land
 // outside. Watch for the panel and poke every claimed view once so both
 // facets re-evaluate with the panel present.
-let propertyCardCabinetAbsorbSearchObserverArmed = false;
+//
+// The watcher stays scoped: it observes each claimed view's editor root
+// (subtree, where the in-editor `.cm-panel.cm-search` mounts) plus each
+// observed document's body (shallow, where the global
+// `.document-search-container` mounts) — never the whole document. The
+// callback inspects only the mutation records, coalesces bursts behind one
+// animation frame, and disconnects once the last claim releases. Never
+// throws.
+const PROPERTY_CARD_CABINET_ABSORB_SEARCH_SELECTOR = ".document-search-container, .cm-panel.cm-search";
+let propertyCardCabinetAbsorbSearchObserver = null;
+let propertyCardCabinetAbsorbSearchObserved = null;
+const propertyCardCabinetAbsorbSearchViews = new Set();
+const propertyCardCabinetAbsorbSearchOpenByDoc = new Map();
+let propertyCardCabinetAbsorbSearchFlushScheduled = false;
+
+function propertyCardCabinetAbsorbNodeIsSearchPanel(node) {
+  try {
+    if (!node || node.nodeType !== 1) return false;
+    if (typeof node.matches === "function") {
+      try {
+        if (node.matches(PROPERTY_CARD_CABINET_ABSORB_SEARCH_SELECTOR)) return true;
+      } catch (_) {
+        // Comma selectors are unsupported in this host; fall through to
+        // the per-class check below.
+      }
+    }
+    let raw = "";
+    try {
+      raw = typeof node.getAttribute === "function" ? node.getAttribute("class") : "";
+    } catch (_) {
+      raw = "";
+    }
+    const classes = String(raw || "").split(/\s+/).filter(Boolean);
+    if (classes.includes("document-search-container")) return true;
+    return classes.includes("cm-panel") && classes.includes("cm-search");
+  } catch (_) {
+    return false;
+  }
+}
+
+function propertyCardCabinetAbsorbSubtreeHoldsSearchPanel(node) {
+  try {
+    if (propertyCardCabinetAbsorbNodeIsSearchPanel(node)) return true;
+    if (!node || typeof node.querySelectorAll !== "function") return false;
+    const found = node.querySelectorAll(".document-search-container, .cm-panel, .cm-search");
+    const list = Array.isArray(found) ? found : Array.from(found || []);
+    return list.some((candidate) => propertyCardCabinetAbsorbNodeIsSearchPanel(candidate));
+  } catch (_) {
+    return false;
+  }
+}
+
+function propertyCardCabinetAbsorbSearchRecordTouchesPanel(record) {
+  try {
+    if (!record || typeof record !== "object") return false;
+    if (propertyCardCabinetAbsorbNodeIsSearchPanel(record.target)) return true;
+    for (const key of ["addedNodes", "removedNodes"]) {
+      let nodes = null;
+      try {
+        nodes = record[key];
+      } catch (_) {
+        nodes = null;
+      }
+      const items = !nodes ? [] : (Array.isArray(nodes) ? nodes : Array.from(nodes));
+      for (const node of items) {
+        if (propertyCardCabinetAbsorbSubtreeHoldsSearchPanel(node)) return true;
+      }
+    }
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
+function propertyCardCabinetAbsorbSearchRecordsTouchPanel(records) {
+  try {
+    const list = Array.isArray(records) ? records : Array.from(records || []);
+    return list.some((record) => propertyCardCabinetAbsorbSearchRecordTouchesPanel(record));
+  } catch (_) {
+    return false;
+  }
+}
+
+function propertyCardCabinetAbsorbSearchRoots() {
+  const roots = [];
+  const seen = new Set();
+  const add = (node, options) => {
+    if (!node || typeof node !== "object" || seen.has(node)) return;
+    seen.add(node);
+    roots.push({ node, options });
+  };
+  try {
+    for (const view of propertyCardCabinetAbsorbSearchViews) {
+      try {
+        const host = view?.dom || view?.contentDOM;
+        if (host) add(host, { childList: true, subtree: true });
+        const doc = host?.ownerDocument;
+        if (doc?.body) add(doc.body, { childList: true, subtree: false });
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return roots;
+}
+
+function propertyCardCabinetAbsorbSearchObserverCtor() {
+  try {
+    for (const view of propertyCardCabinetAbsorbSearchViews) {
+      try {
+        const host = view?.dom || view?.contentDOM;
+        const ctor = host?.ownerDocument?.defaultView?.MutationObserver;
+        if (typeof ctor === "function") return ctor;
+      } catch (_) {}
+    }
+  } catch (_) {}
+  try {
+    if (typeof MutationObserver === "function") return MutationObserver;
+  } catch (_) {}
+  return null;
+}
+
+function propertyCardCabinetAbsorbUnwatchSearchPanel() {
+  try {
+    if (propertyCardCabinetAbsorbSearchObserver &&
+      typeof propertyCardCabinetAbsorbSearchObserver.disconnect === "function") {
+      propertyCardCabinetAbsorbSearchObserver.disconnect();
+    }
+  } catch (_) {}
+  propertyCardCabinetAbsorbSearchObserver = null;
+  propertyCardCabinetAbsorbSearchObserved = null;
+  try {
+    propertyCardCabinetAbsorbSearchOpenByDoc.clear();
+  } catch (_) {}
+  propertyCardCabinetAbsorbSearchFlushScheduled = false;
+}
+
+function propertyCardCabinetAbsorbTeardownSearchPanel() {
+  try {
+    propertyCardCabinetAbsorbSearchViews.clear();
+  } catch (_) {}
+  propertyCardCabinetAbsorbUnwatchSearchPanel();
+}
+
 function propertyCardCabinetAbsorbWatchSearchPanel() {
   try {
-    if (propertyCardCabinetAbsorbSearchObserverArmed === true) return;
-    const doc = typeof document !== "undefined" ? document : null;
-    if (!doc || typeof MutationObserver === "undefined") return;
-    propertyCardCabinetAbsorbSearchObserverArmed = true;
-    let lastOpen = null;
-    const observer = new MutationObserver(() => {
+    if (!propertyCardCabinetAbsorbSearchViews.size) {
+      propertyCardCabinetAbsorbUnwatchSearchPanel();
+      return;
+    }
+    const ObserverCtor = propertyCardCabinetAbsorbSearchObserverCtor();
+    if (!ObserverCtor) return;
+    const roots = propertyCardCabinetAbsorbSearchRoots();
+    if (!roots.length) return;
+    propertyCardCabinetAbsorbUnwatchSearchPanel();
+    const observer = new ObserverCtor((records) => {
       try {
-        const open = Boolean(doc.querySelector?.(".document-search-container, .cm-panel.cm-search"));
-        if (open === lastOpen) return;
-        lastOpen = open;
-        for (const view of propertyCardCabinetAbsorbOwners.keys()) {
-          try {
-            if (view && typeof view.dispatch === "function" && view.state?.selection) {
-              view.dispatch({ selection: view.state.selection });
-            }
-          } catch (_) {}
-        }
+        if (!propertyCardCabinetAbsorbSearchRecordsTouchPanel(records)) return;
+        propertyCardCabinetAbsorbScheduleSearchFlush();
       } catch (_) {}
     });
+    for (const { node, options } of roots) {
+      try {
+        observer.observe(node, options);
+      } catch (_) {}
+    }
+    propertyCardCabinetAbsorbSearchObserver = observer;
+    propertyCardCabinetAbsorbSearchObserved = roots;
+  } catch (_) {}
+}
+
+function propertyCardCabinetAbsorbScheduleSearchFlush() {
+  try {
+    if (propertyCardCabinetAbsorbSearchFlushScheduled) return;
+    propertyCardCabinetAbsorbSearchFlushScheduled = true;
+    const run = () => {
+      propertyCardCabinetAbsorbSearchFlushScheduled = false;
+      propertyCardCabinetAbsorbFlushSearchPanel();
+    };
+    let raf = null;
     try {
-      observer.observe(doc.documentElement || doc.body || doc, { childList: true, subtree: true });
+      raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : null;
+    } catch (_) {
+      raf = null;
+    }
+    if (raf) {
+      try {
+        raf(run);
+        return;
+      } catch (_) {}
+    }
+    propertyCardCabinetAbsorbDefer(run);
+  } catch (_) {
+    try {
+      propertyCardCabinetAbsorbSearchFlushScheduled = false;
     } catch (_) {}
+  }
+}
+
+function propertyCardCabinetAbsorbFlushSearchPanel() {
+  try {
+    const byDoc = new Map();
+    for (const view of propertyCardCabinetAbsorbSearchViews) {
+      try {
+        const host = view?.dom || view?.contentDOM;
+        const doc = host?.ownerDocument || (typeof document !== "undefined" ? document : null);
+        if (!doc) continue;
+        if (!byDoc.has(doc)) byDoc.set(doc, []);
+        byDoc.get(doc).push(view);
+      } catch (_) {}
+    }
+    for (const [doc, views] of byDoc) {
+      let open = false;
+      try {
+        open = Boolean(doc.querySelector?.(PROPERTY_CARD_CABINET_ABSORB_SEARCH_SELECTOR));
+      } catch (_) {
+        continue;
+      }
+      if (open === propertyCardCabinetAbsorbSearchOpenByDoc.get(doc)) continue;
+      propertyCardCabinetAbsorbSearchOpenByDoc.set(doc, open);
+      for (const view of views) {
+        try {
+          if (view && typeof view.dispatch === "function" && view.state?.selection) {
+            view.dispatch({ selection: view.state.selection });
+          }
+        } catch (_) {}
+      }
+    }
   } catch (_) {}
 }
 
@@ -160126,6 +160366,10 @@ class BobLedgerToolsOffClockLinkChipsReadingMixin {
 // Display-only reply badge after a task's mail wikilink. Owned by
 // bob-cli `docs/mail-link-marks.md`.
 
+// Note switches must not re-run the whole-vault `bob gmail list` while the
+// last settled snapshot is still fresh. Matches the bob-mail banner cache.
+const MAIL_ARCHIVE_RECEIPT_REFRESH_TTL_MS = 60000;
+
 let mailLinkMarksRefreshEffect = null;
 function ensureMailLinkMarksRefresh() {
   if (mailLinkMarksRefreshEffect) return mailLinkMarksRefreshEffect;
@@ -160269,13 +160513,17 @@ class BobLedgerToolsMailLinkMarksMixin {
       }
       this.mailArchiveReceiptRefreshTimer = null;
       this.mailArchiveReceiptSnapshotStale = true;
+      this.mailArchiveReceiptLastRefreshAt = 0;
       const register = typeof this.registerEvent === "function";
       const metadataCache = this.app && this.app.metadataCache;
       if (register && metadataCache && typeof metadataCache.on === "function") {
+        // `changed` carries the file, so the relevance filter gates the
+        // whole-vault `bob gmail list` run. `resolved` carries no file and
+        // fires after every save, so it stays unsubscribed: any real receipt
+        // change also fires `changed` (or a vault journal event) first.
         this.registerEvent(metadataCache.on("changed", (file) => {
           if (this.mailArchiveReceiptRelevantFile(file)) this.mailArchiveScheduleReceiptRefresh("metadata");
         }));
-        this.registerEvent(metadataCache.on("resolved", () => this.mailArchiveScheduleReceiptRefresh("metadata")));
       }
       const vault = this.app && this.app.vault;
       if (register && vault && typeof vault.on === "function") {
@@ -160318,7 +160566,12 @@ class BobLedgerToolsMailLinkMarksMixin {
 
   mailArchiveScheduleReceiptRefresh(reason) {
     try {
-      const explicit = reason === "startup" || reason === "activation" || reason === "sync" || reason === "undo";
+      // Note switches are the hottest trigger: serve them from the snapshot
+      // while it is fresh instead of re-running the whole-vault list.
+      if (reason === "activation" && !this.mailArchiveReceiptRefreshDue()) {
+        return;
+      }
+      const explicit = reason === "startup" || reason === "sync" || reason === "undo";
       this.mailArchiveReceiptSnapshotStale = true;
       if (!this.mailArchiveReceiptCache || typeof this.mailArchiveReceiptCache !== "object") {
         this.mailArchiveReceiptCache = mailArchiveReceiptCacheCreate();
@@ -160340,6 +160593,20 @@ class BobLedgerToolsMailLinkMarksMixin {
     }
   }
 
+  mailArchiveReceiptRefreshDue() {
+    // True when the snapshot needs a re-read: it is stale, it never loaded,
+    // or the last settled read is older than the receipt TTL. Fail-open so
+    // a clock or bookkeeping fault still refreshes. Never throws.
+    try {
+      if (this.mailArchiveReceiptSnapshotStale) return true;
+      const last = Number(this.mailArchiveReceiptLastRefreshAt) || 0;
+      if (!last) return true;
+      return Date.now() - last >= MAIL_ARCHIVE_RECEIPT_REFRESH_TTL_MS;
+    } catch (error) {
+      return true;
+    }
+  }
+
   mailArchiveRefreshReceiptSnapshot(reason) {
     try {
       this.mailArchiveSubscribeSharedApi();
@@ -160348,11 +160615,13 @@ class BobLedgerToolsMailLinkMarksMixin {
         return Promise.resolve(api.refresh())
           .then(() => {
             this.mailArchiveReceiptSnapshotStale = false;
+            this.mailArchiveReceiptLastRefreshAt = Date.now();
             this.scheduleMailLinkMarksRefresh();
             return api;
           })
           .catch(() => {
             this.mailArchiveReceiptSnapshotStale = false;
+            this.mailArchiveReceiptLastRefreshAt = Date.now();
             this.scheduleMailLinkMarksRefresh();
             return api;
           });
@@ -160372,6 +160641,7 @@ class BobLedgerToolsMailLinkMarksMixin {
         },
       )).then((cache) => {
         this.mailArchiveReceiptSnapshotStale = false;
+        this.mailArchiveReceiptLastRefreshAt = Date.now();
         this.scheduleMailLinkMarksRefresh();
         return cache;
       });
@@ -160667,6 +160937,45 @@ class BobLedgerToolsMailLinkMarksMixin {
     }
   }
 
+  refreshMailLinkMarksEditorEffects() {
+    // Both effects ride one dispatch per leaf: a single editor update cycle
+    // repaints the reply badges and the no-reply pills together instead of
+    // running the whole update pass twice back to back. Never throws.
+    try {
+      const effects = [];
+      const mail = ensureMailLinkMarksRefresh();
+      if (mail) effects.push(mail.of(null));
+      if (typeof ensureNoReplyPillsRefresh === "function") {
+        const pills = ensureNoReplyPillsRefresh();
+        if (pills) effects.push(pills.of(null));
+      }
+      return effects;
+    } catch (error) {
+      return [];
+    }
+  }
+
+  refreshMailLinkMarksEditorsCombined() {
+    try {
+      const effects = this.refreshMailLinkMarksEditorEffects();
+      if (!effects.length) return;
+      const workspace = this.app && this.app.workspace;
+      const leaves = workspace && typeof workspace.getLeavesOfType === "function"
+        ? workspace.getLeavesOfType("markdown") || []
+        : [];
+      for (const leaf of leaves) {
+        try {
+          const cm = leaf && leaf.view && leaf.view.editor && leaf.view.editor.cm;
+          if (cm && typeof cm.dispatch === "function") cm.dispatch({ effects });
+        } catch (error) {
+          continue;
+        }
+      }
+    } catch (error) {
+      // Editor refresh is best-effort.
+    }
+  }
+
   scheduleMailLinkMarksRefresh() {
     try {
       if (this.mailLinkMarksTimer !== null && this.mailLinkMarksTimer !== undefined) return;
@@ -160675,15 +160984,12 @@ class BobLedgerToolsMailLinkMarksMixin {
         : setTimeout;
       this.mailLinkMarksTimer = schedule(() => {
         this.mailLinkMarksTimer = null;
-        this.refreshMailLinkMarksEditors();
+        this.refreshMailLinkMarksEditorsCombined();
         if (typeof this.refreshMailLinkMarksReadingViews === "function") {
           this.refreshMailLinkMarksReadingViews();
         }
         if (typeof this.scheduleBlockMarksRefresh === "function") {
           this.scheduleBlockMarksRefresh();
-        }
-        if (typeof this.refreshNoReplyPillsEditors === "function") {
-          this.refreshNoReplyPillsEditors();
         }
       }, 120);
     } catch (error) {
@@ -221569,6 +221875,18 @@ module.exports.helpers = {
   bankParseDayHeading, bankScanSource, bankRecognizeRow, bankLocateDayHeading, bankDiscoverMonthPaths, bankSourceFenceLines,
   bankEnsureArgsForDay, bankAckArgsForIds, bankNormalizeAckId, bankDedupeIds, bankDecodeEnsureResponse, bankDecodeAckResponse, bankDayWaitingSnapshot, bankAckResultSummary, bankCursorDayContext, bankGuardedCheckboxPlan, bankEnterDecision, bankCategoryCompletions, bankRowBlockId, bankAckIdFromLine, BANK_CARD_HUES, BANK_CARD_HEAT_LEVELS, bankCardParseFence, bankCardValidateMonthFrontmatter, bankCardMonthHeatModel, bankCardMonthModel, bankCardDedupeIds, bankCardRecentMonths, bankCardQueueModel, bankBadgeAmount, bankBadgeCoverageText, bankBadgeModel, bankBadgePaint, bankBadgeActivate, bankBadgeExpectedBounds, bankBadgePeriodIdentityValid, bankTokenizeLine, bankTokenizeSource, bankRowPresentation, bankHeadingPresentation, bankReportDayFor, bankNaiveMathSpans, bankMathConflictSpans, bankMathDollarRanges, bankLineHasCursor, bankProtectMathInElement, bankRestoreMarkHosts, bankIsMathNode, buildBankAmountElement, buildBankChipElement, buildBankIdElement, buildBankHeadingElement, buildBankDollarElement, buildBankNoteElement, bankNoteCaptionText,
 };
+// ---- src/350a-exports-spawn-env.js ----
+// Test-facing exports for the shared bob spawn environment (mail-observer).
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    Object.assign(module.exports.helpers, {
+      isBareDateCommandValue,
+      bobSpawnWithoutBareDateCommand,
+    });
+  }
+} catch (error) {
+  // Test exports are best-effort.
+}
 // ---- src/351-exports-task-reqs.js ----
 // Task requirement recognizer helpers, exported beside the task-tag surface.
 try {
@@ -222031,6 +222349,7 @@ try {
       MAIL_ARCHIVE_CHIP_CLASS,
       MAIL_ARCHIVE_CHIP_SIDE,
       MAIL_ARCHIVE_LIST_ARGS,
+      MAIL_ARCHIVE_RECEIPT_REFRESH_TTL_MS,
       mailArchiveReceiptDatePart,
       mailArchiveReceiptIsValid,
       mailArchiveNoteIdentityFromFrontmatter,
@@ -223265,6 +223584,17 @@ try {
       propertyCardCabinetSelectionStrictlyInside,
       propertyCardCabinetAbsorbFieldReduce,
       propertyCardCabinetAbsorbFieldDecorations,
+      PROPERTY_CARD_CABINET_ABSORB_SEARCH_SELECTOR,
+      propertyCardCabinetAbsorbNodeIsSearchPanel,
+      propertyCardCabinetAbsorbSubtreeHoldsSearchPanel,
+      propertyCardCabinetAbsorbSearchRecordTouchesPanel,
+      propertyCardCabinetAbsorbSearchRecordsTouchPanel,
+      propertyCardCabinetAbsorbSearchRoots,
+      propertyCardCabinetAbsorbWatchSearchPanel,
+      propertyCardCabinetAbsorbUnwatchSearchPanel,
+      propertyCardCabinetAbsorbTeardownSearchPanel,
+      propertyCardCabinetAbsorbScheduleSearchFlush,
+      propertyCardCabinetAbsorbFlushSearchPanel,
       propertyCardCabinetAbsorbSearchPanelOpen,
       propertyCardCabinetAbsorbAtomicRanges,
       propertyCardCabinetAbsorbAtomicRangeSet,

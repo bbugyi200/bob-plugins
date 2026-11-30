@@ -76,6 +76,32 @@ function mailResolveBobPath(options = {}) {
   return { path: "bob", source: "path" };
 }
 
+// A bare `date`/`gdate` DATE value means "live clock" to bob: every clock
+// read would spawn a subprocess (the dotfiles export DATE=gdate on macOS).
+// Bob Mail never passes an explicit clock, so drop the bare command and
+// let bob read its own clock. Any other DATE value (an explicit override
+// callers set on purpose) passes through untouched. Never throws.
+function mailIsBareDateCommandValue(value) {
+  try {
+    if (typeof value !== "string") return false;
+    const text = value.trim();
+    return text === "date" || text === "gdate";
+  } catch (error) {
+    return false;
+  }
+}
+
+function mailSpawnWithoutBareDateCommand(env) {
+  try {
+    if (env && typeof env === "object" && mailIsBareDateCommandValue(env.DATE)) {
+      delete env.DATE;
+    }
+  } catch (error) {
+    // Environment cleanup is best-effort.
+  }
+  return env;
+}
+
 function mailIsGmailUrl(value) {
   const text = String(value || "").trim();
   if (!text || /\s|[<>]/.test(text)) return false;
@@ -110,6 +136,7 @@ function mailRunBob(binary, args, options = {}) {
     const parentEnv = options.env || (typeof process !== "undefined" ? process.env : {});
     const env = { ...(parentEnv || {}) };
     if (options.vaultPath) env.BOB_DIR = options.vaultPath;
+    mailSpawnWithoutBareDateCommand(env);
     runner(binary || "bob", [...args], {
       cwd: options.vaultPath || undefined,
       env,
@@ -2367,6 +2394,10 @@ try {
   mailArchiveEditorLivePreviewField = null;
 }
 
+// A settled snapshot younger than this serves note switches and shared-API
+// readers without re-running the whole-vault `bob gmail list` scan.
+const MAIL_ARCHIVE_SNAPSHOT_FRESH_MS = 60000;
+
 let mailArchiveRefreshEffect = null;
 function ensureMailArchiveRefreshEffect() {
   if (mailArchiveRefreshEffect) return mailArchiveRefreshEffect;
@@ -2466,7 +2497,9 @@ function mailArchiveApiFor(plugin) {
   try {
     return Object.freeze({
       version: MAIL_ARCHIVE_API_VERSION,
-      refresh: () => plugin.mailArchiveRefreshReceipts("api"),
+      // Routed through the scheduler so shared-API readers honor the same
+      // freshness gate as every other trigger instead of spawning at will.
+      refresh: () => plugin.mailArchiveScheduleSnapshotRefresh("api"),
       onChange: (listener) => {
         try {
           if (typeof listener !== "function") return () => false;
@@ -2514,6 +2547,7 @@ Object.assign(BobMailPlugin.prototype, {
       if (!(this.mailArchiveChangeListeners instanceof Set)) this.mailArchiveChangeListeners = new Set();
       this.mailArchiveSnapshotTimer = null;
       this.mailArchiveSnapshotExplicit = false;
+      this.mailArchiveSnapshotPending = null;
       this.mailArchiveDisplayTimer = null;
       try {
         const exposed = mailArchiveApiFor(this);
@@ -2539,8 +2573,13 @@ Object.assign(BobMailPlugin.prototype, {
       try {
         const metadataCache = this.app && this.app.metadataCache;
         if (canRegister && metadataCache && typeof metadataCache.on === "function") {
-          this.registerEvent(metadataCache.on("changed", () => this.mailArchiveScheduleSnapshotRefresh("metadata")));
-          this.registerEvent(metadataCache.on("resolved", () => this.mailArchiveScheduleSnapshotRefresh("metadata")));
+          // `changed` carries the file, so the relevance filter gates the
+          // whole-vault snapshot. `resolved` carries no file and fires after
+          // every save, so it stays unsubscribed: any real receipt change
+          // also fires `changed` (or a vault journal event) first.
+          this.registerEvent(metadataCache.on("changed", (file) => {
+            if (this.mailArchiveNoteRelevantFile(file)) this.mailArchiveScheduleSnapshotRefresh("metadata");
+          }));
         }
       } catch (error) {
         // Liveness listeners are best effort.
@@ -2610,6 +2649,15 @@ Object.assign(BobMailPlugin.prototype, {
       // Cleanup is best effort.
     }
     try {
+      const pending = this.mailArchiveSnapshotPending;
+      this.mailArchiveSnapshotPending = null;
+      if (pending && typeof pending.settle === "function") {
+        pending.settle(this.mailArchiveCache || null);
+      }
+    } catch (error) {
+      // Waiters are best effort.
+    }
+    try {
       if (this.mailArchiveDisplayTimer !== null && this.mailArchiveDisplayTimer !== undefined) {
         try {
           clearTimeout(this.mailArchiveDisplayTimer);
@@ -2644,6 +2692,28 @@ Object.assign(BobMailPlugin.prototype, {
       if (this.mailArchiveChangeListeners instanceof Set) this.mailArchiveChangeListeners.clear();
     } catch (error) {
       // Cleanup is best effort.
+    }
+  },
+
+  mailArchiveNoteRelevantFile(file) {
+    // True when a metadata change can move archive receipts: the note lives
+    // under the mail journal paths, or its frontmatter carries a Gmail thread
+    // identity. Gates the whole-vault snapshot. Never throws.
+    try {
+      const path = typeof file === "string" ? file : (file && file.path) || "";
+      if (typeof path === "string" && path &&
+        (path.startsWith("mail/") || path.indexOf(".bob/gmail") !== -1)) return true;
+      const metadataCache = this.app && this.app.metadataCache;
+      const cache = file && metadataCache && typeof metadataCache.getFileCache === "function"
+        ? metadataCache.getFileCache(file)
+        : null;
+      const frontmatter = cache && cache.frontmatter;
+      return Boolean(
+        frontmatter && typeof frontmatter === "object" &&
+        typeof frontmatter.gmail_thread_id === "string" && frontmatter.gmail_thread_id.trim(),
+      );
+    } catch (error) {
+      return false;
     }
   },
 
@@ -2694,31 +2764,81 @@ Object.assign(BobMailPlugin.prototype, {
   },
 
   mailArchiveScheduleSnapshotRefresh(reason) {
+    // Returns a promise for the settled snapshot: coalesced callers share
+    // one in-flight run, and gated callers resolve with the fresh cache.
     try {
-      const explicit = reason === "undo" || reason === "activation" || reason === "api";
+      // Only an explicit undo jumps the queue. Note switches and shared-API
+      // reads ride the freshness gate: a settled snapshot younger than the
+      // TTL serves them with a display-only repaint.
+      const explicit = reason === "undo";
       if (!explicit) {
         const cache = this.mailArchiveCache;
-        if (cache && cache.status === "ready" && Date.now() - (cache.updatedAt || 0) < 60000) {
-          this.mailArchiveScheduleDisplayRefresh();
-          return;
+        if (cache && cache.status === "ready") {
+          let age = Infinity;
+          try {
+            age = Date.now() - (cache.updatedAt || 0);
+          } catch (error) {
+            age = Infinity;
+          }
+          if (age < MAIL_ARCHIVE_SNAPSHOT_FRESH_MS) {
+            this.mailArchiveScheduleDisplayRefresh();
+            return Promise.resolve(cache);
+          }
         }
       }
-      if (this.mailArchiveSnapshotTimer !== null && this.mailArchiveSnapshotTimer !== undefined) {
+      if (this.mailArchiveSnapshotTimer === null || this.mailArchiveSnapshotTimer === undefined) {
         if (explicit) this.mailArchiveSnapshotExplicit = true;
-        return;
+        const delay = this.mailArchiveSnapshotExplicit ? 0 : 800;
+        if (!this.mailArchiveSnapshotPending || typeof this.mailArchiveSnapshotPending.promise !== "object") {
+          let settle = null;
+          const promise = new Promise((resolve) => {
+            settle = resolve;
+          });
+          this.mailArchiveSnapshotPending = { promise, settle };
+        }
+        const pending = this.mailArchiveSnapshotPending;
+        const schedule = typeof window !== "undefined" && window.setTimeout
+          ? window.setTimeout.bind(window)
+          : setTimeout;
+        this.mailArchiveSnapshotTimer = schedule(() => {
+          this.mailArchiveSnapshotTimer = null;
+          this.mailArchiveSnapshotExplicit = false;
+          this.mailArchiveSnapshotPending = null;
+          void Promise.resolve(this.mailArchiveRefreshReceipts(reason)).then(
+            (cache) => {
+              try {
+                if (pending && typeof pending.settle === "function") pending.settle(cache);
+              } catch (error) {
+                // Waiters are best effort.
+              }
+              return cache;
+            },
+            (failure) => {
+              try {
+                if (pending && typeof pending.settle === "function") {
+                  pending.settle(this.mailArchiveCache || null);
+                }
+              } catch (error) {
+                // Waiters are best effort.
+              }
+              return this.mailArchiveCache || null;
+            },
+          );
+        }, delay);
+        return this.mailArchiveSnapshotPending.promise;
       }
       if (explicit) this.mailArchiveSnapshotExplicit = true;
-      const delay = this.mailArchiveSnapshotExplicit ? 0 : 800;
-      const schedule = typeof window !== "undefined" && window.setTimeout
-        ? window.setTimeout.bind(window)
-        : setTimeout;
-      this.mailArchiveSnapshotTimer = schedule(() => {
-        this.mailArchiveSnapshotTimer = null;
-        this.mailArchiveSnapshotExplicit = false;
-        void this.mailArchiveRefreshReceipts(reason);
-      }, delay);
+      if (!this.mailArchiveSnapshotPending || typeof this.mailArchiveSnapshotPending.promise !== "object") {
+        let settle = null;
+        const promise = new Promise((resolve) => {
+          settle = resolve;
+        });
+        this.mailArchiveSnapshotPending = { promise, settle };
+      }
+      return this.mailArchiveSnapshotPending.promise;
     } catch (error) {
       // Scheduling is best effort.
+      return Promise.resolve(this.mailArchiveCache || null);
     }
   },
 
@@ -3227,6 +3347,8 @@ module.exports.helpers = {
   mailResolveBobPath,
   mailIsGmailUrl,
   mailIsOldBobError,
+  mailIsBareDateCommandValue,
+  mailSpawnWithoutBareDateCommand,
   mailRunBob,
   mailActiveMarkdownView,
   mailFrontmatter,
@@ -3268,6 +3390,7 @@ module.exports.helpers = {
   MAIL_ARCHIVE_POSTPROCESSOR_ORDER,
   MAIL_ARCHIVE_API_VERSION,
   MAIL_ARCHIVE_LIST_ARGS,
+  MAIL_ARCHIVE_SNAPSHOT_FRESH_MS,
   mailArchiveBannerDate,
   mailArchiveTrustedBannerDates,
   mailArchiveHasTrustedBanner,

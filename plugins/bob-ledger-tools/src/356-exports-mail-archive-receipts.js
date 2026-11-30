@@ -5,6 +5,7 @@ try {
       MAIL_ARCHIVE_CHIP_CLASS,
       MAIL_ARCHIVE_CHIP_SIDE,
       MAIL_ARCHIVE_LIST_ARGS,
+      MAIL_ARCHIVE_RECEIPT_REFRESH_TTL_MS,
       mailArchiveReceiptDatePart,
       mailArchiveReceiptIsValid,
       mailArchiveNoteIdentityFromFrontmatter,

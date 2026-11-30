@@ -55,6 +55,32 @@ function mailResolveBobPath(options = {}) {
   return { path: "bob", source: "path" };
 }
 
+// A bare `date`/`gdate` DATE value means "live clock" to bob: every clock
+// read would spawn a subprocess (the dotfiles export DATE=gdate on macOS).
+// Bob Mail never passes an explicit clock, so drop the bare command and
+// let bob read its own clock. Any other DATE value (an explicit override
+// callers set on purpose) passes through untouched. Never throws.
+function mailIsBareDateCommandValue(value) {
+  try {
+    if (typeof value !== "string") return false;
+    const text = value.trim();
+    return text === "date" || text === "gdate";
+  } catch (error) {
+    return false;
+  }
+}
+
+function mailSpawnWithoutBareDateCommand(env) {
+  try {
+    if (env && typeof env === "object" && mailIsBareDateCommandValue(env.DATE)) {
+      delete env.DATE;
+    }
+  } catch (error) {
+    // Environment cleanup is best-effort.
+  }
+  return env;
+}
+
 function mailIsGmailUrl(value) {
   const text = String(value || "").trim();
   if (!text || /\s|[<>]/.test(text)) return false;
@@ -89,6 +115,7 @@ function mailRunBob(binary, args, options = {}) {
     const parentEnv = options.env || (typeof process !== "undefined" ? process.env : {});
     const env = { ...(parentEnv || {}) };
     if (options.vaultPath) env.BOB_DIR = options.vaultPath;
+    mailSpawnWithoutBareDateCommand(env);
     runner(binary || "bob", [...args], {
       cwd: options.vaultPath || undefined,
       env,

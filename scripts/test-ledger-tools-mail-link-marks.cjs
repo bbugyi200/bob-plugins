@@ -491,3 +491,89 @@ test("AR Reading view paints each receipt chip under its closed task row", () =>
   assert.ok(group);
   assert.equal(group.querySelectorAll(".bob-mail-archive-chip")[0].textContent, "⤓ archived Fri, Nov 13");
 });
+
+// --- Receipt refresh gating (mail-observer) ----------------------------------
+
+test("receipt cache subscribes changed with a relevance filter, never resolved", () => {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  const events = {};
+  plugin.app = {
+    metadataCache: {
+      on(name, fn) { (events[name] ||= []).push(fn); return fn; },
+      getFileCache: () => ({}),
+    },
+    vault: { on() { return {}; } },
+    workspace: { on() { return {}; } },
+  };
+  plugin.registerEvent = (event) => event;
+  plugin.register = () => {};
+  plugin.setupMailArchiveReceiptCache();
+  clearTimeout(plugin.mailArchiveReceiptRefreshTimer);
+  plugin.mailArchiveReceiptRefreshTimer = null;
+  assert.deepEqual(Object.keys(events).sort(), ["changed"]);
+  // An unrelated save schedules no whole-vault list run.
+  events.changed[0]({ path: "notes/plain.md" });
+  assert.equal(plugin.mailArchiveReceiptRefreshTimer, null);
+  // A mail journal path schedules the coalesced refresh.
+  events.changed[0]({ path: "mail/2026/note.md" });
+  assert.notEqual(plugin.mailArchiveReceiptRefreshTimer, null);
+  clearTimeout(plugin.mailArchiveReceiptRefreshTimer);
+  plugin.mailArchiveReceiptRefreshTimer = null;
+});
+
+test("receipt refresh due honors staleness and the minute TTL", () => {
+  assert.equal(h.MAIL_ARCHIVE_RECEIPT_REFRESH_TTL_MS, 60000);
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  plugin.mailArchiveReceiptSnapshotStale = true;
+  assert.equal(plugin.mailArchiveReceiptRefreshDue(), true);
+  plugin.mailArchiveReceiptSnapshotStale = false;
+  plugin.mailArchiveReceiptLastRefreshAt = 0;
+  assert.equal(plugin.mailArchiveReceiptRefreshDue(), true);
+  plugin.mailArchiveReceiptLastRefreshAt = Date.now();
+  assert.equal(plugin.mailArchiveReceiptRefreshDue(), false);
+  plugin.mailArchiveReceiptLastRefreshAt = Date.now() - 61000;
+  assert.equal(plugin.mailArchiveReceiptRefreshDue(), true);
+});
+
+test("activation reuses a fresh snapshot instead of re-running the list", () => {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  plugin.app = {};
+  plugin.mailArchiveReceiptSnapshotStale = false;
+  plugin.mailArchiveReceiptLastRefreshAt = Date.now();
+  plugin.mailArchiveReceiptCache = h.mailArchiveReceiptCacheCreate();
+  plugin.mailArchiveScheduleReceiptRefresh("activation");
+  assert.equal(plugin.mailArchiveReceiptRefreshTimer ?? null, null);
+  assert.equal(plugin.mailArchiveReceiptSnapshotStale, false);
+  plugin.mailArchiveReceiptSnapshotStale = true;
+  plugin.mailArchiveScheduleReceiptRefresh("activation");
+  assert.notEqual(plugin.mailArchiveReceiptRefreshTimer ?? null, null);
+  clearTimeout(plugin.mailArchiveReceiptRefreshTimer);
+  plugin.mailArchiveReceiptRefreshTimer = null;
+});
+
+test("scheduled mark refresh repaints badges and pills in one editor pass", async () => {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  const dispatched = [];
+  const leaf = (id) => ({
+    view: { editor: { cm: { dispatch(tr) { dispatched.push({ id, tr }); } } } },
+  });
+  plugin.app = {
+    workspace: {
+      getLeavesOfType: (type) => (type === "markdown" ? [leaf("a"), leaf("b")] : []),
+    },
+  };
+  let blockScheduled = false;
+  plugin.scheduleBlockMarksRefresh = () => { blockScheduled = true; };
+  plugin.mailLinkMarksTimer = null;
+  plugin.scheduleMailLinkMarksRefresh();
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(blockScheduled, true, "the delayed block-marks pass is still scheduled");
+  assert.equal(dispatched.length, 2, "one dispatch per leaf");
+  for (const { tr } of dispatched) {
+    assert.ok(Array.isArray(tr.effects), "both effects ride one transaction");
+    assert.equal(tr.effects.length, 2);
+    const update = { docChanged: false, viewportChanged: false, transactions: [tr] };
+    assert.equal(plugin.mailLinkMarksShouldRebuild(update), true);
+    assert.equal(plugin.noReplyPillsShouldRebuild(update), true);
+  }
+});
