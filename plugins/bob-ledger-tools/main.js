@@ -100953,7 +100953,13 @@ function propertyCardCabinetPickToggleKind(view, kind, options = {}) {
   if (ok) {
     if (kind !== "properties" && before?.path) {
       const nowOpen = typeof options.nowOpen === "boolean" ? options.nowOpen : wasOpen !== true;
-      try { propertyCardCabinetLadderRecord(before.path, before, kind, nowOpen); } catch (_) {}
+      try {
+        propertyCardCabinetLadderRecord(before.path, before, kind, nowOpen);
+        // Keep the settle overlay only while the host has not painted this
+        // step yet. Once the DOM agrees, a later manual toggle must become
+        // the source of truth instead of inheriting this stale expectation.
+        propertyCardCabinetLadderObserve(before.path, propertyCardCabinetLadderSnapshot(view));
+      } catch (_) {}
     }
     propertyCardCabinetPickAfterToggle(view, kind, wasOpen);
   }

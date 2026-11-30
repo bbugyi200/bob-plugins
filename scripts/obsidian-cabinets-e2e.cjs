@@ -841,6 +841,14 @@ async function runCabinetFrontClickToggles(client, check) {
   await shared.setTheme(client, "light");
   await shared.collapseSidebars(client);
   await openAndSettleExpectedCard(client, spec, "live", "front click live preview");
+  await client.evaluate(`(() => {
+    const view = app.workspace.activeLeaf?.view;
+    const root = view?.contentEl?.querySelector?.(".markdown-source-view") || view?.containerEl;
+    const head = root?.querySelector?.('[data-cabinet-kind="notebooks"] .bob-cabinet-head');
+    head?.scrollIntoView?.({ block: "center", inline: "nearest" });
+    return Boolean(head);
+  })()`);
+  await sleep(100);
   const before = await client.evaluate(`(() => {
     const view = app.workspace.activeLeaf?.view;
     const editor = view?.editor;
@@ -1852,9 +1860,13 @@ async function run(args) {
       "digit zero toggles Properties", 5_000);
     keyCheck("digit-zero-toggles-properties-and-disarms", !probe.armed && probe.propertyExpanded === true, probe);
     await resetPanels(client);
-    await sendKey(client, "-"); await sendKey(client, "9");
+    await sendKey(client, "-");
+    probe = await settleProbe(client, (value) => value?.armed === true,
+      "picker armed before out-of-range digit", 5_000);
+    const armedBeforeNine = probe.armed === true;
+    await sendKey(client, "9");
     probe = await refreshProbe(client);
-    keyCheck("out-of-range-9-stays-armed", probe.armed, probe);
+    keyCheck("out-of-range-9-stays-armed", armedBeforeNine && probe.armed, { armedBeforeNine, probe });
     await sendKey(client, "Escape");
     probe = await refreshProbe(client);
     await resetPanels(client);
@@ -1876,6 +1888,7 @@ async function run(args) {
     for (let index = 0; index < 3; index += 1) {
       await sendKey(client, "-"); await sendKey(client, "-");
     }
+    await sendKey(client, "-"); await sendKey(client, "-");
     probe = await refreshProbe(client);
     keyCheck("double-dash-reopens-rung-one-after-close", !probe.armed
       && probe.panels.find((row) => row.kind === "prose")?.expanded === true, probe);

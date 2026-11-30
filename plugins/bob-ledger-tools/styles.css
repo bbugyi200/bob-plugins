@@ -476,6 +476,22 @@ a.bob-plan-ready:hover {
   display: inline-flex;
 }
 
+/* Narrow status bars keep the label and every numbered key visible. The
+   highlighted chip and on-card keycap carry the target while the compact rail
+   drops prose that cannot fit beside the status-bar controls. */
+@media (max-width: 480px) {
+  .bob-walker-footer-overlay { gap: 0.1em; }
+  .bob-walker-footer-overlay-lead,
+  .bob-walker-footer-overlay-noun,
+  .bob-walker-footer-overlay-state,
+  .bob-walker-footer-overlay-cancel { display: none; }
+  .bob-walker-footer-overlay-chip {
+    gap: 0;
+    min-width: 1.25em;
+    padding-inline: 0.1em;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bob-walker-footer-overlay,
   .bob-walker-footer-overlay-chip { transition: none; }

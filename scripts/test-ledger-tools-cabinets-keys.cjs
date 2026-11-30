@@ -296,6 +296,22 @@ test("Properties interrupts the ladder and the second dash honors its preview pr
   } finally { f.cleanup(); }
 });
 
+test("a settled keyboard step yields to a later manual cabinet toggle", () => {
+  const f = fixture(["areas", "albums"]);
+  try {
+    dashStep(f);
+    assert.equal(H.propertyCardCabinetIsOpen(f.path, "albums"), true);
+
+    f.rows.find((row) => row.kind === "albums").button.click();
+    assert.equal(H.propertyCardCabinetIsOpen(f.path, "albums"), false);
+    arm(f);
+    assert.deepEqual(f.plugin.pushes.at(-1).text.lead,
+      { key: "-", verb: "open", noun: "Albums", muted: false });
+    pressArmed(f, "-");
+    assert.equal(H.propertyCardCabinetIsOpen(f.path, "albums"), true);
+  } finally { f.cleanup(); }
+});
+
 test("other keys disarm and pass through; underscore is marked when it interrupts an arm", () => {
   const f = fixture(["areas"]);
   try {
