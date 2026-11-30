@@ -42,6 +42,7 @@ try {
       INTENTION_CARD_SLOT_FALLBACK_REASONS,
       BobLedgerToolsIntentionCardMixin,
       BobLedgerToolsIntentionCardTitleSlotMixin,
+      BobLedgerToolsIntentionCardFootMixin,
     });
   }
 } catch (_) {}

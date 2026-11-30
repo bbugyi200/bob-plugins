@@ -78,7 +78,7 @@ class BobLedgerToolsIntentionCardFootMixin {
   }
 
   intentionCardFootSignature(model, extra) {
-    return JSON.stringify([model?.signature || "", extra?.footDigest || "", extra?.footOpen === true]);
+    return JSON.stringify([model?.signature || "", extra?.footDigest || "", extra?.footOpen === true, extra?.keyLive === true]);
   }
 
   intentionCardFootHandlers(path, model) {
@@ -100,12 +100,13 @@ class BobLedgerToolsIntentionCardFootMixin {
     return propertyCardFootAdapterTrack(container, path, card, this.intentionCardFootTracked, species || undefined);
   }
 
-  intentionCardAppendFoot(card, model, doc) {
+  intentionCardAppendFoot(card, model, doc, options = {}) {
     const path = intentionCardFilePath(model?.path);
     const spec = model?.footSpec || this.intentionCardFootSpec(path, model);
+    const effectiveSpec = spec && options?.keyLive === true ? { ...spec, keyLive: true } : spec;
     const species = (model && (model.kind || model.species)) || spec?.species || spec?.kind || "";
     return propertyCardFootAdapterAppend(
-      card, path, doc, spec, this.intentionCardFootHandlers(path, model), this.intentionCardFootPendingScroll,
+      card, path, doc, effectiveSpec, this.intentionCardFootHandlers(path, model), this.intentionCardFootPendingScroll,
       { species: species || undefined },
     );
   }

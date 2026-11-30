@@ -120,6 +120,9 @@ function propertyCardCabinetRenamePath(oldPath, newPath) {
   const from = propertyCardCabinetPath(oldPath);
   const to = propertyCardCabinetPath(newPath);
   if (!from || !to || from === to) return false;
+  try {
+    if (typeof propertyCardCabinetLadderRenamePath === "function") propertyCardCabinetLadderRenamePath(from, to);
+  } catch (_) {}
   const prefix = `${from}\u0000`;
   for (const [key, value] of Array.from(propertyCardCabinetOpenStates.entries())) {
     if (!key.startsWith(prefix)) continue;
@@ -140,6 +143,9 @@ function propertyCardCabinetRenamePath(oldPath, newPath) {
 function propertyCardCabinetReleasePath(path) {
   const normalized = propertyCardCabinetPath(path);
   if (!normalized) return false;
+  try {
+    if (typeof propertyCardCabinetLadderForget === "function") propertyCardCabinetLadderForget(normalized);
+  } catch (_) {}
   const prefix = `${normalized}\u0000`;
   for (const key of Array.from(propertyCardCabinetOpenStates.keys())) {
     if (key.startsWith(prefix)) propertyCardCabinetOpenStates.delete(key);

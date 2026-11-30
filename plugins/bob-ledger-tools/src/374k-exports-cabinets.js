@@ -75,6 +75,15 @@ try {
       propertyCardCabinetPickDisarmPick,
       propertyCardCabinetPickOnCaptureKey,
       propertyCardCabinetPickReleasePlugin,
+      PROPERTY_CARD_CABINET_LADDER_SETTLE_MS,
+      propertyCardCabinetLadderSnapshot,
+      propertyCardCabinetLadderPlan,
+      propertyCardCabinetLadderObserve,
+      propertyCardCabinetLadderRecord,
+      propertyCardCabinetLadderEffective,
+      propertyCardCabinetLadderForget,
+      propertyCardCabinetLadderRenamePath,
+      propertyCardCabinetLadderResetForTests,
     });
   }
 } catch (_) {}

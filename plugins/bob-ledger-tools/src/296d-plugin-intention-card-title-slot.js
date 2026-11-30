@@ -227,10 +227,13 @@ class BobLedgerToolsIntentionCardTitleSlotMixin {
     const model = prepared?.model || null;
     const path = intentionCardFilePath(options.path);
     if (!scope || !path || !model) return null;
+    const keyLive = mode === "live"
+      && typeof propertyCardFoldKeyLive === "function"
+      && propertyCardFoldKeyLive(this, "live-preview") === true;
     const extra = typeof this.intentionCardFootExtra === "function" ? this.intentionCardFootExtra(path, model) : null;
     if (extra?.footSpec) model.footSpec = extra.footSpec;
     const signature = typeof this.intentionCardFootSignature === "function"
-      ? this.intentionCardFootSignature(model, extra)
+      ? this.intentionCardFootSignature(model, { ...extra, keyLive })
       : model.signature;
     const map = this.intentionCardSlotMap();
     const existing = map.get(scope) || null;
@@ -266,7 +269,7 @@ class BobLedgerToolsIntentionCardTitleSlotMixin {
       && (typeof propertyCardTitleSlotFor !== "function" || Boolean(propertyCardTitleSlotFor(scope)));
     if (available) {
       const doc = scope.ownerDocument || (typeof document !== "undefined" ? document : null);
-      entry.node = intentionCardBuildDom(model, this, doc);
+      entry.node = intentionCardBuildDom(model, this, doc, { keyLive });
       if (entry.node) {
         try {
           release = propertyCardMountInTitleSlot(scope, entry.node, {
@@ -403,8 +406,11 @@ class BobLedgerToolsIntentionCardTitleSlotMixin {
     const model = prepared.model;
     const extra = typeof plugin.intentionCardFootExtra === "function" ? plugin.intentionCardFootExtra(path, model) : null;
     if (extra?.footSpec) model.footSpec = extra.footSpec;
+    const fallbackKeyLive = typeof propertyCardFoldKeyLive === "function"
+      && propertyCardFoldKeyLive(plugin, "live-preview") === true;
     const signature = JSON.stringify([
       path, anchor.offset, anchor.side, model.signature, extra?.footDigest || "", extra?.footOpen === true,
+      fallbackKeyLive === true,
     ]);
     // Built lazily: CodeMirror discards an equal widget without toDOM, and
     // destroy() unloads the card's render component with its DOM.
@@ -412,7 +418,7 @@ class BobLedgerToolsIntentionCardTitleSlotMixin {
       constructor() { super(); this.signature = signature; this.path = path; }
       eq(other) { return other?.signature === signature && other?.path === path; }
       toDOM() {
-        const element = intentionCardBuildDom(model, plugin, doc) || doc.createElement("span");
+        const element = intentionCardBuildDom(model, plugin, doc, { keyLive: fallbackKeyLive }) || doc.createElement("span");
         element.setAttribute("data-cm-widget", "true");
         plugin.intentionCardCommitKeys(view.dom, path, model);
         try { plugin.intentionCardTrackFoot?.(view.dom, path, element); } catch (_) {}

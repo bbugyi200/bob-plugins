@@ -279,7 +279,7 @@ function intentionCardDomRail(model, plugin, doc) {
 // The day or period card: kit title block, then the content bands (each
 // behind its existing gate), the set-intentions ghost, the cabinet stack,
 // and the rail docked as the card's floor.
-function intentionCardBuildDom(model, plugin, doc) {
+function intentionCardBuildDom(model, plugin, doc, options = {}) {
   if (!model || !doc) return null;
   const card = intentionCardDomEl(doc, "section", "bob-property-card bob-intention-card");
   if (!card) return null;
@@ -368,7 +368,7 @@ function intentionCardBuildDom(model, plugin, doc) {
   if (ghost) card.appendChild(ghost);
 
   if (plugin && typeof plugin.intentionCardAppendFoot === "function") {
-    try { plugin.intentionCardAppendFoot(card, model, doc); } catch (_) {}
+    try { plugin.intentionCardAppendFoot(card, model, doc, options); } catch (_) {}
   }
   const rail = intentionCardDomRail(model, plugin, doc);
   if (rail) {

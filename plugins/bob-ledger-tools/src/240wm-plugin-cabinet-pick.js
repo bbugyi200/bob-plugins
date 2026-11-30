@@ -50,6 +50,7 @@ function propertyCardCabinetPickSnapshotForTests() {
 
 function propertyCardCabinetPickResetForTests() {
   try { propertyCardCabinetPickDisarmPick({ silent: true }); } catch (_) {}
+  try { delete propertyCardCabinetPickState._workspaceHandlers; } catch (_) {}
   propertyCardCabinetPickState.active = false;
   propertyCardCabinetPickState.view = null;
   propertyCardCabinetPickState.plugin = null;
@@ -357,6 +358,7 @@ function propertyCardCabinetPickDisarmPick(options = {}) {
   } catch (_) {}
   propertyCardCabinetPickState.workspaceRefs = [];
   propertyCardCabinetPickState.workspaceOffs = [];
+  try { delete propertyCardCabinetPickState._workspaceHandlers; } catch (_) {}
   try { propertyCardCabinetPickPopScope(plugin); } catch (_) {}
   try {
     if (stack && propertyCardCabinetPickState.overlayPushed !== true) {
@@ -399,23 +401,20 @@ function propertyCardCabinetPickRegisterWorkspaceDisarm(plugin) {
   for (const name of events) {
     try {
       const ref = workspace.on(name, () => propertyCardCabinetPickDisarmPick({ silent: true }));
+      if (!ref) continue;
       propertyCardCabinetPickState.workspaceRefs.push(ref);
-      if (typeof workspace.off === "function") {
-        const handler = () => {};
-        void handler;
+      if (typeof workspace.offref === "function") {
         propertyCardCabinetPickState.workspaceOffs.push(() => {
-          try { workspace.off(name, propertyCardCabinetPickState._workspaceHandlers?.[name]); } catch (_) {}
+          try { workspace.offref(ref); } catch (_) {}
         });
-      } else if (ref && typeof ref.off === "function") {
+      } else if (typeof ref.off === "function") {
         propertyCardCabinetPickState.workspaceOffs.push(() => { try { ref.off(); } catch (_) {} });
       } else if (typeof plugin.registerEvent === "function") {
         try { plugin.registerEvent(ref); } catch (_) {}
       }
     } catch (_) {}
   }
-  if (!propertyCardCabinetPickState._workspaceHandlers) {
-    try { propertyCardCabinetPickState._workspaceHandlers = {}; } catch (_) {}
-  }
+  try { delete propertyCardCabinetPickState._workspaceHandlers; } catch (_) {}
   if (typeof plugin.register === "function" && propertyCardCabinetPickState.unloadRelease == null) {
     try {
       let released = false;
