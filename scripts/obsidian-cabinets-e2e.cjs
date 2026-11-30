@@ -327,11 +327,19 @@ function cabinetProbeSource(leafId = null) {
         const rect = part.getBoundingClientRect();
         return { text: String(part.textContent || ""), left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width) };
       };
+      const visible = (part) => {
+        for (let current = part; current && current !== node; current = current.parentElement) {
+          const style = getComputedStyle(current);
+          if (style.display === "none" || style.visibility === "hidden") return false;
+        }
+        const rect = part.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      };
       const cancel = node.querySelector(".bob-walker-footer-overlay-cancel");
       return {
         width: Math.round(node.getBoundingClientRect().width), viewport: window.innerWidth,
         whole: [node.querySelector(".bob-walker-footer-overlay-label"), ...node.querySelectorAll(".bob-walker-footer-overlay-key")]
-          .filter(Boolean).map(box),
+          .filter((part) => part && visible(part)).map(box),
         cancelShown: Boolean(cancel && getComputedStyle(cancel).display !== "none"),
       };
     })(),
@@ -1860,6 +1868,10 @@ async function run(args) {
       "digit zero toggles Properties", 5_000);
     keyCheck("digit-zero-toggles-properties-and-disarms", !probe.armed && probe.propertyExpanded === true, probe);
     await resetPanels(client);
+    // The previous accepted keys included Vim pass-through input. Put the
+    // editor back in Normal mode before checking that an invalid digit leaves
+    // a newly armed cabinet picker active.
+    await sendKey(client, "Escape");
     await sendKey(client, "-");
     probe = await settleProbe(client, (value) => value?.armed === true,
       "picker armed before out-of-range digit", 5_000);
