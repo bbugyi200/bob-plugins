@@ -224,9 +224,9 @@ test("the foot assembles one ordered stack with accessible lazy, reusable provid
   assert.equal(panels[1].querySelector(".bob-cabinet-drawer-inner").getAttribute("inert"), "");
   const propertyButton = panels[2].querySelector(".bob-cabinet-toggle");
   assert.equal(propertyButton.getAttribute("aria-expanded"), "false");
-  assert.equal(propertyButton.getAttribute("aria-keyshortcuts"), "_");
+  assert.equal(propertyButton.getAttribute("aria-keyshortcuts"), "-0");
   assert.equal(panels[2].querySelector(".bob-cabinet-meta").textContent, "Created 2026-11-27");
-  assert.equal(panels[2].querySelector(".bob-cabinet-keycap").textContent, "_");
+  assert.equal(panels[2].querySelector(".bob-cabinet-keycap").textContent, "-0");
   assert.equal(builds, 0, "a closed content cabinet has no body work");
   assert.equal(applies, 1);
   assert.equal(H.propertyCardCabinetPaintPick(first.stack, H.propertyCardCabinetNumbering(["areas", "schema"])), true);
@@ -236,8 +236,9 @@ test("the foot assembles one ordered stack with accessible lazy, reusable provid
   assert.equal(rows.properties.open, false);
   assert.equal(panels[0].querySelector(".bob-cabinet-keycap").textContent, "2");
   assert.equal(panels[1].querySelector(".bob-cabinet-keycap").textContent, "1");
-  assert.equal(panels[2].querySelector(".bob-cabinet-keycap").textContent, "_");
+  assert.equal(panels[2].querySelector(".bob-cabinet-keycap").textContent, "0");
   H.propertyCardCabinetPaintPick(first.stack, null);
+  assert.equal(panels[2].querySelector(".bob-cabinet-keycap").textContent, "-0");
   assert.equal(panels[0].querySelector(".bob-cabinet-keycap").textContent, "-2");
 
   H.propertyCardCabinetSetOpen(path, "areas", true);
@@ -545,13 +546,13 @@ test("fold paint next and rest-key numbered option leave no stray attributes", (
     const numbering = H.propertyCardCabinetNumbering(["records"]);
     const recordsKey = stack.querySelector('[data-cabinet-kind="records"]').querySelector("[data-cabinet-keycap]");
     const propertiesKey = stack.querySelector('[data-cabinet-kind="properties"]').querySelector("[data-cabinet-keycap]");
-    assert.equal(recordsKey.getAttribute("data-cabinet-rest-key"), "-");
+    assert.equal(recordsKey.getAttribute("data-cabinet-rest-key"), "-1");
     H.propertyCardCabinetPaintRestKeys(stack, numbering, true, { numbered: true });
     assert.equal(recordsKey.getAttribute("data-cabinet-rest-key"), "-1");
     assert.equal(propertiesKey.getAttribute("data-cabinet-rest-key"), "-0");
     H.propertyCardCabinetPaintRestKeys(stack, numbering, true);
-    assert.equal(recordsKey.getAttribute("data-cabinet-rest-key"), "-");
-    assert.equal(propertiesKey.getAttribute("data-cabinet-rest-key"), "_");
+    assert.equal(recordsKey.getAttribute("data-cabinet-rest-key"), "-1");
+    assert.equal(propertiesKey.getAttribute("data-cabinet-rest-key"), "-0");
   } finally {
     unregister();
     H.propertyCardCabinetStateResetForTests();

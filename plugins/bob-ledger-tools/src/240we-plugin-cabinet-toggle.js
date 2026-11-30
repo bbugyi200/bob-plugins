@@ -6,9 +6,13 @@ function propertyCardCabinetToggle(view, kind) {
     const collected = propertyCardCabinetsInView(view);
     if (!collected?.path) return false;
     if (kind === "properties") {
-      if (!collected.properties || typeof propertyCardToggleProperties !== "function") return false;
+      if (typeof propertyCardCanToggleProperties !== "function"
+        || propertyCardCanToggleProperties(view) !== true
+        || typeof propertyCardToggleProperties !== "function") return false;
       return propertyCardToggleProperties(view) === true;
     }
+    if (kind === "details") return typeof propertyCardToggleDetails === "function"
+      && propertyCardToggleDetails(view) === true;
     const extra = collected.extras.find((row) => row.kind === kind);
     const spec = PROPERTY_CARD_CABINET_KINDS[kind];
     if (!extra || !spec) return false;

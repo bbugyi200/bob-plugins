@@ -1310,19 +1310,23 @@ async function run(args) {
         vim: vim ? (vim.insertMode ? "insert" : vim.visualMode ? "visual" : "normal") : "missing",
         line, text };
     })()`);
-    const foldDispatch = { key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189 };
-    await dispatchTrustedKey(client, foldDispatch);
+    const dashDispatch = { key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189 };
+    const stepCabinet = async () => {
+      await dispatchTrustedKey(client, dashDispatch);
+      await dispatchTrustedKey(client, dashDispatch);
+    };
+    await stepCabinet();
     const foldedByKey = await waitFor(client, `(() => {
       const view = window.app.workspace.activeLeaf.view;
       return view.containerEl.querySelector(".bob-album-schema-summary")?.getAttribute("aria-expanded") || null;
-    })()`, (value) => value === "false", "album Schema collapsed by bare _");
-    await dispatchTrustedKey(client, foldDispatch);
+    })()`, (value) => value === "false", "album Schema collapsed by --");
+    await stepCabinet();
     const expandedByKey = await waitFor(client, `(() => {
       const view = window.app.workspace.activeLeaf.view;
       const summary = view.containerEl.querySelector(".bob-album-schema-summary");
       return { expanded: summary?.getAttribute("aria-expanded") || null,
         focusedInEditor: Boolean(document.activeElement?.closest?.(".cm-editor")) };
-    })()`, (value) => value?.expanded === "true", "album Schema expanded by bare _");
+    })()`, (value) => value?.expanded === "true", "album Schema expanded by --");
     const motionCount = await client.evaluate(`(() => {
       const view = window.app.workspace.activeLeaf.view;
       const editor = view.editor;
@@ -1330,7 +1334,7 @@ async function run(args) {
       return { before, text: editor.getValue() };
     })()`);
     await dispatchTrustedKey(client, { key: "2", code: "Digit2", windowsVirtualKeyCode: 50, nativeVirtualKeyCode: 50 });
-    await dispatchTrustedKey(client, foldDispatch);
+    await dispatchTrustedKey(client, dashDispatch);
     const countedMotion = await client.evaluate(`(() => {
       const view = window.app.workspace.activeLeaf.view;
       return { line: view.editor.getCursor().line,
@@ -1357,7 +1361,7 @@ async function run(args) {
         prefixRepeat: input?.prefixRepeat ?? null, motionRepeat: input?.motionRepeat ?? null,
         mode: vim?.insertMode ? "insert" : vim?.visualMode ? "visual" : "normal" };
     })()`);
-    await dispatchTrustedKey(client, foldDispatch);
+    await dispatchTrustedKey(client, dashDispatch);
     const deleteMotion = await client.evaluate(`(() => {
       const view = window.app.workspace.activeLeaf.view;
       const vim = view.editor?.cm?.cm?.state?.vim;
@@ -1388,26 +1392,30 @@ async function run(args) {
       const command = "bob-ledger-tools:toggle-card-details";
       const result = window.app.commands.executeCommandById(command);
       const view = window.app.workspace.activeLeaf.view;
+      const plugin = window.app.plugins.plugins["bob-ledger-tools"];
       const scope = view.previewMode?.containerEl || view.containerEl.querySelector(".markdown-preview-view");
       const summary = scope?.querySelector(".bob-album-schema-summary");
       return { result, expanded: summary?.getAttribute("aria-expanded") || null,
-        keycap: Boolean(summary?.querySelector(".bob-property-card-fold-keycap")) };
+        keycap: Boolean(summary?.querySelector(".bob-property-card-fold-keycap")),
+        armed: plugin?.propertyCardCabinetPickActive?.() === true };
     })()`);
     const readingSummaryExpr = `(() => {
       const view = window.app.workspace.activeLeaf.view;
       const scope = view.previewMode?.containerEl || view.containerEl.querySelector(".markdown-preview-view");
       return scope?.querySelector(".bob-album-schema-summary") || null;
     })()`;
+    await dispatchTrustedKey(client, { key: "1", code: "Digit1", windowsVirtualKeyCode: 49, nativeVirtualKeyCode: 49 });
     const readingCommandClosed = await waitFor(client, `(() => (${readingSummaryExpr})?.getAttribute("aria-expanded") || null)()`,
-      (value) => value === "false", "Toggle card details in Reading");
+      (value) => value === "false", "Pick card cabinet, then choose Schema in Reading");
     const readingCommandAfterClose = await client.evaluate(`(() => {
       const summary = (${readingSummaryExpr});
       return { expanded: summary?.getAttribute("aria-expanded") || null,
         keycap: Boolean(summary?.querySelector(".bob-property-card-fold-keycap")) };
     })()`);
     await client.evaluate('window.app.commands.executeCommandById("bob-ledger-tools:toggle-card-details")');
+    await dispatchTrustedKey(client, { key: "1", code: "Digit1", windowsVirtualKeyCode: 49, nativeVirtualKeyCode: 49 });
     const readingCommandOpen = await waitFor(client, `(() => (${readingSummaryExpr})?.getAttribute("aria-expanded") || null)()`,
-      (value) => value === "true", "Toggle card details opens in Reading");
+      (value) => value === "true", "Pick card cabinet opens Schema in Reading");
     record("fold-command-reading", readingCommandClosed === "false" && readingCommandOpen === "true" && readingCommandAfterClose?.keycap === false,
       JSON.stringify({ readingCommandState, readingCommandClosed, readingCommandAfterClose, readingCommandOpen }));
     await client.evaluate(`window.app.vault.setConfig("vimMode", ${JSON.stringify(priorVimMode === true)})`);

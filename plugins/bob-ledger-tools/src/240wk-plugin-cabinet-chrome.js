@@ -204,12 +204,19 @@ function propertyCardCabinetBuildHead(doc, spec = {}) {
 function propertyCardCabinetClearNext(root) {
   if (!root) return false;
   try {
-    for (const node of Array.from(root.querySelectorAll?.("[data-cabinet-next]") || [])) {
-      node.removeAttribute?.("data-cabinet-next");
-    }
-    for (const node of Array.from(root.querySelectorAll?.(".bob-cabinet-next") || [])) {
-      try { node.remove?.(); } catch (_) {
-        node.parentNode?.removeChild?.(node);
+    const roots = Array.isArray(root) ? root.filter(Boolean) : [root];
+    for (const nodeRoot of roots) {
+      const targets = [];
+      if (nodeRoot.matches?.("[data-cabinet-next]")) targets.push(nodeRoot);
+      targets.push(...Array.from(nodeRoot.querySelectorAll?.("[data-cabinet-next]") || []));
+      for (const node of targets) node.removeAttribute?.("data-cabinet-next");
+      const tags = [];
+      if (nodeRoot.matches?.(".bob-cabinet-next")) tags.push(nodeRoot);
+      tags.push(...Array.from(nodeRoot.querySelectorAll?.(".bob-cabinet-next") || []));
+      for (const node of tags) {
+        try { node.remove?.(); } catch (_) {
+          node.parentNode?.removeChild?.(node);
+        }
       }
     }
     return true;
@@ -270,20 +277,21 @@ function propertyCardFoldPaintNext(control, verb) {
 }
 
 function propertyCardCabinetPaintPickSpec(armed) {
-  if (armed == null) return { armed: false, numbering: [], propertiesKey: "_", target: null };
+  if (armed == null) return { armed: false, numbering: [], propertiesKey: "0", target: null, detailsControl: null };
   if (Array.isArray(armed)) {
     return {
       armed: armed.length > 0,
       numbering: armed,
-      propertiesKey: "_",
+      propertiesKey: "0",
       target: null,
+      detailsControl: null,
     };
   }
   if (typeof armed === "object") {
     const numbering = Array.isArray(armed.numbering) ? armed.numbering : [];
     const propertiesKey = armed.propertiesKey != null && armed.propertiesKey !== ""
       ? String(armed.propertiesKey)
-      : "_";
+      : "0";
     const raw = armed.target && typeof armed.target === "object" ? armed.target : null;
     const verb = raw && (raw.verb === "open" || raw.verb === "close") ? raw.verb : null;
     const kind = raw && typeof raw.kind === "string" && raw.kind ? raw.kind : null;
@@ -292,9 +300,10 @@ function propertyCardCabinetPaintPickSpec(armed) {
       numbering,
       propertiesKey,
       target: verb && kind ? { kind, verb } : null,
+      detailsControl: armed.detailsControl || null,
     };
   }
-  return { armed: false, numbering: [], propertiesKey: "_", target: null };
+  return { armed: false, numbering: [], propertiesKey: "0", target: null, detailsControl: null };
 }
 
 // Called by the armed-pick UI. `armed` is either the bottom-up array from
@@ -305,10 +314,25 @@ function propertyCardCabinetPaintPick(stack, armed) {
   const spec = propertyCardCabinetPaintPickSpec(armed);
   try {
     propertyCardCabinetClearNext(stack);
-    if (spec.armed) stack.setAttribute("data-cabinet-pick", "armed");
-    else stack.removeAttribute?.("data-cabinet-pick");
+    const roots = Array.isArray(stack) ? stack.filter(Boolean) : [stack];
+    for (const root of roots) {
+      if (spec.armed) root.setAttribute?.("data-cabinet-pick", "armed");
+      else root.removeAttribute?.("data-cabinet-pick");
+    }
     const numbers = new Map(spec.numbering.map((row) => [row?.kind, row?.number]));
-    const panels = Array.from(stack.querySelectorAll?.("[data-cabinet-kind]") || []);
+    const panels = [];
+    const seen = new Set();
+    for (const root of roots) {
+      if (root.matches?.("[data-cabinet-kind]") && !seen.has(root)) {
+        seen.add(root);
+        panels.push(root);
+      }
+      for (const panel of Array.from(root.querySelectorAll?.("[data-cabinet-kind]") || [])) {
+        if (seen.has(panel)) continue;
+        seen.add(panel);
+        panels.push(panel);
+      }
+    }
     for (const panel of panels) {
       const kind = panel.getAttribute?.("data-cabinet-kind") || "";
       const keycap = panel.querySelector?.("[data-cabinet-keycap]");
@@ -327,9 +351,15 @@ function propertyCardCabinetPaintPick(stack, armed) {
       if (spec.target && spec.target.kind === kind) {
         panel.setAttribute("data-cabinet-next", spec.target.verb);
         const trail = keycap.parentNode || keycap.parentElement || panel;
-        const doc = panel.ownerDocument || keycap.ownerDocument || stack.ownerDocument;
+        const doc = panel.ownerDocument || keycap.ownerDocument || roots[0]?.ownerDocument;
         propertyCardCabinetInsertNextTag(trail, keycap, spec.target.verb, doc);
       }
+    }
+    if (spec.detailsControl && typeof propertyCardFoldPaintNext === "function") {
+      propertyCardFoldPaintNext(
+        spec.detailsControl,
+        spec.target?.kind === "details" ? spec.target.verb : null,
+      );
     }
     return true;
   } catch (_) {
@@ -337,9 +367,8 @@ function propertyCardCabinetPaintPick(stack, armed) {
   }
 }
 
-function propertyCardCabinetPaintRestKeys(stack, numbering, keyLive, options = {}) {
+function propertyCardCabinetPaintRestKeys(stack, numbering, keyLive) {
   if (!stack) return false;
-  const numbered = Boolean(options && options.numbered === true);
   try {
     const numbers = new Map((Array.isArray(numbering) ? numbering : []).map((row) => [row?.kind, row?.number]));
     for (const panel of Array.from(stack.querySelectorAll?.("[data-cabinet-kind]") || [])) {
@@ -348,10 +377,8 @@ function propertyCardCabinetPaintRestKeys(stack, numbering, keyLive, options = {
       if (!keycap) continue;
       let rest = null;
       if (kind === "properties") {
-        rest = numbered ? "-0" : "_";
-      } else if (numbered && numbers.has(kind)) {
-        rest = `-${numbers.get(kind)}`;
-      } else if (numbers.size > 1 && numbers.has(kind)) {
+        rest = "-0";
+      } else if (numbers.has(kind)) {
         rest = `-${numbers.get(kind)}`;
       } else {
         rest = "-";
@@ -414,8 +441,8 @@ function propertyCardFootBuildCabinetEl(doc, spec = {}) {
     const head = propertyCardCabinetBuildHead(doc, {
       kind: "properties", foldKind: "properties", path, bodyId: drawerId,
       noun: "Properties", summary: String(count), open, keyLive: options.keyLive === true,
-      restKey: "_", className: PROPERTY_CARD_FOOT_CLASS + "-disclosure",
-      tooltip: "Toggle properties (_)",
+      restKey: "-0", className: PROPERTY_CARD_FOOT_CLASS + "-disclosure",
+      tooltip: "Toggle properties (-0)",
       ariaLabel: `Toggle properties, ${count} ${count === 1 ? "property" : "properties"}`,
       meta: stamp?.text || "",
       metaClass: stamp?.state === "invalid" ? "bob-property-card-foot-stamp is-invalid" : "bob-property-card-foot-stamp",

@@ -478,8 +478,8 @@ test("cabinet paint, toggle, pick, cancel, and the footer overlay never write or
   assert.equal(H.propertyCardCabinetIsOpen(path, "albums"), true, "1 is the bottom extra");
   ({ stack } = paint());
 
-  // Cancel: Esc, q, and Ctrl+[ disarm without toggling anything; `_` picks
-  // Properties.
+  // Cancel: Esc, q, and Ctrl+[ disarm without toggling anything; `0` picks
+  // Properties from the armed chooser.
   for (const event of [passiveKey("Escape"), passiveKey("q"), passiveKey("[", { ctrlKey: true, code: "BracketLeft" })]) {
     assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
     assert.equal(H.propertyCardCabinetPickActive(), true);
@@ -490,9 +490,9 @@ test("cabinet paint, toggle, pick, cancel, and the footer overlay never write or
   assert.equal(H.propertyCardCabinetIsOpen(path, "areas"), false);
   assert.equal(H.propertyCardCabinetIsOpen(path, "albums"), true);
   assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
-  H.propertyCardCabinetPickOnCaptureKey(passiveKey("_"));
+  H.propertyCardCabinetPickOnCaptureKey(passiveKey("0"));
   assert.equal(H.propertyCardCabinetPickActive(), false);
-  assert.equal(H.propertyCardFootIsOpen(path), true, "_ toggles the Properties cabinet");
+  assert.equal(H.propertyCardFootIsOpen(path), true, "0 toggles the Properties cabinet");
   paint();
 
   assert.deepEqual(sideEffects, { writes: 0, spawns: 0 });

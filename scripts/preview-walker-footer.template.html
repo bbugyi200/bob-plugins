@@ -664,20 +664,20 @@
         ledger.walkerFooterOverlayPaintText(overlay, payload);
         return overlay;
       };
-      const legacyPayload = {
+      const noOtherPayload = {
         kind: "cabinets",
         label: "▤ Cabinets",
-        lead: null,
+        lead: { key: "-", verb: "no other cabinets", noun: "", muted: true },
         chips: [
+          { key: "0", noun: "Properties", state: "closed", target: null, role: "properties" },
           { key: "1", noun: "Areas", state: "closed", target: null, role: "rung" },
           { key: "2", noun: "Projects", state: "closed", target: null, role: "rung" },
           { key: "3", noun: "Notebooks", state: "closed", target: null, role: "rung" },
           { key: "4", noun: "Albums", state: "closed", target: null, role: "rung" },
-          { key: "_", noun: "Properties", state: "closed", target: null, role: "properties" },
         ],
         cancel: "esc",
-        text: "▤ Cabinets   1 Areas ▸ · 2 Projects ▸ · 3 Notebooks ▸ · 4 Albums ▸   _ Properties   esc",
-        announce: "Cabinets: 1 Areas, 2 Projects, 3 Notebooks, 4 Albums. Press a number, or Escape to cancel.",
+        text: "▤ Cabinets   [-] no other cabinets   0 Properties ▸ · 1 Areas ▸ · 2 Projects ▸ · 3 Notebooks ▸ · 4 Albums ▸   esc",
+        announce: "Cabinets. Minus: no other cabinets. 0 Properties, closed. 1 Areas, closed. 2 Projects, closed. 3 Notebooks, closed. 4 Albums, closed. Escape cancels.",
       };
       const openLeadPayload = {
         kind: "cabinets",
@@ -733,7 +733,7 @@
         text: "▤ Cabinets   [-] no other cabinets   0 Properties   esc",
         announce: "Cabinets. No other cabinets. 0 Properties, closed. Escape cancels.",
       };
-      const cabinetOverlay = paintCabinet("Cabinet pick overlay at 420 px", 420, legacyPayload);
+      const cabinetOverlay = paintCabinet("Cabinet pick overlay at 420 px", 420, noOtherPayload);
       const openLeadOverlay = paintCabinet("Cabinet overlay: open lead", 700, openLeadPayload);
       const closeLeadOverlay = paintCabinet("Cabinet overlay: close lead", 700, closeLeadPayload);
       const propertiesTargetOverlay = paintCabinet("Cabinet overlay: Properties target", 700, propertiesTargetPayload);

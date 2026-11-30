@@ -49,7 +49,9 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Open Stats | `open-stats` | — |
 | Open this week's note | `open-this-weeks-note` | — |
 | Open today's daily note | `open-today-daily-note` | — |
+| Pick card cabinet | `toggle-card-details` | — |
 | Reflect on yesterday | `reflect-on-yesterday` | — |
+| Step card cabinets | `step-card-cabinets` | — |
 | Toggle Day stats | `toggle-day-stats` | — |
 | Toggle Gmail sync on daily-note creation | `toggle-gmail-sync-on-create` | — |
 | Toggle Google Calendar sync on daily-note creation | `toggle-gcal-sync-on-create` | — |
@@ -64,7 +66,6 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Toggle bank marks | `toggle-bank-marks` | — |
 | Toggle blocked-reason marks | `toggle-block-marks` | — |
 | Toggle calendar event painting | `toggle-calendar-event-painting` | — |
-| Toggle card details | `toggle-card-details` | — |
 | Toggle card properties | `toggle-card-properties` | — |
 | Toggle dependency chips | `toggle-dependency-chips` | — |
 | Toggle inherited task types | `toggle-inherited-task-types` | — |

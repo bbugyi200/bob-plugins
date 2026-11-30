@@ -709,24 +709,25 @@ async function run(args) {
       })()`);
       await focusLivePreviewEditor();
       report.probes.vimFocus = await vimDiagnostics();
-      appendCapturedCheck(report, "underscore-editor-focus-ready", report.probes.vimFocus.inEditor === true, report.probes.vimFocus);
+      appendCapturedCheck(report, "minus-zero-editor-focus-ready", report.probes.vimFocus.inEditor === true, report.probes.vimFocus);
       const cursorBefore = await client.evaluate(`(() => { const el = document.activeElement; return el ? { tag: el.tagName, cls: String(el.className || "").slice(0, 200) } : null; })()`);
       const selectionBefore = await client.evaluate(`(() => { const sel = window.getSelection?.(); return sel ? { text: String(sel.toString()).slice(0, 200), ranges: sel.rangeCount } : null; })()`);
-      let underscoreOpened = false;
-      for (let attempt = 1; attempt <= 3 && !underscoreOpened; attempt += 1) {
-        await checkNoSpawnDelta("underscore-toggle-spawns-nothing-attempt-" + attempt, async () => {
-          await vimKey(client, { key: "_", modifiers: 8 });
+      let propertiesOpened = false;
+      for (let attempt = 1; attempt <= 3 && !propertiesOpened; attempt += 1) {
+        await checkNoSpawnDelta("minus-zero-toggle-spawns-nothing-attempt-" + attempt, async () => {
+          await vimKey(client, { key: "-" });
+          await vimKey(client, { key: "0" });
         });
         try {
-          state = await waitFor(client, lib.probeFootSource("eat/corner-bistro.md"), (value) => value?.foot?.ariaExpanded === "true", "drawer opens on _ (attempt " + attempt + ")", 10_000);
-          underscoreOpened = true;
+          state = await waitFor(client, lib.probeFootSource("eat/corner-bistro.md"), (value) => value?.foot?.ariaExpanded === "true", "drawer opens on -0 (attempt " + attempt + ")", 10_000);
+          propertiesOpened = true;
         } catch (_) {
           await focusLivePreviewEditor();
         }
       }
-      if (!underscoreOpened) throw new Error("drawer opens on _ timed out after 3 attempts; focus=" + JSON.stringify(await vimDiagnostics()));
-      report.probes.underscoreOpens = state;
-      appendCapturedCheck(report, "underscore-opens-same-drawer", state.foot.drawerOpen === "true", state.foot);
+      if (!propertiesOpened) throw new Error("drawer opens on -0 timed out after 3 attempts; focus=" + JSON.stringify(await vimDiagnostics()));
+      report.probes.minusZeroOpens = state;
+      appendCapturedCheck(report, "minus-zero-opens-same-drawer", state.foot.drawerOpen === "true", state.foot);
       const cursorAfter = await client.evaluate(`(() => { const el = document.activeElement; return el ? { tag: el.tagName, cls: String(el.className || "").slice(0, 200) } : null; })()`);
       const selectionAfter = await client.evaluate(`(() => { const sel = window.getSelection?.(); return sel ? { text: String(sel.toString()).slice(0, 200), ranges: sel.rangeCount } : null; })()`);
       appendCapturedCheck(report, "underscore-preserves-cursor-and-selection", JSON.stringify(cursorBefore) === JSON.stringify(cursorAfter) && JSON.stringify(selectionBefore) === JSON.stringify(selectionAfter), { before: { cursorBefore, selectionBefore }, after: { cursorAfter, selectionAfter } });
@@ -946,7 +947,7 @@ async function run(args) {
     await client.call("Emulation.setEmulatedMedia", { features: [] });
     checkNoWrite("final-writes-nothing");
     await checkNoSpawnDelta("final-spawns-nothing", async () => { await sleep(500); });
-    const required = ["ledger-tools-plugin-loaded", "album-reading-foot-mounts-once", "record-live-foot-mounts-once", "bank-live-foot-mounts-once", "underscore-opens-same-drawer", "search-prompt-minus-leaves-drawer", "equals-opens-record-editor", "per-note-open-state-survives", "palette-toggle-flips-drawer", "toggle-without-mount-changes-nothing"];
+    const required = ["ledger-tools-plugin-loaded", "album-reading-foot-mounts-once", "record-live-foot-mounts-once", "bank-live-foot-mounts-once", "minus-zero-opens-same-drawer", "search-prompt-minus-leaves-drawer", "equals-opens-record-editor", "per-note-open-state-survives", "palette-toggle-flips-drawer", "toggle-without-mount-changes-nothing"];
     for (const name of required) {
       if (!report.assertions.some((row) => row.name === name)) writeAssertion(report, name, false, "Required check was not executed");
     }

@@ -159,7 +159,7 @@ function albumSchemaPaintSummary(doc, model, options) {
     attention: albumHeaderFoldAttention(model),
     extras,
     keyLive: options?.keyLive === true,
-    tooltip: "Toggle album schema (-)",
+    tooltip: "Pick card cabinet (-)",
     onToggle: (next) => options?.handlers?.toggleSchema?.(next),
   });
   const summary = fold?.element;

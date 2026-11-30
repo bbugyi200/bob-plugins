@@ -21,7 +21,7 @@ function refNoteCardFoldButton(doc, model, options, bodyId) {
   button.setAttribute("type", "button");
   button.setAttribute("aria-expanded", collapsed ? "false" : "true");
   button.setAttribute("aria-label", collapsed ? "Expand Ref Card details" : "Compact Ref Card");
-  button.setAttribute("title", "Toggle Ref Card details (-)");
+  button.setAttribute("title", "Toggle Ref Card details (--)");
   button.setAttribute("aria-controls", bodyId);
   refNoteCardDomText(doc, button, collapsed ? "▸" : "▾");
   try {
@@ -30,7 +30,7 @@ function refNoteCardFoldButton(doc, model, options, bodyId) {
       path: model.path,
       open: !collapsed,
       bodyId,
-      tooltip: "Toggle Ref Card details (-)",
+      tooltip: "Toggle Ref Card details (--)",
       keyLive: options?.keyLive === true,
       compact: true,
     });

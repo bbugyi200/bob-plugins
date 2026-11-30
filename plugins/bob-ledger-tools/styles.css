@@ -15539,6 +15539,12 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   font-weight: 600;
   opacity: 1;
 }
+.bob-property-card .bob-property-card-foot[data-cabinet-pick="armed"] .bob-cabinet-keycap[data-cabinet-picked="true"] {
+  border-color: color-mix(in srgb, var(--bob-property-card-accent, var(--text-normal)) 55%, transparent);
+  background: color-mix(in srgb, var(--bob-property-card-accent, var(--text-normal)) 18%, transparent);
+  color: var(--text-normal);
+  opacity: 1;
+}
 .bob-property-card .bob-property-card-cabinets[data-cabinet-pick="armed"] [data-cabinet-kind="properties"] .bob-cabinet-keycap[data-cabinet-picked="true"] {
   border-color: color-mix(in srgb, var(--bob-property-card-accent, var(--text-normal)) 55%, transparent);
   background: color-mix(in srgb, var(--bob-property-card-accent, var(--text-normal)) 18%, transparent);

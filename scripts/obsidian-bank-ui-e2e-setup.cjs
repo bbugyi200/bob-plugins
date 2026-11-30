@@ -1097,11 +1097,15 @@ async function runE2e(parsed) {
     await client.evaluate('window.app.vault.setConfig("vimMode", true)');
     await openNote(client, "bank.md", "live");
     await sleep(700);
-    const foldDispatch = { key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189 };
+    const dashDispatch = { key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189 };
     const dispatchKey = async (parts) => {
       await client.call("Input.dispatchKeyEvent", { type: "keyDown", ...parts });
       await client.call("Input.dispatchKeyEvent", { type: "keyUp", code: parts.code, key: parts.key,
         windowsVirtualKeyCode: parts.windowsVirtualKeyCode, nativeVirtualKeyCode: parts.nativeVirtualKeyCode });
+    };
+    const stepCabinet = async () => {
+      await dispatchKey(dashDispatch);
+      await dispatchKey(dashDispatch);
     };
     await client.evaluate(`(() => {
       const view = window.app.workspace.activeLeaf.view;
@@ -1111,17 +1115,17 @@ async function runE2e(parsed) {
       return true;
     })()`);
     await sleep(300);
-    await dispatchKey(foldDispatch);
-    const foldedByKey = await waitFor(client, probe(), (value) => value && value.expanded === "false", "bank Setup collapsed by bare -", 8000).catch((error) => ({ error: error.message }));
-    await dispatchKey(foldDispatch);
-    const expandedByKey = await waitFor(client, probe(), (value) => value && value.expanded === "true", "bank Setup expanded by bare -", 8000).catch((error) => ({ error: error.message }));
+    await stepCabinet();
+    const foldedByKey = await waitFor(client, probe(), (value) => value && value.expanded === "false", "bank Setup collapsed by --", 8000).catch((error) => ({ error: error.message }));
+    await stepCabinet();
+    const expandedByKey = await waitFor(client, probe(), (value) => value && value.expanded === "true", "bank Setup expanded by --", 8000).catch((error) => ({ error: error.message }));
     const focusAfterKey = await client.evaluate(`(() => {
       const active = document.activeElement;
       return Boolean(active && active.closest && active.closest(".cm-editor"));
     })()`).catch(() => false);
     record("fold-key-round-trip", Boolean(foldedByKey && foldedByKey.expanded === "false" && expandedByKey && expandedByKey.expanded === "true" && focusAfterKey), jsonDetail({ foldedByKey, expandedByKey, focusAfterKey }));
     await dispatchKey({ key: "2", code: "Digit2", windowsVirtualKeyCode: 50, nativeVirtualKeyCode: 50 });
-    await dispatchKey(foldDispatch);
+    await dispatchKey(dashDispatch);
     const countedMotion = await client.evaluate(`(() => {
       const view = window.app.workspace.activeLeaf.view;
       return { line: view && view.editor && view.editor.getCursor && view.editor.getCursor().line,
@@ -1194,11 +1198,13 @@ async function runE2e(parsed) {
     })()`).catch((error) => ({ error: String(error) }));
     const remounted = await waitFor(client, probe(), (value) => value && value.slotMounted === true && value.headerCount === 1, "slot card remounts after Source", 15000).catch((error) => ({ error: error.message }));
     record("title-source-remounts", Boolean(remounted && remounted.slotMounted && remounted.headerCount === 1 && !remounted.h1Visible), jsonDetail(remounted));
-    // `_` still works from the slot: the shared Properties drawer toggles.
-    await dispatchKey({ key: "_", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189, modifiers: 8 });
-    const footOpened = await waitFor(client, probe(), (value) => value && value.footOpen === true, "foot opens with bare _", 8000).catch((error) => ({ error: error.message }));
-    await dispatchKey({ key: "_", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189, modifiers: 8 });
-    const footClosed = await waitFor(client, probe(), (value) => value && value.footOpen === false, "foot closes with bare _", 8000).catch((error) => ({ error: error.message }));
+    // The slot's Properties control uses the explicit -0 prefix.
+    await dispatchKey(dashDispatch);
+    await dispatchKey({ key: "0", code: "Digit0", windowsVirtualKeyCode: 48, nativeVirtualKeyCode: 48 });
+    const footOpened = await waitFor(client, probe(), (value) => value && value.footOpen === true, "foot opens with -0", 8000).catch((error) => ({ error: error.message }));
+    await dispatchKey(dashDispatch);
+    await dispatchKey({ key: "0", code: "Digit0", windowsVirtualKeyCode: 48, nativeVirtualKeyCode: 48 });
+    const footClosed = await waitFor(client, probe(), (value) => value && value.footOpen === false, "foot closes with -0", 8000).catch((error) => ({ error: error.message }));
     record("foot-key-from-slot", Boolean(footOpened && footOpened.footOpen && footClosed && footClosed.footOpen === false), jsonDetail({ footOpened, footClosed }));
     await client.evaluate(`window.app.vault.setConfig("vimMode", ${JSON.stringify(priorVimMode === true)})`);
     await setViewport(client, 1280, 900);
@@ -1209,14 +1215,15 @@ async function runE2e(parsed) {
     const readingIdentity = bank.assertBankIdentity(reading);
     record("reading-bank-title", readingIdentity.ok && reading.shownAria === "Bank", readingIdentity.reason || jsonDetail(reading));
     record("reading-title-slot", Boolean(reading && reading.slotMounted && !reading.h1Visible), jsonDetail(reading && { slotMounted: reading.slotMounted, h1Visible: reading.h1Visible, h1: reading.h1 }));
-    // The fold session is shared across panes: the command flips whatever the
-    // card shows, so the check records a flip rather than a fixed direction.
+    // The palette command arms the shared cabinet chooser, then digit 1 picks Setup.
     const readingBefore = reading && reading.expanded;
     await client.evaluate('window.app.commands.executeCommandById("bob-ledger-tools:toggle-card-details")');
-    const readingToggled = await waitFor(client, probe(), (value) => value && value.expanded !== readingBefore, "Toggle card details flips in Reading", 8000).catch((error) => ({ error: error.message }));
+    await dispatchKey({ key: "1", code: "Digit1", windowsVirtualKeyCode: 49, nativeVirtualKeyCode: 49 });
+    const readingToggled = await waitFor(client, probe(), (value) => value && value.expanded !== readingBefore, "Pick card cabinet then choose Setup in Reading", 8000).catch((error) => ({ error: error.message }));
     record("fold-command-reading", Boolean(readingToggled && readingToggled.expanded !== readingBefore), jsonDetail({ readingBefore, readingToggled }));
     await client.evaluate('window.app.commands.executeCommandById("bob-ledger-tools:toggle-card-details")');
-    await waitFor(client, probe(), (value) => value && value.expanded === readingBefore, "Toggle card details flips back in Reading", 8000).catch(() => ({}));
+    await dispatchKey({ key: "1", code: "Digit1", windowsVirtualKeyCode: 49, nativeVirtualKeyCode: 49 });
+    await waitFor(client, probe(), (value) => value && value.expanded === readingBefore, "Pick card cabinet then choose Setup again in Reading", 8000).catch(() => ({}));
 
     await rewriteHub(client, vaultDir, bank.invalidHubNote());
     await openNote(client, "bank.md", "live");

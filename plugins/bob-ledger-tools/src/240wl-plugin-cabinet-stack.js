@@ -258,7 +258,7 @@ function propertyCardCabinetBuildProviderPanel(doc, path, species, kind, provide
     summary, meta: applied.meta, metaTitle: applied.metaTitle,
     attention: applied.attention, actions: applied.actions,
     open, keyLive: context?.keyLive === true || context?.spec?.keyLive === true, restKey: "-",
-    tooltip: `Toggle ${PROPERTY_CARD_CABINET_KINDS[kind]?.noun || kind} cabinet (-)`,
+    tooltip: "Pick card cabinet (-)",
     onToggle: (next) => {
       // Another surface may have changed the shared choice while this panel
       // was hidden. Always reconcile this drawer and its lazy body on a click.

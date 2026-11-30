@@ -334,7 +334,7 @@ function selfTest() {
     "prose-outline-expands", "prose-outline-stub-leaf", "prose-outline-jump", "prose-finding-jump",
     "prose-numbering-chip-live-toggle", "forced-colors-emulation", "prose-identity-without-articles",
     "prose-outline-expands-after-retry", "prose-outline-recovers-slow-plan", "prose-new-tab-plans-file-text",
-    "prose-outline-minus-key", "prose-properties-underscore-key",
+    "prose-outline-double-dash", "prose-properties-minus-zero",
     "prose-articles-reload-resubscribes", "prose-outline-empty-states"]) {
     if (!source.includes(`"${id}"`)) throw new Error("self-test missing check id: " + id);
   }
@@ -845,19 +845,19 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     const recoveredWithinBudget = recoveryElapsedMs <= 15000
       && retryAfterTimeout && /words/.test(recovered?.measure || "");
     await keys("Escape");
-    await keys("-");
-    const keyboardOutline = await waitSnapshot("legacy-outline-minus-key",
+    await keys("-"); await keys("-");
+    const keyboardOutline = await waitSnapshot("legacy-outline-double-dash",
       (s) => s && s.outlineHidden === false && (s.outline || 0) >= 12, 5000).catch(() => probe());
-    record("prose-outline-minus-key", legacyLive?.opened?.ok && keyboardOutline?.outlineHidden === false
+    record("prose-outline-double-dash", legacyLive?.opened?.ok && keyboardOutline?.outlineHidden === false
       && (keyboardOutline?.outline || 0) >= 12, JSON.stringify(keyboardOutline));
     const beforeProperties = keyboardOutline?.drawerOpen;
-    await keys("_");
-    const properties = await waitSnapshot("legacy-properties-underscore-key",
+    await keys("-"); await keys("0");
+    const properties = await waitSnapshot("legacy-properties-minus-zero",
       (s) => s && s.drawerOpen !== beforeProperties, 5000).catch(() => probe());
-    record("prose-properties-underscore-key", properties?.drawerOpen !== beforeProperties
+    record("prose-properties-minus-zero", properties?.drawerOpen !== beforeProperties
       && properties?.outlineHidden === false, JSON.stringify({ beforeProperties, after: properties?.drawerOpen }));
-    await keys("_");
-    await keys("-");
+    await keys("-"); await keys("0");
+    await keys("-"); await keys("-");
     await waitSnapshot("legacy-outline-closed-before-click", (s) => s?.outlineHidden === true, 5000);
     const outlineAction = await client.evaluate(`(() => {
       const view = app.workspace.activeLeaf?.view;

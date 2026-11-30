@@ -1786,6 +1786,7 @@ async function run(args) {
     await openAndProbe(client, lib.PATHS.leaf, "live");
     const leafBefore = await refreshProbe(client);
     await sendKey(client, "-");
+    await sendKey(client, "-");
     probe = await refreshProbe(client);
     keyCheck("zero-extra-minus-details-fallback", probe.cardKind === "project"
       && probe.detailsExpanded !== leafBefore.detailsExpanded, { before: leafBefore, after: probe });
@@ -1795,22 +1796,23 @@ async function run(args) {
       await openAndProbe(client, spec.path, "live");
       const before = await refreshProbe(client);
       await sendKey(client, "-");
+      await sendKey(client, "-");
       const after = await refreshProbe(client);
       keyCheck(`zero-extra-fallback-${spec.key}`, before.cardKind === spec.kind
         && after.detailsExpanded !== before.detailsExpanded, { before, after });
     }
     await openAndProbe(client, lib.PATHS.singleArea, "live");
     await resetPanels(client);
-    await sendKey(client, "-");
+    await sendKey(client, "-"); await sendKey(client, "1");
     probe = await settleProbe(client, (value) => value?.panels?.find((row) => row.kind === "projects")?.expanded === true
       && !value.armed, "single-area project toggled by minus", 5_000);
-    keyCheck("one-extra-area-minus-direct-toggle", probe.panels.find((row) => row.kind === "projects")?.expanded === true && !probe.armed, probe);
+    keyCheck("one-extra-area-digit-one-toggle", probe.panels.find((row) => row.kind === "projects")?.expanded === true && !probe.armed, probe);
     await openAndProbe(client, lib.PATHS.bank, "live");
     await resetPanels(client);
-    await sendKey(client, "-");
+    await sendKey(client, "-"); await sendKey(client, "-");
     probe = await settleProbe(client, (value) => value?.panels?.find((row) => row.kind === "setup")?.expanded === true,
-      "bank setup toggled by minus", 5_000);
-    keyCheck("one-extra-minus-toggles-setup", probe.panels.find((row) => row.kind === "setup")?.expanded === true, probe.panels);
+      "bank setup toggled by --", 5_000);
+    keyCheck("one-extra-step-opens-setup", probe.panels.find((row) => row.kind === "setup")?.expanded === true, probe.panels);
     await openAndProbe(client, lib.PATHS.area, "live");
     await resetPanels(client);
     await sendKey(client, "-");
@@ -1844,54 +1846,71 @@ async function run(args) {
         && probe.panels.find((row) => row.kind === numbered[digit - 1])?.expanded === true,
       { closedBefore, armedBefore, panels: probe.panels });
     }
-    for (const key of ["0", "9"]) {
-      if (!probe.armed) await sendKey(client, "-");
-      await sendKey(client, key);
-      probe = await refreshProbe(client);
-      keyCheck(`out-of-range-${key}-stays-armed`, probe.armed, probe);
-      await sendKey(client, "Escape");
-      probe = await refreshProbe(client);
-    }
+    if (!probe.armed) await sendKey(client, "-");
+    await sendKey(client, "0");
+    probe = await settleProbe(client, (value) => !value?.armed && value?.propertyExpanded === true,
+      "digit zero toggles Properties", 5_000);
+    keyCheck("digit-zero-toggles-properties-and-disarms", !probe.armed && probe.propertyExpanded === true, probe);
     await resetPanels(client);
-    await sendKey(client, "-"); await sendKey(client, "1");
-    await sendKey(client, "-"); await sendKey(client, "3");
+    await sendKey(client, "-"); await sendKey(client, "9");
+    probe = await refreshProbe(client);
+    keyCheck("out-of-range-9-stays-armed", probe.armed, probe);
+    await sendKey(client, "Escape");
+    probe = await refreshProbe(client);
+    await resetPanels(client);
+    for (let index = 0; index < 5; index += 1) {
+      await sendKey(client, "-"); await sendKey(client, "-");
+    }
+    probe = await settleProbe(client, (value) => value?.panels?.filter((row) => ["areas", "projects", "notebooks", "albums", "prose"].includes(row.kind)).every((row) => row.expanded),
+      "resolver opens every rung bottom-up", 5_000);
+    keyCheck("double-dash-opens-all-rungs", ["areas", "projects", "notebooks", "albums", "prose"].every((kind) => probe.panels.find((row) => row.kind === kind)?.expanded === true), probe);
     await sendKey(client, "-"); await sendKey(client, "-");
     probe = await refreshProbe(client);
-    keyCheck("double-dash-closes-highest-open-number", !probe.armed
-      && probe.panels.find((row) => row.kind === "notebooks")?.expanded === false
-      && probe.panels.find((row) => row.kind === "prose")?.expanded === true, probe);
+    keyCheck("double-dash-closes-highest-open-rung", !probe.armed
+      && probe.panels.find((row) => row.kind === "areas")?.expanded === false
+      && ["projects", "notebooks", "albums", "prose"].every((kind) => probe.panels.find((row) => row.kind === kind)?.expanded === true), probe);
     await sendKey(client, "-"); await sendKey(client, "-");
     probe = await refreshProbe(client);
-    keyCheck("double-dash-closes-next-open-number", !probe.armed
-      && probe.panels.find((row) => row.kind === "prose")?.expanded === false, probe);
-    await sendKey(client, "-"); await sendKey(client, "-");
+    keyCheck("double-dash-closes-next-open-rung", !probe.armed
+      && probe.panels.find((row) => row.kind === "projects")?.expanded === false, probe);
+    for (let index = 0; index < 3; index += 1) {
+      await sendKey(client, "-"); await sendKey(client, "-");
+    }
     probe = await refreshProbe(client);
-    keyCheck("double-dash-reopens-number-one-after-close", !probe.armed
+    keyCheck("double-dash-reopens-rung-one-after-close", !probe.armed
       && probe.panels.find((row) => row.kind === "prose")?.expanded === true, probe);
 
     await resetPanels(client);
     await sendKey(client, "_");
     probe = await refreshProbe(client);
-    keyCheck("underscore-opens-properties", probe.propertyExpanded === true, probe);
+    keyCheck("underscore-passes-through-to-vim", probe.propertyExpanded === false && !probe.armed, probe);
+    await sendKey(client, "-"); await sendKey(client, "0");
+    probe = await settleProbe(client, (value) => value?.propertyExpanded === true,
+      "-0 opens Properties", 5_000);
+    keyCheck("minus-zero-opens-properties", probe.propertyExpanded === true, probe);
     await sendKey(client, "-"); await sendKey(client, "-");
     probe = await refreshProbe(client);
-    keyCheck("double-dash-skips-properties", !probe.armed && probe.propertyExpanded === true
+    keyCheck("open-properties-interrupts-the-ladder", probe.propertyExpanded === false
+      && probe.panels.find((row) => row.kind === "prose")?.expanded === false, probe);
+    await sendKey(client, "-"); await sendKey(client, "-");
+    probe = await refreshProbe(client);
+    keyCheck("double-dash-starts-ladder-after-properties-close", !probe.armed
       && probe.panels.find((row) => row.kind === "prose")?.expanded === true, probe);
 
     await resetPanels(client);
-    for (const key of ["-", "_"]) {
+    for (const key of ["--", "-0"]) {
       await sendKey(client, "-");
-      await sendKey(client, key);
-      if (key === "-") {
+      if (key.length === 2) await sendKey(client, key[1]);
+      if (key === "--") {
         probe = await settleProbe(client, (value) => !value?.armed
           && value?.panels?.find((row) => row.kind === "prose")?.expanded === true,
         "double dash opened the first cabinet", 5_000);
       } else {
         probe = await settleProbe(client, (value) => !value?.armed && value?.propertyExpanded,
-          "armed underscore toggled Properties", 5_000);
+          "zero toggled Properties", 5_000);
       }
-      keyCheck(key === "-" ? "double-dash-opens-number-one" : "armed-underscore-toggles-properties",
-        !probe.armed && (key === "-" ? probe.panels.find((row) => row.kind === "prose")?.expanded === true : probe.propertyExpanded), probe);
+      keyCheck(key === "--" ? "double-dash-opens-number-one" : "minus-zero-toggles-properties",
+        !probe.armed && (key === "--" ? probe.panels.find((row) => row.kind === "prose")?.expanded === true : probe.propertyExpanded), probe);
     }
     for (const [name, key, modifiers] of [
       ["escape", "Escape", 0], ["q", "q", 0], ["Q", "Q", 0], ["ctrl-bracket", "[", 2],

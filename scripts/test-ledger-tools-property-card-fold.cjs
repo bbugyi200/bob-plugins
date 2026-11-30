@@ -104,13 +104,13 @@ function root(doc) {
   return node;
 }
 
-// The compact card-details control is the only fold `_` targets directly;
-// cabinet rows route by semantic kind through the cabinet router.
+// Compact card details are a resolver rung; cabinet rows route by semantic
+// kind through the cabinet router.
 function foldButton(doc, path, open = false, compact = true) {
   const button = doc.createElement("button");
   helpers.propertyCardDecorateFoldControl(button, {
     kind: "album", path, open, bodyId: helpers.propertyCardFoldNextId(),
-    tooltip: "Toggle album schema (-) ", keyLive: false, compact,
+    tooltip: "Toggle card details (--)", keyLive: false, compact,
   });
   return button;
 }
@@ -206,7 +206,7 @@ test("fold row has a live body id, unique mount ids, attention, and a conditiona
   const host = root(doc);
   const first = helpers.propertyCardBuildFoldRow(doc, {
     kind: "album", path: "eat.md", noun: "Schema", summary: "2 fields · 12 restaurants",
-    open: false, keyLive: true, tooltip: "Toggle album schema (-) ",
+    open: false, keyLive: true, tooltip: "Pick card cabinet (-)",
     attention: { icon: "⚠", word: "1 warning", tone: "warn", title: "Needs review", amount: "$900" },
   });
   const body = doc.createElement("div");
@@ -220,7 +220,7 @@ test("fold row has a live body id, unique mount ids, attention, and a conditiona
   assert.equal(first.control.getAttribute("aria-controls"), first.bodyId);
   assert.equal(host.querySelectorAll(`[id="${first.bodyId}"]`).length, 1);
   assert.equal(first.control.getAttribute("aria-keyshortcuts"), "-");
-  assert.equal(first.control.getAttribute("title"), "Toggle album schema (-) ");
+  assert.equal(first.control.getAttribute("title"), "Pick card cabinet (-)");
   assert.equal(first.element.querySelector(".bob-cabinet-keycap").textContent, "-");
   assert.equal(first.element.querySelector(".bob-cabinet-attention").textContent, "⚠1 warning");
   assert.doesNotMatch(first.element.textContent, /\$900/);
@@ -278,16 +278,16 @@ test("compact decorate stamps fold attrs, a hidden shell, and a hover keycap", a
   const bodyId = helpers.propertyCardFoldNextId();
   assert.equal(helpers.propertyCardDecorateFoldControl(button, {
     kind: "record", path: "eat/nagi.md", open: false, bodyId, compact: true,
-    tooltip: "Toggle record details (-)", keyLive: true,
+    tooltip: "Toggle record details (--)", keyLive: true,
   }), true);
   assert.equal(button.getAttribute("data-card-fold"), "record");
   assert.equal(button.getAttribute("data-card-fold-source"), "eat/nagi.md");
   assert.equal(button.getAttribute("aria-expanded"), "false");
   assert.equal(button.getAttribute("aria-controls"), bodyId);
-  assert.equal(button.getAttribute("aria-keyshortcuts"), "-");
-  assert.equal(button.getAttribute("title"), "Toggle record details (-)");
+  assert.equal(button.getAttribute("aria-keyshortcuts"), "--");
+  assert.equal(button.getAttribute("title"), "Toggle record details (--)");
   assert.equal(button.classList.contains("bob-property-card-fold-compact"), true);
-  assert.equal(button.querySelector(".bob-property-card-fold-keycap").textContent, "-");
+  assert.equal(button.querySelector(".bob-property-card-fold-keycap").textContent, "--");
   const shell = helpers.propertyCardFoldHiddenBody(doc, bodyId);
   host.appendChild(shell);
   assert.equal(shell.getAttribute("hidden"), "");

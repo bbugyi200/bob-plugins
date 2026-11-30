@@ -584,7 +584,7 @@ function bankSetupBuildEl(model, optionsOrHandlers, doc) {
         className: "bob-bank-setup-toggle",
         attention: model.attention || null,
         keyLive,
-        tooltip: "Toggle bank setup (-)",
+        tooltip: "Pick card cabinet (-)",
         onToggle: () => {
           if (handlers && typeof handlers.onToggle === "function") {
             handlers.onToggle();

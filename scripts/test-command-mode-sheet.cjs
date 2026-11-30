@@ -182,9 +182,11 @@ test("unavailable rows stay visible with reasons", () => {
   assert.ok(surfaces.every((row) => row.unavailable));
   assert.match(surfaces[0].unavailable, /Enable /);
   const detailsIndex = surfaces.findIndex((row) => row.surfaceId === "bob-ledger-tools:toggle-card-details");
-  assert.equal(surfaces[detailsIndex].title, "Toggle card details");
+  assert.equal(surfaces[detailsIndex].title, "Pick card cabinet");
   assert.equal(surfaces[detailsIndex - 1].surfaceId, "bob-ledger-tools:toggle-card-properties",
     "details sits beside the existing Properties command");
+  assert.equal(surfaces[detailsIndex + 1].surfaceId, "bob-ledger-tools:step-card-cabinets",
+    "step sits beside the existing pick command");
   const open = helpers.cmSheetSurfaceRows((id) => id === "bob-ledger-tools:open-today-daily-note");
   assert.equal(open[0].unavailable, null);
   assert.ok(open[1].unavailable);

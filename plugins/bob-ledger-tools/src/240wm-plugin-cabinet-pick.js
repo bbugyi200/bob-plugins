@@ -1,16 +1,18 @@
-// Numbered cabinet pick: `-` with two or more extras arms a cancel-safe pick.
-// Zero extras falls back to the details fold, one extra toggles at once.
-// The pick snapshots semantic kinds (never DOM positions), lights on-card
-// digits plus the walker-footer overlay, and disarms on every trigger in
-// the `-` keymap table. Painting, toggling, arming, and cancelling never
-// write the vault or spawn bob; only an explicit Sync click does.
+// Atomic cabinet grammar: `-` always arms, `-0` toggles Properties, and `--`
+// takes one resolver-planned ladder step. The card and footer previews share
+// that resolver; the second dash acts only on the promised, still-valid target.
+// Painting, toggling, arming, and cancelling never write the vault or spawn bob.
 const propertyCardCabinetPickState = {
   active: false,
   view: null,
   plugin: null,
   path: "",
   stack: null,
+  paintRoots: [],
+  detailsControl: null,
   snapshot: [],
+  rungKinds: [],
+  previewSignature: null,
   generation: 0,
   scope: null,
   keyHandler: null,
@@ -56,7 +58,11 @@ function propertyCardCabinetPickResetForTests() {
   propertyCardCabinetPickState.plugin = null;
   propertyCardCabinetPickState.path = "";
   propertyCardCabinetPickState.stack = null;
+  propertyCardCabinetPickState.paintRoots = [];
+  propertyCardCabinetPickState.detailsControl = null;
   propertyCardCabinetPickState.snapshot = [];
+  propertyCardCabinetPickState.rungKinds = [];
+  propertyCardCabinetPickState.previewSignature = null;
   propertyCardCabinetPickState.scope = null;
   propertyCardCabinetPickState.overlayToken = null;
   propertyCardCabinetPickState.overlayPushed = false;
@@ -75,52 +81,52 @@ function propertyCardCabinetPickPluginForView(view, hint) {
   return null;
 }
 
-function propertyCardCabinetPickFooterPayload(snapshot, extrasByKind, maxNumber) {
-  const rows = (Array.isArray(snapshot) ? snapshot : []).slice().sort((a, b) => a.number - b.number);
-  const chips = rows.map((row) => {
-    const noun = (PROPERTY_CARD_CABINET_KINDS[row.kind] || {}).noun || row.kind;
-    const open = extrasByKind instanceof Map ? extrasByKind.get(row.kind) : null;
-    return {
-      key: String(row.number),
-      noun,
-      state: open === true ? "open" : "closed",
-      target: null,
-      role: "rung",
-    };
-  });
-  chips.push({
-    key: "_",
+function propertyCardCabinetPickFooterPayload(snapshot, plan) {
+  const propertiesOpen = snapshot?.properties?.open === true;
+  const rungs = Array.isArray(snapshot?.rungs) ? snapshot.rungs.slice() : [];
+  const targetAction = plan?.action === "open" || plan?.action === "close" ? plan.action : null;
+  const targetKind = targetAction ? plan.kind : null;
+  const lead = targetAction
+    ? { key: "-", verb: targetAction, noun: plan.noun || targetKind, muted: false }
+    : { key: "-", verb: "no other cabinets", noun: "", muted: true };
+  const chips = [{
+    key: "0",
     noun: "Properties",
-    state: "closed",
-    target: null,
+    state: propertiesOpen ? "open" : "closed",
+    target: targetKind === "properties" ? targetAction : null,
     role: "properties",
-  });
-  const legend = maxNumber > 0 ? `Choose 1–${maxNumber}` : "";
-  void legend;
-  const chipText = rows.map((row) => {
-    const noun = (PROPERTY_CARD_CABINET_KINDS[row.kind] || {}).noun || row.kind;
-    const open = extrasByKind instanceof Map ? extrasByKind.get(row.kind) : null;
-    return `${row.number} ${noun} ${open === true ? "▾" : "▸"}`;
-  }).join(" · ");
+  }];
+  for (const row of rungs.slice().sort((a, b) => (a.number ?? 0) - (b.number ?? 0))) {
+    const noun = row.noun || (PROPERTY_CARD_CABINET_KINDS[row.kind] || {}).noun || row.kind;
+    chips.push({
+      key: row.number == null ? "" : String(row.number),
+      noun,
+      state: row.open === true ? "open" : "closed",
+      target: row.kind === targetKind ? targetAction : null,
+      role: "rung",
+    });
+  }
+  const leadText = targetAction ? `[-] ${targetAction} ${lead.noun}` : "[-] no other cabinets";
+  const chipText = chips.map((chip) => `${chip.key} ${chip.noun} ${chip.state === "open" ? "▾" : "▸"}`).join(" · ");
   return {
     kind: "cabinets",
     label: "▤ Cabinets",
-    lead: null,
+    lead,
     chips,
     cancel: "esc",
-    text: `▤ Cabinets   ${chipText}   _ Properties   esc`,
-    announce: propertyCardCabinetPickAnnounceText(snapshot),
+    text: `▤ Cabinets   ${leadText}   ${chipText}   esc`,
+    announce: propertyCardCabinetPickAnnounceText(snapshot, plan),
   };
 }
 
-function propertyCardCabinetPickFooterText(snapshot, extrasByKind, maxNumber) {
-  return propertyCardCabinetPickFooterPayload(snapshot, extrasByKind, maxNumber).text;
+function propertyCardCabinetPickFooterText(snapshot, plan) {
+  return propertyCardCabinetPickFooterPayload(snapshot, plan).text;
 }
 
 function propertyCardCabinetPickStackVisible(stack, view) {
   try {
-    if (!stack || typeof stack.getBoundingClientRect !== "function") return true;
-    const stackRect = stack.getBoundingClientRect();
+    const roots = Array.isArray(stack) ? stack.filter(Boolean) : stack ? [stack] : [];
+    if (!roots.length) return false;
     const host = view && (view.contentEl || view.containerEl || view.dom);
     let scroller = null;
     try {
@@ -133,27 +139,37 @@ function propertyCardCabinetPickStackVisible(stack, view) {
     }
     if (!scroller || typeof scroller.getBoundingClientRect !== "function") return true;
     const port = scroller.getBoundingClientRect();
-    const stackTop = Number(stackRect.top);
-    const stackBottom = Number(stackRect.bottom ?? stackTop + Number(stackRect.height || 0));
-    const stackLeft = Number(stackRect.left);
-    const stackRight = Number(stackRect.right ?? stackLeft + Number(stackRect.width || 0));
     const portTop = Number(port.top);
     const portBottom = Number(port.bottom ?? portTop + Number(port.height || 0));
     const portLeft = Number(port.left);
     const portRight = Number(port.right ?? portLeft + Number(port.width || 0));
-    if (![stackTop, stackBottom, stackLeft, stackRight, portTop, portBottom, portLeft, portRight].every(Number.isFinite)) {
+    if (![portTop, portBottom, portLeft, portRight].every(Number.isFinite)) {
       return true;
     }
-    return stackBottom > portTop && stackTop < portBottom && stackRight > portLeft && stackLeft < portRight;
+    return roots.some((root) => {
+      if (typeof root.getBoundingClientRect !== "function") return false;
+      const rect = root.getBoundingClientRect();
+      const top = Number(rect.top);
+      const bottom = Number(rect.bottom ?? top + Number(rect.height || 0));
+      const left = Number(rect.left);
+      const right = Number(rect.right ?? left + Number(rect.width || 0));
+      if (![top, bottom, left, right].every(Number.isFinite)) return true;
+      return bottom > portTop && top < portBottom && right > portLeft && left < portRight;
+    });
   } catch (_) {
     return true;
   }
 }
 
-function propertyCardCabinetPickAnnounceText(snapshot) {
-  const rows = (Array.isArray(snapshot) ? snapshot : []).slice().sort((a, b) => a.number - b.number);
-  const names = rows.map((row) => `${row.number} ${(PROPERTY_CARD_CABINET_KINDS[row.kind] || {}).noun || row.kind}`);
-  return names.length ? `Cabinets: ${names.join(", ")}. Press a number, or Escape to cancel.` : "";
+function propertyCardCabinetPickAnnounceText(snapshot, plan) {
+  const properties = snapshot?.properties?.open === true ? "open" : "closed";
+  const rungs = (Array.isArray(snapshot?.rungs) ? snapshot.rungs : [])
+    .slice().sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
+  const names = rungs.map((row) => `${row.number == null ? "" : `${row.number} `}${row.noun || (PROPERTY_CARD_CABINET_KINDS[row.kind] || {}).noun || row.kind}, ${row.open === true ? "open" : "closed"}`);
+  const action = plan?.action === "open" || plan?.action === "close"
+    ? `Minus ${plan.action}s ${plan.noun || plan.kind}.`
+    : "Minus: no other cabinets.";
+  return `Cabinets. ${action} 0 Properties, ${properties}.${names.length ? ` ${names.join(". ")}.` : ""} Escape cancels.`;
 }
 
 function propertyCardCabinetPickNotify(message) {
@@ -260,26 +276,41 @@ function propertyCardCabinetPickOverlayPop(plugin, token) {
   return false;
 }
 
-function propertyCardCabinetPickScheduleOverlay(plugin, view, snapshot, extrasByKind, maxNumber) {
+function propertyCardCabinetPickPaintRoots(view, path, collected) {
+  const roots = [];
+  const add = (node) => {
+    if (node && !roots.includes(node)) roots.push(node);
+  };
+  try { add(propertyCardCabinetStackForView(view, path)); } catch (_) {}
+  try {
+    for (const mount of propertyCardFootLiveMountsFor(path) || []) {
+      if (propertyCardFootViewContains(view, mount.node)) add(mount.node);
+    }
+  } catch (_) {}
+  try { add(collected?.details?.element || null); } catch (_) {}
+  return roots;
+}
+
+function propertyCardCabinetPickScheduleOverlay(plugin, view, snapshot, plan) {
   try {
     if (propertyCardCabinetPickState.delayTimer) {
       try { clearTimeout(propertyCardCabinetPickState.delayTimer); } catch (_) {}
       propertyCardCabinetPickState.delayTimer = null;
     }
   } catch (_) {}
-  const payload = propertyCardCabinetPickFooterPayload(snapshot, extrasByKind, maxNumber);
+  const payload = propertyCardCabinetPickFooterPayload(snapshot, plan);
   propertyCardCabinetPickState.announceText = payload.announce || "";
   const push = () => {
     propertyCardCabinetPickState.delayTimer = null;
     if (propertyCardCabinetPickState.active !== true) return;
     try {
-      if (propertyCardCabinetPickState.stack && propertyCardCabinetPickState.stack.isConnected === false) return;
+      if (propertyCardCabinetPickState.paintRoots.some((root) => root?.isConnected === false)) return;
     } catch (_) {}
     const token = propertyCardCabinetPickOverlayPush(plugin, view, payload);
     propertyCardCabinetPickState.overlayToken = token;
     propertyCardCabinetPickState.overlayPushed = token !== null && token !== undefined;
   };
-  const visible = propertyCardCabinetPickStackVisible(propertyCardCabinetPickState.stack, view);
+  const visible = propertyCardCabinetPickStackVisible(propertyCardCabinetPickState.paintRoots, view);
   const delay = visible ? propertyCardCabinetPickDelayMs : 0;
   if (delay <= 0) {
     push();
@@ -338,8 +369,9 @@ function propertyCardCabinetPickAfterToggle(view, kind, wasOpen) {
   try {
     const collected = propertyCardCabinetsInView(view);
     const row = (collected && collected.extras ? collected.extras : []).find((item) => item && item.kind === kind);
+    const details = kind === "details" ? propertyCardFoldTarget(view)?.element : null;
     const head = row && row.element ? (row.element.closest ? row.element.closest("[data-cabinet-kind]") || row.element : row.element) : null;
-    const target = head || (row && row.element) || null;
+    const target = head || (row && row.element) || details || null;
     if (target && typeof target.scrollIntoView === "function") {
       try { target.scrollIntoView({ block: "nearest" }); } catch (_) {}
     } else if (target && typeof target.getBoundingClientRect === "function") {
@@ -354,33 +386,96 @@ function propertyCardCabinetPickAfterToggle(view, kind, wasOpen) {
   } catch (_) {}
 }
 
-function propertyCardCabinetPickToggleKind(view, kind) {
+function propertyCardCabinetPickToggleKind(view, kind, options = {}) {
   let wasOpen = null;
+  let before = null;
   try {
-    const collected = propertyCardCabinetsInView(view);
-    const row = (collected && collected.extras ? collected.extras : []).find((item) => item && item.kind === kind);
-    const prop = collected && collected.properties;
-    if (kind === "properties") wasOpen = prop ? prop.open === true : null;
-    else wasOpen = row ? row.open === true : null;
+    before = options.snapshot || propertyCardCabinetLadderSnapshot(view);
+    if (typeof options.wasOpen === "boolean") wasOpen = options.wasOpen;
+    else if (kind === "properties") wasOpen = before?.properties?.open === true;
+    else wasOpen = before?.rungs?.find((row) => row?.kind === kind)?.open === true;
   } catch (_) {}
   let ok = false;
   try {
-    ok = propertyCardCabinetToggle(view, kind) === true;
+    ok = kind === "details"
+      ? propertyCardToggleDetails(view) === true
+      : propertyCardCabinetToggle(view, kind) === true;
   } catch (_) {
     ok = false;
   }
-  if (ok) propertyCardCabinetPickAfterToggle(view, kind, wasOpen);
+  if (ok) {
+    if (kind !== "properties" && before?.path) {
+      const nowOpen = typeof options.nowOpen === "boolean" ? options.nowOpen : wasOpen !== true;
+      try { propertyCardCabinetLadderRecord(before.path, before, kind, nowOpen); } catch (_) {}
+    }
+    propertyCardCabinetPickAfterToggle(view, kind, wasOpen);
+  }
   return ok;
+}
+
+function propertyCardCabinetPickResolvePlan(view) {
+  let snapshot = null;
+  try { snapshot = propertyCardCabinetLadderSnapshot(view); } catch (_) { snapshot = null; }
+  if (!snapshot || !snapshot.path) return null;
+  let entry = null;
+  try { entry = propertyCardCabinetLadderObserve(snapshot.path, snapshot); } catch (_) {}
+  let effective = snapshot;
+  try { effective = propertyCardCabinetLadderEffective(snapshot.path, snapshot); } catch (_) {}
+  let plan = null;
+  try { plan = propertyCardCabinetLadderPlan(effective, entry); } catch (_) {}
+  return plan ? { snapshot, effective, entry, plan } : null;
+}
+
+function propertyCardCabinetPickExecuteStep(view, expectedSignature = null) {
+  const resolved = propertyCardCabinetPickResolvePlan(view);
+  if (!resolved) return { ok: false, changed: true, plan: null };
+  const { snapshot, effective, plan } = resolved;
+  if (expectedSignature != null && plan.signature !== expectedSignature) {
+    return { ok: false, changed: true, plan };
+  }
+  if (plan.action === "none") return { ok: true, noOp: true, plan };
+  const row = plan.kind === "properties"
+    ? effective.properties
+    : (effective.rungs || []).find((item) => item?.kind === plan.kind);
+  if (!row || row.open !== (plan.action === "close")) {
+    return { ok: false, changed: true, plan };
+  }
+  if (propertyCardCabinetPickToggleKind(view, plan.kind, {
+    snapshot: effective,
+    wasOpen: row.open === true,
+    nowOpen: plan.action === "open",
+  }) !== true) {
+    return { ok: false, changed: true, plan };
+  }
+  return { ok: true, noOp: false, plan, snapshot };
+}
+
+function propertyCardCabinetStep(view) {
+  if (propertyCardCabinetPickState.active === true) propertyCardCabinetPickDisarmPick({ silent: true });
+  const result = propertyCardCabinetPickExecuteStep(view);
+  if (result.ok && result.noOp) {
+    try { if (typeof Notice === "function") new Notice("No other cabinets — -0 toggles Properties"); } catch (_) {}
+    return true;
+  }
+  if (!result.ok) {
+    propertyCardCabinetPickNotify("Cabinets changed — press - again");
+    return false;
+  }
+  return true;
 }
 
 function propertyCardCabinetPickDisarmPick(options = {}) {
   const wasActive = propertyCardCabinetPickState.active === true;
   const stack = propertyCardCabinetPickState.stack;
+  const paintRoots = propertyCardCabinetPickState.paintRoots.slice();
+  const detailsControl = propertyCardCabinetPickState.detailsControl;
   const plugin = propertyCardCabinetPickState.plugin;
   propertyCardCabinetPickState.active = false;
   propertyCardCabinetPickState.view = null;
   propertyCardCabinetPickState.path = "";
   propertyCardCabinetPickState.snapshot = [];
+  propertyCardCabinetPickState.rungKinds = [];
+  propertyCardCabinetPickState.previewSignature = null;
   try {
     if (propertyCardCabinetPickState.delayTimer) {
       try { clearTimeout(propertyCardCabinetPickState.delayTimer); } catch (_) {}
@@ -425,11 +520,9 @@ function propertyCardCabinetPickDisarmPick(options = {}) {
   try { delete propertyCardCabinetPickState._workspaceHandlers; } catch (_) {}
   try { propertyCardCabinetPickPopScope(plugin); } catch (_) {}
   try {
-    if (stack && propertyCardCabinetPickState.overlayPushed !== true) {
-      try { propertyCardCabinetPaintPick(stack, null); } catch (_) {}
-    } else if (stack) {
-      try { propertyCardCabinetPaintPick(stack, null); } catch (_) {}
-    }
+    if (paintRoots.length) propertyCardCabinetPaintPick(paintRoots, null);
+    else if (stack) propertyCardCabinetPaintPick(stack, null);
+    if (detailsControl && typeof propertyCardFoldPaintNext === "function") propertyCardFoldPaintNext(detailsControl, null);
   } catch (_) {}
   try {
     if (propertyCardCabinetPickState.overlayPushed === true) {
@@ -438,6 +531,9 @@ function propertyCardCabinetPickDisarmPick(options = {}) {
   } catch (_) {}
   propertyCardCabinetPickState.overlayToken = null;
   propertyCardCabinetPickState.overlayPushed = false;
+  propertyCardCabinetPickState.paintRoots = [];
+  propertyCardCabinetPickState.detailsControl = null;
+  propertyCardCabinetPickState.stack = null;
   try {
     if (propertyCardCabinetPickState.unloadRelease) {
       try { propertyCardCabinetPickState.unloadRelease(); } catch (_) {}
@@ -496,24 +592,40 @@ function propertyCardCabinetPickRegisterWorkspaceDisarm(plugin) {
 function propertyCardCabinetPickArm(view, collected, plugin) {
   if (propertyCardCabinetPickState.active === true) propertyCardCabinetPickDisarmPick({ silent: true });
   const extras = (collected && collected.extras ? collected.extras : []).slice();
-  if (extras.length < 2) return false;
   const path = collected.path || "";
-  let stack = null;
-  try { stack = propertyCardCabinetStackForView(view, path); } catch (_) { stack = null; }
-  if (!stack) return false;
-  const snapshot = extras.map((row) => ({ kind: row.kind, number: row.number }));
-  const byKind = new Map(extras.map((row) => [row.kind, row.open === true]));
-  const maxNumber = snapshot.reduce((max, row) => Math.max(max, row.number || 0), 0);
+  if (!path) return false;
+  const paintRoots = propertyCardCabinetPickPaintRoots(view, path, collected);
+  if (!paintRoots.length) return false;
+  const ladder = propertyCardCabinetPickResolvePlan(view);
+  if (!ladder || ladder.snapshot.path !== path) return false;
+  const stack = propertyCardCabinetStackForView(view, path) || paintRoots[0];
+  const numbering = extras.map((row) => ({ kind: row.kind, number: row.number }));
+  const rungKinds = ladder.effective.rungs.map((row) => row.kind).sort();
+  const target = ladder.plan.action === "open" || ladder.plan.action === "close"
+    ? { kind: ladder.plan.kind, verb: ladder.plan.action }
+    : null;
+  const detailsControl = collected.details?.element || null;
   propertyCardCabinetPickState.active = true;
   propertyCardCabinetPickState.view = view;
   propertyCardCabinetPickState.plugin = plugin || null;
   propertyCardCabinetPickState.path = path;
   propertyCardCabinetPickState.stack = stack;
-  propertyCardCabinetPickState.snapshot = snapshot;
+  propertyCardCabinetPickState.paintRoots = paintRoots;
+  propertyCardCabinetPickState.detailsControl = detailsControl;
+  propertyCardCabinetPickState.snapshot = numbering;
+  propertyCardCabinetPickState.rungKinds = rungKinds;
+  propertyCardCabinetPickState.previewSignature = ladder.plan.signature;
   propertyCardCabinetPickState.generation += 1;
   propertyCardCabinetPickState.handledEvents = typeof WeakSet === "function" ? new WeakSet() : null;
-  try { propertyCardCabinetPaintPick(stack, snapshot); } catch (_) {}
-  propertyCardCabinetPickScheduleOverlay(plugin, view, snapshot, byKind, maxNumber);
+  try {
+    propertyCardCabinetPaintPick(paintRoots, {
+      numbering,
+      propertiesKey: "0",
+      target,
+      detailsControl,
+    });
+  } catch (_) {}
+  propertyCardCabinetPickScheduleOverlay(plugin, view, ladder.effective, ladder.plan);
   propertyCardCabinetPickPushScope(plugin);
   const handler = (event) => propertyCardCabinetPickOnCaptureKey(event);
   propertyCardCabinetPickState.keyHandler = handler;
@@ -594,19 +706,30 @@ function propertyCardCabinetPickOnCaptureKey(event) {
   const snapshot = propertyCardCabinetPickState.snapshot || [];
   const byNumber = new Map(snapshot.map((row) => [row.number, row.kind]));
   const maxNumber = snapshot.reduce((max, row) => Math.max(max, row.number || 0), 0);
-  if (key >= "0" && key <= "9" && key.length === 1) {
-    const digit = key === "0" ? 0 : parseInt(key, 10);
-    const kind = byNumber.get(digit);
+  if (key === "0") {
+    const fresh = view ? propertyCardCabinetPickFreshExtras(view, propertyCardCabinetPickState.path) : null;
+    if (!fresh || typeof propertyCardCanToggleProperties !== "function"
+      || propertyCardCanToggleProperties(view) !== true) {
+      propertyCardCabinetPickConsume(event);
+      propertyCardCabinetPickDisarmPick({ silent: true });
+      propertyCardCabinetPickNotify("Cabinets changed — press - again");
+      return false;
+    }
+    propertyCardCabinetPickConsume(event);
+    propertyCardCabinetPickDisarmPick({ silent: true });
+    propertyCardCabinetPickToggleKind(view, "properties");
+    return false;
+  }
+  if (key >= "1" && key <= "9" && key.length === 1) {
+    const kind = byNumber.get(parseInt(key, 10));
     if (!kind) {
       propertyCardCabinetPickConsume(event);
-      propertyCardCabinetPickNudge(maxNumber > 0 ? `Choose 1–${maxNumber}` : "Choose 1–9");
+      propertyCardCabinetPickNudge(maxNumber > 0 ? `Choose 0–${maxNumber}` : "Choose 0");
       return false;
     }
     const fresh = view ? propertyCardCabinetPickFreshExtras(view, propertyCardCabinetPickState.path) : null;
-    const stillThere = fresh && Array.isArray(fresh.extras)
-      ? fresh.extras.some((row) => row && row.kind === kind)
-      : false;
-    if (!stillThere) {
+    const extras = fresh && Array.isArray(fresh.extras) ? fresh.extras : [];
+    if (!fresh || !extras.some((row) => row && row.kind === kind)) {
       propertyCardCabinetPickConsume(event);
       propertyCardCabinetPickDisarmPick({ silent: true });
       propertyCardCabinetPickNotify("Cabinets changed — press - again");
@@ -619,27 +742,23 @@ function propertyCardCabinetPickOnCaptureKey(event) {
   }
   if (key === "-") {
     const fresh = view ? propertyCardCabinetPickFreshExtras(view, propertyCardCabinetPickState.path) : null;
-    const extras = fresh && Array.isArray(fresh.extras) ? fresh.extras : [];
-    const open = extras
-      .filter((row) => row && row.open === true)
-      .sort((left, right) => (right.number || 0) - (left.number || 0));
-    const target = open[0] || extras.find((row) => row && row.number === 1) || null;
-    if (!target || !byNumber.has(target.number) || byNumber.get(target.number) !== target.kind) {
-      propertyCardCabinetPickConsume(event);
-      propertyCardCabinetPickDisarmPick({ silent: true });
-      propertyCardCabinetPickNotify("Cabinets changed — press - again");
-      return false;
-    }
+    let current = null;
+    try { current = view ? propertyCardCabinetLadderSnapshot(view) : null; } catch (_) {}
+    const currentKinds = (current?.rungs || []).map((row) => row.kind).sort();
+    const membershipMatches = fresh && current
+      && current.path === propertyCardCabinetPickState.path
+      && currentKinds.length === propertyCardCabinetPickState.rungKinds.length
+      && currentKinds.every((kind, index) => kind === propertyCardCabinetPickState.rungKinds[index]);
+    const result = membershipMatches
+      ? propertyCardCabinetPickExecuteStep(view, propertyCardCabinetPickState.previewSignature)
+      : { ok: false, changed: true };
     propertyCardCabinetPickConsume(event);
     propertyCardCabinetPickDisarmPick({ silent: true });
-    propertyCardCabinetPickToggleKind(view, target.kind);
+    if (!result.ok) propertyCardCabinetPickNotify("Cabinets changed — press - again");
     return false;
   }
   if (key === "_") {
-    propertyCardCabinetPickConsume(event);
-    propertyCardCabinetPickDisarmPick({ silent: true });
-    propertyCardCabinetPickToggleKind(view, "properties");
-    return false;
+    try { event.__bobCabinetWasArmed = true; } catch (_) {}
   }
   propertyCardCabinetPickDisarmPick({ silent: true });
   return true;
@@ -650,39 +769,24 @@ function propertyCardCabinetCanRoute(view) {
     const collected = propertyCardCabinetsInView(view);
     if (!collected || !collected.path) return false;
     const extras = collected.extras || [];
-    if (extras.length === 0) {
-      return Boolean(collected.details) && typeof propertyCardToggleDetails === "function";
-    }
-    return true;
+    const hasProperties = typeof propertyCardCanToggleProperties === "function"
+      && propertyCardCanToggleProperties(view) === true;
+    const hasRung = extras.length > 0
+      || (extras.length === 0 && Boolean(collected.details) && typeof propertyCardToggleDetails === "function");
+    return hasProperties || hasRung;
   } catch (_) {
     return false;
   }
 }
 
-// 0 extras → the details fold (else Vim `-`); 1 extra → toggle it at once;
-// 2 or more → arm the numbered pick and toggle nothing yet. Palette parity:
-// the `toggle-card-details` command runs this same dispatch, so arming works
-// in Reading and digits work in any mode while armed.
+// Every actionable card arms, including cards with no numbered extras or one
+// extra. `--` is the single ladder step; `-0` owns the Properties toggle.
+// The command runs this same dispatch, so arming works in Reading too.
 function propertyCardCabinetRoute(view, pluginHint, reportOutcome) {
   let collected = null;
   try { collected = propertyCardCabinetsInView(view); } catch (_) { collected = null; }
   if (!collected || !collected.path) return false;
-  const extras = collected.extras || [];
-  if (extras.length === 0) {
-    if (!collected.details || typeof propertyCardToggleDetails !== "function") return false;
-    try {
-      if (propertyCardToggleDetails(view) !== true) return false;
-      if (typeof reportOutcome === "function") reportOutcome("details");
-      return true;
-    } catch (_) { return false; }
-  }
-  if (extras.length === 1) {
-    try {
-      if (propertyCardCabinetToggle(view, extras[0].kind) !== true) return false;
-      if (typeof reportOutcome === "function") reportOutcome("toggled");
-      return true;
-    } catch (_) { return false; }
-  }
+  if (!propertyCardCabinetCanRoute(view)) return false;
   let plugin = null;
   try { plugin = propertyCardCabinetPickPluginForView(view, pluginHint); } catch (_) { plugin = null; }
   try {

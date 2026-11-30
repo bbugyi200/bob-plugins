@@ -214,22 +214,22 @@ function visualOverlayText(overlay) {
     .trim();
 }
 
-const TODAY_CABINETS_TEXT = "▤ Cabinets   1 Albums ▸ · 2 Notebooks ▸   _ Properties   esc";
+const TODAY_CABINETS_TEXT = "▤ Cabinets   [-] no other cabinets   0 Properties ▸ · 1 Albums ▸ · 2 Notebooks ▸   esc";
 const TODAY_CABINETS_PAYLOAD = {
   kind: "cabinets",
   label: "▤ Cabinets",
-  lead: null,
+  lead: { key: "-", verb: "no other cabinets", noun: "", muted: true },
   chips: [
+    { key: "0", noun: "Properties", state: "closed", target: null, role: "properties" },
     { key: "1", noun: "Albums", state: "closed", target: null, role: "rung" },
     { key: "2", noun: "Notebooks", state: "closed", target: null, role: "rung" },
-    { key: "_", noun: "Properties", state: "closed", target: null, role: "properties" },
   ],
   cancel: "esc",
   text: TODAY_CABINETS_TEXT,
-  announce: "Cabinets: 1 Albums, 2 Notebooks. Press a number, or Escape to cancel.",
+  announce: "Cabinets. Minus: no other cabinets. 0 Properties, closed. 1 Albums, closed. 2 Notebooks, closed. Escape cancels.",
 };
 
-test("a legacy-equivalent cabinets payload's text is identical to today's string", () => {
+test("the armed cabinet payload shows the -0 prefix, bottom-up rungs, and resolver lead", () => {
   assert.equal(walkerFooterOverlayIsCabinets(TODAY_CABINETS_PAYLOAD), true);
   assert.equal(TODAY_CABINETS_PAYLOAD.text, TODAY_CABINETS_TEXT);
   assert.equal(walkerFooterOverlayIsCabinets("ordinary footer text"), false);
@@ -281,12 +281,12 @@ test("cabinet footer overlay paints chips, targets, and a dedicated nudge slot",
   assert.equal(overlay.querySelector(".bob-walker-footer-overlay-nudge").textContent, "Choose 0–2");
 });
 
-test("a legacy-equivalent payload paints today's overlay text without a lead", () => {
+test("the armed payload paints its resolver lead before the numbered chips", () => {
   const overlay = overlayTree();
   assert.equal(walkerFooterOverlayPaintText(overlay, TODAY_CABINETS_PAYLOAD), true);
   assert.equal(overlay.attrs["aria-label"], TODAY_CABINETS_TEXT);
-  assert.equal(overlay.querySelector(".bob-walker-footer-overlay-lead"), null);
-  assert.equal(visualOverlayText(overlay), "▤ Cabinets 1 Albums ▸ 2 Notebooks ▸ _ Properties esc");
+  assert.ok(overlay.querySelector(".bob-walker-footer-overlay-lead"));
+  assert.equal(visualOverlayText(overlay), "▤ Cabinets - no other cabinets 0 Properties 1 Albums ▸ 2 Notebooks ▸ esc");
 });
 
 test("cabinet footer overlay fits the window's room and sheds esc before nouns truncate", () => {

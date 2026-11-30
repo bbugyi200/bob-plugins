@@ -117,7 +117,7 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
         noun: "Outline",
         open: options.expanded === true,
         keyLive: options.keyLive === true,
-        tooltip: "Toggle the Prose outline (-)",
+        tooltip: "Toggle the Prose outline (--)",
         onToggle: (next) => { try { options.onToggleOutline?.(next === true); } catch (_) {} },
       })
       : { element: null, bodyId: "" };

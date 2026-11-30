@@ -95,13 +95,13 @@ test("CLI arguments and the page probe are valid", () => {
   assert.match(runnerSource, /async function openCardNote/);
   assert.match(runnerSource, /workspace\.getLeaf\(true\)/);
   assert.match(runnerSource, /homeCardSetCollapsed\(notePath, false\)/);
-  assert.match(runnerSource, /minus-collapses-area/);
-  assert.match(runnerSource, /minus-collapses-project/);
+  assert.match(runnerSource, /double-dash-collapses-area/);
+  assert.match(runnerSource, /double-dash-collapses-project/);
   for (const name of [
-    "underscore-open-cursor-tracks-text", "underscore-close-cursor-tracks-text",
-    "minus-collapse-cursor-tracks-text", "minus-expand-cursor-tracks-text",
-    "minus-project-cursor-tracks-text", "minus-project-collapse-cursor-tracks-text",
-    "minus-project-expand-cursor-tracks-text",
+    "minus-zero-open-cursor-tracks-text", "minus-zero-close-cursor-tracks-text",
+    "double-dash-collapse-cursor-tracks-text", "double-dash-expand-cursor-tracks-text",
+    "double-dash-project-cursor-tracks-text", "double-dash-project-collapse-cursor-tracks-text",
+    "double-dash-project-expand-cursor-tracks-text",
   ]) assert.ok(runnerSource.includes(name), `${name} cursor check is present`);
   assert.match(runner.CURSOR_PROBE_SOURCE, /coordsAtPos\(head, 1\)/);
   assert.match(runner.CURSOR_PROBE_SOURCE, /\.cm-vimCursorLayer \.cm-fat-cursor\.cm-cursor-primary/);
@@ -110,14 +110,14 @@ test("CLI arguments and the page probe are valid", () => {
   assert.match(runnerSource, /requestAnimationFrame\(\(\) => requestAnimationFrame/);
   for (const check of [
     "area-cursor-starts-on-body-line",
-    "underscore-open-cursor-tracks-text",
-    "underscore-close-cursor-tracks-text",
-    "minus-collapse-cursor-tracks-text",
-    "minus-expand-cursor-tracks-text",
+    "minus-zero-open-cursor-tracks-text",
+    "minus-zero-close-cursor-tracks-text",
+    "double-dash-collapse-cursor-tracks-text",
+    "double-dash-expand-cursor-tracks-text",
     "project-cursor-starts-on-body-line",
-    "minus-project-cursor-tracks-text",
-    "minus-project-collapse-cursor-tracks-text",
-    "minus-project-expand-cursor-tracks-text",
+    "double-dash-project-cursor-tracks-text",
+    "double-dash-project-collapse-cursor-tracks-text",
+    "double-dash-project-expand-cursor-tracks-text",
   ]) assert.ok(runnerSource.includes(check), `runner includes ${check}`);
   const geo = lib.inspectGeometry({
     cardWidth: 360, cardHeight: 140, collapsed: true, drawerOpen: false,

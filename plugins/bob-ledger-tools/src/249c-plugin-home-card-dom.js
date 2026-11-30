@@ -159,7 +159,7 @@ function homeCardDomAppendCollapse(slot, doc, model, options) {
       path: options?.sourcePath || model.path || "",
       open: collapsed !== true,
       bodyId: typeof propertyCardFoldNextId === "function" ? propertyCardFoldNextId() : "",
-      tooltip: "Toggle card details (-)",
+      tooltip: "Toggle card details (--)",
       keyLive: options?.keyLive === true,
       compact: true,
     });

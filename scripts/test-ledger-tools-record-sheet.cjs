@@ -760,8 +760,8 @@ test("DOM keeps HTML-looking values as text, rejects dangerous URLs, and exposes
   const collapse = sheet.querySelector(".bob-record-sheet-collapse");
   assert.equal(collapse.getAttribute("aria-expanded"), "true");
   assert.equal(collapse.getAttribute("data-card-fold"), "record");
-  assert.equal(collapse.getAttribute("title"), "Toggle record details (-)");
-  assert.equal(collapse.getAttribute("aria-keyshortcuts"), "-");
+  assert.equal(collapse.getAttribute("title"), "Toggle record details (--)");
+  assert.equal(collapse.getAttribute("aria-keyshortcuts"), "--");
   const foldId = collapse.getAttribute("aria-controls");
   assert.ok(foldId);
   assert.equal(sheet.querySelectorAll(`[id="${foldId}"]`).length, 1);

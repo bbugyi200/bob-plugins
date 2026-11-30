@@ -78,6 +78,7 @@ try {
       propertyCardCabinetPickDisarmPick,
       propertyCardCabinetPickOnCaptureKey,
       propertyCardCabinetPickReleasePlugin,
+      propertyCardCabinetStep,
       PROPERTY_CARD_CABINET_LADDER_SETTLE_MS,
       propertyCardCabinetLadderSnapshot,
       propertyCardCabinetLadderPlan,

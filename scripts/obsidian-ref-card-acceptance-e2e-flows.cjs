@@ -554,7 +554,7 @@ async function runFlows(ctx) {
     return { ok: modal.filePath === BLOG && modal.focusSettings === false && opened.rows.length > 0 && !closed.open, modal, rows: opened.rows.length };
   });
 
-  await attempt("keys-minus-opens-drawer", async () => {
+  await attempt("keys-minus-zero-opens-drawer", async () => {
     await viewMode(BLOG, "live");
     const drawer = () => ev(`(() => {
       const card = document.querySelector('.bob-ref-card[data-ref-source="${BLOG}"]');
@@ -565,28 +565,32 @@ async function runFlows(ctx) {
     const before = await drawer();
     await focusEditorBody();
     await sendKey(client, "Escape");
-    await sendKey(client, "_");
+    await sendKey(client, "-");
+    await sendKey(client, "0");
     await sleep(500);
     const opened = await drawer();
     await sendKey(client, "Escape");
     await focusEditorBody();
-    await sendKey(client, "_");
+    await sendKey(client, "-");
+    await sendKey(client, "0");
     await sleep(500);
     const toggled = await drawer();
     return { ok: JSON.stringify(before) !== JSON.stringify(opened), before, opened, toggled };
   });
 
-  await attempt("keys-underscore-compacts-card", async () => {
+  await attempt("keys-double-dash-compacts-card", async () => {
     await viewMode(BLOG, "live");
     await ctx.setFold(BLOG, false);
     await focusEditorBody();
     await sendKey(client, "Escape");
-    await sendKey(client, "_");
-    const compact = await waitProbe(BLOG, (row) => row.collapsed === true, "_ compacts");
+    await sendKey(client, "-");
+    await sendKey(client, "-");
+    const compact = await waitProbe(BLOG, (row) => row.collapsed === true, "-- compacts");
     await focusEditorBody();
     await sendKey(client, "Escape");
-    await sendKey(client, "_");
-    const expanded = await waitProbe(BLOG, (row) => row.collapsed === false, "_ expands");
+    await sendKey(client, "-");
+    await sendKey(client, "-");
+    const expanded = await waitProbe(BLOG, (row) => row.collapsed === false, "-- expands");
     return { ok: compact.collapsed && !expanded.collapsed && expanded.cardCount === 1 };
   });
 

@@ -551,7 +551,7 @@ test("healthy schema cabinet starts closed and opens per album in view state", (
   const bodyId = summary.getAttribute("aria-controls");
   assert.equal(root.querySelectorAll(`[id="${bodyId}"]`).length, 1, "the cabinet controls an existing body shell");
   assert.equal(summary.getAttribute("aria-keyshortcuts"), null, "Reading has no Vim shortcut");
-  assert.equal(summary.getAttribute("title"), "Toggle album schema (-)");
+  assert.equal(summary.getAttribute("title"), "Pick card cabinet (-)");
   assert.equal(schemaHead(root).querySelector(".bob-cabinet-keycap").textContent, "", "Reading has no Vim keycap");
   assert.equal(root.querySelector(".bob-album-schema-card").getAttribute("hidden"), "");
   assert.equal(root.querySelectorAll(".bob-album-schema-field").length, 0, "the closed body is an empty shell");

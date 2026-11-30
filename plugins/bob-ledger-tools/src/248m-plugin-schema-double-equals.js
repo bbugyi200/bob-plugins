@@ -3,10 +3,10 @@
 // kind (area/project settings, day/period editor, notebook/prose focus, the
 // Reference editor). The gate claims `=` before Vim on card notes, so no
 // operator stays pending, no `<Esc>` is injected, and a vimrc `=` map never
-// fires there. Bare `_`, `-`, and `+` in Live Preview Vim normal mode toggle
-// Properties, route cabinets/details, and open the Property Editor through
-// the same content-target gate. One-shot habit guards swallow a fast second
-// `=` or an immediate-toggle `-` within 350 ms.
+// fires there. Bare `-` arms the cabinet pick, `-0` toggles Properties, and
+// `+` opens the Property Editor. Bare `_` belongs to Vim again.
+
+const PROPERTY_CARD_UNDERSCORE_HINT_DURATION_MS = 2500;
 
 function schemaDoubleEqualsKeyBufferEmpty(value) {
   if (Array.isArray(value)) return value.length === 0;
@@ -89,7 +89,7 @@ function propertyCardBuiltinMatch(kind, { path, frontmatter } = {}) {
 
 function propertyCardBareKeyGate(input) {
   const snap = (input && input.vim) || { readable: false };
-  if (!input || (input.key !== "-" && input.key !== "+" && input.key !== "_" && input.key !== "=")) {
+  if (!input || (input.key !== "-" && input.key !== "+" && input.key !== "=")) {
     return { act: false, reason: "not-bare-key" };
   }
   if (input.ctrlKey || input.altKey || input.metaKey) {
@@ -118,6 +118,53 @@ function propertyCardBareKeyGate(input) {
     return { act: false, reason: "arm-not-actionable" };
   }
   return { act: true, reason: arm.reason || "bare-key-arm" };
+}
+
+function schemaDoubleEqualsUnderscoreHintEligible(event, view, cm) {
+  const vim = schemaDoubleEqualsVimSnapshot(cm);
+  return Boolean(
+    event
+    && event.key === "_"
+    && event.__bobCabinetWasArmed !== true
+    && !(event.ctrlKey || event.altKey || event.metaKey || event.repeat || event.isComposing || event.defaultPrevented)
+    && schemaDoubleEqualsEventInContent(event, view, cm)
+    && schemaDoubleEqualsLivePreview(view, cm)
+    && vim.readable
+    && !vim.insertMode && !vim.visualMode && !vim.replaceMode
+    && vim.operator == null && vim.keyBufferEmpty && !vim.countPending && !vim.registerPending,
+  );
+}
+
+function schemaDoubleEqualsShowUnderscoreHint(plugin, view) {
+  if (!plugin || plugin.propertyCardUnderscoreHintShown === true) return false;
+  if (typeof propertyCardCanToggleProperties !== "function" || propertyCardCanToggleProperties(view) !== true) return false;
+  plugin.propertyCardUnderscoreHintShown = true;
+  let token = null;
+  try {
+    if (typeof plugin.walkerFooterOverlayPush === "function") {
+      token = plugin.walkerFooterOverlayPush("Properties moved to -0", { view });
+    } else if (typeof walkerFooterOverlayPush === "function") {
+      token = walkerFooterOverlayPush(plugin, "Properties moved to -0", { view });
+    }
+  } catch (_) { token = null; }
+  if (token == null) return false;
+  const clear = () => {
+    if (plugin.propertyCardUnderscoreHintToken !== token) return;
+    try { clearTimeout(plugin.propertyCardUnderscoreHintTimer); } catch (_) {}
+    plugin.propertyCardUnderscoreHintTimer = null;
+    plugin.propertyCardUnderscoreHintToken = null;
+    try {
+      if (typeof plugin.walkerFooterOverlayPop === "function") plugin.walkerFooterOverlayPop(token);
+      else if (typeof walkerFooterOverlayPop === "function") walkerFooterOverlayPop(plugin, token);
+    } catch (_) {}
+  };
+  plugin.propertyCardUnderscoreHintToken = token;
+  try { plugin.propertyCardUnderscoreHintTimer = setTimeout(clear, PROPERTY_CARD_UNDERSCORE_HINT_DURATION_MS); }
+  catch (_) { clear(); }
+  if (typeof plugin.register === "function") {
+    try { plugin.register(clear); } catch (_) {}
+  }
+  return true;
 }
 
 function schemaDoubleEqualsTargetKind(input = {}, registryOrPlugin) {
@@ -404,7 +451,9 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
     this.ensurePropertyCardBuiltins();
     this.handledSchemaDoubleEqualsEvents = new WeakSet();
     this.propertyCardEqualsGuardUntil = 0;
-    this.propertyCardMinusGuardUntil = 0;
+    this.propertyCardUnderscoreHintShown = false;
+    this.propertyCardUnderscoreHintTimer = null;
+    this.propertyCardUnderscoreHintToken = null;
     if (this.propertyCardToggleCommandRegistered !== true) {
       try {
         this.addCommand({
@@ -432,21 +481,35 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
       try {
         this.addCommand({
           id: "toggle-card-details",
-          name: "Toggle card details",
+          name: "Pick card cabinet",
           callback: () => {
             if (this.schemaDoubleEqualsActive === false) return false;
             const view = schemaDoubleEqualsActiveView(this);
             try {
-              if (typeof propertyCardCabinetRoute === "function") {
-                if (propertyCardCabinetRoute(view, this)) return true;
-              }
+              return typeof propertyCardCabinetRoute === "function"
+                ? propertyCardCabinetRoute(view, this)
+                : false;
             } catch (_) {}
-            return typeof propertyCardToggleDetails === "function"
-              ? propertyCardToggleDetails(view)
-              : false;
+            return false;
           },
         });
         this.propertyCardDetailsToggleCommandRegistered = true;
+      } catch (_) {}
+    }
+    if (this.propertyCardCabinetStepCommandRegistered !== true) {
+      try {
+        this.addCommand({
+          id: "step-card-cabinets",
+          name: "Step card cabinets",
+          callback: () => {
+            if (this.schemaDoubleEqualsActive === false) return false;
+            const view = schemaDoubleEqualsActiveView(this);
+            return typeof propertyCardCabinetStep === "function"
+              ? propertyCardCabinetStep(view)
+              : false;
+          },
+        });
+        this.propertyCardCabinetStepCommandRegistered = true;
       } catch (_) {}
     }
     const keydownHandler = (event) => this.handleSchemaDoubleEqualsKeydown(event);
@@ -473,7 +536,16 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
     this.propertyCardRegistryEntries = [];
     this.propertyCardSecondKeyArms?.clear?.();
     this.propertyCardEqualsGuardUntil = 0;
-    this.propertyCardMinusGuardUntil = 0;
+    try { clearTimeout(this.propertyCardUnderscoreHintTimer); } catch (_) {}
+    this.propertyCardUnderscoreHintTimer = null;
+    try {
+      if (this.propertyCardUnderscoreHintToken != null) {
+        if (typeof this.walkerFooterOverlayPop === "function") this.walkerFooterOverlayPop(this.propertyCardUnderscoreHintToken);
+        else if (typeof walkerFooterOverlayPop === "function") walkerFooterOverlayPop(this, this.propertyCardUnderscoreHintToken);
+      }
+    } catch (_) {}
+    this.propertyCardUnderscoreHintToken = null;
+    this.propertyCardUnderscoreHintShown = false;
     this.handledSchemaDoubleEqualsEvents = null;
     try {
       if (typeof propertyCardCabinetPickReleasePlugin === "function") {
@@ -495,33 +567,6 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
       return;
     }
     const key = event && event.key;
-    // A lone `-` still acts at once on a details fold or one cabinet. Swallow
-    // exactly one fast second `-` so the `--` habit changes state once there.
-    // Any other keydown clears the guard without being consumed.
-    try {
-      const guardUntil = this.propertyCardMinusGuardUntil;
-      if (typeof guardUntil === "number" && guardUntil > 0) {
-        const now = this.propertyCardEqualsNow(event);
-        const unmodifiedMinus = key === "-"
-          && !(event && (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey))
-          && !(event && (event.isComposing || event.defaultPrevented));
-        if (now <= guardUntil && unmodifiedMinus) {
-          if (this.handledSchemaDoubleEqualsEvents) {
-            this.handledSchemaDoubleEqualsEvents.add(event);
-          }
-          try { event.preventDefault(); } catch (_) {}
-          try { event.stopPropagation(); } catch (_) {}
-          try {
-            if (typeof event.stopImmediatePropagation === "function") {
-              event.stopImmediatePropagation();
-            }
-          } catch (_) {}
-          this.propertyCardMinusGuardUntil = 0;
-          return;
-        }
-        this.propertyCardMinusGuardUntil = 0;
-      }
-    } catch (_) {}
     // Habit guard: a fast second `=` after a bare `=` opened a card editor is
     // swallowed once so the old `==` habit opens the editor exactly once and
     // never fires the editor's own `=`. Any other keydown disarms the guard
@@ -551,11 +596,19 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
         this.propertyCardEqualsGuardUntil = 0;
       }
     } catch (_) {}
-    if (key !== "=" && key !== "-" && key !== "+" && key !== "_") return;
+    if (key === "_") {
+      const view = schemaDoubleEqualsActiveView(this);
+      const cm = schemaDoubleEqualsResolveCm(view);
+      if (schemaDoubleEqualsUnderscoreHintEligible(event, view, cm)) {
+        schemaDoubleEqualsShowUnderscoreHint(this, view);
+      }
+      return;
+    }
+    if (key !== "=" && key !== "-" && key !== "+") return;
     try {
       if (typeof propertyCardCabinetPickActive === "function"
         && propertyCardCabinetPickActive() === true) {
-        if (key === "_" || key === "-") return;
+        if (key === "-") return;
         if ((key === "=" || key === "+") && typeof propertyCardCabinetPickDisarmPick === "function") {
           try { propertyCardCabinetPickDisarmPick({ silent: true }); } catch (_) {}
         }
@@ -576,9 +629,8 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
         frontmatter = cache.frontmatter;
       }
     } catch (_) {}
-    // The species registry is the sole authority for '='. '_' checks the
-    // Properties foot, '-' routes the live cabinets/details fold, and '+' is
-    // the registered Property Editor arm.
+    // The species registry is the sole authority for '='. '-' routes the
+    // live cabinet pick, and '+' is the registered Property Editor arm.
     // A runtime miss never mutates a registry or consumes Vim input.
     let entry = null;
     if (key === "=") {
@@ -599,14 +651,6 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
         canAct: () => Boolean(entry),
         run: () => { if (entry) void entry.open({ path: filePath, frontmatter }); },
       };
-    } else if (key === "_") {
-      arm = {
-        key,
-        reason: "properties-toggle",
-        canAct: () => typeof propertyCardCanToggleProperties === "function"
-          && propertyCardCanToggleProperties(view),
-        run: () => { if (typeof propertyCardToggleProperties === "function") propertyCardToggleProperties(view); },
-      };
     } else if (key === "-") {
       arm = {
         key,
@@ -623,16 +667,9 @@ class BobLedgerToolsSchemaDoubleEqualsMixin {
         run: () => {
           try {
             if (typeof propertyCardCabinetRoute === "function") {
-              let outcome = null;
-              if (propertyCardCabinetRoute(view, this, (value) => { outcome = value; }) === true) {
-                if (outcome !== "armed") {
-                  this.propertyCardMinusGuardUntil = this.propertyCardEqualsNow(event) + 350;
-                }
-                return;
-              }
+              propertyCardCabinetRoute(view, this);
             }
           } catch (_) {}
-          if (typeof propertyCardToggleDetails === "function") propertyCardToggleDetails(view);
         },
       };
     } else {

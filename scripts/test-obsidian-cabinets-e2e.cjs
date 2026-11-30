@@ -80,10 +80,12 @@ test("browser probe is valid and runner covers acceptance-critical interactions"
   const source = fs.readFileSync(path.join(__dirname, "obsidian-cabinets-e2e.cjs"), "utf8");
   for (const check of [
     "area-content-parity-stored-regions", "palette-arms-pick",
-    "fast-minus-one-no-overlay-flash", "double-dash-closes-highest-open-number",
-    "double-dash-closes-next-open-number", "double-dash-reopens-number-one-after-close",
-    "underscore-opens-properties", "double-dash-skips-properties",
-    "double-dash-opens-number-one", "armed-underscore-toggles-properties",
+    "fast-minus-one-no-overlay-flash", "double-dash-opens-all-rungs",
+    "double-dash-closes-highest-open-rung", "double-dash-closes-next-open-rung",
+    "double-dash-reopens-rung-one-after-close", "underscore-passes-through-to-vim",
+    "minus-zero-opens-properties", "open-properties-interrupts-the-ladder",
+    "double-dash-starts-ladder-after-properties-close", "double-dash-opens-number-one",
+    "minus-zero-toggles-properties", "digit-zero-toggles-properties-and-disarms",
     "hidden-status-bar-uses-fallback-strip",
     "reading-hides-managed-headings-and-callouts", "embed-shows-stored-catalog",
     "hover-shows-stored-catalog", "print-media-reveals-stored-catalog",

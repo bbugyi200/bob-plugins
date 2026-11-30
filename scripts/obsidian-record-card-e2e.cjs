@@ -1216,13 +1216,17 @@ async function run(args) {
         return Boolean(editor);
       })()`);
       await dispatchTrustedKey(client, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
-      const foldDispatch = { key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189 };
-      await dispatchTrustedKey(client, foldDispatch);
-      state = await waitFor(client, probeSource("zettels/bead_lifecycle.md"), (value) => value.sheet?.collapsed === true, "sheet collapse by -");
-      appendCapturedCheck(report, "minus-collapses-record", state.sheet?.collapsed === true, state.sheet);
-      await dispatchTrustedKey(client, foldDispatch);
-      state = await waitFor(client, probeSource("zettels/bead_lifecycle.md"), (value) => value.sheet?.collapsed !== true, "sheet expand by -");
-      appendCapturedCheck(report, "minus-expands-record", state.sheet?.collapsed !== true, state.sheet);
+      const dashDispatch = { key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189 };
+      const stepCabinet = async () => {
+        await dispatchTrustedKey(client, dashDispatch);
+        await dispatchTrustedKey(client, dashDispatch);
+      };
+      await stepCabinet();
+      state = await waitFor(client, probeSource("zettels/bead_lifecycle.md"), (value) => value.sheet?.collapsed === true, "sheet collapse by --");
+      appendCapturedCheck(report, "double-dash-collapses-record", state.sheet?.collapsed === true, state.sheet);
+      await stepCabinet();
+      state = await waitFor(client, probeSource("zettels/bead_lifecycle.md"), (value) => value.sheet?.collapsed !== true, "sheet expand by --");
+      appendCapturedCheck(report, "double-dash-expands-record", state.sheet?.collapsed !== true, state.sheet);
     }
 
     await setTheme(client, "dark");

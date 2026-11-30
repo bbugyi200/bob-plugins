@@ -107,7 +107,7 @@ test("interactive flows record every required concern after the passive hash che
     "capability-props-v1-pending-absent-failed-keep-native", "capability-no-ref-contract-title-fallback",
     "capability-failing-report-identity-only", "capability-late-snapshot-keeps-layout", "capability-stale-snapshot-kept",
     "data-today-pill-from-ledger-cache", "data-annotation-jump", "data-identifier-copy", "data-pdf-and-listen-open-on-linux",
-    "keys-plus-opens-property-editor", "keys-minus-opens-drawer", "keys-underscore-compacts-card",
+    "keys-plus-opens-property-editor", "keys-minus-zero-opens-drawer", "keys-double-dash-compacts-card",
     "keys-vim-gg-k-up-stay-in-visible-body", "keys-tab-never-enters-hidden-properties",
     "editor-reference-rows", "editor-title-preview-names-marker-and-link-text", "editor-owned-row-routes",
     "editor-refusals-protected-keys", "editor-esc-q-ctrl-bracket-ladder",

@@ -231,7 +231,7 @@ function bareGateInput(overrides = {}) {
   };
 }
 
-test("bare-key arms act on -, _, =, and shifted or unshifted +", () => {
+test("bare-key arms act on -, =, and shifted or unshifted +; underscore belongs to Vim", () => {
   assert.deepEqual(helpers.propertyCardBareKeyGate(bareGateInput()), {
     act: true, reason: "test-arm",
   });
@@ -241,9 +241,8 @@ test("bare-key arms act on -, _, =, and shifted or unshifted +", () => {
   assert.deepEqual(helpers.propertyCardBareKeyGate(bareGateInput({ key: "+", shiftKey: false })), {
     act: true, reason: "test-arm",
   });
-  assert.deepEqual(helpers.propertyCardBareKeyGate(bareGateInput({ key: "_", shiftKey: true })), {
-    act: true, reason: "test-arm",
-  });
+  assert.equal(helpers.propertyCardBareKeyGate(bareGateInput({ key: "_", shiftKey: true })).reason, "not-bare-key");
+  assert.equal(helpers.propertyCardBareKeyGate(bareGateInput({ key: "_", shiftKey: false })).reason, "not-bare-key");
   assert.deepEqual(helpers.propertyCardBareKeyGate(bareGateInput({ key: "=" })), {
     act: true, reason: "test-arm",
   });
@@ -715,7 +714,7 @@ test("window plus document dispatch of the same event acts once", () => {
   });
 });
 
-test("_ toggles only a foot mounted in the active view and injects no Esc", () => {
+test("bare underscore stays with Vim and shows the one-time -0 hint on a mounted Properties foot", () => {
   helpers.propertyCardFootResetAll();
   const harness = makeHarness("eat/nagi.md", {
     frontmatter: { type: "[[record]]" },
@@ -724,14 +723,24 @@ test("_ toggles only a foot mounted in the active view and injects no Esc", () =
   const foot = { className: "bob-property-card-foot", isConnected: true };
   harness.view.mountedNodes.push(foot);
   helpers.propertyCardFootRegisterMount(foot, "eat/nagi.md");
+  const pushes = [];
+  harness.plugin.walkerFooterOverlayPush = (text, options) => {
+    pushes.push({ text, options });
+    return { id: pushes.length };
+  };
+  harness.plugin.walkerFooterOverlayPop = () => true;
   withGlobals(harness.win, harness.doc, () => {
     harness.plugin.setupSchemaDoubleEquals();
     const event = bareKeyEvent(harness.view, { key: "_" });
     harness.win.dispatch(event);
-    assert.deepEqual(event.counts, { preventDefault: 1, stopPropagation: 1, immediate: 1 });
-    assert.equal(harness.handleKeyCalls.length, 0, "underscore does not cancel a pending operator");
-    assert.equal(helpers.propertyCardFootIsOpen("eat/nagi.md"), true);
-    assert.equal(harness.recordCalls.length, 0, "the minus arm does not open the species editor");
+    assert.deepEqual(event.counts, { preventDefault: 0, stopPropagation: 0, immediate: 0 });
+    assert.equal(harness.handleKeyCalls.length, 0, "the application leaves Vim's normal key handling alone");
+    assert.equal(helpers.propertyCardFootIsOpen("eat/nagi.md"), false);
+    assert.equal(pushes.length, 1);
+    assert.equal(pushes[0].text, "Properties moved to -0");
+    harness.win.dispatch(bareKeyEvent(harness.view, { key: "_" }));
+    assert.equal(pushes.length, 1, "the hint appears only once per plugin session");
+    harness.plugin.teardownSchemaDoubleEquals();
   });
   helpers.propertyCardFootResetAll();
 });
@@ -851,7 +860,7 @@ function foldScope(control) {
   return { querySelectorAll(selector) { return selector === "[data-card-fold]" ? [control] : []; } };
 }
 
-test("bare - toggles only a registered fold in the active Live Preview view", () => {
+test("bare - arms a registered details fold; the next - performs the resolver step", () => {
   const harness = makeHarness("eat.md", { frontmatter: { type: "[[album]]" }, vimState: bareVimState() });
   const control = foldControl("eat.md");
   harness.view.dom = foldScope(control);
@@ -868,70 +877,24 @@ test("bare - toggles only a registered fold in the active Live Preview view", ()
   try {
     withGlobals(harness.win, harness.doc, () => {
       harness.plugin.setupSchemaDoubleEquals();
-      const event = bareKeyEvent(harness.view, { key: "-" });
-      harness.win.dispatch(event);
-      assert.deepEqual(event.counts, { preventDefault: 1, stopPropagation: 1, immediate: 1 });
-      assert.equal(calls, 1);
-      assert.equal(harness.handleKeyCalls.length, 0, "fold toggling does not inject a Vim motion");
-    });
-  } finally {
-    unregister();
-  }
-});
-
-test("minus habit guard swallows one fast second dash, then expires or clears on another key", () => {
-  const harness = makeHarness("eat.md", {
-    frontmatter: { type: "[[album]]" },
-    vimState: bareVimState(),
-  });
-  const control = foldControl("eat.md");
-  harness.view.dom = foldScope(control);
-  let toggles = 0;
-  let now = 1000;
-  const unregister = helpers.propertyCardRegisterFoldKind(harness.plugin, "album", {
-    toggle() { toggles += 1; return true; },
-  });
-  try {
-    withGlobals(harness.win, harness.doc, () => {
-      harness.plugin.setupSchemaDoubleEquals();
-      harness.plugin.propertyCardEqualsClock = () => now;
-
       const first = bareKeyEvent(harness.view, { key: "-" });
       harness.win.dispatch(first);
-      assert.equal(toggles, 1);
       assert.deepEqual(first.counts, { preventDefault: 1, stopPropagation: 1, immediate: 1 });
-      assert.equal(harness.plugin.propertyCardMinusGuardUntil, 1350);
-
-      now = 1200;
+      assert.equal(calls, 0, "the first dash arms without toggling the fold");
+      assert.equal(helpers.propertyCardCabinetPickActive(), true);
       const second = bareKeyEvent(harness.view, { key: "-" });
       harness.win.dispatch(second);
-      assert.equal(toggles, 1, "fast second - is consumed once");
       assert.deepEqual(second.counts, { preventDefault: 1, stopPropagation: 1, immediate: 1 });
-      assert.equal(harness.plugin.propertyCardMinusGuardUntil, 0);
-
-      now = 1400;
-      harness.win.dispatch(bareKeyEvent(harness.view, { key: "-" }));
-      assert.equal(toggles, 2, "the consumed guard is one shot");
-      now = 1800;
-      harness.win.dispatch(bareKeyEvent(harness.view, { key: "-" }));
-      assert.equal(toggles, 3, "an expired guard does not swallow the next dash");
-
-      now = 2000;
-      const other = bareKeyEvent(harness.view, { key: "j" });
-      harness.win.dispatch(other);
-      assert.deepEqual(other.counts, { preventDefault: 0, stopPropagation: 0, immediate: 0 });
-      now = 2050;
-      harness.win.dispatch(bareKeyEvent(harness.view, { key: "-" }));
-      assert.equal(toggles, 4, "another key clears the guard without blocking the next dash");
-      harness.plugin.teardownSchemaDoubleEquals();
-      assert.equal(harness.plugin.propertyCardMinusGuardUntil, 0, "teardown resets the guard");
+      assert.equal(calls, 1, "the second dash takes the promised resolver step");
+      assert.equal(helpers.propertyCardCabinetPickActive(), false);
+      assert.equal(harness.handleKeyCalls.length, 0, "cabinet picking does not inject a Vim motion");
     });
   } finally {
     unregister();
   }
 });
 
-test("bare - toggles record, area, and project folds", () => {
+test("bare - arms details folds on record, area, and project cards", () => {
   for (const [kind, path, frontmatter] of [
     ["record", "eat/nagi.md", { type: "[[record]]" }],
     ["area", "love.md", { type: "[[area]]" }],
@@ -949,9 +912,12 @@ test("bare - toggles record, area, and project folds", () => {
         harness.plugin.setupSchemaDoubleEquals();
         const event = bareKeyEvent(harness.view, { key: "-" });
         harness.win.dispatch(event);
-        assert.equal(calls, 1, kind);
-        assert.deepEqual(event.counts, { preventDefault: 1, stopPropagation: 1, immediate: 1 }, kind);
+        assert.equal(calls, 0, `${kind} first dash arms`);
+        assert.equal(helpers.propertyCardCabinetPickActive(), true, kind);
+        harness.win.dispatch(bareKeyEvent(harness.view, { key: "-" }));
+        assert.equal(calls, 1, `${kind} second dash steps`);
         assert.equal(harness.handleKeyCalls.length, 0, kind);
+        harness.plugin.teardownSchemaDoubleEquals();
       });
     } finally {
       unregister();
@@ -975,12 +941,12 @@ test("bare - falls through on day and period notes", () => {
   }
 });
 
-test("Toggle card details works in Reading and returns false when no fold is mounted", () => {
+test("Pick card cabinet command arms in Reading and Step card cabinets acts directly", () => {
   const empty = makeHarness("eat.md", { live: false, frontmatter: { type: "[[album]]" } });
   withGlobals(empty.win, empty.doc, () => {
     empty.plugin.setupSchemaDoubleEquals();
     const command = empty.plugin.commands.find((item) => item.id === "toggle-card-details");
-    assert.equal(command.name, "Toggle card details");
+    assert.equal(command.name, "Pick card cabinet");
     assert.equal(command.callback(), false);
   });
 
@@ -996,8 +962,16 @@ test("Toggle card details works in Reading and returns false when no fold is mou
       harness.plugin.setupSchemaDoubleEquals();
       const command = harness.plugin.commands.find((item) => item.id === "toggle-card-details");
       assert.equal(command.callback(), true);
+      assert.equal(command.name, "Pick card cabinet");
+      assert.equal(calls, 0);
+      assert.equal(helpers.propertyCardCabinetPickActive(), true);
+      const step = harness.plugin.commands.find((item) => item.id === "step-card-cabinets");
+      assert.equal(step.name, "Step card cabinets");
+      assert.equal(step.callback(), true);
       assert.equal(calls, 1);
+      assert.equal(helpers.propertyCardCabinetPickActive(), false);
       assert.equal(harness.handleKeyCalls.length, 0);
+      harness.plugin.teardownSchemaDoubleEquals();
     });
   } finally {
     unregister();

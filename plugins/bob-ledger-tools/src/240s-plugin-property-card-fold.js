@@ -178,7 +178,7 @@ function propertyCardFoldSetText(node, text) {
   node.textContent = text === null || text === undefined ? "" : String(text);
 }
 
-function propertyCardFoldAddKeycap(button, doc, keyLive, key = "-") {
+function propertyCardFoldAddKeycap(button, doc, keyLive, key = "--") {
   const existing = button.querySelector?.(".bob-property-card-fold-keycap");
   if (!keyLive) {
     existing?.remove?.();
@@ -220,9 +220,9 @@ function propertyCardDecorateFoldControl(button, spec = {}) {
     button.setAttribute("data-card-fold-role", spec.role || (spec.compact === true ? "details" : "cabinet"));
     button.setAttribute("aria-expanded", spec.open === true ? "true" : "false");
     button.setAttribute("aria-controls", spec.bodyId || propertyCardFoldNextId());
-    button.setAttribute("aria-keyshortcuts", "-");
-    button.setAttribute("title", String(spec.tooltip || "Toggle card details (-)"));
-    propertyCardFoldAddKeycap(button, button.ownerDocument, spec.keyLive === true);
+    button.setAttribute("aria-keyshortcuts", "--");
+    button.setAttribute("title", String(spec.tooltip || "Toggle card details (--)"));
+    propertyCardFoldAddKeycap(button, button.ownerDocument, spec.keyLive === true, spec.restKey || "--");
     propertyCardFoldRevealIfPending(button, path, spec.open === true);
     return true;
   } catch (_) {
