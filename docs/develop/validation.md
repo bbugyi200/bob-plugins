@@ -149,7 +149,12 @@ measurements. Incomplete instrumentation hooks are listed in the report
 remain incomplete evidence. Live-vault notes that paint property or home
 cards are focused by clicking a body line below those overlays; the
 runner also enables CDP focus emulation so the Xvfb window can hold
-editor focus. Cross-file `]s` landings open the destination note and
+editor focus. Note-open uses the workspace API, including
+`getLeaf("tab")` when no markdown leaf exists, and never types into the
+quick switcher. Overlay Escape and setup mouse clicks treat
+`Input.dispatchKeyEvent` / `Input.dispatchMouseEvent` timeouts as
+best-effort because Chromium can stall those RPCs on Xvfb before a
+markdown editor is presented. Cross-file `]s` landings open the destination note and
 then move the cursor asynchronously (the navigation plugin's 1.5 s
 settle window). The profiler waits until the focused editor path or line
 changes, and treats a path change as movement even when the destination

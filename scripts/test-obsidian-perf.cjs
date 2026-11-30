@@ -317,9 +317,28 @@ test("note-open treats a markdown leaf with the target file as open and omits pa
   assert.match(source, /getLeavesOfType\("markdown"\)/);
   assert.match(source, /openFile\(file,\{active:true\}\)/);
   assert.match(source, /openLinkText\(target,""/);
+  assert.match(source, /getLeaf\("tab"\)/);
   assert.match(source, /note-open diagnostics/);
-  assert.match(source, /switcher:open/);
+  assert.match(source, /sendKeyBestEffort/);
+  assert.match(source, /removeOverlayDom/);
+  assert.match(source, /tryCreateLeafOpen/);
+  assert.equal(source.includes("switcher:open"), false);
   assert.equal(source.includes('chord(client, "o", "KeyO")'), false);
+  const openNote = source.slice(source.indexOf("async function openNote("), source.indexOf("async function clickMarker("));
+  assert.match(openNote, /await removeOverlayDom\(client\)/);
+  assert.equal(/await sendKey\(client/.test(openNote), false);
+  assert.equal(/await typeText\(client/.test(openNote), false);
+});
+
+test("setup overlay dismiss does not fail the profile on CDP input timeout", () => {
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  assert.match(source, /const SETUP_INPUT_TIMEOUT_MS = 2_000/);
+  assert.match(source, /async function sendKeyBestEffort/);
+  assert.match(source, /if \(!isCdpTimeout\(error\)\) throw error/);
+  const dismiss = source.slice(source.indexOf("async function dismissOverlays("), source.indexOf("async function focusEditor("));
+  assert.match(dismiss, /await removeOverlayDom\(client\)/);
+  assert.match(dismiss, /await sendKeyBestEffort\(client, "Escape", "Escape"\)/);
+  assert.equal(/await sendKey\(client/.test(dismiss), false);
 });
 
 test("task-closed postcondition accepts Tasks dataview rewrites without #task", () => {

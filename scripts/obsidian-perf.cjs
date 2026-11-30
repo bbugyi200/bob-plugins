@@ -14,6 +14,7 @@ const repoRoot = path.resolve(__dirname, "..");
 const STARTUP_TIMEOUT_MS = 300_000;
 const PLUGIN_TIMEOUT_MS = 180_000;
 const CDP_TIMEOUT_MS = 10_000;
+const SETUP_INPUT_TIMEOUT_MS = 2_000;
 const GESTURE_TIMEOUT_MS = 20_000;
 const OVERALL_TIMEOUT_MS = 90 * 60_000;
 const IDLE_WINDOW_MS = 1_000;
@@ -525,11 +526,26 @@ function modifiers({ ctrl = false, shift = false, alt = false, meta = false } = 
   return (alt ? 1 : 0) | (ctrl ? 2 : 0) | (meta ? 4 : 0) | (shift ? 8 : 0);
 }
 
-async function sendKey(client, key, code, modifierBits = 0, text = undefined) {
+function isCdpTimeout(error) {
+  return /timed out/i.test(String(error && error.message || ""));
+}
+
+async function sendKey(client, key, code, modifierBits = 0, text = undefined, timeoutMs = CDP_TIMEOUT_MS) {
   const params = { key, code, modifiers: modifierBits, windowsVirtualKeyCode: key.length === 1 ? key.toUpperCase().charCodeAt(0) : undefined, nativeVirtualKeyCode: key.length === 1 ? key.toUpperCase().charCodeAt(0) : undefined };
   if (text != null) params.text = text;
-  await client.call("Input.dispatchKeyEvent", { type: "keyDown", ...params }, CDP_TIMEOUT_MS);
-  await client.call("Input.dispatchKeyEvent", { type: "keyUp", ...params }, CDP_TIMEOUT_MS);
+  const downType = text != null ? "keyDown" : "rawKeyDown";
+  await client.call("Input.dispatchKeyEvent", { type: downType, ...params }, timeoutMs);
+  await client.call("Input.dispatchKeyEvent", { type: "keyUp", ...params }, timeoutMs);
+}
+
+async function sendKeyBestEffort(client, key, code, modifierBits = 0, text = undefined) {
+  try {
+    await sendKey(client, key, code, modifierBits, text, SETUP_INPUT_TIMEOUT_MS);
+    return true;
+  } catch (error) {
+    if (!isCdpTimeout(error)) throw error;
+    return false;
+  }
 }
 
 async function typeText(client, text) {
@@ -617,14 +633,18 @@ function openNoteExpression(notePath) {
     if(Array.isArray(markdown)&&markdown.length) {
       leaf=markdown.find((item)=>item&&item.view&&item.view.file&&item.view.file.path===target)||markdown[0];
     }
+    if(!leaf&&typeof w.getLeaf==="function") {
+      try { leaf=w.getLeaf("tab"); } catch {}
+      if(!leaf) try { leaf=w.getLeaf(true); } catch {}
+      if(!leaf) try { leaf=w.getLeaf(false); } catch {}
+    }
     if(!leaf&&typeof w.getMostRecentLeaf==="function") leaf=w.getMostRecentLeaf();
-    if(!leaf&&typeof w.getLeaf==="function") leaf=w.getLeaf(false);
     if(!leaf) leaf=w.activeLeaf;
     if(leaf&&typeof leaf.openFile==="function") {
       await leaf.openFile(file,{active:true});
       if(typeof w.setActiveLeaf==="function") w.setActiveLeaf(leaf,{focus:true});
     } else if(typeof w.openLinkText==="function") {
-      await w.openLinkText(target,"",false);
+      await w.openLinkText(target,"",true);
     } else {
       return {ok:false,via:"no-leaf"};
     }
@@ -769,12 +789,19 @@ async function editorFocusSnapshot(client) {
   }
 }
 
+async function removeOverlayDom(client) {
+  try {
+    await evaluate(client, `(() => { for (const el of document.querySelectorAll(".modal-container, .prompt, .suggestion-container, .notice")) { try { el.remove(); } catch {} } })()`);
+  } catch {}
+}
+
 async function dismissOverlays(client) {
-  await sendKey(client, "Escape", "Escape");
-  await evaluate(client, `(() => { for (const el of document.querySelectorAll(".modal-container, .prompt, .suggestion-container, .notice")) { try { el.remove(); } catch {} } })()`);
+  await removeOverlayDom(client);
+  await sendKeyBestEffort(client, "Escape", "Escape");
 }
 
 async function focusEditor(client) {
+  let inputUsable = true;
   for (let attempt = 0; attempt < 12; attempt += 1) {
     await evaluate(client, `(() => {
       const a=window.app;
@@ -795,15 +822,23 @@ async function focusEditor(client) {
       if(el&&typeof el.focus==="function") el.focus();
     })()`);
     if (await evaluate(client, editorFocusedExpression(), 3000)) return;
-    let geometry = null;
-    try { geometry = await evaluate(client, collectEditorClickGeometryExpression(), 3000); } catch {}
-    const point = pickEditorClickPoint(geometry);
-    if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) {
-      await client.call("Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 }, CDP_TIMEOUT_MS);
-      await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 }, CDP_TIMEOUT_MS);
+    if (inputUsable) {
+      let geometry = null;
+      try { geometry = await evaluate(client, collectEditorClickGeometryExpression(), 3000); } catch {}
+      const point = pickEditorClickPoint(geometry);
+      if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) {
+        try {
+          await client.call("Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 }, SETUP_INPUT_TIMEOUT_MS);
+          await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 }, SETUP_INPUT_TIMEOUT_MS);
+        } catch (error) {
+          if (!isCdpTimeout(error)) throw error;
+          inputUsable = false;
+        }
+      }
+      if (await evaluate(client, editorFocusedExpression(), 3000)) return;
     }
-    if (await evaluate(client, editorFocusedExpression(), 3000)) return;
-    await dismissOverlays(client);
+    if (inputUsable) await dismissOverlays(client);
+    else await removeOverlayDom(client);
     await sleep(200);
   }
 }
@@ -817,22 +852,38 @@ async function noteOpenSnapshot(client, notePath) {
   }
 }
 
-async function trySwitcherOpen(client, notePath) {
-  const switched = await evaluate(client, `(() => { const c=window.app&&window.app.commands; return Boolean(c&&c.executeCommandById&&(c.executeCommandById("switcher:open")||c.executeCommandById("app:go-to-file"))); })()`);
-  if (!switched) return false;
+async function tryCreateLeafOpen(client, notePath) {
   try {
-    await waitFor(client, `Boolean(document.querySelector(".prompt-input, .suggestion-container, .modal-container input"))`, "switcher-open", 5000);
+    const result = await evaluate(client, `(() => (async () => {
+      const target=${JSON.stringify(notePath)};
+      const a=window.app;
+      const w=a&&a.workspace;
+      const file=a&&a.vault&&a.vault.getAbstractFileByPath(target);
+      if(!w||!file||file.children) return {ok:false,via:"missing"};
+      let leaf=null;
+      if(typeof w.getLeaf==="function") {
+        try { leaf=w.getLeaf("tab"); } catch {}
+        if(!leaf) try { leaf=w.getLeaf(true); } catch {}
+      }
+      if(leaf&&typeof leaf.openFile==="function") {
+        await leaf.openFile(file,{active:true});
+        if(typeof w.setActiveLeaf==="function") w.setActiveLeaf(leaf,{focus:true});
+        return {ok:true,via:"new-leaf"};
+      }
+      if(typeof w.openLinkText==="function") {
+        await w.openLinkText(target,"",true);
+        return {ok:true,via:"openLinkText"};
+      }
+      return {ok:false,via:"no-leaf"};
+    })())()`, CDP_TIMEOUT_MS);
+    return Boolean(result && result.ok);
   } catch {
     return false;
   }
-  await typeText(client, notePath);
-  await sleep(400);
-  await sendKey(client, "Enter", "Enter");
-  return true;
 }
 
 async function openNote(client, notePath) {
-  await dismissOverlays(client);
+  await removeOverlayDom(client);
   try {
     await waitFor(client, `Boolean(window.app&&window.app.workspace&&window.app.workspace.layoutReady!==false)`, "workspace-layout", GESTURE_TIMEOUT_MS);
   } catch {}
@@ -852,11 +903,11 @@ async function openNote(client, notePath) {
     } catch {}
     try { open = Boolean(await evaluate(client, noteIsOpenExpression(notePath), 3000)); } catch { open = false; }
     if (open) break;
-    await dismissOverlays(client);
+    await removeOverlayDom(client);
     await sleep(150);
   }
   if (!open) {
-    await trySwitcherOpen(client, notePath);
+    await tryCreateLeafOpen(client, notePath);
     try {
       await waitFor(client, noteIsOpenExpression(notePath), "note-open");
     } catch (error) {
@@ -874,7 +925,7 @@ async function openNote(client, notePath) {
     } catch {}
     await sleep(100);
   }
-  await sendKey(client, "Escape", "Escape");
+  await sendKeyBestEffort(client, "Escape", "Escape");
   await focusEditor(client);
   try {
     await waitFor(client, editorFocusedExpression(), "editor-focus");
@@ -1846,6 +1897,7 @@ module.exports = {
   HELP_TEXT,
   OVERALL_TIMEOUT_MS,
   PLUGIN_TIMEOUT_MS,
+  SETUP_INPUT_TIMEOUT_MS,
   STARTUP_TIMEOUT_MS,
   chromeProfileSocketPath,
   cleanupOwnedRoot,
