@@ -558,6 +558,60 @@ function editorFocusedExpression() {
   return `Boolean(document.querySelector(".workspace-leaf.mod-active .cm-editor.cm-focused") || document.querySelector(".cm-editor.cm-focused") || (document.activeElement && document.activeElement.closest && document.activeElement.closest(".cm-editor")))`;
 }
 
+function collectEditorClickGeometryExpression() {
+  return `(() => {
+    const root=document.querySelector(".workspace-leaf.mod-active")||document;
+    const overlays=[...document.querySelectorAll(".workspace-leaf.mod-active .bob-property-card,.workspace-leaf.mod-active .bob-home-card,.workspace-leaf.mod-active .bob-note-card,.workspace-leaf.mod-active .view-header,.floating-nav,.workspace-ribbon")];
+    const overlayBottom=overlays.reduce((max,el)=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0?Math.max(max,r.bottom):max;},0);
+    const lines=[...root.querySelectorAll(".cm-editor .cm-content .cm-line")].map((el)=>{
+      const r=el.getBoundingClientRect();
+      return {x:r.left,y:r.top,width:r.width,height:r.height,bottom:r.bottom,preferred:/Bob profiler/.test(el.textContent||"")};
+    });
+    const a=window.app;
+    const editor=(a&&a.workspace&&a.workspace.activeEditor&&a.workspace.activeEditor.editor)||(a&&a.workspace&&a.workspace.activeLeaf&&a.workspace.activeLeaf.view&&a.workspace.activeLeaf.view.editor);
+    let cursor=null;
+    try {
+      const pos=editor&&editor.getCursor&&editor.getCursor();
+      const coords=pos&&editor.coordsAtPos&&editor.coordsAtPos(pos);
+      if(coords) cursor={x:coords.left+6,y:(coords.top+coords.bottom)/2,height:Math.max(8,coords.bottom-coords.top)};
+    } catch {}
+    const el=root.querySelector(".cm-editor .cm-content")||root.querySelector(".cm-editor");
+    const r=el?el.getBoundingClientRect():null;
+    return {overlayBottom,cursor,lines,contentRect:r?{x:r.left,y:r.top,width:r.width,height:r.height}:null};
+  })()`;
+}
+
+function pickEditorClickPoint(geometry) {
+  const info = geometry && typeof geometry === "object" ? geometry : {};
+  const overlayBottom = Number(info.overlayBottom) || 0;
+  const below = (top, height) => (Number(top) + (Number(height) || 0)) > overlayBottom + 2;
+  const cursor = info.cursor;
+  if (cursor && Number.isFinite(cursor.x) && Number.isFinite(cursor.y) && below(cursor.y, cursor.height || 8)) {
+    return { x: cursor.x, y: cursor.y };
+  }
+  const visible = (Array.isArray(info.lines) ? info.lines : []).filter((line) => (
+    line
+    && Number.isFinite(line.x)
+    && Number.isFinite(line.y)
+    && Number(line.width) >= 8
+    && Number(line.height) >= 8
+    && below(line.y, line.height)
+  ));
+  const preferred = visible.find((line) => line.preferred) || visible[0] || null;
+  if (preferred) {
+    return {
+      x: preferred.x + Math.min(40, Math.max(8, preferred.width / 4)),
+      y: preferred.y + preferred.height / 2,
+    };
+  }
+  const content = info.contentRect;
+  if (!content || !Number.isFinite(content.x) || !Number.isFinite(content.y) || Number(content.width) < 8 || Number(content.height) < 8) return null;
+  const top = content.y;
+  const bottom = content.y + content.height;
+  const y = Math.min(bottom - 12, Math.max(top + 12, overlayBottom + 24, top + Math.min(160, content.height * 0.45)));
+  return { x: content.x + Math.min(40, Math.max(8, content.width / 4)), y };
+}
+
 async function editorFocusSnapshot(client) {
   try {
     return await evaluate(client, `JSON.stringify((() => {
@@ -566,12 +620,18 @@ async function editorFocusSnapshot(client) {
       const leaf=a&&a.workspace&&a.workspace.activeLeaf;
       const view=leaf&&leaf.view;
       const file=a&&a.workspace&&a.workspace.getActiveFile&&a.workspace.getActiveFile();
+      const content=document.querySelector(".workspace-leaf.mod-active .cm-editor .cm-content")||document.querySelector(".cm-editor .cm-content");
+      const cards=[...document.querySelectorAll(".workspace-leaf.mod-active .bob-property-card,.workspace-leaf.mod-active .bob-home-card")].slice(0,4).map((el)=>{const r=el.getBoundingClientRect();return {className:String(el.className||"").slice(0,80),h:Math.round(r.height),bottom:Math.round(r.bottom)};});
       return {
         title:String(document.title||""),
+        hasFocus:Boolean(document.hasFocus&&document.hasFocus()),
         active:ae?{tag:ae.tagName,className:String(ae.className||"").slice(0,120),id:ae.id||""}:null,
+        contentActive:Boolean(content&&content.contains&&content.contains(ae)),
         modals:document.querySelectorAll(".modal-container,.prompt").length,
+        cards,
         cm:[...document.querySelectorAll(".cm-editor")].slice(0,6).map((el)=>{const r=el.getBoundingClientRect();return {className:String(el.className||"").slice(0,80),w:Math.round(r.width),h:Math.round(r.height),focused:el.classList.contains("cm-focused")};}),
         viewType:view&&view.getViewType&&view.getViewType(),
+        source:Boolean(view&&view.getState&&view.getState()&&view.getState().source),
         file:file&&file.path||null,
         bodyClass:String(document.body.className||"").slice(0,160)
       };
@@ -587,45 +647,52 @@ async function dismissOverlays(client) {
 }
 
 async function focusEditor(client) {
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+  for (let attempt = 0; attempt < 12; attempt += 1) {
     await evaluate(client, `(() => {
       const a=window.app;
+      const workspace=a&&a.workspace;
+      const leaf=workspace&&workspace.activeLeaf;
+      if(leaf&&workspace.setActiveLeaf) workspace.setActiveLeaf(leaf,{focus:true});
       const commands=a&&a.commands;
       if(commands&&typeof commands.executeCommandById==="function") commands.executeCommandById("editor:focus");
-      const editor=a&&a.workspace&&a.workspace.activeEditor&&a.workspace.activeEditor.editor;
+      const editor=(workspace&&workspace.activeEditor&&workspace.activeEditor.editor)||(leaf&&leaf.view&&leaf.view.editor);
       if(editor&&typeof editor.focus==="function") editor.focus();
-      const view=a&&a.workspace&&a.workspace.activeLeaf&&a.workspace.activeLeaf.view;
-      if(view&&view.editor&&typeof view.editor.focus==="function") view.editor.focus();
-      const el=document.querySelector(".cm-editor .cm-content");
+      const cm=editor&&editor.cm;
+      if(cm&&typeof cm.focus==="function") cm.focus();
+      try {
+        const pos=editor&&editor.getCursor&&editor.getCursor();
+        if(pos&&typeof editor.scrollIntoView==="function") editor.scrollIntoView(pos,true);
+      } catch {}
+      const el=(cm&&cm.contentDOM)||document.querySelector(".workspace-leaf.mod-active .cm-editor .cm-content")||document.querySelector(".cm-editor .cm-content");
       if(el&&typeof el.focus==="function") el.focus();
     })()`);
-    const rect = await evaluate(client, `(() => {
-      const el=document.querySelector(".cm-editor .cm-content") || document.querySelector(".cm-editor");
-      if(!el) return null;
-      const r=el.getBoundingClientRect();
-      return {x:r.left+Math.min(40,Math.max(8,r.width/4)),y:r.top+Math.min(24,Math.max(8,r.height/4))};
-    })()`);
-    if (rect && Number.isFinite(rect.x) && Number.isFinite(rect.y)) {
-      await client.call("Input.dispatchMouseEvent", { type: "mousePressed", x: rect.x, y: rect.y, button: "left", clickCount: 1 }, CDP_TIMEOUT_MS);
-      await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: rect.x, y: rect.y, button: "left", clickCount: 1 }, CDP_TIMEOUT_MS);
+    if (await evaluate(client, editorFocusedExpression(), 3000)) return;
+    let geometry = null;
+    try { geometry = await evaluate(client, collectEditorClickGeometryExpression(), 3000); } catch {}
+    const point = pickEditorClickPoint(geometry);
+    if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) {
+      await client.call("Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 }, CDP_TIMEOUT_MS);
+      await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 }, CDP_TIMEOUT_MS);
     }
     if (await evaluate(client, editorFocusedExpression(), 3000)) return;
     await dismissOverlays(client);
-    await sleep(150);
+    await sleep(200);
   }
 }
 
 async function openNote(client, notePath) {
   await dismissOverlays(client);
-  const opened = await evaluate(client, `(() => {
+  const opened = await evaluate(client, `(() => (async () => {
     const a=window.app;
     if(!a||!a.vault||!a.workspace) return false;
     const file=a.vault.getAbstractFileByPath(${JSON.stringify(notePath)});
     const leaf=a.workspace.getLeaf?a.workspace.getLeaf(false):a.workspace.activeLeaf;
     if(!file||!leaf||typeof leaf.openFile!=="function") return false;
-    leaf.openFile(file);
+    await leaf.openFile(file);
+    if(typeof a.workspace.setActiveLeaf==="function") a.workspace.setActiveLeaf(leaf,{focus:true});
+    await new Promise((resolve)=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     return true;
-  })()`);
+  })())()`);
   if (!opened) {
     const switched = await evaluate(client, `(() => { const c=window.app&&window.app.commands; return Boolean(c&&c.executeCommandById&&(c.executeCommandById("switcher:open")||c.executeCommandById("app:go-to-file"))); })()`);
     if (!switched) await chord(client, "o", "KeyO");
@@ -636,6 +703,13 @@ async function openNote(client, notePath) {
   }
   await waitFor(client, `(() => { const a=window.app; const f=a&&a.workspace&&a.workspace.getActiveFile&&a.workspace.getActiveFile(); return Boolean(f&&f.path===${JSON.stringify(notePath)}); })()`, "note-open");
   await waitFor(client, `Boolean(document.querySelector(".cm-editor .cm-content"))`, "editor-ready");
+  const widgetDeadline = Date.now() + 2000;
+  while (Date.now() < widgetDeadline) {
+    try {
+      if (await evaluate(client, `Boolean(document.querySelector(".workspace-leaf.mod-active .cm-editor .cm-content .cm-line"))`, 3000)) break;
+    } catch {}
+    await sleep(100);
+  }
   await sendKey(client, "Escape", "Escape");
   await focusEditor(client);
   try {
@@ -657,6 +731,7 @@ async function clickMarker(client, marker) {
     if(typeof editor.offsetToPos==="function" && typeof editor.setCursor==="function") {
       const pos=editor.offsetToPos(index);
       editor.setCursor({line:pos.line,ch:0});
+      if(typeof editor.scrollIntoView==="function") editor.scrollIntoView({from:pos,to:pos},true);
     }
     if(typeof editor.focus==="function") editor.focus();
     const el=document.querySelector(".workspace-leaf.mod-active .cm-editor .cm-content") || document.querySelector(".cm-editor .cm-content");
@@ -1113,6 +1188,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, set
     await client.call("Runtime.enable", {}, CDP_TIMEOUT_MS);
     await client.call("Profiler.enable", {}, CDP_TIMEOUT_MS);
     try { await client.call("Page.bringToFront", {}, CDP_TIMEOUT_MS); } catch {}
+    try { await client.call("Emulation.setFocusEmulationEnabled", { enabled: true }, CDP_TIMEOUT_MS); } catch {}
     try { await client.call("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }, CDP_TIMEOUT_MS); } catch {}
     const beforePath = await evaluate(client, `(() => { const v=window.app&&window.app.vault; return v&&v.adapter&&v.adapter.basePath||null; })()`);
     if (!beforePath || path.resolve(beforePath) !== profileVaultPath) throw new Error("renderer vault identity check failed before instrumentation");
@@ -1395,6 +1471,7 @@ module.exports = {
   ensureProbeContent,
   makeMarkdown,
   parseArgs,
+  pickEditorClickPoint,
   privateTempParent,
   readManagedPlugins,
   sandboxArguments,

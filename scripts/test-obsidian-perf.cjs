@@ -213,6 +213,32 @@ test("Obsidian spawn errors are reported without an unhandled child-process erro
   }), /Obsidian process could not be launched \(ENOENT\)/u);
 });
 
+test("editor click points land below property-card overlays and prefer the caret", () => {
+  const overlay = { overlayBottom: 220, contentRect: { x: 40, y: 40, width: 800, height: 700 } };
+  const below = perf.pickEditorClickPoint({
+    ...overlay,
+    lines: [
+      { x: 48, y: 80, width: 400, height: 18, bottom: 98, preferred: false },
+      { x: 48, y: 260, width: 400, height: 18, bottom: 278, preferred: true },
+      { x: 48, y: 280, width: 400, height: 18, bottom: 298, preferred: false },
+    ],
+  });
+  assert.equal(below.y >= 260 && below.y <= 278, true);
+  const caret = perf.pickEditorClickPoint({
+    ...overlay,
+    cursor: { x: 90, y: 300, height: 16 },
+    lines: [{ x: 48, y: 260, width: 400, height: 18, bottom: 278, preferred: true }],
+  });
+  assert.deepEqual(caret, { x: 90, y: 300 });
+  const fallback = perf.pickEditorClickPoint({
+    overlayBottom: 900,
+    lines: [{ x: 48, y: 80, width: 400, height: 18, bottom: 98, preferred: true }],
+    contentRect: { x: 40, y: 40, width: 800, height: 700 },
+  });
+  assert.equal(fallback.y > 700, true);
+  assert.equal(perf.pickEditorClickPoint(null), null);
+});
+
 test("CLI options have aliases, sorted help, and the full scenario matrix is default", () => {
   const parsed = perf.parseArgs(["-v", "/vault", "-r", "10", "-w", "3"]);
   assert.equal(parsed.scenario, null);
