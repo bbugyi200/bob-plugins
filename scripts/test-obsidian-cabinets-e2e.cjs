@@ -58,7 +58,7 @@ test("fixtures cover every property-card species and high-content catalogs", () 
 
 test("screenshot inventory covers the full theme, width, mode, and state matrix", () => {
   const needs = lib.screenshotNeeds();
-  assert.equal(needs.length, 78);
+  assert.equal(needs.length, 86);
   assert.equal(new Set(needs).size, needs.length);
   for (const name of [
     "area-live-light-narrow", "area-reading-dark-wide", "area-live-dark-narrow-armed",
@@ -70,6 +70,8 @@ test("screenshot inventory covers the full theme, width, mode, and state matrix"
     "records-link-reveals-cabinet",
     "threshold-love", "threshold-dev", "threshold-sase", "threshold-bob",
     "threshold-sase-blog", "threshold-sase-blog-contents", "threshold-movies", "threshold-eat",
+    "stack-dev-live-light-narrow", "stack-dev-reading-dark-wide",
+    "stack-dev-live-dark-narrow", "stack-dev-reading-light-wide",
   ]) assert.ok(needs.includes(name), name);
 });
 
@@ -87,6 +89,7 @@ test("browser probe is valid and runner covers acceptance-critical interactions"
     "hover-shows-stored-catalog", "print-media-reveals-stored-catalog",
     "closed-group-catalog-absorbed-with-kept-heading", "live-preview-hides-managed-headings-and-callouts",
     "live-preview-absorption-survives-cabinet-repaint", "cabinet-heads-left-aligned-single-line",
+    "cabinet-stack-separation", "cabinet-front-click-toggles",
     "cabinet-paint-106-record-album-completes", "cabinet-paint-61-row-projects-host-completes",
     "area-reading-ready-after-plugin-reload", "area-reading-absorbed-after-plugin-reload", "source-shows-stored-section",
     "forced-mount-error-reveals-native-section", "plugin-disable-restores-stored-section",

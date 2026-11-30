@@ -67073,6 +67073,55 @@ function propertyCardCabinetFocusHeadOnClose(head, drawer) {
   }
 }
 
+function propertyCardCabinetFrontEventTarget(event) {
+  const target = event?.target;
+  if (!target) return null;
+  return target.nodeType === 1 ? target : target.parentNode || null;
+}
+
+function propertyCardCabinetFrontHasInteractive(target, wrapper) {
+  const interactiveTag = /^(BUTTON|A|INPUT|SELECT|TEXTAREA|LABEL)$/;
+  let node = target;
+  while (node && node !== wrapper) {
+    const tag = node.tagName;
+    if (tag && interactiveTag.test(String(tag))) return true;
+    const role = node.getAttribute?.("role");
+    if (role === "button" || role === "link") return true;
+    if (node.getAttribute?.("contenteditable") === "true") return true;
+    const tabindex = node.getAttribute?.("tabindex");
+    if (tabindex !== null && tabindex !== undefined && tabindex !== "") return true;
+    node = node.parentNode;
+  }
+  return false;
+}
+
+function propertyCardCabinetFrontSelectionIn(wrapper) {
+  try {
+    const selection = wrapper?.ownerDocument?.getSelection?.();
+    if (!selection || selection.isCollapsed) return false;
+    const anchor = selection.anchorNode;
+    return Boolean(anchor && (wrapper === anchor || wrapper.contains?.(anchor)));
+  } catch (_) {
+    return false;
+  }
+}
+
+function propertyCardCabinetBindFrontClick(wrapper, button) {
+  if (!wrapper || !button || typeof wrapper.addEventListener !== "function") return;
+  wrapper.addEventListener("click", (event) => {
+    try {
+      if (event?.defaultPrevented) return;
+      const target = propertyCardCabinetFrontEventTarget(event);
+      if (!target) return;
+      if (target === button || button.contains?.(target)) return;
+      if (propertyCardCabinetFrontHasInteractive(target, wrapper)) return;
+      if (propertyCardCabinetFrontSelectionIn(wrapper)) return;
+      if (button.disabled === true || button.getAttribute?.("disabled") != null) return;
+      button.click?.();
+    } catch (_) {}
+  });
+}
+
 function propertyCardCabinetBuildHead(doc, spec = {}) {
   const kind = typeof spec.kind === "string" ? spec.kind : "";
   const foldKind = typeof spec.foldKind === "string" && spec.foldKind ? spec.foldKind : kind;
@@ -67153,6 +67202,7 @@ function propertyCardCabinetBuildHead(doc, spec = {}) {
       try { spec.onToggle(!wasOpen, event); } catch (_) {}
     });
   }
+  propertyCardCabinetBindFrontClick(wrapper, button);
   return { element: wrapper, button, trail, keycap, bodyId };
 }
 
@@ -67658,7 +67708,11 @@ function propertyCardCabinetsAssemble(parent, pathValue, footEl, context = {}) {
     panels.push({ kind: "properties", panel: properties });
     const orderedKinds = propertyCardCabinetOrder(panels.map((row) => row.kind));
     const ordered = orderedKinds.map((kind) => panels.find((row) => row.kind === kind)).filter(Boolean);
-    for (const row of ordered) stack.appendChild(row.panel);
+    for (const row of ordered) {
+      const role = PROPERTY_CARD_CABINET_KINDS[row.kind]?.role;
+      if (role) row.panel.setAttribute("data-cabinet-role", role);
+      stack.appendChild(row.panel);
+    }
 
     const extras = orderedKinds.filter((kind) => kind !== "properties");
     const numbering = propertyCardCabinetNumbering(extras);

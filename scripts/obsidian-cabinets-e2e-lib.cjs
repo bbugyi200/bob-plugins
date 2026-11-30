@@ -112,6 +112,7 @@ const SCREENSHOT_HOSTS = Object.freeze([
   { key: "record", path: PATHS.record, mode: "live", state: "rest" },
   { key: "ref", path: PATHS.ref, mode: "live", state: "rest" },
   { key: "footer", path: PATHS.area, mode: "live", state: "armed" },
+  { key: "stack-dev", path: THRESHOLD_PATHS.dev, mode: "live", state: "rest" },
 ]);
 
 // The named SASE project host has 23 open and 38 closed sub-projects.
@@ -350,7 +351,7 @@ function selfTest() {
   assert.match(notes[PATHS.duplicate], /## Projects[\s\S]*## Projects/);
   assert.ok(notes["cabinet-context.canvas"]);
   assert.equal(SPECS.length, 16);
-  assert.equal(screenshotNeeds().length, 78);
+  assert.equal(screenshotNeeds().length, 86);
   assert.match(notes[PATHS.album], /## Notes\s*\n+\[\[eat#Records\|Jump to Records\]\]/);
   assert.doesNotMatch(notes[PATHS.album].split("## Notes")[0], /\[\[eat#Records/);
   assert.match(notes[PATHS.area], /Project catalog sentinel/);

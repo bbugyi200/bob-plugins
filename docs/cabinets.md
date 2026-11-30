@@ -39,6 +39,17 @@ or opens cabinet `1` when none are open, skipping Properties. `_` toggles
 Properties, including from an armed pick, and Esc, `q`, or Ctrl+`[` cancels.
 A card with no cabinet above Properties keeps `-` for its own details fold.
 
+## Look
+
+Each cabinet is a **drawer front**: a full-width rounded band filled a step
+above the card. An open cabinet's body sits in a fainter **tray** joined
+directly under that front, so front plus tray read as one compartment.
+Spacing, not rules, separates drawers, with a wider gap at each role
+boundary (content → config → properties). Clicking anywhere on a front that
+is not one of its own controls toggles that cabinet; `-` / `_` keys are
+unchanged. Under forced colors, fills vanish and fronts and open trays are
+outlined instead.
+
 ## Defaults
 
 Every cabinet starts closed the first time a note shows in a session unless a

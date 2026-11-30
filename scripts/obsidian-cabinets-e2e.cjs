@@ -729,6 +729,198 @@ async function clickCabinetToggle(client, kind) {
   })()`);
 }
 
+function cabinetStackSeparationSource() {
+  return `(() => {
+    const view = app.workspace.activeLeaf?.view;
+    const mode = view?.getMode?.() === "preview" ? "reading"
+      : view?.getState?.().source ? "source" : "live";
+    const root = mode === "reading" ? (view?.previewMode?.containerEl || view?.containerEl)
+      : (view?.contentEl?.querySelector?.(".markdown-source-view") || view?.containerEl);
+    const card = root?.querySelector?.("[data-card-kind]");
+    const stack = card?.querySelector?.(".bob-property-card-cabinets");
+    const parsePx = (value) => Number.parseFloat(value) || 0;
+    const transparent = (bg) => {
+      const color = String(bg || "").trim().toLowerCase();
+      return !color || color === "transparent" || color === "rgba(0, 0, 0, 0)" || color === "rgba(0,0,0,0)";
+    };
+    const borderY = (style) => Math.max(
+      parsePx(style.borderTopWidth), parsePx(style.borderBottomWidth),
+      parsePx(style.borderBlockStartWidth), parsePx(style.borderBlockEndWidth),
+    );
+    if (!stack) return { ok: false, reason: "no stack" };
+    const stackStyle = getComputedStyle(stack);
+    const panels = Array.from(stack.querySelectorAll(":scope > .bob-cabinet-panel, :scope > [data-cabinet-kind]"));
+    const rows = panels.map((panel, index) => {
+      const head = panel.querySelector(".bob-cabinet-head");
+      const drawer = panel.querySelector(".bob-cabinet-drawer");
+      const toggle = panel.querySelector(".bob-cabinet-toggle");
+      const headStyle = head ? getComputedStyle(head) : null;
+      const drawerStyle = drawer ? getComputedStyle(drawer) : null;
+      const panelStyle = getComputedStyle(panel);
+      const panelBox = panel.getBoundingClientRect();
+      const drawerBox = drawer?.getBoundingClientRect?.() || { height: 0 };
+      const prev = panels[index - 1];
+      const gapFromPrev = prev ? panelBox.top - prev.getBoundingClientRect().bottom : null;
+      return {
+        kind: panel.getAttribute("data-cabinet-kind"),
+        role: panel.getAttribute("data-cabinet-role"),
+        open: toggle?.getAttribute("aria-expanded") === "true" || drawer?.getAttribute("data-open") === "true",
+        frontBg: headStyle?.backgroundColor || "",
+        frontTransparent: !headStyle || transparent(headStyle.backgroundColor),
+        frontRadius: headStyle ? parsePx(headStyle.borderTopLeftRadius) : 0,
+        drawerBg: drawerStyle?.backgroundColor || "",
+        drawerTransparent: !drawerStyle || transparent(drawerStyle.backgroundColor),
+        drawerHeight: drawerBox.height,
+        panelBorderY: borderY(panelStyle),
+        gapFromPrev,
+      };
+    });
+    const rail = card.querySelector(".bob-property-card-rail");
+    const railStyle = rail ? getComputedStyle(rail) : null;
+    const sameRoleGaps = rows.slice(1).filter((row) => row.kind !== "properties").map((row) => row.gapFromPrev).filter((gap) => Number.isFinite(gap));
+    const properties = rows.find((row) => row.kind === "properties");
+    const failures = [];
+    if (rows.length === 0) failures.push("no panels");
+    for (const row of rows) {
+      if (row.frontTransparent) failures.push(row.kind + " front is transparent");
+      if (row.frontRadius < 4) failures.push(row.kind + " front radius " + row.frontRadius);
+      if (row.open && row.drawerTransparent) failures.push(row.kind + " open tray is transparent");
+      if (!row.open && row.drawerHeight >= 1) failures.push(row.kind + " closed drawer height " + row.drawerHeight);
+      if (row.panelBorderY > 0) failures.push(row.kind + " panel border " + row.panelBorderY);
+    }
+    for (const row of rows.slice(1)) {
+      if (!(row.gapFromPrev >= 3)) failures.push((row.kind || "panel") + " gap " + row.gapFromPrev);
+    }
+    const maxSameRole = sameRoleGaps.length ? Math.max(...sameRoleGaps) : 0;
+    if (properties && Number.isFinite(properties.gapFromPrev) && !(properties.gapFromPrev > maxSameRole)) {
+      failures.push("properties gap " + properties.gapFromPrev + " not larger than same-role " + maxSameRole);
+    }
+    const stackBorderY = borderY(stackStyle);
+    if (stackBorderY > 0) failures.push("stack border " + stackBorderY);
+    const railTop = railStyle ? parsePx(railStyle.borderTopWidth) || parsePx(railStyle.borderBlockStartWidth) : null;
+    if (rail && Math.abs(railTop - 1) > 0.5) failures.push("floor top border " + railTop);
+    return {
+      ok: failures.length === 0,
+      failures,
+      path: view?.file?.path || null,
+      mode,
+      theme: document.body.classList.contains("theme-dark") ? "dark" : "light",
+      width: Math.round(window.innerWidth),
+      kinds: rows.map((row) => row.kind),
+      rows,
+      stackBorderY,
+      railTop,
+      propertiesGap: properties?.gapFromPrev ?? null,
+      maxSameRole,
+    };
+  })()`;
+}
+
+async function runCabinetStackSeparation(client, check) {
+  const spec = lib.THRESHOLD_CASES.find((row) => row.key === "dev");
+  const results = [];
+  for (const mode of ["live", "reading"]) {
+    for (const theme of ["light", "dark"]) {
+      for (const width of [420, 1400]) {
+        await shared.setViewport(client, width);
+        await shared.setTheme(client, theme);
+        await shared.collapseSidebars(client);
+        await openAndSettleExpectedCard(client, spec, mode, `stack separation ${mode} ${theme} ${width}`);
+        const measured = await client.evaluate(cabinetStackSeparationSource());
+        results.push(measured);
+      }
+    }
+  }
+  check("cabinet-stack-separation", results.length === 8 && results.every((row) => row?.ok === true), results);
+  return results;
+}
+
+async function runCabinetFrontClickToggles(client, check) {
+  const spec = lib.THRESHOLD_CASES.find((row) => row.key === "dev");
+  await shared.setViewport(client, 1400);
+  await shared.setTheme(client, "light");
+  await shared.collapseSidebars(client);
+  await openAndSettleExpectedCard(client, spec, "live", "front click live preview");
+  const before = await client.evaluate(`(() => {
+    const view = app.workspace.activeLeaf?.view;
+    const editor = view?.editor;
+    const root = view?.contentEl?.querySelector?.(".markdown-source-view") || view?.containerEl;
+    const panel = root?.querySelector?.('[data-cabinet-kind="notebooks"]');
+    const head = panel?.querySelector?.(".bob-cabinet-head");
+    const toggle = panel?.querySelector?.(".bob-cabinet-toggle");
+    const trail = head?.querySelector?.(".bob-cabinet-trail");
+    if (!head || !toggle) return { ok: false, reason: "missing notebooks front" };
+    const headRect = head.getBoundingClientRect();
+    const toggleRect = toggle.getBoundingClientRect();
+    const trailRect = trail?.getBoundingClientRect();
+    let x = toggleRect.right + 12;
+    let y = headRect.top + headRect.height / 2;
+    if (trailRect && trailRect.width > 8) {
+      x = trailRect.left + Math.min(8, Math.max(4, trailRect.width / 4));
+      y = trailRect.top + trailRect.height / 2;
+    }
+    const cursor = editor?.getCursor?.();
+    const from = editor?.getCursor?.("from") || cursor;
+    const to = editor?.getCursor?.("to") || cursor;
+    return {
+      ok: x >= headRect.left && x <= headRect.right - 2,
+      x, y,
+      expanded: toggle.getAttribute("aria-expanded") === "true",
+      from, to,
+      selected: editor?.getSelection?.() || "",
+    };
+  })()`);
+  if (!before?.ok) {
+    check("cabinet-front-click-toggles", false, before);
+    return before;
+  }
+  await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: before.x, y: before.y });
+  await client.call("Input.dispatchMouseEvent", { type: "mousePressed", x: before.x, y: before.y, button: "left", clickCount: 1 });
+  await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: before.x, y: before.y, button: "left", clickCount: 1 });
+  await sleep(220);
+  const opened = await client.evaluate(`(() => {
+    const view = app.workspace.activeLeaf?.view;
+    const editor = view?.editor;
+    const root = view?.contentEl?.querySelector?.(".markdown-source-view") || view?.containerEl;
+    const panel = root?.querySelector?.('[data-cabinet-kind="notebooks"]');
+    const toggle = panel?.querySelector?.(".bob-cabinet-toggle");
+    const visibleSource = Array.from(root?.querySelectorAll?.("h2, .cm-line") || []).some((node) => {
+      const text = String(node.textContent || "");
+      if (!/##\\s*Notebooks/.test(text) && !/^Notebooks$/.test(text.trim())) return false;
+      if (node.closest?.(".bob-property-card-cabinets")) return false;
+      const rect = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      return rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden";
+    });
+    const cursor = editor?.getCursor?.();
+    const from = editor?.getCursor?.("from") || cursor;
+    const to = editor?.getCursor?.("to") || cursor;
+    return {
+      expanded: toggle?.getAttribute("aria-expanded") === "true",
+      from, to, selected: editor?.getSelection?.() || "",
+      visibleSource,
+    };
+  })()`);
+  await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: before.x, y: before.y });
+  await client.call("Input.dispatchMouseEvent", { type: "mousePressed", x: before.x, y: before.y, button: "left", clickCount: 1 });
+  await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: before.x, y: before.y, button: "left", clickCount: 1 });
+  await sleep(220);
+  const closed = await client.evaluate(`(() => {
+    const view = app.workspace.activeLeaf?.view;
+    const root = view?.contentEl?.querySelector?.(".markdown-source-view") || view?.containerEl;
+    const toggle = root?.querySelector?.('[data-cabinet-kind="notebooks"] .bob-cabinet-toggle');
+    return { expanded: toggle?.getAttribute("aria-expanded") === "true" };
+  })()`);
+  const selectionUnchanged = JSON.stringify(opened?.from) === JSON.stringify(before.from)
+    && JSON.stringify(opened?.to) === JSON.stringify(before.to);
+  check("cabinet-front-click-toggles", before.expanded === false
+    && opened?.expanded === true
+    && closed?.expanded === false
+    && selectionUnchanged
+    && opened?.visibleSource !== true, { before, opened, closed, selectionUnchanged });
+  return { before, opened, closed };
+}
+
 async function resetPanels(client) {
   let probe = await refreshProbe(client);
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -1491,6 +1683,8 @@ async function run(args) {
     protectedHashes = await runCabinetThresholdAcceptance({
       client, outDir, report, check, notes, vault, profileDir: profile,
     });
+    report.cabinetStackSeparation = await runCabinetStackSeparation(client, check);
+    report.cabinetFrontClick = await runCabinetFrontClickToggles(client, check);
 
     // Perf: the 106-record album (Records closed by default) and the 61-row
     // Projects host with its Projects cabinet open. The cabinet-vs-inline 2x
@@ -2296,7 +2490,9 @@ async function run(args) {
             const sidebarState = await shared.collapseSidebars(client);
             if (!sidebarState.ok) throw new Error("Cannot isolate the screenshot viewport: " + JSON.stringify(sidebarState));
             await shared.setTheme(client, theme);
-            const hostSpec = lib.SPECS.find((row) => row.path === host.path);
+            const hostSpec = lib.SPECS.find((row) => row.path === host.path)
+              || lib.THRESHOLD_CASES.find((row) => row.path === host.path);
+            if (!hostSpec) throw new Error(`No screenshot host spec for ${host.key}`);
             const proseTreeState = hostSpec.cabinets.includes("prose")
               ? await settleEvaluate(client, `(() => {
                 const plugin = app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}];

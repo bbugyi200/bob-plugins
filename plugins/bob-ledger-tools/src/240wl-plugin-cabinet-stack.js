@@ -351,7 +351,11 @@ function propertyCardCabinetsAssemble(parent, pathValue, footEl, context = {}) {
     panels.push({ kind: "properties", panel: properties });
     const orderedKinds = propertyCardCabinetOrder(panels.map((row) => row.kind));
     const ordered = orderedKinds.map((kind) => panels.find((row) => row.kind === kind)).filter(Boolean);
-    for (const row of ordered) stack.appendChild(row.panel);
+    for (const row of ordered) {
+      const role = PROPERTY_CARD_CABINET_KINDS[row.kind]?.role;
+      if (role) row.panel.setAttribute("data-cabinet-role", role);
+      stack.appendChild(row.panel);
+    }
 
     const extras = orderedKinds.filter((kind) => kind !== "properties");
     const numbering = propertyCardCabinetNumbering(extras);

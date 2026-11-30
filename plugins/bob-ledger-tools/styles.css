@@ -15197,22 +15197,46 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   }
 }
 
-/* Cabinets (bob-cli-qq chrome): a shared, quiet disclosure stack for
-   catalogs, configuration folds, and Properties. Colors inherit the card's
-   accent and the active Obsidian theme palette. */
+/* Cabinets (drawer fronts): each cabinet is a filled, rounded front; an open
+   body sits in a fainter tray joined under it. Spacing, not rules, separates
+   drawers, with a wider gap at content → config → properties role boundaries. */
+.bob-property-card {
+  --bob-cabinet-radius: 6px;
+  --bob-cabinet-gap: 0.35em;
+  --bob-cabinet-role-gap: 0.8em;
+  --bob-cabinet-front-mix: 9%;
+  --bob-cabinet-front-hover-mix: 14%;
+  --bob-cabinet-tray-mix: 3.5%;
+}
+.theme-dark .bob-property-card {
+  --bob-cabinet-front-mix: 12%;
+  --bob-cabinet-front-hover-mix: 18%;
+  --bob-cabinet-tray-mix: 5%;
+}
 .bob-property-card .bob-property-card-cabinets {
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--bob-cabinet-gap);
   width: 100%;
   min-width: 0;
-  margin-block-start: 0.45em;
-  border-block-start: 1px solid var(--background-modifier-border);
+  margin-block-start: 0.65em;
 }
 .bob-property-card .bob-property-card-cabinets > .bob-cabinet-panel {
   box-sizing: border-box;
   min-width: 0;
-  border-block-end: 1px solid color-mix(in srgb, var(--background-modifier-border) 60%, transparent);
+  border: 0;
 }
-.bob-property-card .bob-property-card-cabinets > .bob-cabinet-panel:last-child { border-block-end: 0; }
+.bob-property-card .bob-property-card-cabinets > .bob-cabinet-panel[data-cabinet-role="content"] + .bob-cabinet-panel[data-cabinet-role="config"],
+.bob-property-card .bob-property-card-cabinets > .bob-cabinet-panel[data-cabinet-role="content"] + .bob-cabinet-panel[data-cabinet-role="properties"],
+.bob-property-card .bob-property-card-cabinets > .bob-cabinet-panel[data-cabinet-role="config"] + .bob-cabinet-panel[data-cabinet-role="properties"] {
+  margin-block-start: calc(var(--bob-cabinet-role-gap) - var(--bob-cabinet-gap));
+}
+.bob-property-card .bob-property-card-cabinets > .bob-cabinet-panel[data-cabinet-kind="properties"] {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+}
 .bob-property-card .bob-cabinet-head {
   box-sizing: border-box;
   display: flex;
@@ -15220,11 +15244,25 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   gap: 0.4em;
   min-width: 0;
   min-height: 1.85em;
-  padding: 0.2em 0.35em;
-  border-radius: var(--radius-s);
+  padding: 0.2em 0.45em;
+  border-radius: var(--bob-cabinet-radius);
+  background: color-mix(in srgb, var(--bob-property-card-accent, var(--text-muted)) var(--bob-cabinet-front-mix), transparent);
   color: var(--text-muted);
   font: var(--font-ui-small, 13px)/1.4 var(--font-interface);
   font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease;
+}
+.bob-property-card .bob-cabinet-head:hover {
+  background: color-mix(in srgb, var(--bob-property-card-accent, var(--text-muted)) var(--bob-cabinet-front-hover-mix), transparent);
+}
+.bob-property-card .bob-cabinet-head:has(.bob-cabinet-trail :is(button, a, input, select, textarea, label, [role="button"], [role="link"]):hover) {
+  background: color-mix(in srgb, var(--bob-property-card-accent, var(--text-muted)) var(--bob-cabinet-front-mix), transparent);
+}
+.bob-property-card .bob-cabinet-head:has(> .bob-cabinet-toggle[aria-expanded="true"]) {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
 }
 .bob-property-card .bob-property-card-cabinets .bob-cabinet-head .bob-cabinet-toggle {
   box-sizing: border-box;
@@ -15251,12 +15289,17 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   text-align: start;
   cursor: pointer;
 }
-.bob-property-card .bob-property-card-cabinets .bob-cabinet-head .bob-cabinet-toggle:hover,
 .bob-property-card .bob-cabinet-action:hover {
   background: color-mix(in srgb, var(--bob-property-card-accent, var(--text-muted)) 6%, transparent) !important;
   color: var(--text-normal);
 }
-.bob-property-card .bob-property-card-cabinets .bob-cabinet-head .bob-cabinet-toggle:focus-visible,
+.bob-property-card .bob-property-card-cabinets .bob-cabinet-head .bob-cabinet-toggle:focus-visible {
+  outline: none;
+}
+.bob-property-card .bob-cabinet-head:has(.bob-cabinet-toggle:focus-visible) {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
 .bob-property-card .bob-cabinet-action:focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 2px;
@@ -15348,15 +15391,20 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   min-width: 0;
   transition: grid-template-rows 160ms ease;
 }
-.bob-property-card .bob-cabinet-drawer[data-open="true"] { grid-template-rows: 1fr; }
+.bob-property-card .bob-cabinet-drawer[data-open="true"] {
+  grid-template-rows: 1fr;
+  background: color-mix(in srgb, var(--bob-property-card-accent, var(--text-muted)) var(--bob-cabinet-tray-mix), transparent);
+  border-end-start-radius: var(--bob-cabinet-radius);
+  border-end-end-radius: var(--bob-cabinet-radius);
+}
 .bob-property-card .bob-cabinet-drawer-inner {
   box-sizing: border-box;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  padding: 0 0.5em;
+  padding: 0 0.6em;
 }
-.bob-property-card .bob-cabinet-drawer[data-open="true"] > .bob-cabinet-drawer-inner { padding-block: 0.25em 0.5em; }
+.bob-property-card .bob-cabinet-drawer[data-open="true"] > .bob-cabinet-drawer-inner { padding: 0.4em 0.6em 0.55em; }
 .bob-property-card .bob-cabinet-content {
   margin: 0;
   border: 0 !important;
@@ -15386,6 +15434,7 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   .bob-property-card .bob-cabinet-attention-word { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .bob-property-card .bob-cabinet-head,
   .bob-property-card .bob-cabinet-chevron,
   .bob-property-card .bob-cabinet-drawer,
   .bob-property-card .bob-cabinet-keycap { transition: none; }
@@ -15397,7 +15446,12 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   .bob-property-card .bob-cabinet-meta,
   .bob-property-card .bob-cabinet-attention,
   .bob-property-card .bob-cabinet-keycap { color: CanvasText; }
+  .bob-property-card .bob-cabinet-head { border: 1px solid CanvasText; }
+  .bob-property-card .bob-cabinet-drawer[data-open="true"] {
+    border: 1px solid CanvasText;
+    border-block-start: 0;
+  }
   .bob-property-card .bob-cabinet-keycap { border-color: ButtonText; }
-  .bob-property-card .bob-cabinet-toggle:focus-visible,
+  .bob-property-card .bob-cabinet-head:has(.bob-cabinet-toggle:focus-visible),
   .bob-property-card .bob-cabinet-action:focus-visible { outline-color: Highlight; }
 }

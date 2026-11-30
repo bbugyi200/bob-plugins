@@ -54,8 +54,35 @@ class Element {
   getAttribute(name) { return this.attributes.has(String(name)) ? this.attributes.get(String(name)) : null; }
   removeAttribute(name) { this.attributes.delete(String(name)); }
   addEventListener(name, callback) { const list = this.listeners.get(name) || []; list.push(callback); this.listeners.set(name, list); }
+  dispatchEvent(event) {
+    const type = event?.type || "click";
+    if (!event.target) event.target = this;
+    event.currentTarget = this;
+    const list = this.listeners.get(type) || [];
+    for (const callback of list) {
+      if (event._stopped) break;
+      callback(event);
+    }
+    if (!event._stopped && event.bubbles !== false && this.parentNode?.dispatchEvent) {
+      this.parentNode.dispatchEvent(event);
+    }
+    return !event.defaultPrevented;
+  }
+  click() {
+    if (this.tagName === "BUTTON" && this.disabled) return;
+    this.dispatchEvent({
+      type: "click",
+      target: this,
+      bubbles: true,
+      cancelable: true,
+      defaultPrevented: false,
+      _stopped: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this._stopped = true; },
+    });
+  }
   getBoundingClientRect() { return { width: 120, height: 24 }; }
-  contains(node) { return node === this || this.children.some((child) => child.contains?.(node)); }
+  contains(node) { return node === this || this.children.some((child) => child === node || child.contains?.(node)); }
   focus() { this.ownerDocument.activeElement = this; }
   matches(selector) {
     const tag = /^([a-z][a-z0-9-]*)/i.exec(selector)?.[1];
@@ -79,9 +106,10 @@ class Element {
 }
 
 class Document {
-  constructor() { this.activeElement = null; this.roots = []; }
+  constructor() { this.activeElement = null; this.roots = []; this._selection = { isCollapsed: true, anchorNode: null }; }
   createElement(tag) { return new Element(tag, this); }
   createTextNode(text) { return new TextNode(text, this); }
+  getSelection() { return this._selection; }
   getElementById(id) {
     for (const root of this.roots) {
       if (root.getAttribute?.("id") === id) return root;
@@ -241,6 +269,100 @@ test("the foot assembles one ordered stack with accessible lazy, reusable provid
   assert.equal(writes, 0);
   unregister();
   H.propertyCardCabinetStateResetForTests();
+});
+
+test("an assembled stack stamps data-cabinet-role on content, config, and Properties", async () => {
+  H.propertyCardCabinetStateResetForTests();
+  H.propertyCardCabinetProvidersResetForTests();
+  const path = "Areas/work.md";
+  const plugin = {};
+  const unregister = H.propertyCardRegisterCabinetProvider(plugin, "areas", {
+    applies: () => ({ summary: "1 area" }),
+    paintKey: () => "areas-v1",
+    buildBody({ container }) { container.textContent = "Areas"; },
+  });
+  try {
+    const doc = new Document();
+    const { card, foot } = makeCard(doc, path);
+    const stack = H.propertyCardCabinetsAssemble(card, path, foot.element, {
+      plugin, view: { dom: card }, source: "---\ntype: area\n---\n", frontmatter: { type: "area" },
+    });
+    const roles = Object.fromEntries(stack.querySelectorAll("[data-cabinet-kind]").map((panel) => [
+      panel.getAttribute("data-cabinet-kind"), panel.getAttribute("data-cabinet-role"),
+    ]));
+    assert.deepEqual(roles, { areas: "content", schema: "config", properties: "properties" });
+  } finally {
+    unregister();
+    H.propertyCardCabinetStateResetForTests();
+  }
+});
+
+test("a click on the front trail toggles once; toggle, action, keycap, and disabled stay correct", async () => {
+  H.propertyCardCabinetStateResetForTests();
+  H.propertyCardCabinetProvidersResetForTests();
+  const plugin = {};
+  let toggles = 0;
+  let actions = 0;
+  const unregister = H.propertyCardRegisterCabinetProvider(plugin, "records", {
+    applies: () => ({
+      summary: "3 records",
+      actions: [{ label: "Sync", onClick: () => { actions += 1; } }],
+    }),
+    paintKey: () => "records-v1",
+    buildBody({ container }) { container.textContent = "Record rows"; },
+  });
+  try {
+    const doc = new Document();
+    const { card, foot } = makeCard(doc, "eat.md", false);
+    const stack = H.propertyCardCabinetsAssemble(card, "eat.md", foot.element, { plugin, view: { dom: card } });
+    const panel = stack.querySelector('[data-cabinet-kind="records"]');
+    const control = panel.querySelector(".bob-cabinet-toggle");
+    const head = panel.querySelector(".bob-cabinet-head");
+    const meta = head.querySelector(".bob-cabinet-meta") || (() => {
+      const node = doc.createElement("span");
+      node.className = "bob-cabinet-meta";
+      node.textContent = "stamp";
+      head.querySelector(".bob-cabinet-trail").insertBefore(node, head.querySelector(".bob-cabinet-trail").firstChild);
+      return node;
+    })();
+    const keycap = head.querySelector(".bob-cabinet-keycap");
+    const action = head.querySelector(".bob-cabinet-action");
+    const originalToggle = control.click.bind(control);
+    control.click = function clickAndCount() {
+      toggles += 1;
+      originalToggle();
+    };
+
+    assert.equal(control.getAttribute("aria-expanded"), "false");
+    meta.click();
+    assert.equal(toggles, 1, "a non-interactive trail child toggles exactly once");
+    assert.equal(control.getAttribute("aria-expanded"), "true");
+
+    toggles = 0;
+    control.click();
+    assert.equal(toggles, 1, "clicking the toggle itself does not double-toggle from bubbling");
+    assert.equal(control.getAttribute("aria-expanded"), "false");
+
+    toggles = 0;
+    action.click();
+    assert.equal(actions, 1, "an action button runs its action");
+    assert.equal(toggles, 0, "an action button does not toggle the cabinet");
+    assert.equal(control.getAttribute("aria-expanded"), "false");
+
+    toggles = 0;
+    keycap.click();
+    assert.equal(toggles, 1, "a click on the keycap toggles");
+    assert.equal(control.getAttribute("aria-expanded"), "true");
+
+    toggles = 0;
+    control.disabled = true;
+    meta.click();
+    assert.equal(toggles, 0, "a disabled toggle never toggles from the front");
+    assert.equal(control.getAttribute("aria-expanded"), "true");
+  } finally {
+    unregister();
+    H.propertyCardCabinetStateResetForTests();
+  }
 });
 
 test("Properties collapse returns focus to the disclosure when focus is in its drawer", () => {
