@@ -156918,7 +156918,7 @@ function snoozeCardInputMessage(parseResult) {
   if (parseResult.ok === true) return null;
   const refusal = String(parseResult.refusal || "invalid");
   if (refusal === "past" || refusal === "next_day") {
-    return "same-day only — Schedule (s:) defers to another day";
+    return "same-day only — Schedule (%s) defers to another day";
   }
   if (refusal === "dst_gap") {
     return "that wall time does not exist today — pick a nearby time";

@@ -149,8 +149,8 @@ test("preselect is the top suggestion so Alt+Z then Enter works", () => {
 });
 
 test("typed invalid input never silently submits a suggestion", () => {
-  assert.equal(snoozeCardInputMessage({ ok: false, refusal: "past" }), "same-day only — Schedule (s:) defers to another day");
-  assert.equal(snoozeCardInputMessage({ ok: false, refusal: "next_day" }), "same-day only — Schedule (s:) defers to another day");
+  assert.equal(snoozeCardInputMessage({ ok: false, refusal: "past" }), "same-day only — Schedule (%s) defers to another day");
+  assert.equal(snoozeCardInputMessage({ ok: false, refusal: "next_day" }), "same-day only — Schedule (%s) defers to another day");
   assert.equal(snoozeCardInputMessage({ ok: false, refusal: "dst_gap" }), "that wall time does not exist today — pick a nearby time");
   assert.equal(snoozeCardInputMessage({ ok: false, refusal: "invalid" }), "use 1530, 15:30, 3:30p, 3p, 19, +45m, +2h, or +1h30m");
 });
