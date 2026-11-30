@@ -172,6 +172,22 @@ function validateMatrix(entry) {
     || entry.cabinetOverlay420?.nounEllipsisReady !== true) {
     failures.push(`420px cabinet overlay does not preserve its label/keys, shed esc, and ellipsize nouns: ${JSON.stringify(entry.cabinetOverlay420)}`);
   }
+  const states = entry.cabinetStates || {};
+  if (states.openLead?.verb !== "open" || states.openLead?.noun !== "Albums" || states.openLead?.target !== "open") {
+    failures.push(`open-lead overlay is ${JSON.stringify(states.openLead)}`);
+  }
+  if (states.closeLead?.verb !== "close" || states.closeLead?.noun !== "Projects" || states.closeLead?.target !== "close") {
+    failures.push(`close-lead overlay is ${JSON.stringify(states.closeLead)}`);
+  }
+  if (states.propertiesTarget?.verb !== "close" || states.propertiesTarget?.noun !== "Properties" || states.propertiesTarget?.target !== "close") {
+    failures.push(`properties-target overlay is ${JSON.stringify(states.propertiesTarget)}`);
+  }
+  if (states.noopLead?.verb !== "no other cabinets" || states.noopLead?.muted !== true) {
+    failures.push(`no-op lead overlay is ${JSON.stringify(states.noopLead)}`);
+  }
+  if (states.narrow?.leadVisible !== true || states.narrow?.verb !== "open") {
+    failures.push(`narrow overlay dropped its lead: ${JSON.stringify(states.narrow)}`);
+  }
   const tiers = ["pre", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post"];
   const colors = tiers.map((tier) => entry.allTierColors[tier]);
   if (colors.some((color) => !color)) failures.push("the all-tier fixture is missing an ink");

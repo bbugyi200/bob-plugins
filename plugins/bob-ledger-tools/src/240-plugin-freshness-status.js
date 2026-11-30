@@ -166,8 +166,8 @@ class BobLedgerToolsFreshnessStatusMixin {
     }
   }
 
-  walkerFooterOverlayPush(text, options = {}) {
-    return walkerFooterOverlayPush(this, text, options);
+  walkerFooterOverlayPush(payload, options = {}) {
+    return walkerFooterOverlayPush(this, payload, options);
   }
 
   walkerFooterOverlayPop(token) {

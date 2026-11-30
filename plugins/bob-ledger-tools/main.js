@@ -11964,53 +11964,125 @@ function walkerFooterOverlayEnsureNode(host, className, doc) {
   }
 }
 
-function walkerFooterCabinetOverlayParts(text) {
-  const match = String(text || "").match(/^▤ Cabinets\s{3}(.+)\s{3}_ Properties\s{3}esc$/);
-  if (!match) return null;
-  const cabinets = match[1].split(" · ").map((chip) => {
-    const row = chip.match(/^(\d+)\s+(.+?)\s+([▸▾])$/);
-    return row ? { key: row[1], noun: row[2], state: row[3] } : null;
-  });
-  if (cabinets.some((row) => !row)) return null;
-  return { label: "▤ Cabinets", cabinets, properties: { key: "_", noun: "Properties" }, cancel: "esc" };
+function walkerFooterOverlayIsCabinets(payload) {
+  return Boolean(
+    payload
+    && typeof payload === "object"
+    && payload.kind === "cabinets"
+    && Array.isArray(payload.chips),
+  );
 }
 
-function walkerFooterOverlayPaintText(overlay, text) {
-  const parts = walkerFooterCabinetOverlayParts(text);
-  if (!parts || !overlay?.ownerDocument?.createElement) {
-    if (overlay) overlay.textContent = text;
+function walkerFooterOverlayChipGlyph(state) {
+  if (state === "open") return "▾";
+  if (state === "closed") return "▸";
+  return "";
+}
+
+function walkerFooterOverlayPaintCabinets(overlay, payload) {
+  const doc = overlay?.ownerDocument;
+  if (!doc || typeof doc.createElement !== "function") {
+    if (overlay) overlay.textContent = payload && payload.text ? String(payload.text) : "";
     return false;
   }
-  const doc = overlay.ownerDocument;
   const append = (className, value, parent = overlay) => {
     // A whitespace-only text node between flex items never renders, but it
     // keeps the overlay's text readable ("1 Albums") when copied or probed.
-    if (parent.childNodes?.length && typeof doc.createTextNode === "function") {
+    const kids = parent.childNodes || parent.children;
+    if (kids?.length && typeof doc.createTextNode === "function") {
       parent.appendChild(doc.createTextNode(" "));
     }
     const node = doc.createElement("span");
     node.className = className;
-    node.textContent = value;
+    if (value !== null && value !== undefined && value !== "") node.textContent = value;
     parent.appendChild(node);
     return node;
   };
   try {
     overlay.textContent = "";
-    append("bob-walker-footer-overlay-label", parts.label);
-    for (const cabinet of parts.cabinets) {
-      const chip = append("bob-walker-footer-overlay-chip", "");
-      append("bob-walker-footer-overlay-key", cabinet.key, chip);
-      append("bob-walker-footer-overlay-noun", cabinet.noun, chip);
-      append("bob-walker-footer-overlay-state", cabinet.state, chip);
-    }
-    const properties = append("bob-walker-footer-overlay-chip bob-walker-footer-overlay-properties", "");
-    append("bob-walker-footer-overlay-key", parts.properties.key, properties);
-    append("bob-walker-footer-overlay-noun", parts.properties.noun, properties);
-    append("bob-walker-footer-overlay-cancel", parts.cancel);
+    overlay.removeAttribute?.("data-cabinets-preview");
+    const text = payload.text != null ? String(payload.text) : "";
     overlay.setAttribute?.("aria-label", text);
+    overlay.setAttribute?.("aria-live", "off");
+    append("bob-walker-footer-overlay-label", payload.label || "▤ Cabinets");
+    const lead = payload.lead && typeof payload.lead === "object" ? payload.lead : null;
+    if (lead) {
+      const leadNode = append(
+        lead.muted === true
+          ? "bob-walker-footer-overlay-lead is-muted"
+          : "bob-walker-footer-overlay-lead",
+        "",
+      );
+      if (lead.key) append("bob-walker-footer-overlay-key", String(lead.key), leadNode);
+      if (lead.verb) append("bob-walker-footer-overlay-verb", String(lead.verb), leadNode);
+      if (lead.noun) append("bob-walker-footer-overlay-lead-noun", String(lead.noun), leadNode);
+    }
+    const preview = Boolean(lead || (payload.chips || []).some((chip) => chip && chip.target));
+    if (preview) overlay.setAttribute?.("data-cabinets-preview", "true");
+    for (const chip of payload.chips || []) {
+      if (!chip) continue;
+      const role = chip.role === "properties" ? "properties" : "rung";
+      const classes = ["bob-walker-footer-overlay-chip"];
+      if (role === "properties") {
+        classes.push("bob-walker-footer-overlay-properties");
+        classes.push("bob-walker-footer-overlay-divider");
+      }
+      const node = append(classes.join(" "), "");
+      const state = chip.state === "open" || chip.state === "closed" ? chip.state : "";
+      const target = chip.target === "open" || chip.target === "close" ? chip.target : "";
+      if (state) node.setAttribute?.("data-state", state);
+      if (target) node.setAttribute?.("data-target", target);
+      node.setAttribute?.("data-role", role);
+      if (chip.key != null && chip.key !== "") {
+        append("bob-walker-footer-overlay-key", String(chip.key), node);
+      }
+      if (chip.noun) append("bob-walker-footer-overlay-noun", String(chip.noun), node);
+      const glyph = role === "properties" ? "" : walkerFooterOverlayChipGlyph(state);
+      if (glyph) append("bob-walker-footer-overlay-state", glyph, node);
+    }
+    if (payload.cancel) append("bob-walker-footer-overlay-cancel", String(payload.cancel));
+    append("bob-walker-footer-overlay-nudge", "");
+    const live = append("bob-walker-footer-overlay-announce", payload.announce ? String(payload.announce) : "");
+    live.setAttribute?.("aria-live", "polite");
+    live.setAttribute?.("aria-atomic", "true");
     return true;
   } catch (_error) {
-    overlay.textContent = text;
+    overlay.textContent = payload && payload.text ? String(payload.text) : "";
+    return false;
+  }
+}
+
+function walkerFooterOverlayPaint(overlay, payload) {
+  if (!overlay) return false;
+  if (walkerFooterOverlayIsCabinets(payload)) return walkerFooterOverlayPaintCabinets(overlay, payload);
+  const text = payload == null ? "" : String(payload);
+  overlay.textContent = text;
+  try {
+    overlay.removeAttribute?.("data-cabinets-preview");
+    overlay.setAttribute?.("aria-label", text);
+    overlay.setAttribute?.("aria-live", "polite");
+  } catch (_error) {}
+  return false;
+}
+
+function walkerFooterOverlayPaintText(overlay, payload) {
+  return walkerFooterOverlayPaint(overlay, payload);
+}
+
+function walkerFooterOverlayNudge(plugin, message) {
+  const text = typeof message === "string" && message ? message : "";
+  if (!text || !plugin) return false;
+  try {
+    const overlay = plugin.freshnessStatusEl?.querySelector?.(".bob-walker-footer-overlay")
+      || plugin.walkerFooterOverlayFallback;
+    const slot = overlay && overlay.querySelector
+      ? overlay.querySelector(".bob-walker-footer-overlay-nudge")
+      : null;
+    if (!slot) return false;
+    const current = slot.textContent || "";
+    if (!current.includes(text)) slot.textContent = current ? `${current} · ${text}` : text;
+    return true;
+  } catch (_error) {
     return false;
   }
 }
@@ -12102,7 +12174,9 @@ function walkerFooterOverlayRender(plugin) {
         "bob-walker-footer-overlay",
         el.ownerDocument,
       );
-      if (overlay && walkerFooterOverlayPaintText(overlay, top.text)) walkerFooterOverlayFit(overlay, el);
+      if (overlay && walkerFooterOverlayPaint(overlay, top.payload || top.text)) {
+        walkerFooterOverlayFit(overlay, el);
+      }
     } catch (_error) {}
     return;
   }
@@ -12116,20 +12190,23 @@ function walkerFooterOverlayRender(plugin) {
   );
   if (fallback) {
     fallback.classList?.add("bob-walker-footer-overlay");
-    if (walkerFooterOverlayPaintText(fallback, top.text)) walkerFooterOverlayFit(fallback);
+    if (walkerFooterOverlayPaint(fallback, top.payload || top.text)) walkerFooterOverlayFit(fallback);
     plugin.walkerFooterOverlayFallback = fallback;
   }
 }
 
-function walkerFooterOverlayPush(plugin, text, options = {}) {
-  if (!plugin || typeof text !== "string") return null;
+function walkerFooterOverlayPush(plugin, payload, options = {}) {
+  if (!plugin) return null;
+  const cabinets = walkerFooterOverlayIsCabinets(payload);
+  if (!cabinets && typeof payload !== "string") return null;
   if (!Array.isArray(plugin.walkerFooterOverlayStack)) {
     plugin.walkerFooterOverlayStack = [];
   }
   const token = {};
   plugin.walkerFooterOverlayStack.push({
     token,
-    text,
+    text: cabinets ? String(payload.text || "") : payload,
+    payload: cabinets ? payload : null,
     view: options && options.view ? options.view : null,
   });
   const el = plugin.freshnessStatusEl;
@@ -64886,8 +64963,8 @@ class BobLedgerToolsFreshnessStatusMixin {
     }
   }
 
-  walkerFooterOverlayPush(text, options = {}) {
-    return walkerFooterOverlayPush(this, text, options);
+  walkerFooterOverlayPush(payload, options = {}) {
+    return walkerFooterOverlayPush(this, payload, options);
   }
 
   walkerFooterOverlayPop(token) {
@@ -67446,29 +67523,16 @@ function propertyCardCabinetBuildHead(doc, spec = {}) {
   return { element: wrapper, button, trail, keycap, bodyId };
 }
 
-// Called by the armed-pick UI. `numbering` is either the bottom-up array from
-// propertyCardCabinetNumbering or null to clear every temporary badge.
-function propertyCardCabinetPaintPick(stack, numbering) {
-  if (!stack) return false;
-  const armed = Array.isArray(numbering) && numbering.length > 0;
+function propertyCardCabinetClearNext(root) {
+  if (!root) return false;
   try {
-    if (armed) stack.setAttribute("data-cabinet-pick", "armed");
-    else stack.removeAttribute?.("data-cabinet-pick");
-    const numbers = new Map((armed ? numbering : []).map((row) => [row?.kind, row?.number]));
-    const panels = Array.from(stack.querySelectorAll?.("[data-cabinet-kind]") || []);
-    for (const panel of panels) {
-      const kind = panel.getAttribute?.("data-cabinet-kind") || "";
-      const keycap = panel.querySelector?.("[data-cabinet-keycap]");
-      if (!keycap) continue;
-      if (!armed) {
-        propertyCardCabinetSetText(keycap, keycap.getAttribute?.("data-cabinet-rest-key") || "");
-        keycap.removeAttribute?.("data-cabinet-picked");
-        continue;
+    for (const node of Array.from(root.querySelectorAll?.("[data-cabinet-next]") || [])) {
+      node.removeAttribute?.("data-cabinet-next");
+    }
+    for (const node of Array.from(root.querySelectorAll?.(".bob-cabinet-next") || [])) {
+      try { node.remove?.(); } catch (_) {
+        node.parentNode?.removeChild?.(node);
       }
-      const value = kind === "properties" ? "_" : (numbers.has(kind) ? String(numbers.get(kind)) : "");
-      propertyCardCabinetSetText(keycap, value);
-      if (value) keycap.setAttribute("data-cabinet-picked", "true");
-      else keycap.removeAttribute?.("data-cabinet-picked");
     }
     return true;
   } catch (_) {
@@ -67476,15 +67540,144 @@ function propertyCardCabinetPaintPick(stack, numbering) {
   }
 }
 
-function propertyCardCabinetPaintRestKeys(stack, numbering, keyLive) {
+function propertyCardCabinetInsertNextTag(host, before, verb, doc) {
+  try {
+    const existing = host?.querySelector?.(".bob-cabinet-next");
+    if (existing) {
+      try { existing.remove?.(); } catch (_) {
+        existing.parentNode?.removeChild?.(existing);
+      }
+    }
+  } catch (_) {}
+  if (!host || !verb || !doc || typeof doc.createElement !== "function") return null;
+  const tag = propertyCardCabinetCreateEl(doc, "span", "bob-cabinet-next");
+  const key = propertyCardCabinetCreateEl(doc, "kbd", "bob-cabinet-next-key");
+  const word = propertyCardCabinetCreateEl(doc, "span", "bob-cabinet-next-verb");
+  if (!tag || !key || !word) return null;
+  propertyCardCabinetSetText(key, "-");
+  propertyCardCabinetSetText(word, verb);
+  tag.appendChild(key);
+  if (typeof doc.createTextNode === "function") tag.appendChild(doc.createTextNode(" "));
+  tag.appendChild(word);
+  try {
+    if (before && typeof host.insertBefore === "function") host.insertBefore(tag, before);
+    else host.appendChild?.(tag);
+  } catch (_) {
+    try { host.appendChild?.(tag); } catch (__) {}
+  }
+  return tag;
+}
+
+function propertyCardFoldPaintNext(control, verb) {
+  if (!control) return false;
+  try {
+    const next = verb === "open" || verb === "close" ? verb : null;
+    if (!next) {
+      control.removeAttribute?.("data-cabinet-next");
+      const tag = control.querySelector?.(".bob-cabinet-next");
+      try { tag?.remove?.(); } catch (_) {
+        tag?.parentNode?.removeChild?.(tag);
+      }
+      return true;
+    }
+    control.setAttribute("data-cabinet-next", next);
+    const keycap = control.querySelector?.(".bob-property-card-fold-keycap")
+      || control.querySelector?.("[data-cabinet-keycap]");
+    const doc = control.ownerDocument || keycap?.ownerDocument;
+    propertyCardCabinetInsertNextTag(control, keycap, next, doc);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function propertyCardCabinetPaintPickSpec(armed) {
+  if (armed == null) return { armed: false, numbering: [], propertiesKey: "_", target: null };
+  if (Array.isArray(armed)) {
+    return {
+      armed: armed.length > 0,
+      numbering: armed,
+      propertiesKey: "_",
+      target: null,
+    };
+  }
+  if (typeof armed === "object") {
+    const numbering = Array.isArray(armed.numbering) ? armed.numbering : [];
+    const propertiesKey = armed.propertiesKey != null && armed.propertiesKey !== ""
+      ? String(armed.propertiesKey)
+      : "_";
+    const raw = armed.target && typeof armed.target === "object" ? armed.target : null;
+    const verb = raw && (raw.verb === "open" || raw.verb === "close") ? raw.verb : null;
+    const kind = raw && typeof raw.kind === "string" && raw.kind ? raw.kind : null;
+    return {
+      armed: true,
+      numbering,
+      propertiesKey,
+      target: verb && kind ? { kind, verb } : null,
+    };
+  }
+  return { armed: false, numbering: [], propertiesKey: "_", target: null };
+}
+
+// Called by the armed-pick UI. `armed` is either the bottom-up array from
+// propertyCardCabinetNumbering, `{ numbering, propertiesKey, target }`, or
+// null to clear every temporary badge.
+function propertyCardCabinetPaintPick(stack, armed) {
   if (!stack) return false;
+  const spec = propertyCardCabinetPaintPickSpec(armed);
+  try {
+    propertyCardCabinetClearNext(stack);
+    if (spec.armed) stack.setAttribute("data-cabinet-pick", "armed");
+    else stack.removeAttribute?.("data-cabinet-pick");
+    const numbers = new Map(spec.numbering.map((row) => [row?.kind, row?.number]));
+    const panels = Array.from(stack.querySelectorAll?.("[data-cabinet-kind]") || []);
+    for (const panel of panels) {
+      const kind = panel.getAttribute?.("data-cabinet-kind") || "";
+      const keycap = panel.querySelector?.("[data-cabinet-keycap]");
+      if (!keycap) continue;
+      if (!spec.armed) {
+        propertyCardCabinetSetText(keycap, keycap.getAttribute?.("data-cabinet-rest-key") || "");
+        keycap.removeAttribute?.("data-cabinet-picked");
+        continue;
+      }
+      const value = kind === "properties"
+        ? spec.propertiesKey
+        : (numbers.has(kind) ? String(numbers.get(kind)) : "");
+      propertyCardCabinetSetText(keycap, value);
+      if (value) keycap.setAttribute("data-cabinet-picked", "true");
+      else keycap.removeAttribute?.("data-cabinet-picked");
+      if (spec.target && spec.target.kind === kind) {
+        panel.setAttribute("data-cabinet-next", spec.target.verb);
+        const trail = keycap.parentNode || keycap.parentElement || panel;
+        const doc = panel.ownerDocument || keycap.ownerDocument || stack.ownerDocument;
+        propertyCardCabinetInsertNextTag(trail, keycap, spec.target.verb, doc);
+      }
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function propertyCardCabinetPaintRestKeys(stack, numbering, keyLive, options = {}) {
+  if (!stack) return false;
+  const numbered = Boolean(options && options.numbered === true);
   try {
     const numbers = new Map((Array.isArray(numbering) ? numbering : []).map((row) => [row?.kind, row?.number]));
     for (const panel of Array.from(stack.querySelectorAll?.("[data-cabinet-kind]") || [])) {
       const kind = panel.getAttribute?.("data-cabinet-kind") || "";
       const keycap = panel.querySelector?.("[data-cabinet-keycap]");
-      if (!keycap || kind === "properties") continue;
-      const rest = numbers.size > 1 && numbers.has(kind) ? `-${numbers.get(kind)}` : "-";
+      if (!keycap) continue;
+      let rest = null;
+      if (kind === "properties") {
+        rest = numbered ? "-0" : "_";
+      } else if (numbered && numbers.has(kind)) {
+        rest = `-${numbers.get(kind)}`;
+      } else if (numbers.size > 1 && numbers.has(kind)) {
+        rest = `-${numbers.get(kind)}`;
+      } else {
+        rest = "-";
+      }
       keycap.setAttribute("data-cabinet-rest-key", rest);
       if (keyLive === true && keycap.getAttribute?.("data-key-live") === "true") {
         propertyCardCabinetSetText(keycap, rest);
@@ -100247,17 +100440,79 @@ function propertyCardCabinetPickPluginForView(view, hint) {
   return null;
 }
 
-function propertyCardCabinetPickFooterText(snapshot, extrasByKind, maxNumber) {
+function propertyCardCabinetPickFooterPayload(snapshot, extrasByKind, maxNumber) {
   const rows = (Array.isArray(snapshot) ? snapshot : []).slice().sort((a, b) => a.number - b.number);
   const chips = rows.map((row) => {
     const noun = (PROPERTY_CARD_CABINET_KINDS[row.kind] || {}).noun || row.kind;
     const open = extrasByKind instanceof Map ? extrasByKind.get(row.kind) : null;
-    const glyph = open === true ? "▾" : "▸";
-    return `${row.number} ${noun} ${glyph}`;
+    return {
+      key: String(row.number),
+      noun,
+      state: open === true ? "open" : "closed",
+      target: null,
+      role: "rung",
+    };
+  });
+  chips.push({
+    key: "_",
+    noun: "Properties",
+    state: "closed",
+    target: null,
+    role: "properties",
   });
   const legend = maxNumber > 0 ? `Choose 1–${maxNumber}` : "";
   void legend;
-  return `▤ Cabinets   ${chips.join(" · ")}   _ Properties   esc`;
+  const chipText = rows.map((row) => {
+    const noun = (PROPERTY_CARD_CABINET_KINDS[row.kind] || {}).noun || row.kind;
+    const open = extrasByKind instanceof Map ? extrasByKind.get(row.kind) : null;
+    return `${row.number} ${noun} ${open === true ? "▾" : "▸"}`;
+  }).join(" · ");
+  return {
+    kind: "cabinets",
+    label: "▤ Cabinets",
+    lead: null,
+    chips,
+    cancel: "esc",
+    text: `▤ Cabinets   ${chipText}   _ Properties   esc`,
+    announce: propertyCardCabinetPickAnnounceText(snapshot),
+  };
+}
+
+function propertyCardCabinetPickFooterText(snapshot, extrasByKind, maxNumber) {
+  return propertyCardCabinetPickFooterPayload(snapshot, extrasByKind, maxNumber).text;
+}
+
+function propertyCardCabinetPickStackVisible(stack, view) {
+  try {
+    if (!stack || typeof stack.getBoundingClientRect !== "function") return true;
+    const stackRect = stack.getBoundingClientRect();
+    const host = view && (view.contentEl || view.containerEl || view.dom);
+    let scroller = null;
+    try {
+      scroller = host?.querySelector?.(".cm-scroller")
+        || host?.querySelector?.(".markdown-preview-view")
+        || host?.querySelector?.(".markdown-reading-view")
+        || host;
+    } catch (_) {
+      scroller = host;
+    }
+    if (!scroller || typeof scroller.getBoundingClientRect !== "function") return true;
+    const port = scroller.getBoundingClientRect();
+    const stackTop = Number(stackRect.top);
+    const stackBottom = Number(stackRect.bottom ?? stackTop + Number(stackRect.height || 0));
+    const stackLeft = Number(stackRect.left);
+    const stackRight = Number(stackRect.right ?? stackLeft + Number(stackRect.width || 0));
+    const portTop = Number(port.top);
+    const portBottom = Number(port.bottom ?? portTop + Number(port.height || 0));
+    const portLeft = Number(port.left);
+    const portRight = Number(port.right ?? portLeft + Number(port.width || 0));
+    if (![stackTop, stackBottom, stackLeft, stackRight, portTop, portBottom, portLeft, portRight].every(Number.isFinite)) {
+      return true;
+    }
+    return stackBottom > portTop && stackTop < portBottom && stackRight > portLeft && stackLeft < portRight;
+  } catch (_) {
+    return true;
+  }
 }
 
 function propertyCardCabinetPickAnnounceText(snapshot) {
@@ -100346,13 +100601,13 @@ function propertyCardCabinetPickEventTargets() {
   return targets;
 }
 
-function propertyCardCabinetPickOverlayPush(plugin, view, text) {
+function propertyCardCabinetPickOverlayPush(plugin, view, payload) {
   try {
     if (plugin && typeof plugin.walkerFooterOverlayPush === "function") {
-      return plugin.walkerFooterOverlayPush(text, { view: view || null });
+      return plugin.walkerFooterOverlayPush(payload, { view: view || null });
     }
     if (typeof walkerFooterOverlayPush === "function") {
-      return walkerFooterOverlayPush(plugin, text, { view: view || null });
+      return walkerFooterOverlayPush(plugin, payload, { view: view || null });
     }
   } catch (_) {}
   return null;
@@ -100377,20 +100632,20 @@ function propertyCardCabinetPickScheduleOverlay(plugin, view, snapshot, extrasBy
       propertyCardCabinetPickState.delayTimer = null;
     }
   } catch (_) {}
-  const text = propertyCardCabinetPickFooterText(snapshot, extrasByKind, maxNumber);
-  const announce = propertyCardCabinetPickAnnounceText(snapshot);
-  propertyCardCabinetPickState.announceText = announce;
+  const payload = propertyCardCabinetPickFooterPayload(snapshot, extrasByKind, maxNumber);
+  propertyCardCabinetPickState.announceText = payload.announce || "";
   const push = () => {
     propertyCardCabinetPickState.delayTimer = null;
     if (propertyCardCabinetPickState.active !== true) return;
     try {
       if (propertyCardCabinetPickState.stack && propertyCardCabinetPickState.stack.isConnected === false) return;
     } catch (_) {}
-    const token = propertyCardCabinetPickOverlayPush(plugin, view, text);
+    const token = propertyCardCabinetPickOverlayPush(plugin, view, payload);
     propertyCardCabinetPickState.overlayToken = token;
     propertyCardCabinetPickState.overlayPushed = token !== null && token !== undefined;
   };
-  const delay = propertyCardCabinetPickDelayMs;
+  const visible = propertyCardCabinetPickStackVisible(propertyCardCabinetPickState.stack, view);
+  const delay = visible ? propertyCardCabinetPickDelayMs : 0;
   if (delay <= 0) {
     push();
     return;
@@ -100407,17 +100662,19 @@ function propertyCardCabinetPickNudge(message) {
   if (!text) return false;
   try {
     const plugin = propertyCardCabinetPickState.plugin;
-    const el = plugin && plugin.freshnessStatusEl;
-    const overlay = el && el.querySelector ? el.querySelector(".bob-walker-footer-overlay") : null;
-    if (overlay) {
-      const base = overlay.textContent || "";
-      if (!base.includes(text)) overlay.textContent = base ? `${base} · ${text}` : text;
+    if (typeof walkerFooterOverlayNudge === "function" && walkerFooterOverlayNudge(plugin, text)) {
       return true;
     }
-    const fallback = plugin && plugin.walkerFooterOverlayFallback;
-    if (fallback) {
-      const base = fallback.textContent || "";
-      if (!base.includes(text)) fallback.textContent = base ? `${base} · ${text}` : text;
+    const overlay = plugin && plugin.freshnessStatusEl
+      && plugin.freshnessStatusEl.querySelector
+      ? plugin.freshnessStatusEl.querySelector(".bob-walker-footer-overlay")
+      : (plugin && plugin.walkerFooterOverlayFallback);
+    const slot = overlay && overlay.querySelector
+      ? overlay.querySelector(".bob-walker-footer-overlay-nudge")
+      : null;
+    if (slot) {
+      const base = slot.textContent || "";
+      if (!base.includes(text)) slot.textContent = base ? `${base} · ${text}` : text;
       return true;
     }
   } catch (_) {}
@@ -222832,8 +223089,11 @@ try {
       walkerFooterReviewView,
       walkerFooterPushReviewAttention,
       walkerFooterReviewAttentionLabel,
-      walkerFooterCabinetOverlayParts,
+      walkerFooterOverlayIsCabinets,
+      walkerFooterOverlayPaint,
       walkerFooterOverlayPaintText,
+      walkerFooterOverlayNudge,
+      walkerFooterOverlayPush,
       walkerFooterOverlayFit,
       walkerFooterWalkMode,
     });
@@ -224242,6 +224502,8 @@ try {
       propertyCardCabinetProvidersResetForTests,
       propertyCardCabinetBuildHead,
       propertyCardCabinetPaintPick,
+      propertyCardCabinetPaintRestKeys,
+      propertyCardFoldPaintNext,
       propertyCardFootBuildCabinetEl,
       propertyCardCabinetSetDrawerOpen,
       propertyCardCabinetFocusHeadOnClose,
@@ -224275,6 +224537,7 @@ try {
       propertyCardCabinetPickSnapshotForTests,
       propertyCardCabinetPickResetForTests,
       propertyCardCabinetPickSetDelayForTests,
+      propertyCardCabinetPickFooterPayload,
       propertyCardCabinetPickFooterText,
       propertyCardCabinetPickAnnounceText,
       propertyCardCabinetCanRoute,

@@ -19,8 +19,11 @@ try {
       walkerFooterReviewView,
       walkerFooterPushReviewAttention,
       walkerFooterReviewAttentionLabel,
-      walkerFooterCabinetOverlayParts,
+      walkerFooterOverlayIsCabinets,
+      walkerFooterOverlayPaint,
       walkerFooterOverlayPaintText,
+      walkerFooterOverlayNudge,
+      walkerFooterOverlayPush,
       walkerFooterOverlayFit,
       walkerFooterWalkMode,
     });

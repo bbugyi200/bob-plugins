@@ -25,53 +25,125 @@ function walkerFooterOverlayEnsureNode(host, className, doc) {
   }
 }
 
-function walkerFooterCabinetOverlayParts(text) {
-  const match = String(text || "").match(/^▤ Cabinets\s{3}(.+)\s{3}_ Properties\s{3}esc$/);
-  if (!match) return null;
-  const cabinets = match[1].split(" · ").map((chip) => {
-    const row = chip.match(/^(\d+)\s+(.+?)\s+([▸▾])$/);
-    return row ? { key: row[1], noun: row[2], state: row[3] } : null;
-  });
-  if (cabinets.some((row) => !row)) return null;
-  return { label: "▤ Cabinets", cabinets, properties: { key: "_", noun: "Properties" }, cancel: "esc" };
+function walkerFooterOverlayIsCabinets(payload) {
+  return Boolean(
+    payload
+    && typeof payload === "object"
+    && payload.kind === "cabinets"
+    && Array.isArray(payload.chips),
+  );
 }
 
-function walkerFooterOverlayPaintText(overlay, text) {
-  const parts = walkerFooterCabinetOverlayParts(text);
-  if (!parts || !overlay?.ownerDocument?.createElement) {
-    if (overlay) overlay.textContent = text;
+function walkerFooterOverlayChipGlyph(state) {
+  if (state === "open") return "▾";
+  if (state === "closed") return "▸";
+  return "";
+}
+
+function walkerFooterOverlayPaintCabinets(overlay, payload) {
+  const doc = overlay?.ownerDocument;
+  if (!doc || typeof doc.createElement !== "function") {
+    if (overlay) overlay.textContent = payload && payload.text ? String(payload.text) : "";
     return false;
   }
-  const doc = overlay.ownerDocument;
   const append = (className, value, parent = overlay) => {
     // A whitespace-only text node between flex items never renders, but it
     // keeps the overlay's text readable ("1 Albums") when copied or probed.
-    if (parent.childNodes?.length && typeof doc.createTextNode === "function") {
+    const kids = parent.childNodes || parent.children;
+    if (kids?.length && typeof doc.createTextNode === "function") {
       parent.appendChild(doc.createTextNode(" "));
     }
     const node = doc.createElement("span");
     node.className = className;
-    node.textContent = value;
+    if (value !== null && value !== undefined && value !== "") node.textContent = value;
     parent.appendChild(node);
     return node;
   };
   try {
     overlay.textContent = "";
-    append("bob-walker-footer-overlay-label", parts.label);
-    for (const cabinet of parts.cabinets) {
-      const chip = append("bob-walker-footer-overlay-chip", "");
-      append("bob-walker-footer-overlay-key", cabinet.key, chip);
-      append("bob-walker-footer-overlay-noun", cabinet.noun, chip);
-      append("bob-walker-footer-overlay-state", cabinet.state, chip);
-    }
-    const properties = append("bob-walker-footer-overlay-chip bob-walker-footer-overlay-properties", "");
-    append("bob-walker-footer-overlay-key", parts.properties.key, properties);
-    append("bob-walker-footer-overlay-noun", parts.properties.noun, properties);
-    append("bob-walker-footer-overlay-cancel", parts.cancel);
+    overlay.removeAttribute?.("data-cabinets-preview");
+    const text = payload.text != null ? String(payload.text) : "";
     overlay.setAttribute?.("aria-label", text);
+    overlay.setAttribute?.("aria-live", "off");
+    append("bob-walker-footer-overlay-label", payload.label || "▤ Cabinets");
+    const lead = payload.lead && typeof payload.lead === "object" ? payload.lead : null;
+    if (lead) {
+      const leadNode = append(
+        lead.muted === true
+          ? "bob-walker-footer-overlay-lead is-muted"
+          : "bob-walker-footer-overlay-lead",
+        "",
+      );
+      if (lead.key) append("bob-walker-footer-overlay-key", String(lead.key), leadNode);
+      if (lead.verb) append("bob-walker-footer-overlay-verb", String(lead.verb), leadNode);
+      if (lead.noun) append("bob-walker-footer-overlay-lead-noun", String(lead.noun), leadNode);
+    }
+    const preview = Boolean(lead || (payload.chips || []).some((chip) => chip && chip.target));
+    if (preview) overlay.setAttribute?.("data-cabinets-preview", "true");
+    for (const chip of payload.chips || []) {
+      if (!chip) continue;
+      const role = chip.role === "properties" ? "properties" : "rung";
+      const classes = ["bob-walker-footer-overlay-chip"];
+      if (role === "properties") {
+        classes.push("bob-walker-footer-overlay-properties");
+        classes.push("bob-walker-footer-overlay-divider");
+      }
+      const node = append(classes.join(" "), "");
+      const state = chip.state === "open" || chip.state === "closed" ? chip.state : "";
+      const target = chip.target === "open" || chip.target === "close" ? chip.target : "";
+      if (state) node.setAttribute?.("data-state", state);
+      if (target) node.setAttribute?.("data-target", target);
+      node.setAttribute?.("data-role", role);
+      if (chip.key != null && chip.key !== "") {
+        append("bob-walker-footer-overlay-key", String(chip.key), node);
+      }
+      if (chip.noun) append("bob-walker-footer-overlay-noun", String(chip.noun), node);
+      const glyph = role === "properties" ? "" : walkerFooterOverlayChipGlyph(state);
+      if (glyph) append("bob-walker-footer-overlay-state", glyph, node);
+    }
+    if (payload.cancel) append("bob-walker-footer-overlay-cancel", String(payload.cancel));
+    append("bob-walker-footer-overlay-nudge", "");
+    const live = append("bob-walker-footer-overlay-announce", payload.announce ? String(payload.announce) : "");
+    live.setAttribute?.("aria-live", "polite");
+    live.setAttribute?.("aria-atomic", "true");
     return true;
   } catch (_error) {
-    overlay.textContent = text;
+    overlay.textContent = payload && payload.text ? String(payload.text) : "";
+    return false;
+  }
+}
+
+function walkerFooterOverlayPaint(overlay, payload) {
+  if (!overlay) return false;
+  if (walkerFooterOverlayIsCabinets(payload)) return walkerFooterOverlayPaintCabinets(overlay, payload);
+  const text = payload == null ? "" : String(payload);
+  overlay.textContent = text;
+  try {
+    overlay.removeAttribute?.("data-cabinets-preview");
+    overlay.setAttribute?.("aria-label", text);
+    overlay.setAttribute?.("aria-live", "polite");
+  } catch (_error) {}
+  return false;
+}
+
+function walkerFooterOverlayPaintText(overlay, payload) {
+  return walkerFooterOverlayPaint(overlay, payload);
+}
+
+function walkerFooterOverlayNudge(plugin, message) {
+  const text = typeof message === "string" && message ? message : "";
+  if (!text || !plugin) return false;
+  try {
+    const overlay = plugin.freshnessStatusEl?.querySelector?.(".bob-walker-footer-overlay")
+      || plugin.walkerFooterOverlayFallback;
+    const slot = overlay && overlay.querySelector
+      ? overlay.querySelector(".bob-walker-footer-overlay-nudge")
+      : null;
+    if (!slot) return false;
+    const current = slot.textContent || "";
+    if (!current.includes(text)) slot.textContent = current ? `${current} · ${text}` : text;
+    return true;
+  } catch (_error) {
     return false;
   }
 }
@@ -163,7 +235,9 @@ function walkerFooterOverlayRender(plugin) {
         "bob-walker-footer-overlay",
         el.ownerDocument,
       );
-      if (overlay && walkerFooterOverlayPaintText(overlay, top.text)) walkerFooterOverlayFit(overlay, el);
+      if (overlay && walkerFooterOverlayPaint(overlay, top.payload || top.text)) {
+        walkerFooterOverlayFit(overlay, el);
+      }
     } catch (_error) {}
     return;
   }
@@ -177,20 +251,23 @@ function walkerFooterOverlayRender(plugin) {
   );
   if (fallback) {
     fallback.classList?.add("bob-walker-footer-overlay");
-    if (walkerFooterOverlayPaintText(fallback, top.text)) walkerFooterOverlayFit(fallback);
+    if (walkerFooterOverlayPaint(fallback, top.payload || top.text)) walkerFooterOverlayFit(fallback);
     plugin.walkerFooterOverlayFallback = fallback;
   }
 }
 
-function walkerFooterOverlayPush(plugin, text, options = {}) {
-  if (!plugin || typeof text !== "string") return null;
+function walkerFooterOverlayPush(plugin, payload, options = {}) {
+  if (!plugin) return null;
+  const cabinets = walkerFooterOverlayIsCabinets(payload);
+  if (!cabinets && typeof payload !== "string") return null;
   if (!Array.isArray(plugin.walkerFooterOverlayStack)) {
     plugin.walkerFooterOverlayStack = [];
   }
   const token = {};
   plugin.walkerFooterOverlayStack.push({
     token,
-    text,
+    text: cabinets ? String(payload.text || "") : payload,
+    payload: cabinets ? payload : null,
     view: options && options.view ? options.view : null,
   });
   const el = plugin.freshnessStatusEl;

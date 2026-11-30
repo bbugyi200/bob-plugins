@@ -134,54 +134,159 @@ const {
   bankWalkerFooterListCacheKey,
   bankCacheKey,
   bankBuildArgs,
-  walkerFooterCabinetOverlayParts,
+  walkerFooterOverlayIsCabinets,
+  walkerFooterOverlayPaint,
   walkerFooterOverlayPaintText,
+  walkerFooterOverlayNudge,
   walkerFooterOverlayFit,
 } = helpers;
 
 const DAY = new Date(2026, 9, 28);
 const DAY_TEXT = "2026-10-28";
 
-test("cabinet footer overlay separates its label, keycaps, nouns, and cancel hint", () => {
-  const parts = walkerFooterCabinetOverlayParts("▤ Cabinets   1 Areas ▸ · 2 Albums ▾   _ Properties   esc");
-  assert.deepEqual(parts, {
-    label: "▤ Cabinets",
-    cabinets: [
-      { key: "1", noun: "Areas", state: "▸" },
-      { key: "2", noun: "Albums", state: "▾" },
-    ],
-    properties: { key: "_", noun: "Properties" },
-    cancel: "esc",
-  });
-  assert.equal(walkerFooterCabinetOverlayParts("ordinary footer text"), null);
+class OverlayNode {
+  constructor(doc, text = "") {
+    this.ownerDocument = doc;
+    this.childNodes = [];
+    this.ownText = text;
+    this.className = "";
+    this.attrs = {};
+    this.parentNode = null;
+    this.classList = {
+      add: (name) => {
+        const names = new Set(this.className.split(/\s+/).filter(Boolean));
+        names.add(name);
+        this.className = [...names].join(" ");
+      },
+      remove: (name) => {
+        this.className = this.className.split(/\s+/).filter((value) => value && value !== name).join(" ");
+      },
+      contains: (name) => this.className.split(/\s+/).includes(name),
+    };
+  }
+  appendChild(node) {
+    node.parentNode = this;
+    this.childNodes.push(node);
+    return node;
+  }
+  setAttribute(name, value) { this.attrs[name] = String(value); }
+  getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null; }
+  removeAttribute(name) { delete this.attrs[name]; }
+  get textContent() { return this.ownText + this.childNodes.map((node) => node.textContent).join(""); }
+  set textContent(value) { this.ownText = String(value); this.childNodes = []; }
+  matches(selector) {
+    if (selector.startsWith(".")) return this.className.split(/\s+/).includes(selector.slice(1));
+    const attr = /^\[([\w-]+)(?:=['"]([^'"]*)['"])?\]$/.exec(selector);
+    if (attr) {
+      const actual = this.getAttribute(attr[1]);
+      if (actual === null) return false;
+      return attr[2] === undefined || actual === attr[2];
+    }
+    return false;
+  }
+  querySelectorAll(selector) {
+    const result = [];
+    const visit = (node) => {
+      for (const child of node.childNodes || []) {
+        if (child.matches?.(selector)) result.push(child);
+        visit(child);
+      }
+    };
+    visit(this);
+    return result;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+}
+
+function overlayTree() {
+  const doc = {};
+  doc.createElement = () => new OverlayNode(doc);
+  doc.createTextNode = (text) => new OverlayNode(doc, text);
+  return new OverlayNode(doc);
+}
+
+function visualOverlayText(overlay) {
+  return overlay.childNodes
+    .filter((node) => !String(node.className || "").includes("bob-walker-footer-overlay-announce"))
+    .map((node) => node.textContent)
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const TODAY_CABINETS_TEXT = "▤ Cabinets   1 Albums ▸ · 2 Notebooks ▸   _ Properties   esc";
+const TODAY_CABINETS_PAYLOAD = {
+  kind: "cabinets",
+  label: "▤ Cabinets",
+  lead: null,
+  chips: [
+    { key: "1", noun: "Albums", state: "closed", target: null, role: "rung" },
+    { key: "2", noun: "Notebooks", state: "closed", target: null, role: "rung" },
+    { key: "_", noun: "Properties", state: "closed", target: null, role: "properties" },
+  ],
+  cancel: "esc",
+  text: TODAY_CABINETS_TEXT,
+  announce: "Cabinets: 1 Albums, 2 Notebooks. Press a number, or Escape to cancel.",
+};
+
+test("a legacy-equivalent cabinets payload's text is identical to today's string", () => {
+  assert.equal(walkerFooterOverlayIsCabinets(TODAY_CABINETS_PAYLOAD), true);
+  assert.equal(TODAY_CABINETS_PAYLOAD.text, TODAY_CABINETS_TEXT);
+  assert.equal(walkerFooterOverlayIsCabinets("ordinary footer text"), false);
 });
 
-test("cabinet footer overlay text reads with spaces between its painted parts", () => {
-  class FakeNode {
-    constructor(doc, text = "") {
-      this.ownerDocument = doc;
-      this.childNodes = [];
-      this.ownText = text;
-      this.className = "";
-      this.attrs = {};
-    }
-    appendChild(node) { this.childNodes.push(node); return node; }
-    setAttribute(name, value) { this.attrs[name] = String(value); }
-    get textContent() { return this.ownText + this.childNodes.map((node) => node.textContent).join(""); }
-    set textContent(value) { this.ownText = String(value); this.childNodes = []; }
-  }
-  const doc = {
-    createElement: () => new FakeNode(doc),
-    createTextNode: (text) => new FakeNode(doc, text),
+test("string payloads still render as plain text", () => {
+  const overlay = overlayTree();
+  assert.equal(walkerFooterOverlayPaintText(overlay, "ordinary footer text"), false);
+  assert.equal(overlay.textContent, "ordinary footer text");
+  assert.equal(overlay.attrs["aria-label"], "ordinary footer text");
+});
+
+test("cabinet footer overlay paints chips, targets, and a dedicated nudge slot", () => {
+  const overlay = overlayTree();
+  const payload = {
+    kind: "cabinets",
+    label: "▤ Cabinets",
+    lead: { key: "-", verb: "open", noun: "Albums", muted: false },
+    chips: [
+      { key: "0", noun: "Properties", state: "closed", target: null, role: "properties" },
+      { key: "1", noun: "Prose", state: "open", target: null, role: "rung" },
+      { key: "2", noun: "Albums", state: "closed", target: "open", role: "rung" },
+    ],
+    cancel: "esc",
+    text: "▤ Cabinets   [-] open Albums   0 Properties ▸ │ 1 Prose ▾ · ⟨2 Albums ▸⟩   esc",
+    announce: "Cabinets. Minus opens Albums. 0 Properties, closed. 1 Prose, open. 2 Albums, closed. Escape cancels.",
   };
-  const overlay = new FakeNode(doc);
-  const text = "▤ Cabinets   1 Albums ▸ · 2 Notebooks ▸   _ Properties   esc";
-  assert.equal(walkerFooterOverlayPaintText(overlay, text), true);
-  assert.equal(overlay.textContent, "▤ Cabinets 1 Albums ▸ 2 Notebooks ▸ _ Properties esc");
-  assert.equal(overlay.attrs["aria-label"], text);
-  const plain = new FakeNode(doc);
-  assert.equal(walkerFooterOverlayPaintText(plain, "ordinary footer text"), false);
-  assert.equal(plain.textContent, "ordinary footer text");
+  assert.equal(walkerFooterOverlayPaint(overlay, payload), true);
+  assert.equal(overlay.attrs["aria-label"], payload.text);
+  assert.equal(overlay.attrs["data-cabinets-preview"], "true");
+  const lead = overlay.querySelector(".bob-walker-footer-overlay-lead");
+  assert.equal(lead.querySelector(".bob-walker-footer-overlay-key").textContent, "-");
+  assert.equal(lead.querySelector(".bob-walker-footer-overlay-verb").textContent, "open");
+  assert.equal(lead.querySelector(".bob-walker-footer-overlay-lead-noun").textContent, "Albums");
+  const chips = overlay.querySelectorAll(".bob-walker-footer-overlay-chip");
+  assert.equal(chips.length, 3);
+  assert.equal(chips[0].attrs["data-role"], "properties");
+  assert.equal(chips[0].attrs["data-state"], "closed");
+  assert.equal(chips[0].classList.contains("bob-walker-footer-overlay-divider"), true);
+  assert.equal(chips[1].attrs["data-state"], "open");
+  assert.equal(chips[2].attrs["data-target"], "open");
+  assert.equal(overlay.querySelector(".bob-walker-footer-overlay-announce").textContent, payload.announce);
+  const plugin = {
+    freshnessStatusEl: {
+      querySelector: (selector) => selector === ".bob-walker-footer-overlay" ? overlay : null,
+    },
+  };
+  assert.equal(walkerFooterOverlayNudge(plugin, "Choose 0–2"), true);
+  assert.equal(overlay.querySelector(".bob-walker-footer-overlay-nudge").textContent, "Choose 0–2");
+});
+
+test("a legacy-equivalent payload paints today's overlay text without a lead", () => {
+  const overlay = overlayTree();
+  assert.equal(walkerFooterOverlayPaintText(overlay, TODAY_CABINETS_PAYLOAD), true);
+  assert.equal(overlay.attrs["aria-label"], TODAY_CABINETS_TEXT);
+  assert.equal(overlay.querySelector(".bob-walker-footer-overlay-lead"), null);
+  assert.equal(visualOverlayText(overlay), "▤ Cabinets 1 Albums ▸ 2 Notebooks ▸ _ Properties esc");
 });
 
 test("cabinet footer overlay fits the window's room and sheds esc before nouns truncate", () => {
@@ -212,6 +317,34 @@ test("cabinet footer overlay fits the window's room and sheds esc before nouns t
   // A fallback strip keeps its own width and sheds when its parts overflow it.
   assert.deepEqual(fitted({ statusBar: false, viewport: 420, barWidth: 0, overlayWidth: 400,
     scrollWidth: 430, clientWidth: 400, nouns: [[43, 43]] }), { cramped: true, shed: true, maxWidth: "" });
+});
+
+test("the lead never sheds, and cancel sheds first", () => {
+  const overlay = overlayTree();
+  walkerFooterOverlayPaint(overlay, {
+    kind: "cabinets",
+    label: "▤ Cabinets",
+    lead: { key: "-", verb: "open", noun: "Albums", muted: false },
+    chips: [
+      { key: "0", noun: "Properties", state: "closed", target: null, role: "properties" },
+      { key: "1", noun: "Albums", state: "closed", target: "open", role: "rung" },
+    ],
+    cancel: "esc",
+    text: "lead",
+    announce: "announce",
+  });
+  overlay.scrollWidth = 400;
+  overlay.clientWidth = 200;
+  overlay.style = {};
+  overlay.getBoundingClientRect = () => ({ width: 200 });
+  const cramped = walkerFooterOverlayFit(overlay);
+  assert.equal(cramped, true);
+  assert.equal(overlay.classList.contains("bob-walker-footer-overlay-shed"), true);
+  const lead = overlay.querySelector(".bob-walker-footer-overlay-lead");
+  assert.ok(lead);
+  assert.equal(lead.querySelector(".bob-walker-footer-overlay-verb").textContent, "open");
+  assert.ok(overlay.querySelector(".bob-walker-footer-overlay-cancel"));
+  assert.equal(overlay.querySelectorAll(".bob-walker-footer-overlay-noun").length, 2);
 });
 
 function entry(lane, path, lineNumber, overrides = {}) {

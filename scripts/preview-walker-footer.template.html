@@ -646,26 +646,102 @@
           settledSelectorRect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
         });
       }
-      const cabinetSection = document.createElement("section");
-      cabinetSection.className = "preview-case";
-      const cabinetTitle = document.createElement("h2");
-      cabinetTitle.className = "preview-title";
-      cabinetTitle.textContent = "Cabinet pick overlay at 420 px";
-      cabinetSection.appendChild(cabinetTitle);
-      const cabinetHost = document.createElement("div");
-      cabinetHost.className = "preview-status-bar";
-      cabinetHost.style.width = "420px";
-      const cabinetOverlay = document.createElement("div");
-      cabinetOverlay.className = "bob-walker-footer-overlay";
-      cabinetHost.appendChild(cabinetOverlay);
-      cabinetSection.appendChild(cabinetHost);
-      root.appendChild(cabinetSection);
-      ledger.walkerFooterOverlayPaintText(
-        cabinetOverlay,
-        "▤ Cabinets   1 Areas ▸ · 2 Projects ▸ · 3 Notebooks ▸ · 4 Albums ▸   _ Properties   esc",
-      );
+      const paintCabinet = (title, widthPx, payload) => {
+        const section = document.createElement("section");
+        section.className = "preview-case";
+        const heading = document.createElement("h2");
+        heading.className = "preview-title";
+        heading.textContent = title;
+        section.appendChild(heading);
+        const host = document.createElement("div");
+        host.className = "preview-status-bar";
+        host.style.width = `${widthPx}px`;
+        const overlay = document.createElement("div");
+        overlay.className = "bob-walker-footer-overlay";
+        host.appendChild(overlay);
+        section.appendChild(host);
+        root.appendChild(section);
+        ledger.walkerFooterOverlayPaintText(overlay, payload);
+        return overlay;
+      };
+      const legacyPayload = {
+        kind: "cabinets",
+        label: "▤ Cabinets",
+        lead: null,
+        chips: [
+          { key: "1", noun: "Areas", state: "closed", target: null, role: "rung" },
+          { key: "2", noun: "Projects", state: "closed", target: null, role: "rung" },
+          { key: "3", noun: "Notebooks", state: "closed", target: null, role: "rung" },
+          { key: "4", noun: "Albums", state: "closed", target: null, role: "rung" },
+          { key: "_", noun: "Properties", state: "closed", target: null, role: "properties" },
+        ],
+        cancel: "esc",
+        text: "▤ Cabinets   1 Areas ▸ · 2 Projects ▸ · 3 Notebooks ▸ · 4 Albums ▸   _ Properties   esc",
+        announce: "Cabinets: 1 Areas, 2 Projects, 3 Notebooks, 4 Albums. Press a number, or Escape to cancel.",
+      };
+      const openLeadPayload = {
+        kind: "cabinets",
+        label: "▤ Cabinets",
+        lead: { key: "-", verb: "open", noun: "Albums", muted: false },
+        chips: [
+          { key: "0", noun: "Properties", state: "closed", target: null, role: "properties" },
+          { key: "1", noun: "Prose", state: "open", target: null, role: "rung" },
+          { key: "2", noun: "Albums", state: "closed", target: "open", role: "rung" },
+          { key: "3", noun: "Notebooks", state: "closed", target: null, role: "rung" },
+          { key: "4", noun: "Projects", state: "closed", target: null, role: "rung" },
+        ],
+        cancel: "esc",
+        text: "▤ Cabinets   [-] open Albums   0 Properties ▸ │ 1 Prose ▾ · ⟨2 Albums ▸⟩ · 3 Notebooks ▸ · 4 Projects ▸   esc",
+        announce: "Cabinets. Minus opens Albums. 0 Properties, closed. 1 Prose, open. 2 Albums, closed. Escape cancels.",
+      };
+      const closeLeadPayload = {
+        kind: "cabinets",
+        label: "▤ Cabinets",
+        lead: { key: "-", verb: "close", noun: "Projects", muted: false },
+        chips: [
+          { key: "0", noun: "Properties", state: "closed", target: null, role: "properties" },
+          { key: "1", noun: "Prose", state: "open", target: null, role: "rung" },
+          { key: "2", noun: "Albums", state: "open", target: null, role: "rung" },
+          { key: "3", noun: "Notebooks", state: "open", target: null, role: "rung" },
+          { key: "4", noun: "Projects", state: "open", target: "close", role: "rung" },
+        ],
+        cancel: "esc",
+        text: "▤ Cabinets   [-] close Projects   0 Properties ▸ │ 1 Prose ▾ · 2 Albums ▾ · 3 Notebooks ▾ · ⟨4 Projects ▾⟩   esc",
+        announce: "Cabinets. Minus closes Projects. Escape cancels.",
+      };
+      const propertiesTargetPayload = {
+        kind: "cabinets",
+        label: "▤ Cabinets",
+        lead: { key: "-", verb: "close", noun: "Properties", muted: false },
+        chips: [
+          { key: "0", noun: "Properties", state: "open", target: "close", role: "properties" },
+          { key: "1", noun: "Prose", state: "open", target: null, role: "rung" },
+          { key: "2", noun: "Albums", state: "closed", target: null, role: "rung" },
+        ],
+        cancel: "esc",
+        text: "▤ Cabinets   [-] close Properties   0 Properties ▾ │ 1 Prose ▾ · 2 Albums ▸   esc",
+        announce: "Cabinets. Minus closes Properties. Escape cancels.",
+      };
+      const noopLeadPayload = {
+        kind: "cabinets",
+        label: "▤ Cabinets",
+        lead: { key: "-", verb: "no other cabinets", noun: "", muted: true },
+        chips: [
+          { key: "0", noun: "Properties", state: "closed", target: null, role: "properties" },
+        ],
+        cancel: "esc",
+        text: "▤ Cabinets   [-] no other cabinets   0 Properties   esc",
+        announce: "Cabinets. No other cabinets. 0 Properties, closed. Escape cancels.",
+      };
+      const cabinetOverlay = paintCabinet("Cabinet pick overlay at 420 px", 420, legacyPayload);
+      const openLeadOverlay = paintCabinet("Cabinet overlay: open lead", 700, openLeadPayload);
+      const closeLeadOverlay = paintCabinet("Cabinet overlay: close lead", 700, closeLeadPayload);
+      const propertiesTargetOverlay = paintCabinet("Cabinet overlay: Properties target", 700, propertiesTargetPayload);
+      const noopLeadOverlay = paintCabinet("Cabinet overlay: no-op lead", 700, noopLeadPayload);
+      const narrowOverlay = paintCabinet("Cabinet overlay: narrow 280 px", 280, openLeadPayload);
       await nextFrame();
       ledger.walkerFooterOverlayFit(cabinetOverlay);
+      ledger.walkerFooterOverlayFit(narrowOverlay);
       await nextFrame();
       const cancel = cabinetOverlay.querySelector(".bob-walker-footer-overlay-cancel");
       const noun = cabinetOverlay.querySelector(".bob-walker-footer-overlay-noun");
@@ -676,7 +752,25 @@
         keysVisible: cabinetOverlay.querySelectorAll(".bob-walker-footer-overlay-key").length === 5,
         nounEllipsisReady: Boolean(noun && getComputedStyle(noun).textOverflow === "ellipsis"),
       };
-      return { width, theme, fixtures: measurement, allTierColors, integrated: modes, cabinetOverlay420 };
+      const readLead = (overlay) => ({
+        verb: overlay.querySelector(".bob-walker-footer-overlay-verb")?.textContent || "",
+        noun: overlay.querySelector(".bob-walker-footer-overlay-lead-noun")?.textContent || "",
+        muted: Boolean(overlay.querySelector(".bob-walker-footer-overlay-lead")?.classList.contains("is-muted")),
+        target: overlay.querySelector("[data-target]")?.getAttribute("data-target") || "",
+        cancelHidden: (() => {
+          const node = overlay.querySelector(".bob-walker-footer-overlay-cancel");
+          return Boolean(node && getComputedStyle(node).display === "none");
+        })(),
+        leadVisible: Boolean(overlay.querySelector(".bob-walker-footer-overlay-lead")),
+      });
+      const cabinetStates = {
+        openLead: readLead(openLeadOverlay),
+        closeLead: readLead(closeLeadOverlay),
+        propertiesTarget: readLead(propertiesTargetOverlay),
+        noopLead: readLead(noopLeadOverlay),
+        narrow: readLead(narrowOverlay),
+      };
+      return { width, theme, fixtures: measurement, allTierColors, integrated: modes, cabinetOverlay420, cabinetStates };
     }
 
     window.walkerFooterPreview = { render, fixtureIds: panelFixtures.map((item) => item.id) };

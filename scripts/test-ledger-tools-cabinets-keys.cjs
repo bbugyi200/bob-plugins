@@ -149,12 +149,23 @@ test("pick footer and announce text order chips bottom-up with properties and es
   const snapshot = [{ kind: "areas", number: 2 }, { kind: "albums", number: 1 }];
   const byKind = new Map([["areas", false], ["albums", true]]);
   const text = H.propertyCardCabinetPickFooterText(snapshot, byKind, 2);
+  const payload = H.propertyCardCabinetPickFooterPayload(snapshot, byKind, 2);
+  assert.equal(payload.kind, "cabinets");
+  assert.equal(payload.lead, null);
+  assert.equal(payload.text, text);
+  assert.equal(text, "▤ Cabinets   1 Albums ▾ · 2 Areas ▸   _ Properties   esc");
   assert.match(text, /1 Albums ▾/);
   assert.match(text, /2 Areas ▸/);
   assert.ok(text.indexOf("1 Albums") < text.indexOf("2 Areas"));
   assert.match(text, /_ Properties/);
   assert.match(text, /esc/);
+  assert.deepEqual(payload.chips.map((chip) => [chip.key, chip.noun, chip.state, chip.role]), [
+    ["1", "Albums", "open", "rung"],
+    ["2", "Areas", "closed", "rung"],
+    ["_", "Properties", "closed", "properties"],
+  ]);
   const announce = H.propertyCardCabinetPickAnnounceText(snapshot);
+  assert.equal(payload.announce, announce);
   assert.match(announce, /1 Albums/);
   assert.match(announce, /Escape to cancel/);
 });
@@ -464,6 +475,44 @@ test("prose card pick: digits toggle Outline and Prose; -- toggles the highest o
   unmount();
   unregister();
   H.propertyCardCabinetProvidersReleasePlugin(plugin);
+  H.propertyCardCabinetStateResetForTests();
+  H.propertyCardCabinetPickResetForTests();
+});
+
+test("an off-screen stack pushes the overlay at 0 ms and a visible stack waits", async () => {
+  H.propertyCardCabinetStateResetForTests();
+  H.propertyCardCabinetProvidersResetForTests();
+  H.propertyCardCabinetPickResetForTests();
+  H.propertyCardCabinetPickSetDelayForTests(40);
+  const rows = [panelRow("areas"), panelRow("albums")];
+  const { view, stack } = pickView(rows);
+  view.contentEl = {
+    getBoundingClientRect: () => ({ top: 0, bottom: 800, left: 0, right: 800, width: 800, height: 800 }),
+    querySelector: () => null,
+  };
+  const plugin = fakePlugin();
+  for (const kind of ["areas", "albums"]) {
+    H.propertyCardRegisterCabinetProvider(plugin, kind, { applies: () => ({ summary: "1" }), buildBody() {}, paintKey: () => kind });
+  }
+  const unmount = H.propertyCardCabinetRegisterMount(plugin, view, "Areas/work.md", stack, () => true);
+  stack.rect = { top: 2000, bottom: 2120, left: 0, right: 400, width: 400, height: 120 };
+  assert.equal(H.propertyCardCabinetRoute(view, plugin), true);
+  assert.equal(plugin.pushes.length, 1, "off-screen stack pushes immediately");
+  assert.equal(plugin.pushes[0].text.kind, "cabinets");
+  H.propertyCardCabinetPickDisarmPick({ silent: true });
+
+  const plugin2 = fakePlugin();
+  H.propertyCardRegisterCabinetProvider(plugin2, "areas", { applies: () => ({ summary: "1" }), buildBody() {}, paintKey: () => "areas" });
+  H.propertyCardRegisterCabinetProvider(plugin2, "albums", { applies: () => ({ summary: "1" }), buildBody() {}, paintKey: () => "albums" });
+  stack.rect = { top: 80, bottom: 200, left: 0, right: 400, width: 400, height: 120 };
+  assert.equal(H.propertyCardCabinetRoute(view, plugin2), true);
+  assert.equal(plugin2.pushes.length, 0, "visible stack waits for the anti-flash delay");
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  assert.equal(plugin2.pushes.length, 1, "visible stack pushes after the delay");
+  H.propertyCardCabinetPickDisarmPick({ silent: true });
+  unmount();
+  H.propertyCardCabinetProvidersReleasePlugin(plugin);
+  H.propertyCardCabinetProvidersReleasePlugin(plugin2);
   H.propertyCardCabinetStateResetForTests();
   H.propertyCardCabinetPickResetForTests();
 });

@@ -479,3 +479,81 @@ test("a stale provider control catches up when another surface already changed t
     H.propertyCardCabinetStateResetForTests();
   }
 });
+
+test("paint pick object form paints a target tag and clears it on disarm", async () => {
+  H.propertyCardCabinetStateResetForTests();
+  H.propertyCardCabinetProvidersResetForTests();
+  const plugin = {};
+  const unregister = H.propertyCardRegisterCabinetProvider(plugin, "areas", {
+    applies: () => ({ summary: "3 areas" }),
+    paintKey: () => "areas-v1",
+    buildBody({ container }) { container.textContent = "Areas"; },
+  });
+  try {
+    const doc = new Document();
+    const { card, foot } = makeCard(doc, "Areas/work.md");
+    const stack = H.propertyCardCabinetsAssemble(card, "Areas/work.md", foot.element, {
+      plugin, view: { dom: card }, source: "---\ntype: area\n---\n", frontmatter: { type: "area" },
+    });
+    const numbering = H.propertyCardCabinetNumbering(["areas", "schema"]);
+    assert.equal(H.propertyCardCabinetPaintPick(stack, {
+      numbering,
+      propertiesKey: "0",
+      target: { kind: "schema", verb: "open" },
+    }), true);
+    const schema = stack.querySelector('[data-cabinet-kind="schema"]');
+    const properties = stack.querySelector('[data-cabinet-kind="properties"]');
+    assert.equal(schema.getAttribute("data-cabinet-next"), "open");
+    assert.equal(properties.querySelector("[data-cabinet-keycap]").textContent, "0");
+    const tag = schema.querySelector(".bob-cabinet-next");
+    assert.ok(tag);
+    assert.equal(tag.querySelector(".bob-cabinet-next-key").textContent, "-");
+    assert.equal(tag.querySelector(".bob-cabinet-next-verb").textContent, "open");
+    H.propertyCardCabinetPaintPick(stack, null);
+    assert.equal(schema.getAttribute("data-cabinet-next"), null);
+    assert.equal(schema.querySelector(".bob-cabinet-next"), null);
+    assert.equal(stack.getAttribute("data-cabinet-pick"), null);
+  } finally {
+    unregister();
+    H.propertyCardCabinetStateResetForTests();
+  }
+});
+
+test("fold paint next and rest-key numbered option leave no stray attributes", () => {
+  H.propertyCardCabinetStateResetForTests();
+  const doc = new Document();
+  const fold = H.propertyCardBuildFoldRow(doc, {
+    kind: "unmapped-kind", path: "eat/place.md", noun: "Details", open: false, keyLive: true,
+  });
+  const control = fold.control || fold.element;
+  assert.equal(H.propertyCardFoldPaintNext(control, "close"), true);
+  assert.equal(control.getAttribute("data-cabinet-next"), "close");
+  assert.equal(control.querySelector(".bob-cabinet-next-verb").textContent, "close");
+  assert.equal(H.propertyCardFoldPaintNext(control, null), true);
+  assert.equal(control.getAttribute("data-cabinet-next"), null);
+  assert.equal(control.querySelector(".bob-cabinet-next"), null);
+
+  const plugin = {};
+  const unregister = H.propertyCardRegisterCabinetProvider(plugin, "records", {
+    applies: () => ({ summary: "1 record" }),
+    paintKey: () => "records-v1",
+    buildBody({ container }) { container.textContent = "Records"; },
+  });
+  try {
+    const { card, foot } = makeCard(doc, "eat.md", false);
+    const stack = H.propertyCardCabinetsAssemble(card, "eat.md", foot.element, { plugin, view: { dom: card } });
+    const numbering = H.propertyCardCabinetNumbering(["records"]);
+    const recordsKey = stack.querySelector('[data-cabinet-kind="records"]').querySelector("[data-cabinet-keycap]");
+    const propertiesKey = stack.querySelector('[data-cabinet-kind="properties"]').querySelector("[data-cabinet-keycap]");
+    assert.equal(recordsKey.getAttribute("data-cabinet-rest-key"), "-");
+    H.propertyCardCabinetPaintRestKeys(stack, numbering, true, { numbered: true });
+    assert.equal(recordsKey.getAttribute("data-cabinet-rest-key"), "-1");
+    assert.equal(propertiesKey.getAttribute("data-cabinet-rest-key"), "-0");
+    H.propertyCardCabinetPaintRestKeys(stack, numbering, true);
+    assert.equal(recordsKey.getAttribute("data-cabinet-rest-key"), "-");
+    assert.equal(propertiesKey.getAttribute("data-cabinet-rest-key"), "_");
+  } finally {
+    unregister();
+    H.propertyCardCabinetStateResetForTests();
+  }
+});

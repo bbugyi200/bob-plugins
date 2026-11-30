@@ -201,29 +201,16 @@ function propertyCardCabinetBuildHead(doc, spec = {}) {
   return { element: wrapper, button, trail, keycap, bodyId };
 }
 
-// Called by the armed-pick UI. `numbering` is either the bottom-up array from
-// propertyCardCabinetNumbering or null to clear every temporary badge.
-function propertyCardCabinetPaintPick(stack, numbering) {
-  if (!stack) return false;
-  const armed = Array.isArray(numbering) && numbering.length > 0;
+function propertyCardCabinetClearNext(root) {
+  if (!root) return false;
   try {
-    if (armed) stack.setAttribute("data-cabinet-pick", "armed");
-    else stack.removeAttribute?.("data-cabinet-pick");
-    const numbers = new Map((armed ? numbering : []).map((row) => [row?.kind, row?.number]));
-    const panels = Array.from(stack.querySelectorAll?.("[data-cabinet-kind]") || []);
-    for (const panel of panels) {
-      const kind = panel.getAttribute?.("data-cabinet-kind") || "";
-      const keycap = panel.querySelector?.("[data-cabinet-keycap]");
-      if (!keycap) continue;
-      if (!armed) {
-        propertyCardCabinetSetText(keycap, keycap.getAttribute?.("data-cabinet-rest-key") || "");
-        keycap.removeAttribute?.("data-cabinet-picked");
-        continue;
+    for (const node of Array.from(root.querySelectorAll?.("[data-cabinet-next]") || [])) {
+      node.removeAttribute?.("data-cabinet-next");
+    }
+    for (const node of Array.from(root.querySelectorAll?.(".bob-cabinet-next") || [])) {
+      try { node.remove?.(); } catch (_) {
+        node.parentNode?.removeChild?.(node);
       }
-      const value = kind === "properties" ? "_" : (numbers.has(kind) ? String(numbers.get(kind)) : "");
-      propertyCardCabinetSetText(keycap, value);
-      if (value) keycap.setAttribute("data-cabinet-picked", "true");
-      else keycap.removeAttribute?.("data-cabinet-picked");
     }
     return true;
   } catch (_) {
@@ -231,15 +218,144 @@ function propertyCardCabinetPaintPick(stack, numbering) {
   }
 }
 
-function propertyCardCabinetPaintRestKeys(stack, numbering, keyLive) {
+function propertyCardCabinetInsertNextTag(host, before, verb, doc) {
+  try {
+    const existing = host?.querySelector?.(".bob-cabinet-next");
+    if (existing) {
+      try { existing.remove?.(); } catch (_) {
+        existing.parentNode?.removeChild?.(existing);
+      }
+    }
+  } catch (_) {}
+  if (!host || !verb || !doc || typeof doc.createElement !== "function") return null;
+  const tag = propertyCardCabinetCreateEl(doc, "span", "bob-cabinet-next");
+  const key = propertyCardCabinetCreateEl(doc, "kbd", "bob-cabinet-next-key");
+  const word = propertyCardCabinetCreateEl(doc, "span", "bob-cabinet-next-verb");
+  if (!tag || !key || !word) return null;
+  propertyCardCabinetSetText(key, "-");
+  propertyCardCabinetSetText(word, verb);
+  tag.appendChild(key);
+  if (typeof doc.createTextNode === "function") tag.appendChild(doc.createTextNode(" "));
+  tag.appendChild(word);
+  try {
+    if (before && typeof host.insertBefore === "function") host.insertBefore(tag, before);
+    else host.appendChild?.(tag);
+  } catch (_) {
+    try { host.appendChild?.(tag); } catch (__) {}
+  }
+  return tag;
+}
+
+function propertyCardFoldPaintNext(control, verb) {
+  if (!control) return false;
+  try {
+    const next = verb === "open" || verb === "close" ? verb : null;
+    if (!next) {
+      control.removeAttribute?.("data-cabinet-next");
+      const tag = control.querySelector?.(".bob-cabinet-next");
+      try { tag?.remove?.(); } catch (_) {
+        tag?.parentNode?.removeChild?.(tag);
+      }
+      return true;
+    }
+    control.setAttribute("data-cabinet-next", next);
+    const keycap = control.querySelector?.(".bob-property-card-fold-keycap")
+      || control.querySelector?.("[data-cabinet-keycap]");
+    const doc = control.ownerDocument || keycap?.ownerDocument;
+    propertyCardCabinetInsertNextTag(control, keycap, next, doc);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function propertyCardCabinetPaintPickSpec(armed) {
+  if (armed == null) return { armed: false, numbering: [], propertiesKey: "_", target: null };
+  if (Array.isArray(armed)) {
+    return {
+      armed: armed.length > 0,
+      numbering: armed,
+      propertiesKey: "_",
+      target: null,
+    };
+  }
+  if (typeof armed === "object") {
+    const numbering = Array.isArray(armed.numbering) ? armed.numbering : [];
+    const propertiesKey = armed.propertiesKey != null && armed.propertiesKey !== ""
+      ? String(armed.propertiesKey)
+      : "_";
+    const raw = armed.target && typeof armed.target === "object" ? armed.target : null;
+    const verb = raw && (raw.verb === "open" || raw.verb === "close") ? raw.verb : null;
+    const kind = raw && typeof raw.kind === "string" && raw.kind ? raw.kind : null;
+    return {
+      armed: true,
+      numbering,
+      propertiesKey,
+      target: verb && kind ? { kind, verb } : null,
+    };
+  }
+  return { armed: false, numbering: [], propertiesKey: "_", target: null };
+}
+
+// Called by the armed-pick UI. `armed` is either the bottom-up array from
+// propertyCardCabinetNumbering, `{ numbering, propertiesKey, target }`, or
+// null to clear every temporary badge.
+function propertyCardCabinetPaintPick(stack, armed) {
   if (!stack) return false;
+  const spec = propertyCardCabinetPaintPickSpec(armed);
+  try {
+    propertyCardCabinetClearNext(stack);
+    if (spec.armed) stack.setAttribute("data-cabinet-pick", "armed");
+    else stack.removeAttribute?.("data-cabinet-pick");
+    const numbers = new Map(spec.numbering.map((row) => [row?.kind, row?.number]));
+    const panels = Array.from(stack.querySelectorAll?.("[data-cabinet-kind]") || []);
+    for (const panel of panels) {
+      const kind = panel.getAttribute?.("data-cabinet-kind") || "";
+      const keycap = panel.querySelector?.("[data-cabinet-keycap]");
+      if (!keycap) continue;
+      if (!spec.armed) {
+        propertyCardCabinetSetText(keycap, keycap.getAttribute?.("data-cabinet-rest-key") || "");
+        keycap.removeAttribute?.("data-cabinet-picked");
+        continue;
+      }
+      const value = kind === "properties"
+        ? spec.propertiesKey
+        : (numbers.has(kind) ? String(numbers.get(kind)) : "");
+      propertyCardCabinetSetText(keycap, value);
+      if (value) keycap.setAttribute("data-cabinet-picked", "true");
+      else keycap.removeAttribute?.("data-cabinet-picked");
+      if (spec.target && spec.target.kind === kind) {
+        panel.setAttribute("data-cabinet-next", spec.target.verb);
+        const trail = keycap.parentNode || keycap.parentElement || panel;
+        const doc = panel.ownerDocument || keycap.ownerDocument || stack.ownerDocument;
+        propertyCardCabinetInsertNextTag(trail, keycap, spec.target.verb, doc);
+      }
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function propertyCardCabinetPaintRestKeys(stack, numbering, keyLive, options = {}) {
+  if (!stack) return false;
+  const numbered = Boolean(options && options.numbered === true);
   try {
     const numbers = new Map((Array.isArray(numbering) ? numbering : []).map((row) => [row?.kind, row?.number]));
     for (const panel of Array.from(stack.querySelectorAll?.("[data-cabinet-kind]") || [])) {
       const kind = panel.getAttribute?.("data-cabinet-kind") || "";
       const keycap = panel.querySelector?.("[data-cabinet-keycap]");
-      if (!keycap || kind === "properties") continue;
-      const rest = numbers.size > 1 && numbers.has(kind) ? `-${numbers.get(kind)}` : "-";
+      if (!keycap) continue;
+      let rest = null;
+      if (kind === "properties") {
+        rest = numbered ? "-0" : "_";
+      } else if (numbered && numbers.has(kind)) {
+        rest = `-${numbers.get(kind)}`;
+      } else if (numbers.size > 1 && numbers.has(kind)) {
+        rest = `-${numbers.get(kind)}`;
+      } else {
+        rest = "-";
+      }
       keycap.setAttribute("data-cabinet-rest-key", rest);
       if (keyLive === true && keycap.getAttribute?.("data-key-live") === "true") {
         propertyCardCabinetSetText(keycap, rest);

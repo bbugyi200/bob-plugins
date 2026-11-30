@@ -75,17 +75,79 @@ function propertyCardCabinetPickPluginForView(view, hint) {
   return null;
 }
 
-function propertyCardCabinetPickFooterText(snapshot, extrasByKind, maxNumber) {
+function propertyCardCabinetPickFooterPayload(snapshot, extrasByKind, maxNumber) {
   const rows = (Array.isArray(snapshot) ? snapshot : []).slice().sort((a, b) => a.number - b.number);
   const chips = rows.map((row) => {
     const noun = (PROPERTY_CARD_CABINET_KINDS[row.kind] || {}).noun || row.kind;
     const open = extrasByKind instanceof Map ? extrasByKind.get(row.kind) : null;
-    const glyph = open === true ? "▾" : "▸";
-    return `${row.number} ${noun} ${glyph}`;
+    return {
+      key: String(row.number),
+      noun,
+      state: open === true ? "open" : "closed",
+      target: null,
+      role: "rung",
+    };
+  });
+  chips.push({
+    key: "_",
+    noun: "Properties",
+    state: "closed",
+    target: null,
+    role: "properties",
   });
   const legend = maxNumber > 0 ? `Choose 1–${maxNumber}` : "";
   void legend;
-  return `▤ Cabinets   ${chips.join(" · ")}   _ Properties   esc`;
+  const chipText = rows.map((row) => {
+    const noun = (PROPERTY_CARD_CABINET_KINDS[row.kind] || {}).noun || row.kind;
+    const open = extrasByKind instanceof Map ? extrasByKind.get(row.kind) : null;
+    return `${row.number} ${noun} ${open === true ? "▾" : "▸"}`;
+  }).join(" · ");
+  return {
+    kind: "cabinets",
+    label: "▤ Cabinets",
+    lead: null,
+    chips,
+    cancel: "esc",
+    text: `▤ Cabinets   ${chipText}   _ Properties   esc`,
+    announce: propertyCardCabinetPickAnnounceText(snapshot),
+  };
+}
+
+function propertyCardCabinetPickFooterText(snapshot, extrasByKind, maxNumber) {
+  return propertyCardCabinetPickFooterPayload(snapshot, extrasByKind, maxNumber).text;
+}
+
+function propertyCardCabinetPickStackVisible(stack, view) {
+  try {
+    if (!stack || typeof stack.getBoundingClientRect !== "function") return true;
+    const stackRect = stack.getBoundingClientRect();
+    const host = view && (view.contentEl || view.containerEl || view.dom);
+    let scroller = null;
+    try {
+      scroller = host?.querySelector?.(".cm-scroller")
+        || host?.querySelector?.(".markdown-preview-view")
+        || host?.querySelector?.(".markdown-reading-view")
+        || host;
+    } catch (_) {
+      scroller = host;
+    }
+    if (!scroller || typeof scroller.getBoundingClientRect !== "function") return true;
+    const port = scroller.getBoundingClientRect();
+    const stackTop = Number(stackRect.top);
+    const stackBottom = Number(stackRect.bottom ?? stackTop + Number(stackRect.height || 0));
+    const stackLeft = Number(stackRect.left);
+    const stackRight = Number(stackRect.right ?? stackLeft + Number(stackRect.width || 0));
+    const portTop = Number(port.top);
+    const portBottom = Number(port.bottom ?? portTop + Number(port.height || 0));
+    const portLeft = Number(port.left);
+    const portRight = Number(port.right ?? portLeft + Number(port.width || 0));
+    if (![stackTop, stackBottom, stackLeft, stackRight, portTop, portBottom, portLeft, portRight].every(Number.isFinite)) {
+      return true;
+    }
+    return stackBottom > portTop && stackTop < portBottom && stackRight > portLeft && stackLeft < portRight;
+  } catch (_) {
+    return true;
+  }
 }
 
 function propertyCardCabinetPickAnnounceText(snapshot) {
@@ -174,13 +236,13 @@ function propertyCardCabinetPickEventTargets() {
   return targets;
 }
 
-function propertyCardCabinetPickOverlayPush(plugin, view, text) {
+function propertyCardCabinetPickOverlayPush(plugin, view, payload) {
   try {
     if (plugin && typeof plugin.walkerFooterOverlayPush === "function") {
-      return plugin.walkerFooterOverlayPush(text, { view: view || null });
+      return plugin.walkerFooterOverlayPush(payload, { view: view || null });
     }
     if (typeof walkerFooterOverlayPush === "function") {
-      return walkerFooterOverlayPush(plugin, text, { view: view || null });
+      return walkerFooterOverlayPush(plugin, payload, { view: view || null });
     }
   } catch (_) {}
   return null;
@@ -205,20 +267,20 @@ function propertyCardCabinetPickScheduleOverlay(plugin, view, snapshot, extrasBy
       propertyCardCabinetPickState.delayTimer = null;
     }
   } catch (_) {}
-  const text = propertyCardCabinetPickFooterText(snapshot, extrasByKind, maxNumber);
-  const announce = propertyCardCabinetPickAnnounceText(snapshot);
-  propertyCardCabinetPickState.announceText = announce;
+  const payload = propertyCardCabinetPickFooterPayload(snapshot, extrasByKind, maxNumber);
+  propertyCardCabinetPickState.announceText = payload.announce || "";
   const push = () => {
     propertyCardCabinetPickState.delayTimer = null;
     if (propertyCardCabinetPickState.active !== true) return;
     try {
       if (propertyCardCabinetPickState.stack && propertyCardCabinetPickState.stack.isConnected === false) return;
     } catch (_) {}
-    const token = propertyCardCabinetPickOverlayPush(plugin, view, text);
+    const token = propertyCardCabinetPickOverlayPush(plugin, view, payload);
     propertyCardCabinetPickState.overlayToken = token;
     propertyCardCabinetPickState.overlayPushed = token !== null && token !== undefined;
   };
-  const delay = propertyCardCabinetPickDelayMs;
+  const visible = propertyCardCabinetPickStackVisible(propertyCardCabinetPickState.stack, view);
+  const delay = visible ? propertyCardCabinetPickDelayMs : 0;
   if (delay <= 0) {
     push();
     return;
@@ -235,17 +297,19 @@ function propertyCardCabinetPickNudge(message) {
   if (!text) return false;
   try {
     const plugin = propertyCardCabinetPickState.plugin;
-    const el = plugin && plugin.freshnessStatusEl;
-    const overlay = el && el.querySelector ? el.querySelector(".bob-walker-footer-overlay") : null;
-    if (overlay) {
-      const base = overlay.textContent || "";
-      if (!base.includes(text)) overlay.textContent = base ? `${base} · ${text}` : text;
+    if (typeof walkerFooterOverlayNudge === "function" && walkerFooterOverlayNudge(plugin, text)) {
       return true;
     }
-    const fallback = plugin && plugin.walkerFooterOverlayFallback;
-    if (fallback) {
-      const base = fallback.textContent || "";
-      if (!base.includes(text)) fallback.textContent = base ? `${base} · ${text}` : text;
+    const overlay = plugin && plugin.freshnessStatusEl
+      && plugin.freshnessStatusEl.querySelector
+      ? plugin.freshnessStatusEl.querySelector(".bob-walker-footer-overlay")
+      : (plugin && plugin.walkerFooterOverlayFallback);
+    const slot = overlay && overlay.querySelector
+      ? overlay.querySelector(".bob-walker-footer-overlay-nudge")
+      : null;
+    if (slot) {
+      const base = slot.textContent || "";
+      if (!base.includes(text)) slot.textContent = base ? `${base} · ${text}` : text;
       return true;
     }
   } catch (_) {}
