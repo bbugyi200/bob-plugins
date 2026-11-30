@@ -103,7 +103,11 @@ When the
 album sets a valid `walk_by`, the Records summary ends with `· walks by
 Section` (the field's label), whose
 tooltip reads `Record walk: grouped by Section, then title`; it is
-display-only, and records show the matching group row on their walk rail. The Schema body holds one row per field in declaration order: human labels, kind and flag
+display-only, and records show the matching group row on their walk rail.
+The album card editor sets and unsets `walk_by` with `w` on a single-value
+choices field; the preview lists the re-planned walk lines before Enter.
+Pairing an outline album's index with its walk still needs a YAML edit of
+`index_group_by`; there is no update op for it. The Schema body holds one row per field in declaration order: human labels, kind and flag
 suffixes, required as a quiet `*`, choice chips with usage counts, grouping
 annotations, and muted `legacy` chips. The toggle state lives in view state
 keyed by the album for the session, never in frontmatter. An invalid schema
@@ -148,7 +152,8 @@ breadcrumb, and the album details row as the header subtitle and selectable
 **Album details** target. Field rows are
 transparent headings: a numbered keycap hangs in the gutter beside the name
 (1–9 in painted order, with an empty placeholder from 10 up so the column
-holds), pills mark `required`, kind, and grouping, and the current group's
+holds), pills mark `required`, kind, grouping, and `walks records` beside
+`groups index`, and the current group's
 keycap takes an accent border and tint so `Ctrl+K` from a chip is visible
 before you press it. Choice chips and `+ choice` indent to the same label
 axis as the field name, with a clear break before the next group; `+ field`
@@ -157,7 +162,9 @@ empty), and a contextual hint strip sit below. In plain browsing the strip
 includes `⌃J/K 1–N field` (N is `min(fields, 9)`, or `1` when there is one
 field). The strip shows only keys valid for the current selection, wrapping
 to at most two lines, with `⋯` opening an **All actions** list so every
-gesture keeps a visible button equivalent. Previews run automatically
+gesture keeps a visible button equivalent, including **Walk records by this
+field** / **Stop walking records by this field** on an eligible choices
+row. Previews run automatically
 as you type; there is no **Preview this edit** button. Stage buttons are
 **Save ⏎** (enabled when the current preview can apply, or while Enter is
 latched) and **Cancel esc**.
@@ -255,7 +262,9 @@ gesture (on the hint strip, or under `⋯`): `↑`/`↓` (or `j`/`k`, `←`/`→
 across choices) move selection, `Enter` edits the selected row or saves a
 pending arrangement (latching while that revision's preview is pending),
 `a` adds a field, `c` adds a choice, `!` and `s` stage required/suggest
-toggles, `Ctrl+J`/`Ctrl+K` jump to the next/previous field (from a chip,
+toggles, `w` stages walking records by the selected single-value choices
+field, or unsets it on the current walk field, `Ctrl+J`/`Ctrl+K` jump to
+the next/previous field (from a chip,
 `Ctrl+K` first returns to its own field, and jumps stop at the ends),
 `1`–`9` jump straight to field N as painted, pending moves included,
 `Alt+J`/`K` (with `Shift` for ends and `m` gaps) arrange,

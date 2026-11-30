@@ -128743,6 +128743,8 @@ function albumHeaderModel(report, sourcePath, options = {}) {
     .map((item) => String(item || "").trim()).filter(Boolean);
   // bob reports the effective walk_by key, or null when unset or invalid.
   const walkBy = typeof entry.walk_by === "string" && entry.walk_by.trim() ? entry.walk_by.trim() : null;
+  const capabilities = Array.isArray(report?.capabilities) ? report.capabilities : [];
+  const walkEditable = capabilities.includes("record_walk_groups_v1");
   return {
     path: albumHeaderPath(entry.path),
     stem: String(entry.stem || ""),
@@ -128764,6 +128766,7 @@ function albumHeaderModel(report, sourcePath, options = {}) {
     groupingClause: albumHeaderGroupingClause(entry, fields),
     walkBy,
     walkByLabel: walkBy ? albumHeaderFieldLabel(fields, walkBy) : "",
+    walkEditable,
     crumbs,
     broken: ancestry.broken,
     cyclic: ancestry.cyclic,
@@ -128887,6 +128890,7 @@ function albumHeaderSignature(model, extra = {}) {
     groupingClause: model.groupingClause,
     walkBy: model.walkBy || null,
     walkByLabel: model.walkByLabel || "",
+    walkEditable: model.walkEditable === true,
     legacy: model.legacy,
     records: model.records,
     schemaInvalid: model.schemaInvalid,
@@ -128984,6 +128988,7 @@ function albumHeaderPresentField(field, model) {
     filledText: albumHeaderFilledText(field, model?.records),
     groupsIndex: Boolean(key) && key === indexBy,
     subgroupsIndex: Boolean(key) && key !== indexBy && facets.includes(key),
+    walksRecords: Boolean(key) && key === model.walkBy,
     choices: (Array.isArray(field?.choices) ? field.choices : []).map((choice) => ({
       ...choice,
       display: albumHeaderChoiceDisplay(choice),
@@ -129118,6 +129123,11 @@ function albumSchemaPaintField(doc, field, options) {
   if (field.subgroupsIndex) {
     const note = notebookCreateEl(doc, "span", "bob-album-schema-group");
     notebookSetText(note, "sub-groups the index");
+    detail.appendChild(note);
+  }
+  if (field.walksRecords) {
+    const note = notebookCreateEl(doc, "span", "bob-album-schema-group");
+    notebookSetText(note, "walks records");
     detail.appendChild(note);
   }
   row.appendChild(detail);
@@ -130512,6 +130522,7 @@ function albumSchemaCardPaintFieldPills(doc, host, field) {
   if (field.kindText) albumSchemaCardAppendPill(doc, pills, field.kindText, "is-kind");
   if (field.groupsIndex) albumSchemaCardAppendPill(doc, pills, "groups index", "is-index");
   if (field.subgroupsIndex) albumSchemaCardAppendPill(doc, pills, "sub-groups index", "is-index");
+  if (field.walksRecords) albumSchemaCardAppendPill(doc, pills, "walks records", "is-walk");
   if (pills.children.length) host.appendChild(pills);
   return pills;
 }
@@ -131098,6 +131109,10 @@ function albumSchemaCardPaintStatus(card, options, doc) {
   else host.setAttribute("hidden", "");
 }
 
+function albumSchemaCardWalkEligible(field) {
+  return Boolean(field) && field.kind === "choices" && field.list !== true;
+}
+
 function albumSchemaCardHintItems(model, options) {
   const editable = options?.editable === true;
   const state = options?.state || {};
@@ -131174,6 +131189,14 @@ function albumSchemaCardHintItems(model, options) {
   if (target?.kind === "field") {
     items.push({ keys: "!", label: "required", action: "toggle-required", enabled: !gated });
     items.push({ keys: "s", label: "suggest", action: "toggle-suggest", enabled: !gated });
+    if (model?.walkEditable === true && albumSchemaCardWalkEligible(target.field)) {
+      items.push({
+        keys: "w",
+        label: target.field.key === model.walkBy ? "stop walk" : "walk by",
+        action: "toggle-walk",
+        enabled: !gated,
+      });
+    }
   }
   if (["field", "choice"].includes(target?.kind)) {
     items.push({ keys: "⌥J/K", label: "move", action: "move-down", enabled: !gated });
@@ -131219,6 +131242,16 @@ function albumSchemaCardAllActions(model, options) {
     { action: "apply", text: arrange?.confirm ? "Confirm save" : "Save", enabled: Boolean(state.canApply) && fresh && !busy },
     { action: "close", text: "Close", enabled: true },
   ];
+  if (model?.walkEditable === true && albumSchemaCardWalkEligible(target?.field)) {
+    const at = actions.findIndex((item) => item.action === "toggle-suggest");
+    actions.splice(at + 1, 0, {
+      action: "toggle-walk",
+      text: target.field.key === model.walkBy
+        ? "Stop walking records by this field"
+        : "Walk records by this field",
+      enabled: !gated && !arrangeGated,
+    });
+  }
   if (state.syncWarning) {
     actions.push({ action: "retry-sync", text: "Retry sync", enabled: !busy });
   }
@@ -133580,6 +133613,79 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     return this.schemaFieldJumpGoto(key, fields);
   },
 });
+// ---- src/241yg-plugin-album-schema-walk-by.js ----
+// Album Schema Card walk_by toggle: `w` queues walk_by.set through the
+// existing guarded preview/apply pipeline. Eligible single-value choices
+// fields set the walk; the current walk field unsets it.
+Object.assign(AlbumSchemaCardModal.prototype, {
+  schemaWalkEligible(field) {
+    return Boolean(field) && field.kind === "choices" && field.list !== true;
+  },
+
+  schemaToggleWalkSelected(event) {
+    if (this.schemaModel?.walkEditable !== true) return;
+    if (!this.session || !this.schemaFresh() || this.sessionState?.status === "applying") {
+      this.paintSchemaCard?.("session");
+      return;
+    }
+    const target = this.schemaSelectedTarget();
+    if (target?.kind !== "field") return;
+    const field = target.field;
+    if (!this.schemaWalkEligible(field)) {
+      try {
+        this.schemaFieldJumpMiss?.(1, "Record walks group only by a single-value choices field.", event);
+      } catch (_) {}
+      return;
+    }
+    const next = field.key === this.schemaModel.walkBy ? null : field.key;
+    this.schemaQueueOp({ op: "walk_by.set", field: next }, target.key);
+  },
+});
+
+(function schemaWalkWireCard() {
+  try {
+    const proto = AlbumSchemaCardModal.prototype;
+    if (!proto || proto.__schemaWalkWired) return;
+    proto.__schemaWalkWired = true;
+    const origAction = proto.schemaAction;
+    const origKeyDown = proto.schemaOnKeyDown;
+
+    proto.schemaAction = function schemaActionWalk(action, ...rest) {
+      if (action === "toggle-walk") {
+        try {
+          if (typeof this.schemaArrangeDirty === "function" && this.schemaArrangeDirty()) {
+            this.schemaArrangeFlashPending?.();
+            return;
+          }
+        } catch (_) {}
+        this.schemaToggleWalkSelected();
+        return;
+      }
+      return origAction.call(this, action, ...rest);
+    };
+
+    proto.schemaOnKeyDown = function schemaOnKeyDownWalk(event) {
+      origKeyDown.call(this, event);
+      try {
+        if (!event || event.defaultPrevented || event.__schemaEscapeHandled) return;
+        if (event.isComposing || event.keyCode === 229) return;
+        if (this.stage) return;
+        if (this.schemaHintMode) return;
+        if (this.sessionState?.status === "applying") return;
+        if (typeof this.schemaArrangeDirty === "function" && this.schemaArrangeDirty()) return;
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key !== "w") return;
+        const inText = typeof bobCardTypesText === "function"
+          ? bobCardTypesText(event, this.contentEl || this.schemaCardEl?.())
+          : Boolean(event.target?.closest?.("input,select,textarea"));
+        if (inText) return;
+        if (this.schemaModel?.walkEditable !== true) return;
+        event.preventDefault?.();
+        this.schemaToggleWalkSelected(event);
+      } catch (_) {}
+    };
+  } catch (_) {}
+})();
 // ---- src/241ye-plugin-album-schema-place.js ----
 // Add-and-place ghosts and shared pointer-drag wiring for the album card.
 // A ghost is the live placement preview for choice-add / field-add: the move

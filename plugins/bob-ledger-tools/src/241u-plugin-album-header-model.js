@@ -244,6 +244,8 @@ function albumHeaderModel(report, sourcePath, options = {}) {
     .map((item) => String(item || "").trim()).filter(Boolean);
   // bob reports the effective walk_by key, or null when unset or invalid.
   const walkBy = typeof entry.walk_by === "string" && entry.walk_by.trim() ? entry.walk_by.trim() : null;
+  const capabilities = Array.isArray(report?.capabilities) ? report.capabilities : [];
+  const walkEditable = capabilities.includes("record_walk_groups_v1");
   return {
     path: albumHeaderPath(entry.path),
     stem: String(entry.stem || ""),
@@ -265,6 +267,7 @@ function albumHeaderModel(report, sourcePath, options = {}) {
     groupingClause: albumHeaderGroupingClause(entry, fields),
     walkBy,
     walkByLabel: walkBy ? albumHeaderFieldLabel(fields, walkBy) : "",
+    walkEditable,
     crumbs,
     broken: ancestry.broken,
     cyclic: ancestry.cyclic,
@@ -388,6 +391,7 @@ function albumHeaderSignature(model, extra = {}) {
     groupingClause: model.groupingClause,
     walkBy: model.walkBy || null,
     walkByLabel: model.walkByLabel || "",
+    walkEditable: model.walkEditable === true,
     legacy: model.legacy,
     records: model.records,
     schemaInvalid: model.schemaInvalid,

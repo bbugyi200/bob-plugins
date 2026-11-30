@@ -382,6 +382,58 @@ async function selfTest() {
       fail("undo of the add must restore the original fingerprint");
     }
 
+    // walk_by.set → Undo: one album commit and the inverse restores the
+    // original walk_by YAML slot (and any record bytes the writer touched).
+    const walkSeed = albumFingerprint(bobBin, vaultDir, "eat");
+    const eatWalkPath = path.join(vaultDir, "eat.md");
+    const albumYamlBeforeWalk = fs.readFileSync(eatWalkPath, "utf8");
+    if (/^walk_by:/m.test(albumYamlBeforeWalk)) fail("eat must start without walk_by");
+    const recordBeforeWalk = hashNotes(vaultDir);
+    const commitsBeforeWalk = commitCount();
+    const walkEnvelope = {
+      schema_version: 1,
+      expect: walkSeed.fingerprint,
+      ops: [{ op: "walk_by.set", field: "status" }],
+    };
+    const walkPreview = preview("eat", walkEnvelope);
+    check(album.assertUpdateShape(walkPreview.parsed, { dryRun: true }), "walk_by.set preview shape");
+    if (walkPreview.parsed.ok !== true || walkPreview.parsed.changed !== true) {
+      fail(`walk_by.set preview must succeed: ${JSON.stringify(walkPreview.parsed.error)}`);
+    }
+    if (!Array.isArray(walkPreview.parsed.inverse_ops) || !walkPreview.parsed.inverse_ops.length) {
+      fail("walk_by.set preview must return inverse ops");
+    }
+    const walkApplied = update("eat", walkEnvelope);
+    check(album.assertUpdateShape(walkApplied.parsed, { dryRun: false }), "walk_by.set apply shape");
+    if (walkApplied.parsed.ok !== true || walkApplied.parsed.changed !== true) {
+      fail(`walk_by.set apply must succeed: ${JSON.stringify(walkApplied.parsed.error)}`);
+    }
+    if (commitCount() !== commitsBeforeWalk + 1) fail("walk_by.set must make exactly one commit");
+    const albumAfterWalk = fs.readFileSync(eatWalkPath, "utf8");
+    if (!/^walk_by: status$/m.test(albumAfterWalk)) fail("walk_by.set must write walk_by: status");
+    const walkCommitFiles = String(spawnSync("git", ["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"], {
+      cwd: vaultDir, encoding: "utf8", timeout: 20_000,
+    }).stdout || "").split("\n").filter(Boolean);
+    if (!walkCommitFiles.includes("eat.md")) fail(`walk_by.set commit must include eat.md, saw ${JSON.stringify(walkCommitFiles)}`);
+    const walkUndone = update("eat", {
+      schema_version: 1,
+      expect: walkApplied.parsed.after_fingerprint,
+      ops: walkApplied.parsed.inverse_ops,
+    });
+    if (walkUndone.parsed.ok !== true) fail("walk_by.set undo must succeed");
+    if (walkUndone.parsed.after_fingerprint !== walkSeed.fingerprint) {
+      fail("walk_by.set undo must restore the original fingerprint");
+    }
+    if (commitCount() !== commitsBeforeWalk + 2) fail("walk_by.set undo must make one additional commit");
+    const albumAfterWalkUndo = fs.readFileSync(eatWalkPath, "utf8");
+    if (/^walk_by:/m.test(albumAfterWalkUndo)) fail("walk_by.set undo must restore the original walk_by YAML slot");
+    const recordAfterWalkUndo = hashNotes(vaultDir);
+    for (const name of Object.keys(recordBeforeWalk)) {
+      if (name.startsWith("eat/") && recordBeforeWalk[name] !== recordAfterWalkUndo[name]) {
+        fail(`walk_by.set undo must restore record bytes: ${name}`);
+      }
+    }
+
     // The schema UI must preserve whole grapheme clusters through Bob's
     // writer and report: a ZWJ sequence, a flag, and a leading digit keycap.
     const unicodeOps = [

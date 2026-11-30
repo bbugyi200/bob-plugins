@@ -58,6 +58,11 @@ function albumSchemaPaintField(doc, field, options) {
     notebookSetText(note, "sub-groups the index");
     detail.appendChild(note);
   }
+  if (field.walksRecords) {
+    const note = notebookCreateEl(doc, "span", "bob-album-schema-group");
+    notebookSetText(note, "walks records");
+    detail.appendChild(note);
+  }
   row.appendChild(detail);
   albumSchemaBindYaml(row, field.line, options);
   return row;

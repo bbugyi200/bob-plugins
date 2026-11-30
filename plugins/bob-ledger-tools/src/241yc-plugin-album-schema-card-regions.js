@@ -141,6 +141,7 @@ function albumSchemaCardPaintFieldPills(doc, host, field) {
   if (field.kindText) albumSchemaCardAppendPill(doc, pills, field.kindText, "is-kind");
   if (field.groupsIndex) albumSchemaCardAppendPill(doc, pills, "groups index", "is-index");
   if (field.subgroupsIndex) albumSchemaCardAppendPill(doc, pills, "sub-groups index", "is-index");
+  if (field.walksRecords) albumSchemaCardAppendPill(doc, pills, "walks records", "is-walk");
   if (pills.children.length) host.appendChild(pills);
   return pills;
 }
@@ -727,6 +728,10 @@ function albumSchemaCardPaintStatus(card, options, doc) {
   else host.setAttribute("hidden", "");
 }
 
+function albumSchemaCardWalkEligible(field) {
+  return Boolean(field) && field.kind === "choices" && field.list !== true;
+}
+
 function albumSchemaCardHintItems(model, options) {
   const editable = options?.editable === true;
   const state = options?.state || {};
@@ -803,6 +808,14 @@ function albumSchemaCardHintItems(model, options) {
   if (target?.kind === "field") {
     items.push({ keys: "!", label: "required", action: "toggle-required", enabled: !gated });
     items.push({ keys: "s", label: "suggest", action: "toggle-suggest", enabled: !gated });
+    if (model?.walkEditable === true && albumSchemaCardWalkEligible(target.field)) {
+      items.push({
+        keys: "w",
+        label: target.field.key === model.walkBy ? "stop walk" : "walk by",
+        action: "toggle-walk",
+        enabled: !gated,
+      });
+    }
   }
   if (["field", "choice"].includes(target?.kind)) {
     items.push({ keys: "⌥J/K", label: "move", action: "move-down", enabled: !gated });
@@ -848,6 +861,16 @@ function albumSchemaCardAllActions(model, options) {
     { action: "apply", text: arrange?.confirm ? "Confirm save" : "Save", enabled: Boolean(state.canApply) && fresh && !busy },
     { action: "close", text: "Close", enabled: true },
   ];
+  if (model?.walkEditable === true && albumSchemaCardWalkEligible(target?.field)) {
+    const at = actions.findIndex((item) => item.action === "toggle-suggest");
+    actions.splice(at + 1, 0, {
+      action: "toggle-walk",
+      text: target.field.key === model.walkBy
+        ? "Stop walking records by this field"
+        : "Walk records by this field",
+      enabled: !gated && !arrangeGated,
+    });
+  }
   if (state.syncWarning) {
     actions.push({ action: "retry-sync", text: "Retry sync", enabled: !busy });
   }

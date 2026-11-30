@@ -9959,6 +9959,9 @@ button.bob-album-yaml-done {
 .bob-album-schema-pill.is-index {
   color: var(--text-faint);
 }
+.bob-album-schema-pill.is-walk {
+  color: var(--text-faint);
+}
 .bob-album-schema-count-pill {
   display: inline-flex;
   min-width: 1.1em;

@@ -86,6 +86,7 @@ function albumHeaderPresentField(field, model) {
     filledText: albumHeaderFilledText(field, model?.records),
     groupsIndex: Boolean(key) && key === indexBy,
     subgroupsIndex: Boolean(key) && key !== indexBy && facets.includes(key),
+    walksRecords: Boolean(key) && key === model.walkBy,
     choices: (Array.isArray(field?.choices) ? field.choices : []).map((choice) => ({
       ...choice,
       display: albumHeaderChoiceDisplay(choice),
