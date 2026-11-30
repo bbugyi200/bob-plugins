@@ -18,7 +18,8 @@ bob plugins sync
 ```
 
 The sync command copies the managed plugin files from the configured
-bob-plugins checkout. It leaves runtime settings and data files alone.
+bob-plugins checkout. It leaves runtime settings and data files alone, and
+it retires stamped leftovers listed in `retired-plugins.json`.
 
 ## Documentation
 

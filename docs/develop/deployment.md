@@ -8,6 +8,26 @@ plugins before syncing so committed `main.js` files are current.
 The sync command copies managed plugin files into the vault's
 `.obsidian/plugins/<id>/` directories.
 
+## Retired plugins
+
+`retired-plugins.json` at the repository root lists plugin ids that used to
+ship from this checkout and must leave the vault. Each entry is
+`{ "id", "replaced_by"?, "retired" }`, with `retired` as a `YYYY-MM-DD` date
+from git history. `bob plugins sync` reads that manifest from the resolved
+repo root:
+
+- A vault folder with a `.bob-deploy.json` stamp is copied to the backup
+  directory and deleted.
+- An unstamped folder is left in place with a warning, so a hand-installed
+  copy is never removed silently.
+- The id is removed from `.obsidian/community-plugins.json` under the same
+  dirty-vault-file guard that protects managed files (`--force` overrides).
+- A retired id still listed in `plugins.sync` is a warning, not a missing-plugin
+  error.
+
+`--dry-run` previews every retirement. Add a new entry when a plugin is
+renamed or removed; do not delete historical entries.
+
 `bob plugins sync` deploys only the plugin ids listed in `plugins.sync` in
 bob's config file, so a new plugin must be added there before the sync deploys
 it. Syncing one id with `-p` also refuses an id the list leaves out.
