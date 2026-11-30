@@ -558,6 +558,134 @@ function editorFocusedExpression() {
   return `Boolean(document.querySelector(".workspace-leaf.mod-active .cm-editor.cm-focused") || document.querySelector(".cm-editor.cm-focused") || (document.activeElement && document.activeElement.closest && document.activeElement.closest(".cm-editor")))`;
 }
 
+function pickMarkdownLeaf(leaves, notePath) {
+  const list = Array.isArray(leaves) ? leaves.filter((item) => item && item.view) : [];
+  const matching = list.find((item) => item.view.file && item.view.file.path === notePath);
+  if (matching) return matching;
+  const markdown = list.find((item) => item.view.getViewType && item.view.getViewType() === "markdown");
+  return markdown || list[0] || null;
+}
+
+function noteIsOpenFromState(state, notePath) {
+  if (!state || !notePath) return false;
+  return state.activePath === notePath || state.viewPath === notePath || state.markdownHasTarget === true;
+}
+
+function publicNoteOpenSnapshot(state) {
+  const info = state && typeof state === "object" ? state : {};
+  return {
+    exists: Boolean(info.exists),
+    isFolder: Boolean(info.isFolder),
+    layoutReady: info.layoutReady !== false,
+    hasActiveFile: Boolean(info.hasActiveFile),
+    activeMatches: Boolean(info.activeMatches),
+    viewMatches: Boolean(info.viewMatches),
+    markdownHasTarget: Boolean(info.markdownHasTarget),
+    viewType: typeof info.viewType === "string" ? info.viewType : null,
+    markdownLeafCount: Number.isFinite(info.markdownLeafCount) ? info.markdownLeafCount : 0,
+    modals: Number.isFinite(info.modals) ? info.modals : 0,
+    via: typeof info.via === "string" ? info.via : null,
+  };
+}
+
+function noteIsOpenExpression(notePath) {
+  const target = JSON.stringify(notePath);
+  return `(() => {
+    const w=window.app&&window.app.workspace;
+    const target=${target};
+    const active=w&&w.getActiveFile&&w.getActiveFile();
+    if(active&&active.path===target) return true;
+    const view=w&&w.activeLeaf&&w.activeLeaf.view;
+    if(view&&view.file&&view.file.path===target) return true;
+    const markdown=w&&typeof w.getLeavesOfType==="function"?w.getLeavesOfType("markdown"):[];
+    return Boolean(Array.isArray(markdown)&&markdown.some((leaf)=>leaf&&leaf.view&&leaf.view.file&&leaf.view.file.path===target));
+  })()`;
+}
+
+function openNoteExpression(notePath) {
+  const target = JSON.stringify(notePath);
+  return `(() => (async () => {
+    const target=${target};
+    const a=window.app;
+    if(!a||!a.vault||!a.workspace) return {ok:false,via:"no-app"};
+    const w=a.workspace;
+    const file=a.vault.getAbstractFileByPath(target);
+    if(!file) return {ok:false,via:"missing"};
+    if(file.children) return {ok:false,via:"folder"};
+    let leaf=null;
+    const markdown=typeof w.getLeavesOfType==="function"?w.getLeavesOfType("markdown"):[];
+    if(Array.isArray(markdown)&&markdown.length) {
+      leaf=markdown.find((item)=>item&&item.view&&item.view.file&&item.view.file.path===target)||markdown[0];
+    }
+    if(!leaf&&typeof w.getMostRecentLeaf==="function") leaf=w.getMostRecentLeaf();
+    if(!leaf&&typeof w.getLeaf==="function") leaf=w.getLeaf(false);
+    if(!leaf) leaf=w.activeLeaf;
+    if(leaf&&typeof leaf.openFile==="function") {
+      await leaf.openFile(file,{active:true});
+      if(typeof w.setActiveLeaf==="function") w.setActiveLeaf(leaf,{focus:true});
+    } else if(typeof w.openLinkText==="function") {
+      await w.openLinkText(target,"",false);
+    } else {
+      return {ok:false,via:"no-leaf"};
+    }
+    await new Promise((resolve)=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const active=w.getActiveFile&&w.getActiveFile();
+    const view=w.activeLeaf&&w.activeLeaf.view;
+    const markdownAfter=typeof w.getLeavesOfType==="function"?w.getLeavesOfType("markdown"):[];
+    const matching=Array.isArray(markdownAfter)?markdownAfter.find((item)=>item&&item.view&&item.view.file&&item.view.file.path===target):null;
+    if(matching&&matching!==w.activeLeaf&&typeof w.setActiveLeaf==="function") w.setActiveLeaf(matching,{focus:true});
+    const ok=Boolean((active&&active.path===target)||(view&&view.file&&view.file.path===target)||matching);
+    return {ok,via:"api"};
+  })())()`;
+}
+
+function activateNoteLeafExpression(notePath) {
+  const target = JSON.stringify(notePath);
+  return `(() => {
+    const w=window.app&&window.app.workspace;
+    const target=${target};
+    if(!w) return false;
+    const active=w.getActiveFile&&w.getActiveFile();
+    if(active&&active.path===target) {
+      if(w.activeLeaf&&typeof w.setActiveLeaf==="function") w.setActiveLeaf(w.activeLeaf,{focus:true});
+      return true;
+    }
+    const markdown=typeof w.getLeavesOfType==="function"?w.getLeavesOfType("markdown"):[];
+    const matching=Array.isArray(markdown)?markdown.find((leaf)=>leaf&&leaf.view&&leaf.view.file&&leaf.view.file.path===target):null;
+    if(matching&&typeof w.setActiveLeaf==="function") {
+      w.setActiveLeaf(matching,{focus:true});
+      return true;
+    }
+    return false;
+  })()`;
+}
+
+function noteOpenSnapshotExpression(notePath) {
+  const target = JSON.stringify(notePath);
+  return `(() => {
+    const target=${target};
+    const a=window.app;
+    const w=a&&a.workspace;
+    const v=a&&a.vault;
+    const file=v&&v.getAbstractFileByPath&&v.getAbstractFileByPath(target);
+    const active=w&&w.getActiveFile&&w.getActiveFile();
+    const view=w&&w.activeLeaf&&w.activeLeaf.view;
+    const markdown=w&&typeof w.getLeavesOfType==="function"?w.getLeavesOfType("markdown"):[];
+    return {
+      exists:Boolean(file),
+      isFolder:Boolean(file&&file.children),
+      layoutReady:!w||w.layoutReady!==false,
+      hasActiveFile:Boolean(active),
+      activeMatches:Boolean(active&&active.path===target),
+      viewMatches:Boolean(view&&view.file&&view.file.path===target),
+      markdownHasTarget:Boolean(Array.isArray(markdown)&&markdown.some((leaf)=>leaf&&leaf.view&&leaf.view.file&&leaf.view.file.path===target)),
+      viewType:view&&view.getViewType&&view.getViewType()||null,
+      markdownLeafCount:Array.isArray(markdown)?markdown.length:0,
+      modals:document.querySelectorAll(".modal-container,.prompt").length
+    };
+  })()`;
+}
+
 function collectEditorClickGeometryExpression() {
   return `(() => {
     const root=document.querySelector(".workspace-leaf.mod-active")||document;
@@ -680,28 +808,64 @@ async function focusEditor(client) {
   }
 }
 
+async function noteOpenSnapshot(client, notePath) {
+  try {
+    const raw = await evaluate(client, noteOpenSnapshotExpression(notePath), 3000);
+    return JSON.stringify(publicNoteOpenSnapshot(raw));
+  } catch {
+    return JSON.stringify(publicNoteOpenSnapshot(null));
+  }
+}
+
+async function trySwitcherOpen(client, notePath) {
+  const switched = await evaluate(client, `(() => { const c=window.app&&window.app.commands; return Boolean(c&&c.executeCommandById&&(c.executeCommandById("switcher:open")||c.executeCommandById("app:go-to-file"))); })()`);
+  if (!switched) return false;
+  try {
+    await waitFor(client, `Boolean(document.querySelector(".prompt-input, .suggestion-container, .modal-container input"))`, "switcher-open", 5000);
+  } catch {
+    return false;
+  }
+  await typeText(client, notePath);
+  await sleep(400);
+  await sendKey(client, "Enter", "Enter");
+  return true;
+}
+
 async function openNote(client, notePath) {
   await dismissOverlays(client);
-  const opened = await evaluate(client, `(() => (async () => {
-    const a=window.app;
-    if(!a||!a.vault||!a.workspace) return false;
-    const file=a.vault.getAbstractFileByPath(${JSON.stringify(notePath)});
-    const leaf=a.workspace.getLeaf?a.workspace.getLeaf(false):a.workspace.activeLeaf;
-    if(!file||!leaf||typeof leaf.openFile!=="function") return false;
-    await leaf.openFile(file);
-    if(typeof a.workspace.setActiveLeaf==="function") a.workspace.setActiveLeaf(leaf,{focus:true});
-    await new Promise((resolve)=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    return true;
-  })())()`);
-  if (!opened) {
-    const switched = await evaluate(client, `(() => { const c=window.app&&window.app.commands; return Boolean(c&&c.executeCommandById&&(c.executeCommandById("switcher:open")||c.executeCommandById("app:go-to-file"))); })()`);
-    if (!switched) await chord(client, "o", "KeyO");
-    await sleep(150);
-    await typeText(client, notePath);
-    await sleep(250);
-    await sendKey(client, "Enter", "Enter");
+  try {
+    await waitFor(client, `Boolean(window.app&&window.app.workspace&&window.app.workspace.layoutReady!==false)`, "workspace-layout", GESTURE_TIMEOUT_MS);
+  } catch {}
+  try {
+    await waitFor(client, `Boolean(window.app&&window.app.vault&&window.app.vault.getAbstractFileByPath(${JSON.stringify(notePath)}))`, "note-indexed");
+  } catch (error) {
+    throw new Error(`${error.message} ${await noteOpenSnapshot(client, notePath)}`);
   }
-  await waitFor(client, `(() => { const a=window.app; const f=a&&a.workspace&&a.workspace.getActiveFile&&a.workspace.getActiveFile(); return Boolean(f&&f.path===${JSON.stringify(notePath)}); })()`, "note-open");
+  const deadline = Date.now() + GESTURE_TIMEOUT_MS;
+  let open = false;
+  while (Date.now() < deadline && !open) {
+    if (interrupted) throw new Error(`profile interrupted by ${interrupted}`);
+    try { open = Boolean(await evaluate(client, noteIsOpenExpression(notePath), 3000)); } catch { open = false; }
+    if (open) break;
+    try {
+      await evaluate(client, openNoteExpression(notePath), Math.min(CDP_TIMEOUT_MS, Math.max(1000, deadline - Date.now())));
+    } catch {}
+    try { open = Boolean(await evaluate(client, noteIsOpenExpression(notePath), 3000)); } catch { open = false; }
+    if (open) break;
+    await dismissOverlays(client);
+    await sleep(150);
+  }
+  if (!open) {
+    await trySwitcherOpen(client, notePath);
+    try {
+      await waitFor(client, noteIsOpenExpression(notePath), "note-open");
+    } catch (error) {
+      const snapshot = await noteOpenSnapshot(client, notePath);
+      console.error(`note-open diagnostics: ${snapshot}`);
+      throw new Error(`${error.message} ${snapshot}`);
+    }
+  }
+  try { await evaluate(client, activateNoteLeafExpression(notePath), 3000); } catch {}
   await waitFor(client, `Boolean(document.querySelector(".cm-editor .cm-content"))`, "editor-ready");
   const widgetDeadline = Date.now() + 2000;
   while (Date.now() < widgetDeadline) {
@@ -1426,6 +1590,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, set
       if (!tasksInstalled) throw new Error("obsidian-tasks-plugin is required for the review-walk fixture");
       await waitForReviewQueue(client);
     }
+    await waitFor(client, `Boolean(window.app&&window.app.workspace&&window.app.workspace.layoutReady!==false)`, "workspace-layout", STARTUP_TIMEOUT_MS);
     await evaluate(client, `window.__bobPerfStopCensus && window.__bobPerfStopCensus()`);
     const startupProfile = await cpuProfileStop(client, scenarioId, "startup");
     profiles.push(startupProfile);
@@ -1689,8 +1854,11 @@ module.exports = {
   closeTargetIsOpen,
   ensureProbeContent,
   makeMarkdown,
+  noteIsOpenFromState,
   parseArgs,
   pickEditorClickPoint,
+  pickMarkdownLeaf,
+  publicNoteOpenSnapshot,
   publicSelectionIdentity,
   rewriteCloseTargetDone,
   rewriteCloseTargetOpen,

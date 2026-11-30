@@ -267,6 +267,61 @@ test("walk landing treats a path change as movement even when the line number is
   });
 });
 
+test("note-open treats a markdown leaf with the target file as open and omits paths from snapshots", () => {
+  const target = "profiler-other.md";
+  const matching = { view: { file: { path: target }, getViewType: () => "markdown" } };
+  const daily = { view: { file: { path: "2026/20261130.md" }, getViewType: () => "markdown" } };
+  const empty = { view: { file: null, getViewType: () => "empty" } };
+  assert.equal(perf.pickMarkdownLeaf([daily, matching], target), matching);
+  assert.equal(perf.pickMarkdownLeaf([empty, daily], target), daily);
+  assert.equal(perf.pickMarkdownLeaf([empty], target), empty);
+  assert.equal(perf.pickMarkdownLeaf([], target), null);
+  assert.equal(perf.noteIsOpenFromState({ activePath: target }, target), true);
+  assert.equal(perf.noteIsOpenFromState({ viewPath: target }, target), true);
+  assert.equal(perf.noteIsOpenFromState({ markdownHasTarget: true, activePath: "2026/20261130.md" }, target), true);
+  assert.equal(perf.noteIsOpenFromState({ activePath: "2026/20261130.md", viewPath: "2026/20261130.md" }, target), false);
+  const snapshot = perf.publicNoteOpenSnapshot({
+    exists: true,
+    isFolder: false,
+    layoutReady: true,
+    hasActiveFile: true,
+    activeMatches: false,
+    viewMatches: false,
+    markdownHasTarget: true,
+    viewType: "markdown",
+    markdownLeafCount: 2,
+    modals: 0,
+    via: "api",
+    activePath: "/home/bryan/secret.md",
+    viewPath: "inbox/private.md",
+    text: "Bob profiler close target",
+  });
+  assert.deepEqual(snapshot, {
+    exists: true,
+    isFolder: false,
+    layoutReady: true,
+    hasActiveFile: true,
+    activeMatches: false,
+    viewMatches: false,
+    markdownHasTarget: true,
+    viewType: "markdown",
+    markdownLeafCount: 2,
+    modals: 0,
+    via: "api",
+  });
+  const encoded = JSON.stringify(snapshot);
+  assert.equal(encoded.includes("/home/bryan"), false);
+  assert.equal(encoded.includes("secret.md"), false);
+  assert.equal(encoded.includes("Bob profiler"), false);
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  assert.match(source, /getLeavesOfType\("markdown"\)/);
+  assert.match(source, /openFile\(file,\{active:true\}\)/);
+  assert.match(source, /openLinkText\(target,""/);
+  assert.match(source, /note-open diagnostics/);
+  assert.match(source, /switcher:open/);
+  assert.equal(source.includes('chord(client, "o", "KeyO")'), false);
+});
+
 test("task-closed postcondition accepts Tasks dataview rewrites without #task", () => {
   const open = support.closeTaskLine();
   const closed = "- [x] Bob profiler close target [completion:: 2026-11-30] ^bobperf-close";
