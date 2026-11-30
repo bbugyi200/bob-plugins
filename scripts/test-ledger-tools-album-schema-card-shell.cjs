@@ -930,3 +930,15 @@ test("plain-browsing close hint reads esc/q", () => {
   assert.ok(close, "a close chip exists");
   assert.equal(close.keys, "esc/q");
 });
+
+test("walk field pill reads groups walk and stays off other fields", () => {
+  const { model } = openCard({ walk_by: "status" });
+  assert.equal(model.walkBy, "status");
+  const card = helpers.albumSchemaCardBuildEl(model, { editable: true, selectedKey: "stats", handlers: {} }, makeDoc());
+  const pills = card.querySelectorAll(".bob-album-schema-pill").map((node) => node.textContent);
+  assert.ok(pills.includes("groups walk"), "the walk field carries the pill");
+  assert.equal(pills.filter((text) => text === "groups walk").length, 1);
+  const walkPill = card.querySelectorAll(".bob-album-schema-pill").find((node) => node.textContent === "groups walk");
+  assert.ok(walkPill.classList.contains("is-walk"));
+  assert.ok(pills.includes("walks records"), "the landed w-gesture pill names the same walk field");
+});

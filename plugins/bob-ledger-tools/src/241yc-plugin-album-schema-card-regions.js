@@ -142,6 +142,9 @@ function albumSchemaCardPaintFieldPills(doc, host, field) {
   if (field.groupsIndex) albumSchemaCardAppendPill(doc, pills, "groups index", "is-index");
   if (field.subgroupsIndex) albumSchemaCardAppendPill(doc, pills, "sub-groups index", "is-index");
   if (field.walksRecords) albumSchemaCardAppendPill(doc, pills, "walks records", "is-walk");
+  // Display-only walk pill beside `groups index`; names the same walk_by key
+  // as `walks records`. Neither pill queues an op.
+  if (field.groupsWalk) albumSchemaCardAppendPill(doc, pills, "groups walk", "is-walk");
   if (pills.children.length) host.appendChild(pills);
   return pills;
 }

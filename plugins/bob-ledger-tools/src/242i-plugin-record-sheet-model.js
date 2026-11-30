@@ -620,6 +620,17 @@ function recordSheetCrumbs(album, options = {}) {
   return crumbs;
 }
 
+// The walk tag follows exactly the answer the rail uses: the card's own
+// walk model walkBy, and only when it names a single-valued choices field.
+function recordSheetWalkByKey(walk, fields) {
+  const key = walk && typeof walk.walkBy === "string" ? walk.walkBy.trim() : "";
+  if (!key) return null;
+  const field = (Array.isArray(fields) ? fields : []).find((candidate) => candidate && candidate.key === key);
+  if (!field || field.list === true) return null;
+  if (!recordSheetIsChoiceField(field)) return null;
+  return key;
+}
+
 function recordSheetModel(input = {}) {
   const gate = input.gate || recordSheetGate(input);
   if (!gate || gate.mount !== true) return null;
@@ -650,6 +661,24 @@ function recordSheetModel(input = {}) {
   const createdPresent = frontmatter && Object.prototype.hasOwnProperty.call(frontmatter, "created");
   coverage.created = createdPresent ? "foot" : "absent";
 
+  // The walk tag uses exactly the answer the rail uses. Compute it before
+  // the field loop; it does not depend on rows.
+  const walk = typeof recordWalkModel === "function"
+    ? recordWalkModel({
+      path: gate.filePath,
+      frontmatter,
+      sourceText: input.sourceText,
+      report: input.report,
+      metadataCache: input.metadataCache,
+      vault: input.vault,
+    })
+    : null;
+  const walkByKey = recordSheetWalkByKey(walk, fields);
+  const walkByField = walkByKey
+    ? fields.find((candidate) => candidate && candidate.key === walkByKey)
+    : null;
+  const walkByLabel = walkByKey ? String((walkByField && walkByField.label) || walkByKey) : "";
+
   const rows = [];
   const ghosts = [];
   const choiceChips = [];
@@ -666,17 +695,31 @@ function recordSheetModel(input = {}) {
       money: money && field.key === "amount" && String(field.kind || "") === "number",
     });
     if (model.state === "empty") {
-      ghosts.push({ key: field.key, label: field.label || field.key });
+      const ghost = { key: field.key, label: field.label || field.key };
+      if (field.key === walkByKey) ghost.walkBy = true;
+      ghosts.push(ghost);
       coverage[field.key] = "ghost";
       continue;
     }
     if (overlay && Array.isArray(overlay.changedKeys) && overlay.changedKeys.includes(field.key)) {
       model.changed = true;
     }
+    if (field.key === walkByKey) model.walkBy = true;
     rows.push(model);
     coverage[field.key] = "row";
     if (recordSheetIsChoiceField(field) && model.state === "valid" && model.chips.length) {
-      choiceChips.push({ key: field.key, group: field.key === groupKey, chips: model.chips });
+      const chips = field.key === walkByKey
+        ? model.chips.map((chip) => (chip && chip.valid !== false ? { ...chip, walkBy: true } : chip))
+        : model.chips;
+      // The row keeps its own chips by reference for the expanded card; the
+      // collapsed summary reads the flattened copies below. Invalid chips
+      // never carry the flag, so they never get the ring.
+      if (field.key === walkByKey) {
+        for (const chip of model.chips) {
+          if (chip && chip.valid !== false) chip.walkBy = true;
+        }
+      }
+      choiceChips.push({ key: field.key, group: field.key === groupKey, chips });
     }
   }
   choiceChips.sort((left, right) => Number(right.group) - Number(left.group));
@@ -706,16 +749,6 @@ function recordSheetModel(input = {}) {
   const stem = typeof notebookHeaderStem === "function"
     ? notebookHeaderStem(gate.filePath)
     : String(gate.filePath || "").split("/").pop().replace(/\.md$/i, "");
-  const walk = typeof recordWalkModel === "function"
-    ? recordWalkModel({
-      path: gate.filePath,
-      frontmatter,
-      sourceText: input.sourceText,
-      report: input.report,
-      metadataCache: input.metadataCache,
-      vault: input.vault,
-    })
-    : null;
   return {
     path: gate.filePath,
     albumPath: gate.albumPath,
@@ -746,6 +779,8 @@ function recordSheetModel(input = {}) {
     subscription,
     schemaFingerprint: album.schema_fingerprint == null ? "" : String(album.schema_fingerprint),
     walk,
+    walkByKey,
+    walkByLabel,
   };
 }
 
@@ -768,6 +803,8 @@ function recordSheetSignature(model, extra = {}) {
       editable: model.editable,
       walk: typeof recordSheetWalkSignature === "function"
         ? recordSheetWalkSignature(model.walk) : (model.walk || null),
+      walkByKey: model.walkByKey || null,
+      walkByLabel: model.walkByLabel || "",
       collapsed: extra.collapsed === undefined ? model.collapsed === true : extra.collapsed === true,
       footOpen: extra.footOpen === true,
       footDigest: extra.footDigest == null ? null : String(extra.footDigest),

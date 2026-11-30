@@ -2023,3 +2023,236 @@ test("a re-parse gap keeps a slotted Live Preview card mounted", async () => {
     helpers.propertyCardSettledCacheReset();
   }
 });
+
+// Walk tests use kind "choices" (plural), exactly as bob reports it; the
+// shared albumEntry fixture uses the singular shorthand, which the walk
+// grouping model (like the rail) treats as unavailable.
+function walkAlbum(walkBy) {
+  return albumEntry({
+    walk_by: walkBy,
+    fields: [
+      field("status", "choices", { required: true, choices: [choice("to_try", "🔖 To try"), choice("loved", "💚 Loved")] }),
+      field("cuisine", "choices", { choices: [choice("burgers", "Burgers"), choice("pizza", "Pizza")] }),
+      field("location", "text"),
+    ],
+  });
+}
+
+test("walk tag flags land only on the walk field and survive syncing", () => {
+  const album = walkAlbum("cuisine");
+  const world = fixture({
+    albums: [album],
+    reportExtra: { capabilities: ["record_values_v1", "record_walk_v1", "record_walk_groups_v1"] },
+  });
+  world.app.vault.getMarkdownFiles = () => [...world.files.values()].filter((file) => /\.md$/i.test(file.path));
+  const frontmatter = world.caches.get("eat/smashburger.md").frontmatter;
+  const gate = helpers.recordSheetGate({
+    path: "eat/smashburger.md", frontmatter, report: world.state.report, desktop: true,
+    metadataCache: world.app.metadataCache, vault: world.app.vault,
+  });
+  assert.equal(gate.mount, true);
+  const model = helpers.recordSheetModel({
+    path: "eat/smashburger.md", frontmatter, report: world.state.report, heading: "Smashburger",
+    clock: CLOCK, gate, metadataCache: world.app.metadataCache, vault: world.app.vault,
+  });
+  // Syncing without source text still knows the walk field: the rail does too.
+  assert.equal(model.walk && model.walk.state, "syncing");
+  assert.equal(model.walkByKey, "cuisine");
+  assert.equal(model.walkByLabel, "Cuisine");
+  const row = model.rows.find((item) => item.key === "cuisine");
+  assert.equal(row.walkBy, true);
+  for (const other of model.rows.filter((item) => item.key !== "cuisine")) {
+    assert.equal(other.walkBy, undefined, `${other.key} stays untagged`);
+  }
+  const validChips = row.chips.filter((chip) => chip.valid !== false);
+  assert.ok(validChips.length > 0, "walk row has a valid chip");
+  for (const chip of validChips) assert.equal(chip.walkBy, true);
+  const collapsed = model.choiceChips.filter((chip) => chip.walkBy === true);
+  assert.ok(collapsed.length > 0, "collapsed summary keeps the flag");
+  assert.notEqual(
+    helpers.recordSheetSignature(model),
+    helpers.recordSheetSignature({ ...model, walkByKey: null, walkByLabel: "" }),
+    "walk_by changes the signature",
+  );
+});
+
+test("walk tag helper stays null without a usable single-value choices field", () => {
+  const fields = albumEntry().fields;
+  assert.equal(helpers.recordSheetWalkByKey(null, fields), null);
+  assert.equal(helpers.recordSheetWalkByKey({}, fields), null);
+  assert.equal(helpers.recordSheetWalkByKey({ walkBy: "  " }, fields), null);
+  assert.equal(helpers.recordSheetWalkByKey({ walkBy: "missing" }, fields), null);
+  assert.equal(helpers.recordSheetWalkByKey({ walkBy: "cuisine" }, fields), "cuisine");
+  assert.equal(helpers.recordSheetWalkByKey({ walkBy: " cuisine " }, fields), "cuisine");
+  const listField = [{ key: "tags", list: true, kind: "text", choices: [] }];
+  assert.equal(helpers.recordSheetWalkByKey({ walkBy: "tags" }, listField), null, "list fields never tag");
+  const textField = [{ key: "location", list: false, kind: "text", choices: [] }];
+  assert.equal(helpers.recordSheetWalkByKey({ walkBy: "location" }, textField), null, "non-choice fields never tag");
+  const listChoice = [{ key: "multi", list: true, kind: "choices", choices: [{ value: "a", label: "A" }] }];
+  assert.equal(helpers.recordSheetWalkByKey({ walkBy: "multi" }, listChoice), null, "list choices never tag");
+});
+
+test("walk tag model stays untagged without groups, with a bad key, or outside the folder", () => {
+  const world = fixture({
+    albums: [walkAlbum("cuisine")],
+    reportExtra: { capabilities: ["record_values_v1"] },
+  });
+  world.app.vault.getMarkdownFiles = () => [...world.files.values()].filter((file) => /\.md$/i.test(file.path));
+  const frontmatter = world.caches.get("eat/smashburger.md").frontmatter;
+  const gate = helpers.recordSheetGate({
+    path: "eat/smashburger.md", frontmatter, report: world.state.report, desktop: true,
+    metadataCache: world.app.metadataCache, vault: world.app.vault,
+  });
+  const noCaps = helpers.recordSheetModel({
+    path: "eat/smashburger.md", frontmatter, report: world.state.report, heading: "Smashburger",
+    clock: CLOCK, gate, metadataCache: world.app.metadataCache, vault: world.app.vault,
+  });
+  assert.equal(noCaps.walkByKey, null, "old bob without the groups capability tags nothing");
+
+  const badWorld = fixture({
+    albums: [walkAlbum("location")],
+    reportExtra: { capabilities: ["record_values_v1", "record_walk_v1", "record_walk_groups_v1"] },
+  });
+  badWorld.app.vault.getMarkdownFiles = () => [...badWorld.files.values()].filter((file) => /\.md$/i.test(file.path));
+  const badFm = badWorld.caches.get("eat/smashburger.md").frontmatter;
+  const badGate = helpers.recordSheetGate({
+    path: "eat/smashburger.md", frontmatter: badFm, report: badWorld.state.report, desktop: true,
+    metadataCache: badWorld.app.metadataCache, vault: badWorld.app.vault,
+  });
+  const bad = helpers.recordSheetModel({
+    path: "eat/smashburger.md", frontmatter: badFm, report: badWorld.state.report, heading: "Smashburger",
+    clock: CLOCK, gate: badGate, metadataCache: badWorld.app.metadataCache, vault: badWorld.app.vault,
+  });
+  assert.equal(bad.walkByKey, null, "a text walk_by tags nothing");
+
+  const plainWorld = fixture({ albums: [albumEntry()] });
+  plainWorld.app.vault.getMarkdownFiles = () => [...plainWorld.files.values()].filter((file) => /\.md$/i.test(file.path));
+  const plainFm = plainWorld.caches.get("eat/smashburger.md").frontmatter;
+  const plainGate = helpers.recordSheetGate({
+    path: "eat/smashburger.md", frontmatter: plainFm, report: plainWorld.state.report, desktop: true,
+    metadataCache: plainWorld.app.metadataCache, vault: plainWorld.app.vault,
+  });
+  const plain = helpers.recordSheetModel({
+    path: "eat/smashburger.md", frontmatter: plainFm, report: plainWorld.state.report, heading: "Smashburger",
+    clock: CLOCK, gate: plainGate, metadataCache: plainWorld.app.metadataCache, vault: plainWorld.app.vault,
+  });
+  assert.equal(plain.walkByKey, null);
+  assert.equal(plain.rows.some((row) => row.walkBy === true), false);
+});
+
+test("walk tag ghost carries the flag while the row stays untagged", () => {
+  const album = walkAlbum("cuisine");
+  const world = fixture({
+    albums: [album],
+    reportExtra: { capabilities: ["record_values_v1", "record_walk_v1", "record_walk_groups_v1"] },
+  });
+  world.app.vault.getMarkdownFiles = () => [...world.files.values()].filter((file) => /\.md$/i.test(file.path));
+  const frontmatter = {
+    type: "[[record]]", parent: "[[eat]]", title: "No cuisine yet", status: "to_try",
+  };
+  const gate = helpers.recordSheetGate({
+    path: "eat/smashburger.md", frontmatter, report: world.state.report, desktop: true,
+    metadataCache: world.app.metadataCache, vault: world.app.vault,
+  });
+  const model = helpers.recordSheetModel({
+    path: "eat/smashburger.md", frontmatter, report: world.state.report, heading: "No cuisine yet",
+    clock: CLOCK, gate, metadataCache: world.app.metadataCache, vault: world.app.vault,
+  });
+  assert.equal(model.walkByKey, "cuisine");
+  const ghost = model.ghosts.find((item) => item.key === "cuisine");
+  assert.equal(ghost && ghost.walkBy, true);
+  assert.equal(model.rows.some((row) => row.key === "cuisine"), false);
+});
+
+test("walk tag DOM marks the walk row, chips, ghosts, and collapsed summary", () => {
+  const album = walkAlbum("cuisine");
+  const world = fixture({
+    albums: [album],
+    reportExtra: { capabilities: ["record_values_v1", "record_walk_v1", "record_walk_groups_v1"] },
+  });
+  world.app.vault.getMarkdownFiles = () => [...world.files.values()].filter((file) => /\.md$/i.test(file.path));
+  const frontmatter = world.caches.get("eat/smashburger.md").frontmatter;
+  const gate = helpers.recordSheetGate({
+    path: "eat/smashburger.md", frontmatter, report: world.state.report, desktop: true,
+    metadataCache: world.app.metadataCache, vault: world.app.vault,
+  });
+  const model = helpers.recordSheetModel({
+    path: "eat/smashburger.md", frontmatter, report: world.state.report, heading: "Smashburger",
+    clock: CLOCK, gate, metadataCache: world.app.metadataCache, vault: world.app.vault,
+  });
+  const sheet = helpers.recordSheetBuildEl(model, {}, world.doc);
+  const tags = sheet.querySelectorAll(".bob-record-walk-tag");
+  assert.equal(tags.length, 1, "exactly the walk row carries the tag");
+  assert.equal(tags[0].textContent, "walk");
+  assert.equal(tags[0].getAttribute("aria-hidden"), "true");
+  assert.equal(tags[0].getAttribute("title"), "Record walk: grouped by Cuisine, then title");
+  const walkRow = sheet.querySelectorAll(".bob-record-sheet-row").find((row) => row.getAttribute("data-record-key") === "cuisine");
+  assert.ok(walkRow.getAttribute("class").split(/\s+/).includes("is-walk-field"));
+  assert.match(walkRow.getAttribute("aria-label") || "", /Cuisine \(walk\): .*\. Change Cuisine/);
+  const ringed = sheet.querySelectorAll(".is-walk-group");
+  assert.ok(ringed.length >= 1, "the walk chip is ringed");
+  assert.match(ringed[0].getAttribute("title") || "", /Walk group/);
+  assert.match(ringed[0].getAttribute("title") || "", /Cuisine/);
+
+  const missingFm = { type: "[[record]]", parent: "[[eat]]", title: "Missing status" };
+  const missingAlbum = walkAlbum("status");
+  const missingWorld = fixture({
+    albums: [missingAlbum],
+    reportExtra: { capabilities: ["record_values_v1", "record_walk_v1", "record_walk_groups_v1"] },
+  });
+  missingWorld.app.vault.getMarkdownFiles = () => [...missingWorld.files.values()].filter((file) => /\.md$/i.test(file.path));
+  const missingGate2 = helpers.recordSheetGate({
+    path: "eat/smashburger.md", frontmatter: missingFm, report: missingWorld.state.report, desktop: true,
+    metadataCache: missingWorld.app.metadataCache, vault: missingWorld.app.vault,
+  });
+  assert.equal(missingGate2.mount, true);
+  const missingModel = helpers.recordSheetModel({
+    path: "eat/smashburger.md", frontmatter: missingFm, report: missingWorld.state.report, heading: "Missing status",
+    clock: CLOCK, gate: missingGate2, metadataCache: missingWorld.app.metadataCache, vault: missingWorld.app.vault,
+  });
+  assert.equal(missingModel.walkByKey, "status");
+  const missingSheet = helpers.recordSheetBuildEl(missingModel, {}, missingWorld.doc);
+  const missingRow = missingSheet.querySelectorAll(".bob-record-sheet-row").find((row) => row.getAttribute("data-record-key") === "status");
+  assert.ok(missingRow.getAttribute("class").split(/\s+/).includes("is-walk-field"), "missing keeps the row tag");
+  assert.match(missingRow.getAttribute("aria-label") || "", /Status \(walk\): missing\. Change Status/);
+  assert.equal(missingSheet.querySelectorAll(".is-walk-group").length, 0, "the missing pill is unringed");
+
+  const ghostFm = { type: "[[record]]", parent: "[[eat]]", title: "Ghost", status: "to_try" };
+  const ghostGate = helpers.recordSheetGate({
+    path: "eat/smashburger.md", frontmatter: ghostFm, report: world.state.report, desktop: true,
+    metadataCache: world.app.metadataCache, vault: world.app.vault,
+  });
+  const ghostModel = helpers.recordSheetModel({
+    path: "eat/smashburger.md", frontmatter: ghostFm, report: world.state.report, heading: "Ghost",
+    clock: CLOCK, gate: ghostGate, metadataCache: world.app.metadataCache, vault: world.app.vault,
+  });
+  const ghostSheet = helpers.recordSheetBuildEl(ghostModel, {}, world.doc);
+  const ghostChip = ghostSheet.querySelectorAll(".bob-record-sheet-ghost").find((chip) => chip.getAttribute("data-record-key") === "cuisine");
+  assert.ok(ghostChip, "ghost chip exists");
+  assert.match(ghostChip.textContent, /Cuisine/);
+  assert.ok(ghostChip.querySelector(".bob-record-walk-tag"), "ghost carries the tag");
+  assert.equal(ghostChip.getAttribute("aria-label"), "Add Cuisine (walk)");
+
+  const collapsedModel = helpers.recordSheetModel({
+    path: "eat/smashburger.md", frontmatter, report: world.state.report, heading: "Smashburger",
+    clock: CLOCK, gate, collapsed: true, metadataCache: world.app.metadataCache, vault: world.app.vault,
+  });
+  const collapsedSheet = helpers.recordSheetBuildEl(collapsedModel, {}, world.doc);
+  assert.ok(collapsedSheet.querySelectorAll(".is-walk-group").length >= 1, "collapsed summary rings the walk chip");
+
+  const plainWorld = fixture({ albums: [albumEntry()] });
+  plainWorld.app.vault.getMarkdownFiles = () => [...plainWorld.files.values()].filter((file) => /\.md$/i.test(file.path));
+  const plainFm = plainWorld.caches.get("eat/smashburger.md").frontmatter;
+  const plainGate = helpers.recordSheetGate({
+    path: "eat/smashburger.md", frontmatter: plainFm, report: plainWorld.state.report, desktop: true,
+    metadataCache: plainWorld.app.metadataCache, vault: plainWorld.app.vault,
+  });
+  const plainModel = helpers.recordSheetModel({
+    path: "eat/smashburger.md", frontmatter: plainFm, report: plainWorld.state.report, heading: "Smashburger",
+    clock: CLOCK, gate: plainGate, metadataCache: plainWorld.app.metadataCache, vault: plainWorld.app.vault,
+  });
+  const plainSheet = helpers.recordSheetBuildEl(plainModel, {}, plainWorld.doc);
+  assert.equal(plainSheet.querySelector(".bob-record-walk-tag"), null, "ungrouped cards paint no tag");
+  assert.equal(plainSheet.querySelectorAll(".is-walk-group").length, 0);
+  assert.equal(plainSheet.querySelectorAll(".is-walk-field").length, 0);
+});

@@ -109,7 +109,8 @@ choices field; the preview lists the re-planned walk lines before Enter.
 Pairing an outline album's index with its walk still needs a YAML edit of
 `index_group_by`; there is no update op for it. The Schema body holds one row per field in declaration order: human labels, kind and flag
 suffixes, required as a quiet `*`, choice chips with usage counts, grouping
-annotations, and muted `legacy` chips. The toggle state lives in view state
+annotations (the walk field adds `groups the walk` beside `groups the index`),
+and muted `legacy` chips. The toggle state lives in view state
 keyed by the album for the session, never in frontmatter. An invalid schema
 stays closed with the first diagnostic on the summary and the lint list;
 an empty schema stays closed and teaches how to add fields so
@@ -153,7 +154,8 @@ breadcrumb, and the album details row as the header subtitle and selectable
 transparent headings: a numbered keycap hangs in the gutter beside the name
 (1–9 in painted order, with an empty placeholder from 10 up so the column
 holds), pills mark `required`, kind, grouping, and `walks records` beside
-`groups index`, and the current group's
+`groups index` (the walk field also carries a `groups walk` pill naming the
+same walk_by key in the cabinet's grouping vocabulary), and the current group's
 keycap takes an accent border and tint so `Ctrl+K` from a chip is visible
 before you press it. Choice chips and `+ choice` indent to the same label
 axis as the field name, with a clear break before the next group; `+ field`

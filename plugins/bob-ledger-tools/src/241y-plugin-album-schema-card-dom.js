@@ -105,6 +105,7 @@ function albumSchemaCardFieldAriaLabel(field, fieldNumber, fieldCount) {
   if (label) parts.push(label);
   if (field?.required) parts.push("required");
   if (field?.kindText) parts.push(field.kindText);
+  if (field?.groupsWalk) parts.push("groups walk");
   return parts.join(", ");
 }
 

@@ -12324,6 +12324,60 @@ li[data-bob-records-pretty="true"] > .bob-records-native { display: none; }
     outline-color: Highlight;
   }
 }
+/* Record walk tag (record_card_walk_tag.md, family): the walk field's label
+   tag and ringed chip, in the card's own ink. No new palette values. */
+.bob-record-walk-tag {
+  display: inline-block;
+  margin-inline-start: 0.45em;
+  padding: 0.08em 0.4em;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bob-property-card-accent) 12%, transparent);
+  color: var(--bob-property-card-ink, var(--interactive-accent));
+  font-size: 0.68em;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+.bob-record-card .bob-record-walk-tag {
+  color: var(--bob-property-card-ink, var(--interactive-accent));
+}
+.bob-record-sheet-chip.is-walk-group {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bob-record-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--bob-record-accent) 10%, var(--background-modifier-hover));
+}
+.bob-record-sheet:has(.bob-record-walk-group-row:hover) .bob-record-sheet-chip.is-walk-group,
+.bob-record-walk-dock:has(.bob-record-walk-group-row:hover) .bob-record-sheet-chip.is-walk-group {
+  background: color-mix(in srgb, var(--bob-record-accent) 22%, var(--background-modifier-hover));
+}
+.bob-record-sheet:has(.bob-record-walk-group-row:hover) .bob-record-walk-tag,
+.bob-record-walk-dock:has(.bob-record-walk-group-row:hover) .bob-record-walk-tag {
+  background: color-mix(in srgb, var(--bob-property-card-accent) 22%, transparent);
+}
+.bob-album-schema-group.is-walk,
+.bob-album-schema-pill.is-walk {
+  color: var(--bob-property-card-ink, var(--interactive-accent));
+}
+.bob-album-schema-pill.is-walk {
+  border-color: color-mix(in srgb, var(--bob-property-card-accent) 55%, var(--background-modifier-border));
+}
+@media (prefers-reduced-motion: reduce) {
+  .bob-record-walk-tag,
+  .bob-record-sheet-chip.is-walk-group {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .bob-record-walk-tag {
+    border: 1px solid CanvasText;
+  }
+  .bob-record-sheet-chip.is-walk-group {
+    border: 1px solid CanvasText;
+    padding-inline: calc(0.4em - 1px);
+  }
+}
+/* End record walk tag. */
 /* Shared property-card foot row and properties drawer (240o/240p). The rail
    is the card's floor, outside the collapsible body, on every card that
    adopts it. All rules stay under .bob-property-card roots. */

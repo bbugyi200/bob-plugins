@@ -142,6 +142,7 @@ try {
       albumHeaderFoldAttention,
       albumHeaderIsDesktopPlatform,
       albumSchemaCardTitle,
+      albumSchemaCardFieldAriaLabel,
       albumSchemaCardHeadingText,
       albumSchemaCardIdentityBadge,
       albumSchemaCardBuildEl,

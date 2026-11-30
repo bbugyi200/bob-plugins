@@ -92,7 +92,7 @@ titles, and the rail adds a quieter group row in place of the location line:
 Each arm shows a skip mark and the neighboring group's name; its tooltip and
 accessible name add that group's first record, and `↺` marks the wrap between
 the last and first groups. The centre is one tick per member of the current
-group, which the field's chip already names; its tooltip gives the group and
+group, which the walk-tagged chip already names; its tooltip gives the group and
 your place in it, and a one-member group shows no ticks. The count tooltip
 becomes `By Section, then title · wraps around`. A plain click re-checks the
 stop and runs the same commands as `[N` / `]N` in the card's pane; Mod-click
@@ -138,6 +138,17 @@ in a shared `＋ Label` ghost row. A missing required field keeps its full row
 and an amber **missing** pill. Invalid values stay visible in monospace with
 a reason.
 
+When the album sets `walk_by`, the walk field wears a small `WALK` tag after
+its label and its valid value chip carries a ring in the rail's accent, so the
+chip and the lit group-rail tick read as one thing. A required walk field that
+is missing keeps the tag with the unringed amber pill; an empty optional walk
+field reads `＋ Label` with the tag inside the ghost. The collapsed summary
+rings the walk chip too. Hovering the rail's group row brightens the chip and
+the tag (CSS only; no transition under `prefers-reduced-motion`). The walk
+row's accessible name is `<Label> (walk): <value>. Change <Label>` (or
+`<Label> (walk): missing. Change <Label>`), and the ghost is
+`Add <Label> (walk)`.
+
 `parent` lives in the kicker and `type` is implicit identity. The card is
 the one home for the frontmatter `title`; H1 agreement or mismatch does not
 create another title entry. `created` lives in the foot (`added today,
@@ -177,7 +188,10 @@ record. The header leads with a species badge: the album emoji (else a page
 icon) in a folded-sheet tile, then **RECORD**. Title is `<record title>`;
 subtitle is `<Album> › <Noun> · <path>`. Climbing with `=` to the album card
 editor swaps the badge for the stacked **ALBUM** one. One selectable row exists for every schema
-field, including a ghost row for each empty optional. Identity and leftover
+field, including a ghost row for each empty optional. The walk field's row
+carries the same `WALK` tag after its label (and after the required `*`),
+with `, walk field` in its accessible name; ghost rows get the tag as well.
+Identity and leftover
 keys stay read-only. The editor opens on a requested field, else the first
 missing required field, else the first field, and stays open after saves.
 

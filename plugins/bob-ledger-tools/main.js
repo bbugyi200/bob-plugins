@@ -128982,6 +128982,10 @@ function albumHeaderPresentField(field, model) {
   const key = String(field?.key || "");
   const indexBy = String(model?.indexBy || "");
   const facets = Array.isArray(model?.indexFacets) ? model.indexFacets : [];
+  // groupsWalk names the same effective walk_by key as walksRecords in the
+  // cabinet's grouping vocabulary. Both are display-only; the `w` gesture
+  // owns the write path, so neither flag queues an op.
+  const groupsWalk = Boolean(key) && key === String(model?.walkBy || "");
   return {
     ...field,
     kindText: albumHeaderKindText(field),
@@ -128989,6 +128993,7 @@ function albumHeaderPresentField(field, model) {
     groupsIndex: Boolean(key) && key === indexBy,
     subgroupsIndex: Boolean(key) && key !== indexBy && facets.includes(key),
     walksRecords: Boolean(key) && key === model.walkBy,
+    groupsWalk,
     choices: (Array.isArray(field?.choices) ? field.choices : []).map((choice) => ({
       ...choice,
       display: albumHeaderChoiceDisplay(choice),
@@ -129128,6 +129133,13 @@ function albumSchemaPaintField(doc, field, options) {
   if (field.walksRecords) {
     const note = notebookCreateEl(doc, "span", "bob-album-schema-group");
     notebookSetText(note, "walks records");
+    detail.appendChild(note);
+  }
+  // Display-only walk mark in the cabinet's grouping vocabulary; names the
+  // same effective walk_by key as `walks records`.
+  if (field.groupsWalk) {
+    const note = notebookCreateEl(doc, "span", "bob-album-schema-group is-walk");
+    notebookSetText(note, "groups the walk");
     detail.appendChild(note);
   }
   row.appendChild(detail);
@@ -130317,6 +130329,7 @@ function albumSchemaCardFieldAriaLabel(field, fieldNumber, fieldCount) {
   if (label) parts.push(label);
   if (field?.required) parts.push("required");
   if (field?.kindText) parts.push(field.kindText);
+  if (field?.groupsWalk) parts.push("groups walk");
   return parts.join(", ");
 }
 
@@ -130523,6 +130536,9 @@ function albumSchemaCardPaintFieldPills(doc, host, field) {
   if (field.groupsIndex) albumSchemaCardAppendPill(doc, pills, "groups index", "is-index");
   if (field.subgroupsIndex) albumSchemaCardAppendPill(doc, pills, "sub-groups index", "is-index");
   if (field.walksRecords) albumSchemaCardAppendPill(doc, pills, "walks records", "is-walk");
+  // Display-only walk pill beside `groups index`; names the same walk_by key
+  // as `walks records`. Neither pill queues an op.
+  if (field.groupsWalk) albumSchemaCardAppendPill(doc, pills, "groups walk", "is-walk");
   if (pills.children.length) host.appendChild(pills);
   return pills;
 }
@@ -137337,6 +137353,17 @@ function recordSheetCrumbs(album, options = {}) {
   return crumbs;
 }
 
+// The walk tag follows exactly the answer the rail uses: the card's own
+// walk model walkBy, and only when it names a single-valued choices field.
+function recordSheetWalkByKey(walk, fields) {
+  const key = walk && typeof walk.walkBy === "string" ? walk.walkBy.trim() : "";
+  if (!key) return null;
+  const field = (Array.isArray(fields) ? fields : []).find((candidate) => candidate && candidate.key === key);
+  if (!field || field.list === true) return null;
+  if (!recordSheetIsChoiceField(field)) return null;
+  return key;
+}
+
 function recordSheetModel(input = {}) {
   const gate = input.gate || recordSheetGate(input);
   if (!gate || gate.mount !== true) return null;
@@ -137367,6 +137394,24 @@ function recordSheetModel(input = {}) {
   const createdPresent = frontmatter && Object.prototype.hasOwnProperty.call(frontmatter, "created");
   coverage.created = createdPresent ? "foot" : "absent";
 
+  // The walk tag uses exactly the answer the rail uses. Compute it before
+  // the field loop; it does not depend on rows.
+  const walk = typeof recordWalkModel === "function"
+    ? recordWalkModel({
+      path: gate.filePath,
+      frontmatter,
+      sourceText: input.sourceText,
+      report: input.report,
+      metadataCache: input.metadataCache,
+      vault: input.vault,
+    })
+    : null;
+  const walkByKey = recordSheetWalkByKey(walk, fields);
+  const walkByField = walkByKey
+    ? fields.find((candidate) => candidate && candidate.key === walkByKey)
+    : null;
+  const walkByLabel = walkByKey ? String((walkByField && walkByField.label) || walkByKey) : "";
+
   const rows = [];
   const ghosts = [];
   const choiceChips = [];
@@ -137383,17 +137428,31 @@ function recordSheetModel(input = {}) {
       money: money && field.key === "amount" && String(field.kind || "") === "number",
     });
     if (model.state === "empty") {
-      ghosts.push({ key: field.key, label: field.label || field.key });
+      const ghost = { key: field.key, label: field.label || field.key };
+      if (field.key === walkByKey) ghost.walkBy = true;
+      ghosts.push(ghost);
       coverage[field.key] = "ghost";
       continue;
     }
     if (overlay && Array.isArray(overlay.changedKeys) && overlay.changedKeys.includes(field.key)) {
       model.changed = true;
     }
+    if (field.key === walkByKey) model.walkBy = true;
     rows.push(model);
     coverage[field.key] = "row";
     if (recordSheetIsChoiceField(field) && model.state === "valid" && model.chips.length) {
-      choiceChips.push({ key: field.key, group: field.key === groupKey, chips: model.chips });
+      const chips = field.key === walkByKey
+        ? model.chips.map((chip) => (chip && chip.valid !== false ? { ...chip, walkBy: true } : chip))
+        : model.chips;
+      // The row keeps its own chips by reference for the expanded card; the
+      // collapsed summary reads the flattened copies below. Invalid chips
+      // never carry the flag, so they never get the ring.
+      if (field.key === walkByKey) {
+        for (const chip of model.chips) {
+          if (chip && chip.valid !== false) chip.walkBy = true;
+        }
+      }
+      choiceChips.push({ key: field.key, group: field.key === groupKey, chips });
     }
   }
   choiceChips.sort((left, right) => Number(right.group) - Number(left.group));
@@ -137423,16 +137482,6 @@ function recordSheetModel(input = {}) {
   const stem = typeof notebookHeaderStem === "function"
     ? notebookHeaderStem(gate.filePath)
     : String(gate.filePath || "").split("/").pop().replace(/\.md$/i, "");
-  const walk = typeof recordWalkModel === "function"
-    ? recordWalkModel({
-      path: gate.filePath,
-      frontmatter,
-      sourceText: input.sourceText,
-      report: input.report,
-      metadataCache: input.metadataCache,
-      vault: input.vault,
-    })
-    : null;
   return {
     path: gate.filePath,
     albumPath: gate.albumPath,
@@ -137463,6 +137512,8 @@ function recordSheetModel(input = {}) {
     subscription,
     schemaFingerprint: album.schema_fingerprint == null ? "" : String(album.schema_fingerprint),
     walk,
+    walkByKey,
+    walkByLabel,
   };
 }
 
@@ -137485,6 +137536,8 @@ function recordSheetSignature(model, extra = {}) {
       editable: model.editable,
       walk: typeof recordSheetWalkSignature === "function"
         ? recordSheetWalkSignature(model.walk) : (model.walk || null),
+      walkByKey: model.walkByKey || null,
+      walkByLabel: model.walkByLabel || "",
       collapsed: extra.collapsed === undefined ? model.collapsed === true : extra.collapsed === true,
       footOpen: extra.footOpen === true,
       footDigest: extra.footDigest == null ? null : String(extra.footDigest),
@@ -137822,12 +137875,32 @@ function recordSheetRenderSpans(parent, doc, spans, options) {
   }
 }
 
+// One mark in the card's own ink ties the walk field to the rail. The tag
+// text is `walk`; CSS uppercases it to WALK.
+function recordSheetWalkTagEl(doc, label) {
+  const tag = recordSheetEl(doc, "span", "bob-record-walk-tag");
+  if (!tag) return null;
+  tag.setAttribute?.("aria-hidden", "true");
+  const name = String(label == null ? "" : label).trim();
+  if (name) tag.setAttribute?.("title", `Record walk: grouped by ${name}, then title`);
+  recordSheetText(tag, "walk");
+  return tag;
+}
+
+function recordSheetWalkChipTitle(label) {
+  const name = String(label == null ? "" : label).trim();
+  return name ? `Walk group \u00b7 [N / ]N jump between ${name} groups` : "Walk group";
+}
+
 function recordSheetRenderChips(parent, doc, chips, options, openKey, openLabel) {
+  const walkLabel = String(openLabel || options?.walkByLabel || "").trim();
   for (const chip of Array.isArray(chips) ? chips : []) {
+    const isWalk = Boolean(chip && chip.walkBy === true && chip.valid !== false);
     const node = recordSheetEl(doc, "span", chip.valid === false
       ? "bob-record-sheet-chip is-invalid"
-      : "bob-record-sheet-chip");
+      : (isWalk ? "bob-record-sheet-chip is-walk-group" : "bob-record-sheet-chip"));
     if (!node) continue;
+    if (isWalk) node.setAttribute?.("title", recordSheetWalkChipTitle(walkLabel));
     if (chip.link) {
       recordSheetRenderLink(node, doc, { text: chip.text, link: chip.link }, options);
     } else {
@@ -137860,6 +137933,12 @@ function recordSheetAccessName(label, valueText) {
   const name = String(label || "").trim() || "Field";
   const value = String(valueText === null || valueText === undefined ? "" : valueText).trim();
   return value ? `${name}: ${value}. Change ${name}` : `Change ${name}`;
+}
+
+function recordSheetWalkAccessName(label, valueText) {
+  const name = String(label || "").trim() || "Field";
+  const value = String(valueText === null || valueText === undefined ? "" : valueText).trim();
+  return value ? `${name} (walk): ${value}. Change ${name}` : `Change ${name}`;
 }
 
 function recordSheetRowValueText(row) {
@@ -137957,17 +138036,26 @@ function recordSheetRenderToolbar(slot, model, options, doc) {
 }
 
 function recordSheetRenderRow(list, row, options, doc) {
-  const wrap = recordSheetEl(doc, "div", row.changed
+  const isWalk = Boolean(row && row.walkBy === true);
+  const baseClass = row.changed
     ? "bob-record-sheet-row is-changed"
-    : "bob-record-sheet-row");
+    : "bob-record-sheet-row";
+  const wrap = recordSheetEl(doc, "div", isWalk ? `${baseClass} is-walk-field` : baseClass);
   if (!wrap) return null;
   wrap.setAttribute("data-record-key", row.key);
   recordSheetBindYamlJump(wrap, options?.handlers?.jumpYaml, row.key);
-  wrap.setAttribute?.("aria-label", recordSheetAccessName(row.label || row.key, recordSheetRowValueText(row)));
+  const accessName = isWalk
+    ? recordSheetWalkAccessName(row.label || row.key, recordSheetRowValueText(row))
+    : recordSheetAccessName(row.label || row.key, recordSheetRowValueText(row));
+  wrap.setAttribute?.("aria-label", accessName);
   recordSheetBindOpen(wrap, options?.handlers?.openField, row.key,
     ".bob-record-sheet-chip,.bob-record-sheet-ghost,.bob-record-sheet-missing");
   const dt = recordSheetEl(doc, "dt", "bob-record-sheet-label");
   recordSheetText(dt, row.label || row.key);
+  if (isWalk && dt) {
+    const tag = typeof recordSheetWalkTagEl === "function" ? recordSheetWalkTagEl(doc, row.label || row.key) : null;
+    if (tag) dt.appendChild(tag);
+  }
   if (dt) wrap.appendChild(dt);
   const dd = recordSheetEl(doc, "dd", "bob-record-sheet-value");
   if (!dd) {
@@ -137980,7 +138068,10 @@ function recordSheetRenderRow(list, row, options, doc) {
     if (pill) {
       pill.setAttribute("title", `${row.label || row.key} is required`);
       pill.setAttribute?.("data-record-key", row.key);
-      pill.setAttribute?.("aria-label", recordSheetAccessName(row.label || row.key, "missing"));
+      const pillName = isWalk
+        ? recordSheetWalkAccessName(row.label || row.key, "missing")
+        : recordSheetAccessName(row.label || row.key, "missing");
+      pill.setAttribute?.("aria-label", pillName);
       recordSheetBindOpen(pill, options?.handlers?.openStage, row.key);
       dd.appendChild(pill);
     }
@@ -138007,10 +138098,16 @@ function recordSheetRenderGhosts(sheet, model, options, doc) {
   for (const ghost of model.ghosts) {
     const chip = recordSheetEl(doc, "span", "bob-record-sheet-ghost");
     if (!chip) continue;
+    const isWalk = Boolean(ghost && ghost.walkBy === true);
+    const label = ghost.label || ghost.key;
     chip.setAttribute("data-record-key", ghost.key);
-    recordSheetText(chip, `＋ ${ghost.label || ghost.key}`);
+    recordSheetText(chip, `＋ ${label}`);
+    if (isWalk && typeof recordSheetWalkTagEl === "function") {
+      const tag = recordSheetWalkTagEl(doc, label);
+      if (tag) chip.appendChild(tag);
+    }
     recordSheetBindYamlJump(chip, options?.handlers?.jumpYaml, ghost.key);
-    chip.setAttribute?.("aria-label", `Add ${ghost.label || ghost.key}`);
+    chip.setAttribute?.("aria-label", isWalk ? `Add ${label} (walk)` : `Add ${label}`);
     recordSheetBindOpen(chip, options?.handlers?.openStage, ghost.key);
     row.appendChild(chip);
   }
@@ -138099,7 +138196,10 @@ function recordSheetBuildEl(model, options = {}, doc) {
   if (body.collapsed) {
     const summary = recordSheetEl(host, "div", "bob-record-sheet-summary");
     if (summary) {
-      recordSheetRenderChips(summary, host, body.choiceChips, options);
+      const summaryOptions = body.walkByLabel
+        ? { ...(options || {}), walkByLabel: body.walkByLabel }
+        : options;
+      recordSheetRenderChips(summary, host, body.choiceChips, summaryOptions);
       if (Number.isInteger(body.fieldCount)) {
         const count = recordSheetEl(host, "span", "bob-record-sheet-field-count");
         recordSheetText(count, `· ${body.fieldCount} ${body.fieldCount === 1 ? "field" : "fields"}`);
@@ -140150,6 +140250,9 @@ function recordCardFieldFromReport(report, key) {
 }
 
 function recordCardTargets(sheetModel, report) {
+  const walkByKey = sheetModel && typeof sheetModel.walkByKey === "string" && sheetModel.walkByKey.trim()
+    ? sheetModel.walkByKey.trim()
+    : null;
   const albumFields = recordCardAlbumFields(sheetModel);
   const rowsByKey = new Map();
   for (const row of Array.isArray(sheetModel && sheetModel.rows) ? sheetModel.rows : []) {
@@ -140185,6 +140288,7 @@ function recordCardTargets(sheetModel, report) {
       property,
       ghost: Boolean(ghost),
       required: field.required === true,
+      walkBy: Boolean(walkByKey) && field.key === walkByKey,
       kind: recordCardFieldKind(field),
       stageKind: recordCardStageKindFor(field),
       label: field.label || field.key,
@@ -140762,6 +140866,8 @@ function recordCardButton(doc, host, text, options = {}) {
 function recordCardPaintValue(host, doc, target, options) {
   if (!host) return;
   if (target && target.ghost) {
+    // The walk tag lives on the row label (painted by recordCardPaintRow),
+    // so the ghost value stays a plain `＋ Label` chip.
     const ghost = recordCardEl(doc, "span", "bob-record-sheet-ghost bob-record-card-ghost");
     recordCardText(ghost, `＋ ${target.label || target.key}`);
     host.appendChild(ghost);
@@ -140813,11 +140919,11 @@ function recordCardPaintHeader(card, sheetModel, options, doc) {
 
 function recordCardPaintRow(doc, target, selectedKey, options) {
   const editing = Boolean(options && options.stage && options.stage.field === target.key && options.stage.kind !== "choices");
-  const row = recordCardEl(doc, "button", `bob-record-card-row${target.ghost ? " is-ghost" : ""}${editing ? " is-editing" : ""}`);
+  const row = recordCardEl(doc, "button", `bob-record-card-row${target.ghost ? " is-ghost" : ""}${editing ? " is-editing" : ""}${target.walkBy ? " is-walk-field" : ""}`);
   row.setAttribute("type", "button");
   row.setAttribute("role", "option");
   row.setAttribute("data-target-key", target.key);
-  row.setAttribute("aria-label", `${target.label}${target.required ? ", required" : ""}`);
+  row.setAttribute("aria-label", `${target.label}${target.walkBy ? ", walk field" : ""}${target.required ? ", required" : ""}`);
   if (target.key === selectedKey) {
     row.setAttribute("class", `${row.getAttribute("class") || ""} is-selected`.trim());
     row.setAttribute("aria-selected", "true");
@@ -140831,6 +140937,10 @@ function recordCardPaintRow(doc, target, selectedKey, options) {
     const mark = recordCardEl(doc, "span", "bob-record-card-required");
     recordCardText(mark, "*");
     label.appendChild(mark);
+  }
+  if (target.walkBy && typeof recordSheetWalkTagEl === "function") {
+    const tag = recordSheetWalkTagEl(doc, target.label || target.key);
+    if (tag) label.appendChild(tag);
   }
   row.appendChild(label);
   const value = recordCardEl(doc, "span", "bob-record-card-value");
@@ -222273,6 +222383,7 @@ try {
       albumHeaderFoldAttention,
       albumHeaderIsDesktopPlatform,
       albumSchemaCardTitle,
+      albumSchemaCardFieldAriaLabel,
       albumSchemaCardHeadingText,
       albumSchemaCardIdentityBadge,
       albumSchemaCardBuildEl,
@@ -223029,6 +223140,10 @@ try {
       recordSheetHeadingFromCache,
       recordSheetYamlKeyLine,
       recordSheetModel,
+      recordSheetWalkByKey,
+      recordSheetWalkTagEl,
+      recordSheetWalkChipTitle,
+      recordSheetWalkAccessName,
       recordSheetSignature,
       recordSheetIdentityModel,
       recordSheetCardModel,

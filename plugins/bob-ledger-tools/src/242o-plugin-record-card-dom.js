@@ -78,6 +78,8 @@ function recordCardButton(doc, host, text, options = {}) {
 function recordCardPaintValue(host, doc, target, options) {
   if (!host) return;
   if (target && target.ghost) {
+    // The walk tag lives on the row label (painted by recordCardPaintRow),
+    // so the ghost value stays a plain `＋ Label` chip.
     const ghost = recordCardEl(doc, "span", "bob-record-sheet-ghost bob-record-card-ghost");
     recordCardText(ghost, `＋ ${target.label || target.key}`);
     host.appendChild(ghost);
@@ -129,11 +131,11 @@ function recordCardPaintHeader(card, sheetModel, options, doc) {
 
 function recordCardPaintRow(doc, target, selectedKey, options) {
   const editing = Boolean(options && options.stage && options.stage.field === target.key && options.stage.kind !== "choices");
-  const row = recordCardEl(doc, "button", `bob-record-card-row${target.ghost ? " is-ghost" : ""}${editing ? " is-editing" : ""}`);
+  const row = recordCardEl(doc, "button", `bob-record-card-row${target.ghost ? " is-ghost" : ""}${editing ? " is-editing" : ""}${target.walkBy ? " is-walk-field" : ""}`);
   row.setAttribute("type", "button");
   row.setAttribute("role", "option");
   row.setAttribute("data-target-key", target.key);
-  row.setAttribute("aria-label", `${target.label}${target.required ? ", required" : ""}`);
+  row.setAttribute("aria-label", `${target.label}${target.walkBy ? ", walk field" : ""}${target.required ? ", required" : ""}`);
   if (target.key === selectedKey) {
     row.setAttribute("class", `${row.getAttribute("class") || ""} is-selected`.trim());
     row.setAttribute("aria-selected", "true");
@@ -147,6 +149,10 @@ function recordCardPaintRow(doc, target, selectedKey, options) {
     const mark = recordCardEl(doc, "span", "bob-record-card-required");
     recordCardText(mark, "*");
     label.appendChild(mark);
+  }
+  if (target.walkBy && typeof recordSheetWalkTagEl === "function") {
+    const tag = recordSheetWalkTagEl(doc, target.label || target.key);
+    if (tag) label.appendChild(tag);
   }
   row.appendChild(label);
   const value = recordCardEl(doc, "span", "bob-record-card-value");

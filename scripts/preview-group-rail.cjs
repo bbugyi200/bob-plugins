@@ -254,13 +254,13 @@ const ZETTEL = [
   { path: "z/zed.md", title: "Untriaged Thought" },
 ];
 
-function zettelAlbum(records, walkBy, choices = SECTION_CHOICES) {
+function zettelAlbum(records, walkBy, choices = SECTION_CHOICES, fieldLabel = "Section") {
   return {
     path: "z.md", stem: "z", title: "SASE Blog Zettel", emoji: "🗂", noun: "zettel",
     singular: "zettel", plural: "zettels", label: "Zettel", records: records.length,
     parent: "writing", owner: "writing", root: "writing", issues: [], legacy: [], index: { state: "current" }, walk: { state: "current" },
     schema_fingerprint: "sha256:group-rail-preview",
-    fields: [{ key: "section", label: "Section", kind: "choices", required: false, list: false, choices }],
+    fields: [{ key: "section", label: fieldLabel, kind: "choices", required: false, list: false, choices }],
     ...(walkBy ? { walk_by: walkBy } : {}),
   };
 }
@@ -279,7 +279,7 @@ function recordWorld(options = {}) {
   }
   const files = new Map([...frontmatter.keys()].map((p) => [p, { path: p, extension: "md" }]));
   const hidden = new Set(options.hidden || []);
-  const album = zettelAlbum(records, walkBy, options.choices || SECTION_CHOICES);
+  const album = zettelAlbum(records, walkBy, options.choices || SECTION_CHOICES, options.fieldLabel || "Section");
   const report = H.albumIndexReport({ schema_version: 1, ok: true, albums: [album], catalogs: [], counts: {},
     capabilities: ["record_values_v1", "record_walk_v1", "record_walk_groups_v1"] });
   const sources = new Map();
@@ -323,18 +323,29 @@ function recordWorld(options = {}) {
   return { app, album, frontmatter, plugin, records, report, sources };
 }
 
-function buildRecordCard(world, recordPath, doc) {
+function buildRecordCard(world, recordPath, doc, collapsed = false) {
   const { helpers: H } = harness();
   const walk = world.plugin.recordWalkFor(recordPath, world.sources.get(recordPath));
   assert.ok(walk, `${recordPath}: recordWalkFor produced a walk`);
   const fm = world.frontmatter.get(recordPath);
+  // Feed the real recordSheetModel the album report, vault, and source text
+  // so the walk tag flags (walkByKey, row/ghost/chip walkBy) come through the
+  // same model the rail uses — never a stubbed post-build overwrite.
   const model = H.recordSheetModel({
+    path: recordPath,
     gate: { mount: true, state: "healthy", filePath: recordPath, albumPath: "z.md", album: world.album, hideEligible: true, editable: true },
     frontmatter: { ...fm, created: "2026-11-02" },
-    heading: fm.title, hue: "violet", collapsed: false,
+    report: world.report,
+    sourceText: world.sources.get(recordPath),
+    metadataCache: world.app.metadataCache,
+    vault: world.app.vault,
+    heading: fm.title, hue: "violet", collapsed,
     clock: { today: TODAY, now: new Date(2026, 10, 21, 12, 0, 0) },
   });
   assert.ok(model, `${recordPath}: recordSheetModel produced a model`);
+  if (world.album.walk_by) {
+    assert.equal(model.walkByKey, "section", `${recordPath}: grouped preview model carries the walk field`);
+  }
   const options = { hue: "violet", handlers: {} };
   const card = world.plugin.recordSheetBuildMounted(model, options, doc, { includeRail: true, walk });
   assert.ok(card, `${recordPath}: recordSheetBuildMounted returned a card`);
@@ -381,6 +392,26 @@ const RECORD_FIXTURES = [
     expect: { groupRow: true, prev: "exists", next: "exists", track: "bar" } },
   { name: "record-single-group", record: "z/delta.md", world: { records: ZETTEL.map((record) => ({ ...record, section: "body" })) },
     expect: { groupRow: false, thumbTrack: true } },
+  // Walk tag variant: a long field label beside a long group label, so the
+  // tag wrap and the ringed chip can be judged at wide and 375px widths.
+  { name: "record-walk-tag-long-labels", record: "z/turn-note.md",
+    world: {
+      records: [
+        { path: "z/turn-note.md", title: "Turn note with a fairly long title for wrapping", section: "turn" },
+        { path: "z/body-one.md", title: "Body one", section: "body" },
+        { path: "z/body-two.md", title: "Body two", section: "body" },
+        { path: "z/outro-note.md", title: "Outro", section: "outro" },
+      ],
+      choices: [
+        { value: "turn", label: "🔁 Turn < Session < Clan < Tribe" },
+        { value: "body", label: "🔮 A very long future workgroup name that wraps" },
+        { value: "outro", label: "🏁 Conclusion" },
+      ],
+      fieldLabel: "Record grouping classification",
+    },
+    expect: { groupRow: true, prev: "exists", next: "exists", prevWraps: true, track: "none" } },
+  { name: "record-walk-tag-collapsed", record: "z/delta.md", world: {}, collapsed: true,
+    expect: { groupRow: true, prev: "exists", next: "exists", track: "ticks" } },
 ];
 
 // ---- Tree world (bob-cli-ra rail) ------------------------------------------------
@@ -632,6 +663,30 @@ function offlineCheck(fixture, card) {
       if (!findAll(center, (n) => hasClass(n, "bob-property-card-group-position-label")).length) problems.push("centre lost its hidden position label");
     }
   }
+  if (fixture.family === "record") {
+    const worldWalkBy = fixture.world && Object.hasOwn(fixture.world, "walkBy") ? fixture.world.walkBy : "section";
+    const tags = findAll(card, (n) => hasClass(n, "bob-record-walk-tag"));
+    const ringed = findAll(card, (n) => hasClass(n, "is-walk-group"));
+    if (worldWalkBy) {
+      if (fixture.collapsed === true) {
+        if (tags.length) problems.push(`collapsed card paints ${tags.length} walk tags`);
+        if (!ringed.length) problems.push("collapsed summary lost its ringed walk chip");
+      } else {
+        if (tags.length !== 1) problems.push(`expected one walk tag, found ${tags.length}`);
+        else {
+          const tag = tags[0];
+          if (tag.textContent !== "walk") problems.push(`walk tag reads ${JSON.stringify(tag.textContent)}`);
+          if (tag.getAttribute("aria-hidden") !== "true") problems.push("walk tag is not aria-hidden");
+          if (!tag.getAttribute("title")) problems.push("walk tag has no title");
+        }
+        // Value present: the chip is ringed. Empty walk field: the ghost
+        // carries the tag instead, and the missing pill stays unringed.
+        const ghostTags = findAll(card, (n) => hasClass(n, "bob-record-sheet-ghost")
+          && findAll(n, (m) => hasClass(m, "bob-record-walk-tag")).length);
+        if (!ringed.length && !ghostTags.length) problems.push("walk field has neither a ringed chip nor a tagged ghost");
+      }
+    } else if (tags.length || ringed.length) problems.push("unexpected walk mark on an ungrouped card");
+  }
   const stepRows = findAll(card, (n) => hasClass(n, "bob-property-card-rail-row"));
   for (const [key, role] of [["stepPrev", "prev"], ["stepNext", "next"]]) {
     if (!expect[key]) continue;
@@ -656,7 +711,7 @@ function buildFixtures(only = []) {
     fixtures.push({ ...fixture, family: "calendar", build: (doc) => buildCalendarCard(calendar, fixture, doc) });
   }
   for (const fixture of RECORD_FIXTURES) {
-    fixtures.push({ ...fixture, family: "record", build: (doc) => buildRecordCard(recordWorld(fixture.world), fixture.record, doc) });
+    fixtures.push({ ...fixture, family: "record", build: (doc) => buildRecordCard(recordWorld(fixture.world), fixture.record, doc, fixture.collapsed === true) });
   }
   for (const fixture of TREE_FIXTURES) {
     fixtures.push({ ...fixture, family: "tree", build: (doc) => buildTreeCard(fixture.kind, fixture.record, doc) });

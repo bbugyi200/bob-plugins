@@ -63,6 +63,13 @@ function albumSchemaPaintField(doc, field, options) {
     notebookSetText(note, "walks records");
     detail.appendChild(note);
   }
+  // Display-only walk mark in the cabinet's grouping vocabulary; names the
+  // same effective walk_by key as `walks records`.
+  if (field.groupsWalk) {
+    const note = notebookCreateEl(doc, "span", "bob-album-schema-group is-walk");
+    notebookSetText(note, "groups the walk");
+    detail.appendChild(note);
+  }
   row.appendChild(detail);
   albumSchemaBindYaml(row, field.line, options);
   return row;

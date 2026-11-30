@@ -72,6 +72,9 @@ function recordCardFieldFromReport(report, key) {
 }
 
 function recordCardTargets(sheetModel, report) {
+  const walkByKey = sheetModel && typeof sheetModel.walkByKey === "string" && sheetModel.walkByKey.trim()
+    ? sheetModel.walkByKey.trim()
+    : null;
   const albumFields = recordCardAlbumFields(sheetModel);
   const rowsByKey = new Map();
   for (const row of Array.isArray(sheetModel && sheetModel.rows) ? sheetModel.rows : []) {
@@ -107,6 +110,7 @@ function recordCardTargets(sheetModel, report) {
       property,
       ghost: Boolean(ghost),
       required: field.required === true,
+      walkBy: Boolean(walkByKey) && field.key === walkByKey,
       kind: recordCardFieldKind(field),
       stageKind: recordCardStageKindFor(field),
       label: field.label || field.key,

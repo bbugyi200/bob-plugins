@@ -80,6 +80,10 @@ function albumHeaderPresentField(field, model) {
   const key = String(field?.key || "");
   const indexBy = String(model?.indexBy || "");
   const facets = Array.isArray(model?.indexFacets) ? model.indexFacets : [];
+  // groupsWalk names the same effective walk_by key as walksRecords in the
+  // cabinet's grouping vocabulary. Both are display-only; the `w` gesture
+  // owns the write path, so neither flag queues an op.
+  const groupsWalk = Boolean(key) && key === String(model?.walkBy || "");
   return {
     ...field,
     kindText: albumHeaderKindText(field),
@@ -87,6 +91,7 @@ function albumHeaderPresentField(field, model) {
     groupsIndex: Boolean(key) && key === indexBy,
     subgroupsIndex: Boolean(key) && key !== indexBy && facets.includes(key),
     walksRecords: Boolean(key) && key === model.walkBy,
+    groupsWalk,
     choices: (Array.isArray(field?.choices) ? field.choices : []).map((choice) => ({
       ...choice,
       display: albumHeaderChoiceDisplay(choice),

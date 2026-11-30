@@ -1704,3 +1704,57 @@ test("Schema Card Escape follows one dispatch: stage cancel, draft clear, then c
   assert.equal(closes, 1, "third Escape closes the card");
   assert.equal(modal.session, null, "session torn down on close");
 });
+
+test("walk field carries groups-walk marks in the cabinet, pills, and aria", () => {
+  const fields = [
+    { key: "status", label: "Status", kind: "choices", required: true, list: false,
+      choices: [{ value: "to_try", label: "🔖 To try", count: 1 }] },
+    { key: "section", label: "Section", kind: "choices", required: false, list: false,
+      choices: [{ value: "a", label: "A", count: 1 }] },
+  ];
+  const { app } = fixture();
+  const model = helpers.albumHeaderModel(
+    report(album({ records: 12, walk_by: "section", fields })), "eat.md",
+    { sourcePath: "eat.md", metadataCache: app.metadataCache, vault: app.vault },
+  );
+  assert.equal(model.walkBy, "section");
+  assert.equal(model.walkByLabel, "Section");
+  const presented = model.fields.map((field) => helpers.albumHeaderPresentField(field, model));
+  assert.equal(presented.find((field) => field.key === "section").groupsWalk, true);
+  assert.equal(presented.find((field) => field.key === "status").groupsWalk, false);
+
+  const painted = fixture(album({ records: 12, walk_by: "section", fields }));
+  painted.plugin.albumHeaderSetExpanded("eat.md", true);
+  const root = node(painted.doc, "div", "markdown-preview-view");
+  painted.plugin.paintAlbumHeaderReading(root, "eat.md");
+  const notes = root.querySelectorAll(".bob-album-schema-group").filter((item) => item.textContent === "groups the walk");
+  assert.equal(notes.length, 1, "exactly the walk field names groups the walk");
+  assert.ok(notes[0].classList.contains("is-walk"));
+
+  const card = helpers.albumSchemaCardBuildEl(model, { editable: true, selectedKey: "stats", handlers: {} }, makeDoc());
+  const pills = card.querySelectorAll(".bob-album-schema-pill").filter((item) => item.textContent === "groups walk");
+  assert.equal(pills.length, 1, "exactly the walk field carries the groups walk pill");
+  assert.ok(pills[0].classList.contains("is-walk"));
+  assert.match(
+    helpers.albumSchemaCardFieldAriaLabel(presented.find((field) => field.key === "section"), 2, 2),
+    /groups walk/,
+  );
+  assert.doesNotMatch(
+    helpers.albumSchemaCardFieldAriaLabel(presented.find((field) => field.key === "status"), 1, 2),
+    /groups walk/,
+  );
+
+  const plainModel = helpers.albumHeaderModel(
+    report(album({ records: 12, fields })), "eat.md",
+    { sourcePath: "eat.md", metadataCache: app.metadataCache, vault: app.vault },
+  );
+  assert.equal(plainModel.walkBy || null, null);
+  assert.equal(plainModel.fields.map((field) => helpers.albumHeaderPresentField(field, plainModel)).some((field) => field.groupsWalk), false);
+  const plain = fixture(album({ records: 12, fields }));
+  plain.plugin.albumHeaderSetExpanded("eat.md", true);
+  const plainRoot = node(plain.doc, "div", "markdown-preview-view");
+  plain.plugin.paintAlbumHeaderReading(plainRoot, "eat.md");
+  assert.equal(plainRoot.querySelectorAll(".bob-album-schema-group").filter((item) => item.textContent === "groups the walk").length, 0);
+  const plainCard = helpers.albumSchemaCardBuildEl(plainModel, { editable: true, selectedKey: "stats", handlers: {} }, makeDoc());
+  assert.equal(plainCard.querySelectorAll(".bob-album-schema-pill").filter((item) => item.textContent === "groups walk").length, 0);
+});

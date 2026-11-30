@@ -1240,3 +1240,47 @@ test("Escape during a Tab apply respects the write lock and advances once on com
     assert.equal(modal.pendingTab, null);
   } finally { modal.close(); }
 });
+
+test("record editor tags the walk field row and its ghost", () => {
+  const world = fixture({
+    albums: [albumEntry({ walk_by: "cuisine" })],
+    reportExtra: { capabilities: ["record_values_v1", "record_walk_v1", "record_walk_groups_v1"] },
+  });
+  world.app.vault.getMarkdownFiles = () => [...world.files.values()].filter((file) => /\.md$/i.test(file.path));
+  const model = sheetModel(world);
+  assert.equal(model.walkByKey, "cuisine");
+  const targets = helpers.recordCardTargets(model, showReport());
+  const cuisine = targets.find((row) => row.key === "cuisine");
+  assert.equal(cuisine.walkBy, true, "the walk target carries the flag");
+  assert.equal(cuisine.ghost, true, "cuisine is empty in this fixture");
+  for (const other of targets.filter((row) => row.key !== "cuisine")) {
+    assert.equal(other.walkBy, false, `${other.key} stays untagged`);
+  }
+  const card = helpers.recordCardBuildEl(model, {
+    selectedKey: "cuisine",
+    targets,
+    status: { statusKind: "idle", writable: true },
+  }, makeDoc());
+  const tags = card.querySelectorAll(".bob-record-walk-tag");
+  assert.equal(tags.length, 1, "exactly the walk row carries the tag");
+  assert.equal(tags[0].textContent, "walk");
+  const rows = card.querySelectorAll("[data-target-key]");
+  const walkRow = rows.find((row) => row.getAttribute("data-target-key") === "cuisine");
+  assert.match(walkRow.getAttribute("aria-label") || "", /Cuisine, walk field/);
+  assert.ok(walkRow.querySelector(".bob-record-walk-tag"), "ghost row carries the tag");
+  const statusRow = rows.find((row) => row.getAttribute("data-target-key") === "status");
+  assert.doesNotMatch(statusRow.getAttribute("aria-label") || "", /walk field/);
+  assert.equal(statusRow.querySelector(".bob-record-walk-tag"), null);
+
+  const plain = fixture();
+  const plainModel = sheetModel(plain);
+  assert.equal(plainModel.walkByKey || null, null);
+  const plainTargets = helpers.recordCardTargets(plainModel, showReport());
+  assert.equal(plainTargets.some((row) => row.walkBy === true), false);
+  const plainCard = helpers.recordCardBuildEl(plainModel, {
+    selectedKey: "status",
+    targets: plainTargets,
+    status: { statusKind: "idle", writable: true },
+  }, makeDoc());
+  assert.equal(plainCard.querySelector(".bob-record-walk-tag"), null, "no walk_by means no editor tag");
+});

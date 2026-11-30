@@ -108,12 +108,32 @@ function recordSheetRenderSpans(parent, doc, spans, options) {
   }
 }
 
+// One mark in the card's own ink ties the walk field to the rail. The tag
+// text is `walk`; CSS uppercases it to WALK.
+function recordSheetWalkTagEl(doc, label) {
+  const tag = recordSheetEl(doc, "span", "bob-record-walk-tag");
+  if (!tag) return null;
+  tag.setAttribute?.("aria-hidden", "true");
+  const name = String(label == null ? "" : label).trim();
+  if (name) tag.setAttribute?.("title", `Record walk: grouped by ${name}, then title`);
+  recordSheetText(tag, "walk");
+  return tag;
+}
+
+function recordSheetWalkChipTitle(label) {
+  const name = String(label == null ? "" : label).trim();
+  return name ? `Walk group \u00b7 [N / ]N jump between ${name} groups` : "Walk group";
+}
+
 function recordSheetRenderChips(parent, doc, chips, options, openKey, openLabel) {
+  const walkLabel = String(openLabel || options?.walkByLabel || "").trim();
   for (const chip of Array.isArray(chips) ? chips : []) {
+    const isWalk = Boolean(chip && chip.walkBy === true && chip.valid !== false);
     const node = recordSheetEl(doc, "span", chip.valid === false
       ? "bob-record-sheet-chip is-invalid"
-      : "bob-record-sheet-chip");
+      : (isWalk ? "bob-record-sheet-chip is-walk-group" : "bob-record-sheet-chip"));
     if (!node) continue;
+    if (isWalk) node.setAttribute?.("title", recordSheetWalkChipTitle(walkLabel));
     if (chip.link) {
       recordSheetRenderLink(node, doc, { text: chip.text, link: chip.link }, options);
     } else {
@@ -146,6 +166,12 @@ function recordSheetAccessName(label, valueText) {
   const name = String(label || "").trim() || "Field";
   const value = String(valueText === null || valueText === undefined ? "" : valueText).trim();
   return value ? `${name}: ${value}. Change ${name}` : `Change ${name}`;
+}
+
+function recordSheetWalkAccessName(label, valueText) {
+  const name = String(label || "").trim() || "Field";
+  const value = String(valueText === null || valueText === undefined ? "" : valueText).trim();
+  return value ? `${name} (walk): ${value}. Change ${name}` : `Change ${name}`;
 }
 
 function recordSheetRowValueText(row) {
@@ -243,17 +269,26 @@ function recordSheetRenderToolbar(slot, model, options, doc) {
 }
 
 function recordSheetRenderRow(list, row, options, doc) {
-  const wrap = recordSheetEl(doc, "div", row.changed
+  const isWalk = Boolean(row && row.walkBy === true);
+  const baseClass = row.changed
     ? "bob-record-sheet-row is-changed"
-    : "bob-record-sheet-row");
+    : "bob-record-sheet-row";
+  const wrap = recordSheetEl(doc, "div", isWalk ? `${baseClass} is-walk-field` : baseClass);
   if (!wrap) return null;
   wrap.setAttribute("data-record-key", row.key);
   recordSheetBindYamlJump(wrap, options?.handlers?.jumpYaml, row.key);
-  wrap.setAttribute?.("aria-label", recordSheetAccessName(row.label || row.key, recordSheetRowValueText(row)));
+  const accessName = isWalk
+    ? recordSheetWalkAccessName(row.label || row.key, recordSheetRowValueText(row))
+    : recordSheetAccessName(row.label || row.key, recordSheetRowValueText(row));
+  wrap.setAttribute?.("aria-label", accessName);
   recordSheetBindOpen(wrap, options?.handlers?.openField, row.key,
     ".bob-record-sheet-chip,.bob-record-sheet-ghost,.bob-record-sheet-missing");
   const dt = recordSheetEl(doc, "dt", "bob-record-sheet-label");
   recordSheetText(dt, row.label || row.key);
+  if (isWalk && dt) {
+    const tag = typeof recordSheetWalkTagEl === "function" ? recordSheetWalkTagEl(doc, row.label || row.key) : null;
+    if (tag) dt.appendChild(tag);
+  }
   if (dt) wrap.appendChild(dt);
   const dd = recordSheetEl(doc, "dd", "bob-record-sheet-value");
   if (!dd) {
@@ -266,7 +301,10 @@ function recordSheetRenderRow(list, row, options, doc) {
     if (pill) {
       pill.setAttribute("title", `${row.label || row.key} is required`);
       pill.setAttribute?.("data-record-key", row.key);
-      pill.setAttribute?.("aria-label", recordSheetAccessName(row.label || row.key, "missing"));
+      const pillName = isWalk
+        ? recordSheetWalkAccessName(row.label || row.key, "missing")
+        : recordSheetAccessName(row.label || row.key, "missing");
+      pill.setAttribute?.("aria-label", pillName);
       recordSheetBindOpen(pill, options?.handlers?.openStage, row.key);
       dd.appendChild(pill);
     }
@@ -293,10 +331,16 @@ function recordSheetRenderGhosts(sheet, model, options, doc) {
   for (const ghost of model.ghosts) {
     const chip = recordSheetEl(doc, "span", "bob-record-sheet-ghost");
     if (!chip) continue;
+    const isWalk = Boolean(ghost && ghost.walkBy === true);
+    const label = ghost.label || ghost.key;
     chip.setAttribute("data-record-key", ghost.key);
-    recordSheetText(chip, `＋ ${ghost.label || ghost.key}`);
+    recordSheetText(chip, `＋ ${label}`);
+    if (isWalk && typeof recordSheetWalkTagEl === "function") {
+      const tag = recordSheetWalkTagEl(doc, label);
+      if (tag) chip.appendChild(tag);
+    }
     recordSheetBindYamlJump(chip, options?.handlers?.jumpYaml, ghost.key);
-    chip.setAttribute?.("aria-label", `Add ${ghost.label || ghost.key}`);
+    chip.setAttribute?.("aria-label", isWalk ? `Add ${label} (walk)` : `Add ${label}`);
     recordSheetBindOpen(chip, options?.handlers?.openStage, ghost.key);
     row.appendChild(chip);
   }
@@ -385,7 +429,10 @@ function recordSheetBuildEl(model, options = {}, doc) {
   if (body.collapsed) {
     const summary = recordSheetEl(host, "div", "bob-record-sheet-summary");
     if (summary) {
-      recordSheetRenderChips(summary, host, body.choiceChips, options);
+      const summaryOptions = body.walkByLabel
+        ? { ...(options || {}), walkByLabel: body.walkByLabel }
+        : options;
+      recordSheetRenderChips(summary, host, body.choiceChips, summaryOptions);
       if (Number.isInteger(body.fieldCount)) {
         const count = recordSheetEl(host, "span", "bob-record-sheet-field-count");
         recordSheetText(count, `· ${body.fieldCount} ${body.fieldCount === 1 ? "field" : "fields"}`);
