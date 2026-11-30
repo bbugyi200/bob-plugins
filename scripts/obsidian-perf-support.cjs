@@ -1,0 +1,514 @@
+"use strict";
+
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const RETIRED_BOB_PLUGIN_IDS = Object.freeze(["bob-copy-chips"]);
+const SCENARIO_NAMES = Object.freeze(["all-enabled", "without-metadata-menu-and-copy-chips", "third-party-only"]);
+const TASKS_PLUGIN_ID = "obsidian-tasks-plugin";
+const PROBE_MARKER = "Bob profiler scratch probe";
+const CLOSE_MARKER = "Bob profiler close target";
+const TASKS_FIXTURE_DATA = Object.freeze({
+  globalFilter: "#task",
+  taskFormat: "dataview",
+  statusSettings: {
+    coreStatuses: [
+      { symbol: " ", name: "Ready", type: "TODO" },
+      { symbol: "x", name: "Done", type: "DONE" },
+    ],
+    customStatuses: [
+      { symbol: "*", name: "Next", type: "ON_HOLD" },
+      { symbol: "?", name: "Blocked", type: "TODO" },
+      { symbol: "/", name: "In Progress", type: "IN_PROGRESS" },
+      { symbol: "-", name: "Canceled", type: "CANCELLED" },
+    ],
+  },
+});
+const AUTO_SYNC_PLUGIN_IDS = Object.freeze([
+  "obsidian-git",
+  "obsidian-livesync",
+  "remotely-save",
+  "obsidian-sync",
+]);
+const CORE_CONFIG_FILES = Object.freeze([
+  "app.json",
+  "appearance.json",
+  "backlink.json",
+  "community-plugins.json",
+  "core-plugins.json",
+  "daily-notes.json",
+  "graph.json",
+  "hotkeys.json",
+  "page-preview.json",
+  "templates.json",
+  "types.json",
+]);
+
+function assertContained(root, target) {
+  const base = path.resolve(root);
+  const candidate = path.resolve(target);
+  const relative = path.relative(base, candidate);
+  if (relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))) {
+    return candidate;
+  }
+  throw new Error("target escapes private root");
+}
+
+function isRegularFileNoFollow(filePath) {
+  try {
+    return fs.lstatSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function isSafeFileName(name) {
+  return !/(?:^|\.)(?:lock|sock|socket|pid|sqlite-wal|sqlite-shm)$/iu.test(name) && !name.startsWith(".");
+}
+
+function walkRegularFiles(root, options = {}) {
+  const rootReal = fs.realpathSync(root);
+  const output = [];
+  const ignoredDirectories = new Set(options.ignoredDirectories || [".git", "old_lib", "node_modules", "cache", "Cache"]);
+  function visit(current, relative) {
+    let entries;
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((left, right) => left.name.localeCompare(right.name));
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const rel = relative ? path.join(relative, entry.name) : entry.name;
+      if (entry.isDirectory()) {
+        if (ignoredDirectories.has(entry.name)) continue;
+        visit(path.join(current, entry.name), rel);
+      } else if (entry.isFile()) {
+        const full = path.join(current, entry.name);
+        const real = path.resolve(full);
+        if (!real.startsWith(rootReal + path.sep) || !isRegularFileNoFollow(full)) continue;
+        output.push({ path: full, relative: rel, size: fs.statSync(full).size });
+      }
+    }
+  }
+  visit(rootReal, "");
+  return output;
+}
+
+function rewritePathValues(value, oldRoot, newRoot) {
+  if (Array.isArray(value)) return value.map((item) => rewritePathValues(item, oldRoot, newRoot));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) out[key] = rewritePathValues(item, oldRoot, newRoot);
+    return out;
+  }
+  if (typeof value !== "string") return value;
+  const old = path.resolve(oldRoot);
+  const normalized = path.resolve(value);
+  const relative = path.relative(old, normalized);
+  if (relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative))) {
+    return path.join(newRoot, relative);
+  }
+  return value;
+}
+
+function copyFileRegular(source, target) {
+  if (!isRegularFileNoFollow(source)) return false;
+  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+  fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+  fs.chmodSync(target, 0o600);
+  return true;
+}
+
+function copyMarkdownTree(sourceRoot, targetRoot) {
+  const source = fs.realpathSync(sourceRoot);
+  const target = path.resolve(targetRoot);
+  if (target === source || target.startsWith(source + path.sep)) throw new Error("private copy must be outside the source vault");
+  fs.mkdirSync(target, { recursive: true, mode: 0o700 });
+  fs.chmodSync(target, 0o700);
+  const copied = [];
+  for (const file of walkRegularFiles(source)) {
+    if (file.relative === ".obsidian" || file.relative.startsWith(`.obsidian${path.sep}`)) continue;
+    if (!/\.md$/iu.test(file.relative)) continue;
+    if (file.relative.split(path.sep).some((part) => part === ".git" || part === "old_lib")) continue;
+    const destination = assertContained(target, path.join(target, file.relative));
+    if (copyFileRegular(file.path, destination)) copied.push({ relative: file.relative, size: file.size });
+  }
+  fs.chmodSync(target, 0o700);
+  return copied;
+}
+
+function readEnabledPluginIds(vaultRoot) {
+  const filePath = path.join(vaultRoot, ".obsidian", "community-plugins.json");
+  try {
+    const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return [...new Set(Array.isArray(raw) ? raw.filter((id) => typeof id === "string" && /^[a-z0-9-]+$/iu.test(id)) : [])].sort();
+  } catch {
+    return [];
+  }
+}
+
+function copyPluginDirectory(sourceDir, destinationDir, sourceRoot, targetRoot) {
+  if (!fs.existsSync(sourceDir) || !fs.lstatSync(sourceDir).isDirectory()) return false;
+  fs.mkdirSync(destinationDir, { recursive: true, mode: 0o700 });
+  let copied = false;
+  for (const file of walkRegularFiles(sourceDir, { ignoredDirectories: [".git", "node_modules", "cache", "Cache"] })) {
+    if (!isSafeFileName(path.basename(file.relative))) continue;
+    const destination = assertContained(targetRoot, path.join(destinationDir, file.relative));
+    const relativeSource = path.relative(sourceRoot, file.path);
+    const target = path.resolve(destination);
+    if (relativeSource.startsWith("..") || !target.startsWith(path.resolve(targetRoot) + path.sep)) continue;
+    const ext = path.extname(file.relative).toLowerCase();
+    if (ext === ".json") {
+      try {
+        const json = JSON.parse(fs.readFileSync(file.path, "utf8"));
+        fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(destination, JSON.stringify(rewritePathValues(json, sourceRoot, targetRoot), null, 2), { mode: 0o600 });
+        copied = true;
+        continue;
+      } catch {
+        // Malformed settings remain an installed file; plugin load diagnostics
+        // will report whether that plugin can use them.
+      }
+    }
+    copied = copyFileRegular(file.path, destination) || copied;
+  }
+  return copied;
+}
+
+function readJson(filePath, fallback) {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
+
+function copyObsidianConfig(sourceVault, targetVault, options = {}) {
+  const source = fs.realpathSync(sourceVault);
+  const target = path.resolve(targetVault);
+  const sourceConfig = path.join(source, ".obsidian");
+  const targetConfig = path.join(target, ".obsidian");
+  fs.mkdirSync(targetConfig, { recursive: true, mode: 0o700 });
+  const sourceEnabled = readEnabledPluginIds(source);
+  const corePlugins = readJson(path.join(sourceConfig, "core-plugins.json"), []);
+  const suppressedCore = (Array.isArray(corePlugins) ? corePlugins : []).filter((id) => id === "sync");
+  const safeCore = (Array.isArray(corePlugins) ? corePlugins : []).filter((id) => id !== "sync");
+  const suppressions = {
+    corePlugins: suppressedCore,
+    communityPlugins: sourceEnabled.filter((id) => AUTO_SYNC_PLUGIN_IDS.includes(id)),
+    environment: ["external-network", "external-launches"],
+  };
+  for (const name of CORE_CONFIG_FILES) {
+    const sourceFile = path.join(sourceConfig, name);
+    if (!isRegularFileNoFollow(sourceFile)) continue;
+    let value = readJson(sourceFile, null);
+    if (name === "core-plugins.json") value = safeCore;
+    if (name === "community-plugins.json") value = sourceEnabled.filter((id) => !AUTO_SYNC_PLUGIN_IDS.includes(id));
+    if (value == null) continue;
+    value = rewritePathValues(value, source, target);
+    fs.writeFileSync(path.join(targetConfig, name), JSON.stringify(value, null, 2), { mode: 0o600 });
+  }
+  const sourcePluginDir = path.join(sourceConfig, "plugins");
+  const targetPluginDir = path.join(targetConfig, "plugins");
+  const enabledAfterSuppressions = sourceEnabled.filter((id) => !AUTO_SYNC_PLUGIN_IDS.includes(id));
+  for (const id of enabledAfterSuppressions) {
+    if (!/^[a-z0-9-]+$/iu.test(id)) continue;
+    copyPluginDirectory(path.join(sourcePluginDir, id), path.join(targetPluginDir, id), source, target);
+  }
+  return { sourceEnabled, enabledAfterSuppressions, suppressions };
+}
+
+function installManagedPlugins(vaultRoot, pluginRepoRoot, managedPlugins) {
+  const destinationRoot = path.join(vaultRoot, ".obsidian", "plugins");
+  const installed = [];
+  for (const plugin of managedPlugins) {
+    if (!plugin || !plugin.id) continue;
+    const sourceDir = path.join(pluginRepoRoot, "plugins", plugin.id);
+    const targetDir = path.join(destinationRoot, plugin.id);
+    fs.rmSync(targetDir, { recursive: true, force: true });
+    fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+    for (const name of ["manifest.json", "main.js", "styles.css"]) {
+      const source = path.join(sourceDir, name);
+      if (isRegularFileNoFollow(source)) copyFileRegular(source, path.join(targetDir, name));
+    }
+    const manifest = readJson(path.join(targetDir, "manifest.json"), null);
+    installed.push({ id: plugin.id, version: manifest && manifest.version || plugin.version || null });
+  }
+  return installed;
+}
+
+function configureScenario(vaultRoot, scenario, baselineEnabled, managedIds, retiredIds = RETIRED_BOB_PLUGIN_IDS) {
+  const managed = new Set(managedIds || []);
+  const retired = new Set(retiredIds || []);
+  const excluded = new Set();
+  if (scenario === "without-metadata-menu-and-copy-chips") {
+    excluded.add("metadata-menu");
+    excluded.add("bob-copy-chips");
+  } else if (scenario === "third-party-only") {
+    for (const id of managed) excluded.add(id);
+    for (const id of retired) excluded.add(id);
+  } else if (scenario !== "all-enabled") {
+    throw new Error("unknown profile scenario");
+  }
+  const enabled = [...new Set(baselineEnabled || [])].filter((id) => !excluded.has(id)).sort();
+  const actualExcluded = [...new Set(baselineEnabled || [])].filter((id) => excluded.has(id)).sort();
+  const configPath = path.join(vaultRoot, ".obsidian", "community-plugins.json");
+  const pluginRoot = path.join(vaultRoot, ".obsidian", "plugins");
+  let installedBefore = [];
+  try { installedBefore = fs.readdirSync(pluginRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name); } catch {}
+  fs.writeFileSync(configPath, JSON.stringify(enabled, null, 2), { mode: 0o600 });
+  for (const id of excluded) fs.rmSync(path.join(pluginRoot, id), { recursive: true, force: true });
+  return {
+    id: scenario,
+    enabledPluginIds: enabled,
+    excludedPluginIds: actualExcluded,
+    absentByDesignIds: [...excluded].filter((id) => !(baselineEnabled || []).includes(id)).sort(),
+    retiredInstalledIds: RETIRED_BOB_PLUGIN_IDS.filter((id) => installedBefore.includes(id)),
+    supportedOperations: scenario === "third-party-only" ? ["open_today", "type", "switch_note", "save"] : ["open_today", "walk", "close_task", "type", "switch_note", "save"],
+    unsupportedOperations: scenario === "third-party-only"
+      ? [{ id: "walk", reason: "managed Bob plugins are excluded in the third-party-only control" }, { id: "close_task", reason: "managed Bob plugins are excluded in the third-party-only control" }]
+      : [],
+  };
+}
+
+function missingExpectedPlugins(expectedIds, loadedPlugins) {
+  const loaded = new Map((loadedPlugins || []).filter((item) => item && typeof item.id === "string").map((item) => [item.id, item]));
+  return (expectedIds || []).filter((id) => !loaded.has(id) || loaded.get(id).loaded === false).sort();
+}
+
+function nearestRank(values, p) {
+  if (!Array.isArray(values) || values.length === 0) return null;
+  const sorted = values.filter(Number.isFinite).slice().sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  return sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)];
+}
+
+function percentileSummary(samples) {
+  const values = (samples || []).filter((sample) => Number.isFinite(sample) && sample >= 0).slice().sort((a, b) => a - b);
+  if (!values.length) return { count: 0, minMs: null, medianMs: null, p95Ms: null, definition: "nearest-rank: sorted[ceil(p*n)-1]" };
+  const median = values.length % 2 ? values[(values.length - 1) / 2] : (values[values.length / 2 - 1] + values[values.length / 2]) / 2;
+  return {
+    count: values.length,
+    minMs: roundMs(values[0]),
+    medianMs: roundMs(median),
+    p95Ms: roundMs(nearestRank(values, 0.95)),
+    definition: "nearest-rank: sorted[ceil(p*n)-1]",
+  };
+}
+
+function roundMs(value) {
+  return Number.isFinite(value) ? Math.round(value * 1000) / 1000 : null;
+}
+
+function normalizeScriptUrl(url, knownPluginIds) {
+  const text = typeof url === "string" ? url : "";
+  const segments = text.split(/[\\/]/u);
+  const plugins = [...(knownPluginIds || [])].sort((a, b) => b.length - a.length);
+  for (const id of plugins) {
+    if (segments.includes(id) || text.includes(`plugin:${id}`)) return `plugin:${id}`;
+  }
+  if (!text || text === "native" || text.startsWith("node:internal")) return "unknown";
+  if (/\b(?:garbage collector|v8\.collectGarbage)\b/iu.test(text)) return "gc";
+  if (/\b(?:idle|v8\.platform\.idle)\b/iu.test(text)) return "idle";
+  if (/^(?:app|file):\/\/(?:obsidian\.md\/)?(?:app|main|renderer|preload)(?:\.|\/|$)/iu.test(text) || text.includes("obsidian.md/app")) return "core";
+  if (/^https?:\/\//iu.test(text) || text.startsWith("file://")) return "anonymous:external-or-file";
+  return "unknown";
+}
+
+function attributeCpuProfile(profile, knownPluginIds) {
+  const nodes = new Map(((profile && profile.nodes) || []).map((node) => [node.id, node]));
+  const samples = Array.isArray(profile && profile.samples) ? profile.samples : [];
+  const deltas = Array.isArray(profile && profile.timeDeltas) ? profile.timeDeltas : [];
+  const buckets = new Map(["core", "gc", "idle", "unknown"].map((bucket) => [bucket, { selfTimeMs: 0, samples: 0 }]));
+  const count = Math.min(samples.length, deltas.length);
+  for (let index = 0; index < count; index += 1) {
+    const node = nodes.get(samples[index]);
+    const frame = node && node.callFrame || {};
+    const url = frame.url || "";
+    const fn = frame.functionName || "";
+    let bucket = normalizeScriptUrl(url, knownPluginIds);
+    if (/garbage collector|collectGarbage/iu.test(fn)) bucket = "gc";
+    else if (/^\(idle\)$/u.test(fn)) bucket = "idle";
+    const milliseconds = Math.max(0, Number(deltas[index]) || 0) / 1000;
+    const row = buckets.get(bucket) || { selfTimeMs: 0, samples: 0 };
+    row.selfTimeMs += milliseconds;
+    row.samples += 1;
+    buckets.set(bucket, row);
+  }
+  return [...buckets.entries()].map(([bucket, value]) => ({ bucket, selfTimeMs: roundMs(value.selfTimeMs), samples: value.samples })).sort((a, b) => b.selfTimeMs - a.selfTimeMs || a.bucket.localeCompare(b.bucket));
+}
+
+function sanitizeReport(value, roots = []) {
+  const replacements = (roots || []).filter((root) => typeof root === "string" && root).map((root) => [root, "<private>"]);
+  function visit(item) {
+    if (Array.isArray(item)) return item.map(visit);
+    if (item && typeof item === "object") {
+      const out = {};
+      for (const [key, child] of Object.entries(item)) {
+        const privacyFlag = /(?:Included|Found|Unchanged)$/u.test(key);
+        if (!privacyFlag && /(?:noteText|noteName|noteContent|notePath|absolutePath|privatePath|fileName|rawProfile|screenshot|scriptSource|stack|^errors?$|errorMessage|errorStack|^message$)/iu.test(key)) continue;
+        out[key] = visit(child);
+      }
+      return out;
+    }
+    if (typeof item !== "string") return item;
+    let text = item;
+    for (const [root] of replacements) {
+      if (text === root || text.startsWith(root + path.sep)) return "<private-path>";
+    }
+    for (const [root, replacement] of replacements) text = text.split(root).join(replacement);
+    if (/^(?:\/|[A-Z]:\\|\\\\)/u.test(text)) return "<private-path>";
+    return text;
+  }
+  return visit(value);
+}
+
+function hookLifecycleAccounting(events) {
+  const records = new Map();
+  for (const event of events || []) {
+    if (!event || typeof event.id !== "string") continue;
+    const current = records.get(event.id) || { owner: event.owner || "unknown", kind: event.kind || "unknown", registrations: 0, active: false };
+    if (event.action === "register") {
+      current.registrations += 1;
+      current.active = true;
+    } else if (event.action === "unregister" || event.action === "disconnect" || event.action === "destroy") {
+      current.active = false;
+    }
+    records.set(event.id, current);
+  }
+  const summary = {};
+  for (const record of records.values()) {
+    const owner = summary[record.owner] || (summary[record.owner] = {});
+    const kind = owner[record.kind] || (owner[record.kind] = { registrations: 0, active: 0 });
+    kind.registrations += record.registrations;
+    if (record.active) kind.active += 1;
+  }
+  return summary;
+}
+
+function incompleteInstrumentation(coverage) {
+  const names = ["domListeners", "obsidianEvents", "observers", "editorExtensions", "viewPluginFactory", "longTasks"];
+  return names.filter((name) => !coverage || coverage[name] !== true);
+}
+
+function hashFiles(root, predicate = () => true) {
+  const hash = crypto.createHash("sha256");
+  const files = walkRegularFiles(root).filter((file) => predicate(file.relative)).sort((a, b) => a.relative.localeCompare(b.relative));
+  for (const file of files) {
+    hash.update(file.relative.replaceAll(path.sep, "/"));
+    hash.update("\0");
+    hash.update(fs.readFileSync(file.path));
+    hash.update("\0");
+  }
+  return { sha256: hash.digest("hex"), fileCount: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0) };
+}
+
+function fixtureSummary(vaultRoot) {
+  const files = walkRegularFiles(vaultRoot).filter((file) => /\.md$/iu.test(file.relative));
+  const fingerprint = hashFiles(vaultRoot, (relative) => /\.md$/iu.test(relative));
+  let taskRows = 0;
+  let ledgerSections = 0;
+  for (const file of files) {
+    const text = fs.readFileSync(file.path, "utf8");
+    taskRows += (text.match(/^\s*- \[[ xX]\]/gmu) || []).length;
+    ledgerSections += (text.match(/^##? .*?(?:Ledger|Events|Pomodoros)/gimu) || []).length;
+  }
+  return { markdownFiles: files.length, taskRows, ledgerSections, markdownBytes: fingerprint.bytes, fingerprint: fingerprint.sha256 };
+}
+
+function probeTaskLine(index) {
+  return `- [ ] #task #gtd #pre ${PROBE_MARKER} ${index} ^bobperf-probe-${index}`;
+}
+
+function closeTaskLine() {
+  return `- [ ] #task ${CLOSE_MARKER} ^bobperf-close`;
+}
+
+function findTasksPluginSource(overrideDir) {
+  const configured = overrideDir || process.env.BOB_OBSIDIAN_PERF_TASKS_PLUGIN_DIR;
+  const candidates = configured
+    ? [path.resolve(configured)]
+    : [path.join(os.homedir(), "bob", ".obsidian", "plugins", TASKS_PLUGIN_ID)];
+  for (const candidate of candidates) {
+    if (isRegularFileNoFollow(path.join(candidate, "main.js")) && isRegularFileNoFollow(path.join(candidate, "manifest.json"))) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function installTasksPlugin(vaultRoot, overrideDir) {
+  const source = findTasksPluginSource(overrideDir);
+  if (!source) return false;
+  const targetDir = path.join(vaultRoot, ".obsidian", "plugins", TASKS_PLUGIN_ID);
+  fs.rmSync(targetDir, { recursive: true, force: true });
+  fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+  for (const name of ["manifest.json", "main.js", "styles.css"]) {
+    const sourceFile = path.join(source, name);
+    if (isRegularFileNoFollow(sourceFile)) copyFileRegular(sourceFile, path.join(targetDir, name));
+  }
+  fs.writeFileSync(path.join(targetDir, "data.json"), JSON.stringify(TASKS_FIXTURE_DATA, null, 2), { mode: 0o600 });
+  return fs.existsSync(path.join(targetDir, "main.js")) && fs.existsSync(path.join(targetDir, "manifest.json"));
+}
+
+function writeSyntheticVault(vaultRoot, managedPlugins = [], options = {}) {
+  fs.mkdirSync(vaultRoot, { recursive: true, mode: 0o700 });
+  const date = new Date();
+  const year = String(date.getFullYear());
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const dailyPath = `${year}/${year}${month}${day}.md`;
+  const tasks = [...Array.from({ length: 6 }, (_, index) => probeTaskLine(index + 1)), closeTaskLine()];
+  const content = ["---", "parent: profiler-other.md", "---", "", `# ${year}-${month}-${day}`, "", "## Tasks", ...tasks, "", "Bob profiler typing anchor.", "", "## Events", "", "## Pomodoros", "", "## Notes", "Synthetic profiler fixture.", ""].join("\n");
+  const daily = path.join(vaultRoot, dailyPath);
+  fs.mkdirSync(path.dirname(daily), { recursive: true });
+  fs.writeFileSync(daily, content, { mode: 0o600 });
+  fs.writeFileSync(path.join(vaultRoot, "profiler-other.md"), "---\nparent: profiler-other.md\n---\n\n# Profiler switch target\n\n", { mode: 0o600 });
+  const config = path.join(vaultRoot, ".obsidian");
+  fs.mkdirSync(config, { recursive: true, mode: 0o700 });
+  const tasksPlugin = installTasksPlugin(vaultRoot, options.tasksPluginDir);
+  const enabled = [...managedPlugins.map((plugin) => plugin.id), ...(tasksPlugin ? [TASKS_PLUGIN_ID] : [])].sort();
+  fs.writeFileSync(path.join(config, "community-plugins.json"), JSON.stringify(enabled, null, 2), { mode: 0o600 });
+  fs.writeFileSync(path.join(config, "core-plugins.json"), JSON.stringify(["command-palette", "daily-notes", "file-explorer", "switcher"], null, 2), { mode: 0o600 });
+  fs.writeFileSync(path.join(config, "app.json"), JSON.stringify({ livePreview: true, vimMode: true }, null, 2), { mode: 0o600 });
+  fs.writeFileSync(path.join(config, "hotkeys.json"), JSON.stringify({
+    "bob-navigation-hotkeys:jump-to-next-due-task": [{ modifiers: ["Mod", "Alt"], key: "J" }],
+  }, null, 2), { mode: 0o600 });
+  return { dailyPath, otherPath: "profiler-other.md", taskCount: tasks.length, tasksPlugin };
+}
+
+module.exports = {
+  AUTO_SYNC_PLUGIN_IDS,
+  CORE_CONFIG_FILES,
+  CLOSE_MARKER,
+  PROBE_MARKER,
+  RETIRED_BOB_PLUGIN_IDS,
+  SCENARIO_NAMES,
+  TASKS_PLUGIN_ID,
+  assertContained,
+  attributeCpuProfile,
+  configureScenario,
+  copyMarkdownTree,
+  copyObsidianConfig,
+  findTasksPluginSource,
+  fixtureSummary,
+  hookLifecycleAccounting,
+  hashFiles,
+  incompleteInstrumentation,
+  installManagedPlugins,
+  installTasksPlugin,
+  missingExpectedPlugins,
+  normalizeScriptUrl,
+  percentileSummary,
+  closeTaskLine,
+  probeTaskLine,
+  readEnabledPluginIds,
+  rewritePathValues,
+  sanitizeReport,
+  walkRegularFiles,
+  writeSyntheticVault,
+};

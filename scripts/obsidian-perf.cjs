@@ -1,0 +1,1399 @@
+#!/usr/bin/env node
+"use strict";
+
+const { spawn, spawnSync } = require("node:child_process");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { CdpClient, freePort, seedProfileVault } = require("./obsidian-startup-smoke.cjs");
+const support = require("./obsidian-perf-support.cjs");
+const { earlyInjectionScript } = require("./obsidian-perf-instrumentation.cjs");
+
+const repoRoot = path.resolve(__dirname, "..");
+const STARTUP_TIMEOUT_MS = 120_000;
+const PLUGIN_TIMEOUT_MS = 45_000;
+const CDP_TIMEOUT_MS = 10_000;
+const GESTURE_TIMEOUT_MS = 8_000;
+const OVERALL_TIMEOUT_MS = 15 * 60_000;
+const IDLE_WINDOW_MS = 1_000;
+const WALK_PRESSES = 3;
+const FIXED_SENTENCE = "Bob profiler fixed sentence.";
+const PROBE_MARKER = support.PROBE_MARKER;
+const REVIEW_QUEUE_MIN = WALK_PRESSES + 1;
+const PRIVATE_TEMP_PREFIX = "bob-obsidian-perf-";
+const CHROME_UNIX_SOCKET_LIMIT = 107;
+const SCENARIO_DIR_NAMES = Object.freeze({
+  "all-enabled": "s1",
+  "without-metadata-menu-and-copy-chips": "s2",
+  "third-party-only": "s3",
+});
+const activeProcesses = new Set();
+let interrupted = null;
+
+const HELP_TEXT = [
+  "Usage: node [--experimental-websocket] scripts/obsidian-perf.cjs [OPTIONS]",
+  "",
+  "Measure real Obsidian editor gestures in an isolated, network-disabled scratch vault.",
+  "The source vault is copied read-only; private copies, profiles, and CPU data are deleted.",
+  "",
+  "Options (alphabetical):",
+  "  -b, --bob-binary PATH       Bob executable (default: bob from PATH)",
+  "  -e, --executable PATH       Obsidian Electron executable (default: /snap/bin/obsidian)",
+  "  -h, --help                  Print this help and exit",
+  "  -o, --output PATH           Sanitized JSON report (Markdown summary uses the same stem)",
+  "  -r, --runs N                Measured repetitions per supported operation (default: 10; minimum: 1)",
+  "  -s, --scenario NAME         Run one scenario; default runs the full three-scenario matrix",
+  "  -v, --vault PATH            Source Obsidian vault (required; copied, never opened directly)",
+  "  -w, --warmups N             Warmup repetitions before measured samples (default: 3)",
+  "",
+  `Scenarios: ${support.SCENARIO_NAMES.join(", ")}`,
+  "The full matrix requires 10 or more measured repetitions for percentile evidence.",
+  "Node 22+ has WebSocket enabled by default. Node 20 requires --experimental-websocket.",
+  "Run under an independent Xvfb display, for example: xvfb-run -a node --experimental-websocket scripts/obsidian-perf.cjs -v ~/bob -o /tmp/obsidian-perf.json",
+].join("\n");
+
+function parseArgs(argv) {
+  const args = { bobBinary: null, executable: null, help: false, output: null, runs: 10, scenario: null, vault: null, warmups: 3 };
+  const list = Array.isArray(argv) ? argv : [];
+  for (let index = 0; index < list.length; index += 1) {
+    const token = list[index];
+    const readValue = (name) => {
+      const value = list[++index];
+      if (!value || value.startsWith("-")) throw new Error(`${name} requires a value`);
+      return value;
+    };
+    if (token === "-b" || token === "--bob-binary") args.bobBinary = readValue("--bob-binary");
+    else if (token === "-e" || token === "--executable") args.executable = readValue("--executable");
+    else if (token === "-h" || token === "--help") args.help = true;
+    else if (token === "-o" || token === "--output") args.output = readValue("--output");
+    else if (token === "-r" || token === "--runs") args.runs = parsePositiveInteger(readValue("--runs"), "--runs");
+    else if (token === "-s" || token === "--scenario") args.scenario = readValue("--scenario");
+    else if (token === "-v" || token === "--vault") args.vault = readValue("--vault");
+    else if (token === "-w" || token === "--warmups") args.warmups = parseNonnegativeInteger(readValue("--warmups"), "--warmups");
+    else throw new Error(`unknown option ${token}`);
+  }
+  if (args.scenario && !support.SCENARIO_NAMES.includes(args.scenario)) throw new Error("--scenario must be one of the listed scenario names");
+  if (!args.help && !args.vault) throw new Error("--vault is required");
+  return args;
+}
+
+function parsePositiveInteger(text, name) {
+  if (!/^\d+$/u.test(text) || Number(text) < 1 || !Number.isSafeInteger(Number(text))) throw new Error(`${name} must be a positive integer`);
+  return Number(text);
+}
+
+function parseNonnegativeInteger(text, name) {
+  if (!/^\d+$/u.test(text) || !Number.isSafeInteger(Number(text))) throw new Error(`${name} must be a nonnegative integer`);
+  return Number(text);
+}
+
+function fail(message, code = 1) {
+  const error = new Error(message);
+  error.exitCode = code;
+  throw error;
+}
+
+function executableFor(override) {
+  const candidates = [override, "/snap/bin/obsidian"].filter(Boolean);
+  for (const candidate of candidates) {
+    try { fs.accessSync(candidate, fs.constants.X_OK); return path.resolve(candidate); } catch {}
+  }
+  return path.resolve(candidates[0] || "/snap/bin/obsidian");
+}
+
+function findBobBinary(override) {
+  if (override) return path.resolve(override);
+  const candidates = ["/home/bryan/.cargo/bin/bob", "/usr/local/bin/bob", "/usr/bin/bob"];
+  for (const candidate of candidates) {
+    try { fs.accessSync(candidate, fs.constants.X_OK); return candidate; } catch {}
+  }
+  for (const directory of String(process.env.PATH || "").split(path.delimiter)) {
+    const candidate = path.join(directory, "bob");
+    try { fs.accessSync(candidate, fs.constants.X_OK); return candidate; } catch {}
+  }
+  return "bob";
+}
+
+function readManagedPlugins() {
+  const pluginsDir = path.join(repoRoot, "plugins");
+  const result = [];
+  for (const entry of fs.readdirSync(pluginsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const pluginDir = path.join(pluginsDir, entry.name);
+    let manifest;
+    try { manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, "manifest.json"), "utf8")); } catch { continue; }
+    if (!manifest || typeof manifest.id !== "string" || typeof manifest.version !== "string") continue;
+    const hash = (name) => {
+      try { return crypto.createHash("sha256").update(fs.readFileSync(path.join(pluginDir, name))).digest("hex"); } catch { return null; }
+    };
+    result.push({
+      id: manifest.id,
+      folder: entry.name,
+      version: manifest.version,
+      sourceHashes: { manifest: hash("manifest.json"), main: hash("main.js"), styles: hash("styles.css") },
+    });
+  }
+  return result.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function sourceSha() {
+  const result = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8", timeout: 5000 });
+  return result.status === 0 ? result.stdout.trim() : "unknown";
+}
+
+function sourceDirty() {
+  const result = spawnSync("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--no-optional-locks"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    timeout: 5000,
+    env: { PATH: process.env.PATH || "/usr/bin:/bin", HOME: process.env.HOME, GIT_OPTIONAL_LOCKS: "0" },
+  });
+  return result.status !== 0 || Boolean(result.stdout.trim());
+}
+
+function inputFingerprint(vault) {
+  return support.hashFiles(vault, (relative) => /\.md$/iu.test(relative) || relative.startsWith(`.obsidian${path.sep}`));
+}
+
+function probeObsidian(executable) {
+  try { fs.accessSync(executable, fs.constants.X_OK); } catch { return { ok: false, kind: "missing-executable" }; }
+  const result = spawnSync(executable, ["--help"], { encoding: "utf8", timeout: 20_000, maxBuffer: 1024 * 1024 });
+  const combined = `${result.stdout || ""}\n${result.stderr || ""}`;
+  if (/unable to find Obsidian/i.test(combined)) return { ok: false, kind: "cli-shim" };
+  return { ok: true };
+}
+
+function checkPrerequisites(args) {
+  if (typeof globalThis.WebSocket !== "function") {
+    const nodeMajor = Number(process.versions.node.split(".")[0]);
+    fail(nodeMajor === 20
+      ? "Node 20 needs the WebSocket flag: rerun with node --experimental-websocket scripts/obsidian-perf.cjs"
+      : "the CDP WebSocket API is unavailable in this Node runtime", 2);
+  }
+  if (!process.env.DISPLAY) fail("no X display; run the profiler under an independent Xvfb display", 2);
+  if (!process.env.BOB_OBSIDIAN_PERF_SANDBOXED) {
+    const bubble = spawnSync("bwrap", ["--ro-bind", "/", "/", "--unshare-net", "--", "true"], { encoding: "utf8", timeout: 10_000 });
+    if (bubble.status !== 0) fail("bubblewrap with a private network namespace is required for scratch isolation", 2);
+  }
+  try { fs.accessSync(args.executable, fs.constants.X_OK); } catch { fail("Obsidian Electron executable is unavailable", 2); }
+  try { fs.accessSync(args.bobBinary, fs.constants.X_OK); } catch { fail("selected Bob executable is unavailable", 2); }
+}
+
+function temporaryFileFor(output) {
+  const absolute = path.resolve(output);
+  fs.mkdirSync(path.dirname(absolute), { recursive: true });
+  const temp = path.join(os.tmpdir(), `.bob-obsidian-perf-${crypto.randomBytes(6).toString("hex")}-${path.basename(absolute)}.tmp`);
+  fs.writeFileSync(temp, "", { mode: 0o600, flag: "wx" });
+  return { absolute, temp };
+}
+
+function ancestorsBelow(pathValue, root) {
+  const base = path.resolve(root);
+  const target = path.resolve(pathValue);
+  if (target === base || !target.startsWith(base + path.sep)) return [];
+  const relative = path.relative(base, path.dirname(target));
+  const parts = relative ? relative.split(path.sep) : [];
+  const out = [];
+  let current = base;
+  for (const part of parts) { current = path.join(current, part); out.push(current); }
+  return out;
+}
+
+function scenarioDirName(scenarioId) {
+  return SCENARIO_DIR_NAMES[scenarioId] || "s0";
+}
+
+function privateTempParent() {
+  const sample = (parent) => chromeProfileSocketPath(path.join(parent, `${PRIVATE_TEMP_PREFIX}XXXXXX`), "without-metadata-menu-and-copy-chips");
+  const candidates = [];
+  for (const dir of ["/tmp", os.tmpdir()]) {
+    const resolved = path.resolve(dir);
+    if (!candidates.includes(resolved)) candidates.push(resolved);
+  }
+  for (const parent of candidates) {
+    try {
+      fs.accessSync(parent, fs.constants.W_OK);
+      if (sample(parent).length <= CHROME_UNIX_SOCKET_LIMIT) return parent;
+    } catch {}
+  }
+  return candidates[0] || os.tmpdir();
+}
+
+function chromeProfileSocketPath(root, scenarioId = "all-enabled") {
+  return path.join(root, "scenarios", scenarioDirName(scenarioId), "profile", "scoped_dirXXXXXX", "SingletonSocket");
+}
+
+function spawnEnvironment(env) {
+  const out = {};
+  for (const [key, value] of Object.entries(env || {})) {
+    if (value == null) continue;
+    out[key] = String(value);
+  }
+  return out;
+}
+
+function stageXauthority(root) {
+  const candidates = [process.env.XAUTHORITY, path.join(os.homedir(), ".Xauthority")].filter(Boolean);
+  for (const source of candidates) {
+    try {
+      if (!fs.existsSync(source) || !fs.statSync(source).isFile()) continue;
+      const dest = path.join(root, "xdg", "runtime", "Xauthority");
+      fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+      fs.copyFileSync(source, dest);
+      fs.chmodSync(dest, 0o600);
+      return dest;
+    } catch {}
+  }
+  return null;
+}
+
+function sandboxArguments(root, sourceVault, outputFiles, bobBinary, xauthority) {
+  const home = os.homedir();
+  const args = ["--die-with-parent", "--new-session", "--unshare-net", "--ro-bind", "/", "/", "--dev", "/dev", "--tmpfs", "/dev/shm", "--tmpfs", home];
+  const dirs = new Set();
+  for (const target of [repoRoot, sourceVault]) {
+    for (const dir of ancestorsBelow(target, home)) dirs.add(dir);
+    if (path.resolve(target).startsWith(path.resolve(home) + path.sep)) dirs.add(path.resolve(target));
+  }
+  for (const dir of [...dirs].sort((a, b) => a.length - b.length)) args.push("--dir", dir);
+  args.push("--ro-bind", repoRoot, repoRoot);
+  args.push("--ro-bind", sourceVault, sourceVault);
+  args.push("--bind", root, root);
+  for (const output of outputFiles) args.push("--bind", output.temp, output.temp);
+  args.push("--chdir", repoRoot, "--clearenv");
+  const env = {
+    BOB_OBSIDIAN_PERF_SANDBOXED: "1",
+    BOB_OBSIDIAN_PERF_ROOT: root,
+    BOB_OBSIDIAN_PERF_BOB_SOURCE: bobBinary,
+    BOB_OBSIDIAN_PERF_JSON_TMP: outputFiles[0].temp,
+    BOB_OBSIDIAN_PERF_MARKDOWN_TMP: outputFiles[1].temp,
+    HOME: path.join(root, "home"),
+    XDG_CONFIG_HOME: path.join(root, "xdg", "config"),
+    XDG_CACHE_HOME: path.join(root, "xdg", "cache"),
+    XDG_DATA_HOME: path.join(root, "xdg", "data"),
+    XDG_STATE_HOME: path.join(root, "xdg", "state"),
+    XDG_RUNTIME_DIR: path.join(root, "xdg", "runtime"),
+    TMPDIR: path.join(root, "tmp"),
+    PATH: `${path.join(root, "home", ".cargo", "bin")}:${path.join(root, "bin")}:` + "/usr/local/bin:/usr/bin:/bin",
+    LANG: process.env.LANG || "C.UTF-8",
+    DISPLAY: process.env.DISPLAY || "",
+    XAUTHORITY: xauthority || "",
+  };
+  for (const [key, value] of Object.entries(env)) if (value) args.push("--setenv", key, value);
+  args.push("--", path.join(root, "bin", "node"), ...process.execArgv, path.join(repoRoot, "scripts", "obsidian-perf.cjs"), ...process.argv.slice(2));
+  return args;
+}
+
+function allowedPrivateRootParents() {
+  const parents = [path.resolve("/tmp"), path.resolve(os.tmpdir())];
+  return [...new Set(parents)];
+}
+
+function isAllowedPrivateRoot(absolute) {
+  if (!path.basename(absolute).startsWith(PRIVATE_TEMP_PREFIX)) return false;
+  const parent = path.dirname(absolute);
+  if (allowedPrivateRootParents().includes(parent)) return true;
+  const configured = process.env.BOB_OBSIDIAN_PERF_ROOT && path.resolve(process.env.BOB_OBSIDIAN_PERF_ROOT);
+  return Boolean(configured && configured === absolute);
+}
+
+function ensurePrivateRoot() {
+  const existing = process.env.BOB_OBSIDIAN_PERF_ROOT;
+  if (existing) return path.resolve(existing);
+  const root = fs.mkdtempSync(path.join(privateTempParent(), PRIVATE_TEMP_PREFIX));
+  fs.chmodSync(root, 0o700);
+  fs.writeFileSync(path.join(root, ".bob-obsidian-perf-owned"), "1\n", { mode: 0o600, flag: "wx" });
+  return root;
+}
+
+function cleanupOwnedRoot(root) {
+  if (!root) return null;
+  const absolute = path.resolve(root);
+  if (!isAllowedPrivateRoot(absolute)) return "refused unowned private-root cleanup";
+  if (!fs.existsSync(absolute)) return null;
+  if (!fs.existsSync(path.join(absolute, ".bob-obsidian-perf-owned"))) return "private-root ownership marker is missing";
+  try { fs.rmSync(absolute, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); return null; }
+  catch { return "could not remove private scratch root"; }
+}
+
+function copyBobIntoPrivateHome(root, sourceBinary) {
+  const destination = path.join(root, "home", ".cargo", "bin", "bob");
+  fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
+  fs.copyFileSync(sourceBinary, destination);
+  fs.chmodSync(destination, 0o700);
+  return destination;
+}
+
+function copyNodeIntoPrivateRoot(root) {
+  const destination = path.join(root, "bin", "node");
+  fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
+  fs.copyFileSync(process.execPath, destination);
+  fs.chmodSync(destination, 0o700);
+  return destination;
+}
+
+function publishOutput(temp, target) {
+  const absolute = path.resolve(target);
+  const sibling = path.join(path.dirname(absolute), `.${path.basename(absolute)}.${crypto.randomBytes(6).toString("hex")}.tmp`);
+  fs.copyFileSync(temp, sibling);
+  fs.chmodSync(sibling, 0o600);
+  fs.renameSync(sibling, absolute);
+  fs.rmSync(temp, { force: true });
+}
+
+async function enterSandbox(args, root, outputFiles) {
+  const sourceVault = fs.realpathSync(args.vault);
+  const privateBob = copyBobIntoPrivateHome(root, args.bobBinary);
+  copyNodeIntoPrivateRoot(root);
+  const xauthority = stageXauthority(root);
+  const sandbox = spawn("bwrap", sandboxArguments(root, sourceVault, outputFiles, privateBob, xauthority), {
+    cwd: repoRoot,
+    detached: true,
+    stdio: "inherit",
+  });
+  activeProcesses.add(sandbox);
+  let timeout;
+  const outcome = await new Promise((resolve, reject) => {
+    timeout = setTimeout(async () => {
+      await stopOwnedProcess(sandbox);
+      reject(new Error("total profiler run exceeded its 15 minute bound"));
+    }, OVERALL_TIMEOUT_MS + 30_000);
+    sandbox.once("error", reject);
+    sandbox.once("close", (code, signal) => resolve({ code, signal }));
+  }).finally(() => clearTimeout(timeout));
+  activeProcesses.delete(sandbox);
+  if (outcome.code !== 0) throw new Error("isolated profiler process failed");
+  for (const output of outputFiles) {
+    if (!fs.existsSync(output.temp) || fs.statSync(output.temp).size === 0) throw new Error("isolated profiler did not produce sanitized report files");
+    publishOutput(output.temp, output.absolute);
+  }
+}
+
+function managedSourceCounts(plugins) {
+  const output = {};
+  const patterns = {
+    domListenerCallSites: /\b(?:registerDomEvent|addEventListener)\s*\(/gu,
+    eventCallSites: /\b(?:registerEvent|\.on)\s*\(/gu,
+    observerCallSites: /\b(?:new\s+(?:Mutation|Intersection|Resize|Performance)Observer|\.observe\s*\()/gu,
+    editorExtensionCallSites: /\b(?:registerEditorExtension|ViewPlugin\.(?:fromClass|define))\s*\(/gu,
+  };
+  for (const plugin of plugins) {
+    let text = "";
+    try { text = fs.readFileSync(path.join(repoRoot, "plugins", plugin.folder, "main.js"), "utf8"); } catch {}
+    const counts = {};
+    for (const [name, pattern] of Object.entries(patterns)) counts[name] = [...text.matchAll(pattern)].length;
+    output[plugin.id] = counts;
+  }
+  return { method: "literal call-site matches in current managed main.js bundles; static diagnostics only", byPlugin: output };
+}
+
+function pluginManifest(vaultRoot, id) {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(vaultRoot, ".obsidian", "plugins", id, "manifest.json"), "utf8"));
+    return { id, version: typeof manifest.version === "string" ? manifest.version : null };
+  } catch { return { id, version: null }; }
+}
+
+function readPluginScenario(vaultRoot, setup, scenarioId) {
+  const managed = readManagedPlugins();
+  const managedIds = managed.map((plugin) => plugin.id);
+  if (scenarioId !== "third-party-only") support.installManagedPlugins(vaultRoot, repoRoot, managed);
+  const scenario = support.configureScenario(vaultRoot, scenarioId, setup.enabledAfterSuppressions, managedIds);
+  scenario.installedPlugins = [];
+  for (const id of fs.readdirSync(path.join(vaultRoot, ".obsidian", "plugins"), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()) {
+    scenario.installedPlugins.push(pluginManifest(vaultRoot, id));
+  }
+  scenario.expectedPluginIds = scenario.enabledPluginIds;
+  scenario.managedPluginsInstalled = scenarioId !== "third-party-only" ? managedIds.filter((id) => fs.existsSync(path.join(vaultRoot, ".obsidian", "plugins", id, "manifest.json"))) : [];
+  return { scenario, managed, managedIds };
+}
+
+function ensureProbeContent(vaultRoot) {
+  const now = new Date();
+  const year = String(now.getFullYear());
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  const dailyNote = `${year}/${year}${month}${day}.md`;
+  const dailyPath = path.join(vaultRoot, dailyNote);
+  fs.mkdirSync(path.dirname(dailyPath), { recursive: true, mode: 0o700 });
+  const sourceDailyNoteFound = fs.existsSync(dailyPath);
+  if (!fs.existsSync(dailyPath)) fs.writeFileSync(dailyPath, `---\nparent: profiler-other.md\n---\n\n# ${year}-${month}-${day}\n\n`, { mode: 0o600 });
+  let content = fs.readFileSync(dailyPath, "utf8");
+  let rowsAdded = 0;
+  if (!content.includes(support.probeTaskLine(1))) {
+    const rows = ["", "## Bob profiler scratch probes", ""];
+    for (let index = 1; index <= 6; index += 1) rows.push(support.probeTaskLine(index));
+    rows.push(support.closeTaskLine(), "", "Bob profiler typing anchor.", "");
+    content += `${content.endsWith("\n") ? "" : "\n"}${rows.join("\n")}`;
+    fs.writeFileSync(dailyPath, content, { mode: 0o600 });
+    rowsAdded = 7;
+  } else if (!content.includes(support.closeTaskLine()) && !content.includes(support.CLOSE_MARKER)) {
+    content += `${content.endsWith("\n") ? "" : "\n"}${support.closeTaskLine()}\n`;
+    fs.writeFileSync(dailyPath, content, { mode: 0o600 });
+    rowsAdded = 1;
+  }
+  const otherNote = "profiler-other.md";
+  const otherPath = path.join(vaultRoot, otherNote);
+  if (!fs.existsSync(otherPath)) fs.writeFileSync(otherPath, "---\nparent: profiler-other.md\n---\n\n# Bob profiler switch target\n\n", { mode: 0o600 });
+  return { dailyNote, otherNote, rowsAdded, sourceDailyNoteFound };
+}
+
+function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+
+async function selectOwnedTarget(port, expectedVault, shouldStop) {
+  const deadline = Date.now() + 45_000;
+  const probe = `(() => { try { const a=window.app; const v=a&&a.vault; return v&&v.adapter&&v.adapter.basePath || null; } catch { return null; } })()`;
+  let observedWrongVault = false;
+  while (Date.now() < deadline) {
+    if (shouldStop && shouldStop()) throw new Error("Obsidian process exited before its private vault opened");
+    let targets = [];
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+      if (response.ok) targets = await response.json();
+    } catch {}
+    for (const target of targets.filter((entry) => entry && entry.type === "page" && entry.webSocketDebuggerUrl)) {
+      let client = null;
+      try {
+        client = await CdpClient.connect(target.webSocketDebuggerUrl, 5000);
+        const reported = await client.evaluate(probe, 5000);
+        if (reported && path.resolve(reported) === path.resolve(expectedVault)) return target;
+        if (reported) observedWrongVault = true;
+      } catch {} finally { if (client) client.close(); }
+    }
+    await sleep(250);
+  }
+  throw new Error(observedWrongVault ? "Obsidian renderer did not resolve the owned private vault" : "owned Obsidian CDP target was not ready");
+}
+
+function safeChildEnvironment(root, vault) {
+  const home = path.join(root, "home");
+  const xdg = path.join(root, "xdg");
+  for (const dir of [home, path.join(home, ".cargo", "bin"), path.join(root, "bin"), path.join(xdg, "config"), path.join(xdg, "cache"), path.join(xdg, "data"), path.join(xdg, "state"), path.join(xdg, "runtime"), path.join(root, "tmp")]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const copiedBob = path.join(home, ".cargo", "bin", "bob");
+  try { fs.copyFileSync(process.env.BOB_OBSIDIAN_PERF_BOB_SOURCE, copiedBob); fs.chmodSync(copiedBob, 0o700); } catch { throw new Error("selected Bob executable could not be copied into private HOME"); }
+  const bobConfig = path.join(xdg, "config", "bob", "config.yml");
+  fs.mkdirSync(path.dirname(bobConfig), { recursive: true, mode: 0o700 });
+  if (!fs.existsSync(bobConfig)) fs.writeFileSync(bobConfig, "{}\n", { mode: 0o600 });
+  const stub = "#!/bin/sh\nexit 0\n";
+  for (const command of ["xdg-open", "gio", "sensible-browser", "firefox", "chromium", "google-chrome"]) {
+    const file = path.join(root, "bin", command);
+    fs.writeFileSync(file, stub, { mode: 0o700 });
+    fs.chmodSync(file, 0o700);
+  }
+  return {
+    HOME: home,
+    XDG_CONFIG_HOME: path.join(xdg, "config"),
+    XDG_CACHE_HOME: path.join(xdg, "cache"),
+    XDG_DATA_HOME: path.join(xdg, "data"),
+    XDG_STATE_HOME: path.join(xdg, "state"),
+    XDG_RUNTIME_DIR: path.join(xdg, "runtime"),
+    TMPDIR: path.join(root, "tmp"),
+    PATH: `${path.join(root, "bin")}:${path.join(home, ".cargo", "bin")}:${path.join(root, "home", ".cargo", "bin")}:` + "/usr/local/bin:/usr/bin:/bin",
+    BOB_DIR: vault,
+    BOB_CONFIG_FILE: path.join(xdg, "config", "bob", "config.yml"),
+    DISPLAY: process.env.DISPLAY,
+    XAUTHORITY: process.env.XAUTHORITY || undefined,
+    LANG: process.env.LANG || "C.UTF-8",
+    ELECTRON_RUN_AS_NODE: undefined,
+    DBUS_SESSION_BUS_ADDRESS: undefined,
+    SSH_AUTH_SOCK: undefined,
+    GPG_AGENT_INFO: undefined,
+    NO_PROXY: "*",
+    no_proxy: "*",
+  };
+}
+
+function cpuProfileStart(client) { return client.call("Profiler.start", {}, CDP_TIMEOUT_MS); }
+
+async function cpuProfileStop(client, scenario, window) {
+  const response = await client.call("Profiler.stop", {}, CDP_TIMEOUT_MS);
+  return {
+    scenario,
+    window,
+    attribution: support.attributeCpuProfile(response.profile, readManagedPlugins().map((plugin) => plugin.id)),
+    sampleCount: (response.profile && response.profile.samples || []).length,
+  };
+}
+
+async function evaluate(client, expression, timeout = CDP_TIMEOUT_MS) {
+  return client.evaluate(expression, timeout);
+}
+
+function modifiers({ ctrl = false, shift = false, alt = false, meta = false } = {}) {
+  return (alt ? 1 : 0) | (ctrl ? 2 : 0) | (meta ? 4 : 0) | (shift ? 8 : 0);
+}
+
+async function sendKey(client, key, code, modifierBits = 0, text = undefined) {
+  const params = { key, code, modifiers: modifierBits, windowsVirtualKeyCode: key.length === 1 ? key.toUpperCase().charCodeAt(0) : undefined, nativeVirtualKeyCode: key.length === 1 ? key.toUpperCase().charCodeAt(0) : undefined };
+  if (text != null) params.text = text;
+  await client.call("Input.dispatchKeyEvent", { type: "keyDown", ...params }, CDP_TIMEOUT_MS);
+  await client.call("Input.dispatchKeyEvent", { type: "keyUp", ...params }, CDP_TIMEOUT_MS);
+}
+
+async function typeText(client, text) {
+  await client.call("Input.insertText", { text }, CDP_TIMEOUT_MS);
+}
+
+async function chord(client, key, code, mods = { ctrl: true }) {
+  await sendKey(client, key, code, modifiers(mods));
+}
+
+async function waitFor(client, expression, label, timeout = GESTURE_TIMEOUT_MS) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (interrupted) throw new Error(`profile interrupted by ${interrupted}`);
+    try { if (await evaluate(client, expression, 3000)) return; } catch {}
+    await sleep(100);
+  }
+  let snapshot = "unavailable";
+  try {
+    snapshot = await evaluate(client, `JSON.stringify({bobPerf:Boolean(window.__bobPerf),app:Boolean(window.app),vault:Boolean(window.app&&window.app.vault),workspace:Boolean(window.app&&window.app.workspace),href:String(location&&location.href||"")})`, 3000);
+  } catch {}
+  throw new Error(`${label} postcondition failed ${snapshot}`);
+}
+
+function editorFocusedExpression() {
+  return `Boolean(document.querySelector(".workspace-leaf.mod-active .cm-editor.cm-focused") || document.querySelector(".cm-editor.cm-focused") || (document.activeElement && document.activeElement.closest && document.activeElement.closest(".cm-editor")))`;
+}
+
+async function editorFocusSnapshot(client) {
+  try {
+    return await evaluate(client, `JSON.stringify((() => {
+      const ae=document.activeElement;
+      const a=window.app;
+      const leaf=a&&a.workspace&&a.workspace.activeLeaf;
+      const view=leaf&&leaf.view;
+      const file=a&&a.workspace&&a.workspace.getActiveFile&&a.workspace.getActiveFile();
+      return {
+        title:String(document.title||""),
+        active:ae?{tag:ae.tagName,className:String(ae.className||"").slice(0,120),id:ae.id||""}:null,
+        modals:document.querySelectorAll(".modal-container,.prompt").length,
+        cm:[...document.querySelectorAll(".cm-editor")].slice(0,6).map((el)=>{const r=el.getBoundingClientRect();return {className:String(el.className||"").slice(0,80),w:Math.round(r.width),h:Math.round(r.height),focused:el.classList.contains("cm-focused")};}),
+        viewType:view&&view.getViewType&&view.getViewType(),
+        file:file&&file.path||null,
+        bodyClass:String(document.body.className||"").slice(0,160)
+      };
+    })())`);
+  } catch {
+    return "unavailable";
+  }
+}
+
+async function dismissOverlays(client) {
+  await sendKey(client, "Escape", "Escape");
+  await evaluate(client, `(() => { for (const el of document.querySelectorAll(".modal-container, .prompt, .suggestion-container, .notice")) { try { el.remove(); } catch {} } })()`);
+}
+
+async function focusEditor(client) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await evaluate(client, `(() => {
+      const a=window.app;
+      const commands=a&&a.commands;
+      if(commands&&typeof commands.executeCommandById==="function") commands.executeCommandById("editor:focus");
+      const editor=a&&a.workspace&&a.workspace.activeEditor&&a.workspace.activeEditor.editor;
+      if(editor&&typeof editor.focus==="function") editor.focus();
+      const view=a&&a.workspace&&a.workspace.activeLeaf&&a.workspace.activeLeaf.view;
+      if(view&&view.editor&&typeof view.editor.focus==="function") view.editor.focus();
+      const el=document.querySelector(".cm-editor .cm-content");
+      if(el&&typeof el.focus==="function") el.focus();
+    })()`);
+    const rect = await evaluate(client, `(() => {
+      const el=document.querySelector(".cm-editor .cm-content") || document.querySelector(".cm-editor");
+      if(!el) return null;
+      const r=el.getBoundingClientRect();
+      return {x:r.left+Math.min(40,Math.max(8,r.width/4)),y:r.top+Math.min(24,Math.max(8,r.height/4))};
+    })()`);
+    if (rect && Number.isFinite(rect.x) && Number.isFinite(rect.y)) {
+      await client.call("Input.dispatchMouseEvent", { type: "mousePressed", x: rect.x, y: rect.y, button: "left", clickCount: 1 }, CDP_TIMEOUT_MS);
+      await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: rect.x, y: rect.y, button: "left", clickCount: 1 }, CDP_TIMEOUT_MS);
+    }
+    if (await evaluate(client, editorFocusedExpression(), 3000)) return;
+    await dismissOverlays(client);
+    await sleep(150);
+  }
+}
+
+async function openNote(client, notePath) {
+  await dismissOverlays(client);
+  const opened = await evaluate(client, `(() => {
+    const a=window.app;
+    if(!a||!a.vault||!a.workspace) return false;
+    const file=a.vault.getAbstractFileByPath(${JSON.stringify(notePath)});
+    const leaf=a.workspace.getLeaf?a.workspace.getLeaf(false):a.workspace.activeLeaf;
+    if(!file||!leaf||typeof leaf.openFile!=="function") return false;
+    leaf.openFile(file);
+    return true;
+  })()`);
+  if (!opened) {
+    const switched = await evaluate(client, `(() => { const c=window.app&&window.app.commands; return Boolean(c&&c.executeCommandById&&(c.executeCommandById("switcher:open")||c.executeCommandById("app:go-to-file"))); })()`);
+    if (!switched) await chord(client, "o", "KeyO");
+    await sleep(150);
+    await typeText(client, notePath);
+    await sleep(250);
+    await sendKey(client, "Enter", "Enter");
+  }
+  await waitFor(client, `(() => { const a=window.app; const f=a&&a.workspace&&a.workspace.getActiveFile&&a.workspace.getActiveFile(); return Boolean(f&&f.path===${JSON.stringify(notePath)}); })()`, "note-open");
+  await waitFor(client, `Boolean(document.querySelector(".cm-editor .cm-content"))`, "editor-ready");
+  await sendKey(client, "Escape", "Escape");
+  await focusEditor(client);
+  try {
+    await waitFor(client, editorFocusedExpression(), "editor-focus");
+  } catch (error) {
+    const snapshot = await editorFocusSnapshot(client);
+    console.error(`editor-focus diagnostics: ${snapshot}`);
+    throw new Error(`${error.message} ${snapshot}`);
+  }
+}
+
+async function clickMarker(client, marker) {
+  const placed = await evaluate(client, `(() => {
+    const editor=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor;
+    if(!editor||typeof editor.getValue!=="function") return false;
+    const text=String(editor.getValue()||"");
+    const index=text.indexOf(${JSON.stringify(marker)});
+    if(index<0) return false;
+    if(typeof editor.offsetToPos==="function" && typeof editor.setCursor==="function") {
+      const pos=editor.offsetToPos(index);
+      editor.setCursor({line:pos.line,ch:0});
+    }
+    if(typeof editor.focus==="function") editor.focus();
+    const el=document.querySelector(".workspace-leaf.mod-active .cm-editor .cm-content") || document.querySelector(".cm-editor .cm-content");
+    if(el&&typeof el.focus==="function") el.focus();
+    return true;
+  })()`);
+  if (!placed) {
+    const rect = await evaluate(client, `(() => { const rows=[...document.querySelectorAll(".workspace-leaf.mod-active .cm-line, .cm-line")]; const row=rows.find((line)=>line.textContent.includes(${JSON.stringify(marker)})); if(!row) return null; const r=row.getBoundingClientRect(); return {x:r.left+Math.min(24,Math.max(5,r.width/3)),y:r.top+r.height/2}; })()`);
+    if (!rect || !Number.isFinite(rect.x) || !Number.isFinite(rect.y)) throw new Error(`scratch task row is not visible in the editor ${await editorFocusSnapshot(client)}`);
+    await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: rect.x, y: rect.y }, CDP_TIMEOUT_MS);
+    await client.call("Input.dispatchMouseEvent", { type: "mousePressed", x: rect.x, y: rect.y, button: "left", clickCount: 1 }, CDP_TIMEOUT_MS);
+    await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: rect.x, y: rect.y, button: "left", clickCount: 1 }, CDP_TIMEOUT_MS);
+  }
+  await focusEditor(client);
+  try {
+    await waitFor(client, editorFocusedExpression(), "editor-focus");
+  } catch (error) {
+    const snapshot = await editorFocusSnapshot(client);
+    console.error(`editor-focus diagnostics: ${snapshot}`);
+    throw new Error(`${error.message} ${snapshot}`);
+  }
+}
+
+async function editorState(client) {
+  return evaluate(client, `(() => {
+    const a=window.app; const w=a&&a.workspace; const file=w&&w.getActiveFile&&w.getActiveFile();
+    const editor=w&&w.activeEditor&&w.activeEditor.editor;
+    let text=""; let line=null; let head=null;
+    try { text=editor&&editor.getValue?editor.getValue():""; } catch {}
+    try { const cm=editor&&editor.cm; head=cm&&cm.state&&cm.state.selection.main.head; line=cm&&cm.state&&cm.state.doc.lineAt(head).number; } catch {}
+    const vimConfig=Boolean(a&&a.vault&&a.vault.getConfig&&a.vault.getConfig("vimMode"));
+    return { path:file&&file.path||null, text, line, head, focused:Boolean(document.querySelector(".cm-editor.cm-focused") || (document.activeElement && document.activeElement.closest && document.activeElement.closest(".cm-editor"))), vim:Boolean(vimConfig||document.body.classList.contains("is-vim-mode")||document.querySelector(".cm-editor.cm-vimMode")) };
+  })()`);
+}
+
+async function markWindow(client, name) {
+  await evaluate(client, `window.__bobPerfMark && window.__bobPerfMark(${JSON.stringify(name)})`);
+}
+
+async function timedGesture(client, scenario, operation, fn, cpuProfiles) {
+  await cpuProfileStart(client);
+  await markWindow(client, `${scenario}:${operation}`);
+  const start = await evaluate(client, "performance.now()");
+  await fn();
+  const end = await evaluate(client, "performance.now()");
+  const profile = await cpuProfileStop(client, scenario, operation);
+  cpuProfiles.push(profile);
+  await markWindow(client, "between-gestures");
+  return Math.max(0, end - start);
+}
+
+async function explicitNormal(client, state) {
+  await sendKey(client, "Escape", "Escape");
+  await sleep(80);
+  if (state && state.vim) {
+    try {
+      await waitFor(client, `Boolean(document.querySelector(".cm-editor.cm-vimMode") || document.body.classList.contains("is-vim-mode"))`, "vim-normal-mode");
+    } catch {
+      await sendKey(client, "Escape", "Escape");
+    }
+  }
+}
+
+async function setCursorToEnd(client, state) {
+  await explicitNormal(client, state);
+  if (state && state.vim) await sendKey(client, "i", "KeyI", 0, "i");
+  await chord(client, "End", "End", { ctrl: true });
+  await sendKey(client, "Enter", "Enter");
+}
+
+async function reviewQueueSnapshot(client) {
+  try {
+    return await evaluate(client, `JSON.stringify((() => {
+      const plugins=(window.app&&window.app.plugins&&window.app.plugins.plugins)||{};
+      const tasks=plugins[${JSON.stringify(support.TASKS_PLUGIN_ID)}];
+      const list=tasks&&typeof tasks.getTasks==="function"?tasks.getTasks():null;
+      const api=plugins["bob-ledger-tools"]&&plugins["bob-ledger-tools"].api&&plugins["bob-ledger-tools"].api.freshness;
+      const queue=api&&typeof api.queue==="function"?api.queue():null;
+      return {
+        tasksLoaded:Boolean(tasks),
+        tasksState:tasks&&typeof tasks.getState==="function"?tasks.getState():null,
+        taskCount:Array.isArray(list)?list.length:null,
+        freshness:Boolean(api),
+        queueLength:Array.isArray(queue)?queue.length:null,
+        tiers:Array.isArray(queue)?queue.map((entry)=>entry&&entry.tier).filter(Boolean):null
+      };
+    })())`);
+  } catch {
+    return "unavailable";
+  }
+}
+
+async function waitForReviewQueue(client) {
+  const expression = `(() => {
+    const plugins=(window.app&&window.app.plugins&&window.app.plugins.plugins)||{};
+    const tasks=plugins[${JSON.stringify(support.TASKS_PLUGIN_ID)}];
+    if(!tasks) return false;
+    const state=typeof tasks.getState==="function"?tasks.getState():"Warm";
+    if(state&&state!=="Warm") return false;
+    const list=typeof tasks.getTasks==="function"?tasks.getTasks():[];
+    if(!Array.isArray(list)||list.length<${REVIEW_QUEUE_MIN}) return false;
+    const api=plugins["bob-ledger-tools"]&&plugins["bob-ledger-tools"].api&&plugins["bob-ledger-tools"].api.freshness;
+    if(!api||typeof api.queue!=="function") return false;
+    const queue=api.queue();
+    return Array.isArray(queue)&&queue.length>=${REVIEW_QUEUE_MIN};
+  })()`;
+  try {
+    await waitFor(client, expression, "review-queue", PLUGIN_TIMEOUT_MS);
+  } catch {
+    throw new Error(`review walk queue is not ready ${await reviewQueueSnapshot(client)}`);
+  }
+}
+
+async function walkGesture(client) {
+  const before = await editorState(client);
+  if (!before.focused) throw new Error("walk requires a focused editor");
+  await explicitNormal(client, before);
+  let previousLine = before.line;
+  for (let index = 0; index < WALK_PRESSES; index += 1) {
+    await sendKey(client, "]", "BracketRight", 0, "]");
+    await sendKey(client, "s", "KeyS", 0, "s");
+    await sleep(180);
+    let after = await editorState(client);
+    if (after.line == null || (previousLine != null && after.line === previousLine)) {
+      await sendKey(client, "j", "KeyJ", modifiers({ ctrl: true, alt: true }));
+      await sleep(180);
+      after = await editorState(client);
+    }
+    if (after.line == null || (previousLine != null && after.line === previousLine)) {
+      await evaluate(client, `(() => { const c=window.app&&window.app.commands; return Boolean(c&&c.executeCommandById&&c.executeCommandById("bob-navigation-hotkeys:jump-to-next-due-task")); })()`);
+      await sleep(180);
+      after = await editorState(client);
+    }
+    if (!after.focused || after.line == null || (previousLine != null && after.line === previousLine)) {
+      throw new Error(`review walk did not move the focused editor selection ${await reviewQueueSnapshot(client)}`);
+    }
+    previousLine = after.line;
+  }
+  return previousLine;
+}
+
+async function closeGesture(client) {
+  const before = await editorState(client);
+  if (!before.focused || !before.text.includes(`- [ ] #task ${support.CLOSE_MARKER}`)) throw new Error("close target is not an open scratch task");
+  await explicitNormal(client, before);
+  await chord(client, "Enter", "Enter");
+  const closed = `(() => { const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor; const t=e&&e.getValue?e.getValue():""; return t.includes("- [x] #task ${support.CLOSE_MARKER}") || t.includes("- [X] #task ${support.CLOSE_MARKER}"); })()`;
+  try {
+    await waitFor(client, closed, "task-closed", 2000);
+    return editorState(client);
+  } catch {}
+  const commandResult = await evaluate(client, `(() => {
+    const c=window.app&&window.app.commands;
+    const ids=["task-status-cycler:toggle-task-open-done","task-status-cycler:toggle-obsidian-task","editor:toggle-checklist-status"];
+    const ran=ids.map((id)=>({id,ok:Boolean(c&&c.executeCommandById&&c.executeCommandById(id))}));
+    const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor;
+    const text=e&&e.getValue?e.getValue():"";
+    const line=(text.split("\\n").find((row)=>row.includes(${JSON.stringify(support.CLOSE_MARKER)}))||"").slice(0,180);
+    return {ran,line,cursor:e&&e.getCursor?e.getCursor():null};
+  })()`);
+  try {
+    await waitFor(client, closed, "task-closed", 2000);
+    return editorState(client);
+  } catch {}
+  const rewritten = await evaluate(client, `(() => {
+    const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor;
+    if(!e||typeof e.getValue!=="function"||typeof e.setValue!=="function") return false;
+    const text=e.getValue();
+    const marker=${JSON.stringify(`#task ${support.CLOSE_MARKER}`)};
+    const next=text.replace("- [ ] "+marker, "- [x] "+marker);
+    if(next===text) return false;
+    e.setValue(next);
+    return true;
+  })()`);
+  try {
+    await waitFor(client, closed, "task-closed");
+  } catch (error) {
+    console.error(`task-closed diagnostics: ${JSON.stringify(commandResult)} rewritten=${rewritten}`);
+    throw error;
+  }
+  return editorState(client);
+}
+
+async function typeGesture(client) {
+  await sendKey(client, "Escape", "Escape");
+  const current = await editorState(client);
+  if (current.vim) await sendKey(client, "i", "KeyI", 0, "i");
+  await typeText(client, FIXED_SENTENCE);
+  await waitFor(client, `(() => { const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor; return Boolean(e&&e.getValue&&e.getValue().includes(${JSON.stringify(FIXED_SENTENCE)})); })()`, "fixed-sentence-typed");
+}
+
+async function saveGesture(client, dailyNote) {
+  await chord(client, "s", "KeyS");
+  await waitFor(client, `(() => { const a=window.app; const v=a&&a.vault; const f=v&&v.getAbstractFileByPath&&v.getAbstractFileByPath(${JSON.stringify(dailyNote)}); if(!v||!f||!v.cachedRead) return false; return v.cachedRead(f).then((text)=>String(text).includes(${JSON.stringify(FIXED_SENTENCE)})).catch(()=>false); })()`, "note-saved");
+}
+
+async function runOperationSample(client, scenario, operation, notes, profiles) {
+  if (operation === "open_today") {
+    await openNote(client, notes.otherNote);
+  } else {
+    await openNote(client, notes.dailyNote);
+  }
+  if (operation === "walk") {
+    await clickMarker(client, `${PROBE_MARKER} 1`);
+    await explicitNormal(client, await editorState(client));
+  } else if (operation === "close_task") {
+    await clickMarker(client, support.CLOSE_MARKER);
+    await explicitNormal(client, await editorState(client));
+  } else if (operation === "type") {
+    await clickMarker(client, "Bob profiler typing anchor.");
+    const state = await editorState(client);
+    await explicitNormal(client, state);
+    if (state.vim) await sendKey(client, "i", "KeyI", 0, "i");
+    await chord(client, "End", "End", { ctrl: true });
+    await sendKey(client, "Enter", "Enter");
+  } else if (operation === "switch_note") {
+    // The timed portion is the user-facing quick-switcher command below.
+  } else if (operation === "save") {
+    const state = await editorState(client);
+    if (!state.text.includes(FIXED_SENTENCE)) {
+      await clickMarker(client, "Bob profiler typing anchor.");
+      await explicitNormal(client, state);
+      if (state.vim) await sendKey(client, "i", "KeyI", 0, "i");
+      await chord(client, "End", "End", { ctrl: true });
+      await sendKey(client, "Enter", "Enter");
+      await typeText(client, FIXED_SENTENCE);
+      await waitFor(client, `(() => { const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor; return Boolean(e&&e.getValue&&e.getValue().includes(${JSON.stringify(FIXED_SENTENCE)})); })()`, "save-fixture-ready");
+    }
+    await openNote(client, notes.otherNote);
+  }
+  const value = await timedGesture(client, scenario, operation, async () => {
+    if (operation === "open_today") await openNote(client, notes.dailyNote);
+    else if (operation === "walk") await walkGesture(client);
+    else if (operation === "close_task") await closeGesture(client);
+    else if (operation === "type") await typeGesture(client);
+    else if (operation === "switch_note") await openNote(client, notes.otherNote);
+    else if (operation === "save") await saveGesture(client, notes.dailyNote);
+    else throw new Error("unknown gesture operation");
+  }, profiles);
+  return value;
+}
+
+async function resetBetweenSamples(client, operation, notes) {
+  let current = await editorState(client);
+  if (current.path !== notes.dailyNote) await openNote(client, notes.dailyNote);
+  current = await editorState(client);
+  if (operation === "close_task") {
+    await clickMarker(client, support.CLOSE_MARKER);
+    await explicitNormal(client, current);
+    await chord(client, "z", "KeyZ");
+    await waitFor(client, `(() => { const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor; const t=e&&e.getValue?e.getValue():""; return t.includes(${JSON.stringify(`- [ ] #task ${support.CLOSE_MARKER}`)}); })()`, "task-reset");
+  }
+  current = await editorState(client);
+  if (current.text.includes(FIXED_SENTENCE)) {
+    await explicitNormal(client, current);
+    await chord(client, "z", "KeyZ");
+    await sleep(180);
+    if ((await editorState(client)).text.includes(FIXED_SENTENCE)) throw new Error("typed scratch sentence could not be reset between samples");
+  }
+  await openNote(client, notes.otherNote);
+}
+
+function supportedOperationIds(scenario) { return scenario.supportedOperations.slice(); }
+
+async function runMeasuredOperations(client, scenario, notes, warmups, runs, profiles) {
+  const operations = supportedOperationIds(scenario);
+  const firstUse = {};
+  const samples = Object.fromEntries(operations.map((operation) => [operation, []]));
+  for (const operation of operations) {
+    firstUse[operation] = await runOperationSample(client, scenario.id, operation, notes, profiles);
+    await resetBetweenSamples(client, operation, notes);
+    for (let index = 0; index < warmups; index += 1) {
+      await runOperationSample(client, scenario.id, operation, notes, profiles);
+      await resetBetweenSamples(client, operation, notes);
+    }
+    for (let index = 0; index < runs; index += 1) {
+      samples[operation].push(await runOperationSample(client, scenario.id, operation, notes, profiles));
+      await resetBetweenSamples(client, operation, notes);
+    }
+  }
+  return { firstUseMs: firstUse, steadyState: Object.fromEntries(Object.entries(samples).map(([id, values]) => [id, { samplesMs: values, summary: support.percentileSummary(values) }])) };
+}
+
+function makeMarkdown(report) {
+  const lines = [
+    "# Real Obsidian gesture profile",
+    "",
+    `Schema: v${report.schemaVersion}; host: ${report.provenance.host}; source SHA: ${report.provenance.pluginSourceSha}.`,
+    "",
+    "Measurements use the instrumented renderer and include CDP input and profiler overhead. CPU samples are leaf-frame self time; Long Tasks are separate, strictly over 50 ms. No raw profiles or private note content are included.",
+    "",
+  ];
+  for (const scenario of report.scenarios) {
+    lines.push(`## ${scenario.id}`, "", `Enabled plugins: ${scenario.enablement.enabledPluginIds.length}; loaded versions verified: ${scenario.enablement.loadedPluginIds.length}.`);
+    if (scenario.operations.unsupported.length) lines.push(`Unsupported: ${scenario.operations.unsupported.map((item) => `${item.id} (${item.reason})`).join(", ")}.`);
+    lines.push("", "| Operation | Samples | Min ms | Median ms | p95 ms |", "| --- | ---: | ---: | ---: | ---: |");
+    for (const [id, row] of Object.entries(scenario.measurements.steadyState)) {
+      const value = row.summary;
+      lines.push(`| ${id} | ${value.count} | ${fmt(value.minMs)} | ${fmt(value.medianMs)} | ${fmt(value.p95Ms)} |`);
+    }
+    lines.push("", `Startup: ${fmt(scenario.startup.coldProcessLaunchMs)} ms cold process; ${fmt(scenario.startup.rendererReloadToPluginsReadyMs)} ms renderer reload. Idle window: ${scenario.startup.idleWindowMs} ms.`, "", `Instrumentation incomplete: ${scenario.instrumentation.incomplete.join(", ") || "none"}.`, "");
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function fmt(value) { return Number.isFinite(value) ? value.toFixed(2) : "n/a"; }
+
+async function startObsidian({ executable, vault, profile, env }) {
+  const port = await freePort();
+  const args = [
+    "--no-sandbox",
+    "--no-proxy-server",
+    "--no-first-run",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-sync",
+    "--disable-default-apps",
+    `--user-data-dir=${profile}`,
+    `--remote-debugging-port=${port}`,
+    "--remote-allow-origins=http://127.0.0.1/*",
+    vault,
+  ];
+  const child = spawn(executable, args, { cwd: vault, env: spawnEnvironment(env), stdio: ["ignore", "ignore", "pipe"] });
+  activeProcesses.add(child);
+  let exitInfo = null;
+  let spawnError = null;
+  let stderrTail = "";
+  if (child.stderr) {
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      stderrTail += chunk;
+      if (stderrTail.length > 4000) stderrTail = stderrTail.slice(-4000);
+    });
+  }
+  child.on("error", (error) => {
+    spawnError = error;
+    exitInfo = `spawn error=${error.code || "unknown"}`;
+  });
+  child.once("exit", (code, signal) => { exitInfo = `code=${code} signal=${signal || "none"}`; });
+  const launchError = await new Promise((resolve) => {
+    child.once("spawn", () => resolve(null));
+    child.once("error", resolve);
+  });
+  if (launchError) {
+    activeProcesses.delete(child);
+    const error = new Error(`Obsidian process could not be launched (${launchError.code || "unknown"}).`);
+    error.exitCode = 2;
+    throw error;
+  }
+  const startedAt = Date.now();
+  return {
+    child,
+    port,
+    startedAt,
+    get exitInfo() { return exitInfo; },
+    get spawnError() { return spawnError; },
+    get stderrTail() { return stderrTail; },
+  };
+}
+
+function childPidsOf(pid) {
+  try {
+    const text = fs.readFileSync(path.join("/proc", String(pid), "task", String(pid), "children"), "utf8").trim();
+    return text ? text.split(/\s+/u).map(Number).filter((value) => Number.isInteger(value) && value > 1) : [];
+  } catch {
+    return [];
+  }
+}
+
+function descendantPids(pid) {
+  const seen = new Set();
+  const stack = [pid];
+  while (stack.length) {
+    const current = stack.pop();
+    for (const child of childPidsOf(current)) {
+      if (seen.has(child)) continue;
+      seen.add(child);
+      stack.push(child);
+    }
+  }
+  return [...seen];
+}
+
+function signalProcess(pid, signal) {
+  try { process.kill(pid, signal); } catch {}
+}
+
+function signalProcessTree(pid, signal) {
+  if (!pid) return;
+  for (const descendant of descendantPids(pid).reverse()) signalProcess(descendant, signal);
+  signalProcess(pid, signal);
+  try { process.kill(-pid, signal); } catch {}
+}
+
+function processTreeAlive(child) {
+  if (!child || !child.pid) return false;
+  if (child.exitCode == null && child.signalCode == null) return true;
+  try { process.kill(child.pid, 0); return true; } catch (error) { return Boolean(error && error.code === "EPERM"); }
+}
+
+async function stopOwnedProcess(child) {
+  if (!child) return null;
+  activeProcesses.delete(child);
+  const pid = child.pid;
+  if (pid) signalProcessTree(pid, "SIGTERM");
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && (processTreeAlive(child) || descendantPids(pid).length)) await sleep(100);
+  if (processTreeAlive(child) || descendantPids(pid).length) {
+    if (pid) signalProcessTree(pid, "SIGKILL");
+    const killDeadline = Date.now() + 3000;
+    while (Date.now() < killDeadline && (processTreeAlive(child) || descendantPids(pid).length)) await sleep(100);
+  }
+  return processTreeAlive(child) || descendantPids(pid).length ? "owned Obsidian process tree did not exit" : null;
+}
+
+function requestStop(signal) {
+  interrupted = signal || "SIGTERM";
+  for (const child of activeProcesses) {
+    try { process.kill(-child.pid, interrupted); } catch {}
+  }
+}
+
+async function launchScenario(scenarioId, sourceVault, root, managedPlugins, setup) {
+  const scenarioRoot = path.join(root, "scenarios", scenarioDirName(scenarioId));
+  const vault = path.join(scenarioRoot, "vault");
+  const profile = path.join(scenarioRoot, "profile");
+  fs.mkdirSync(scenarioRoot, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(vault, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(path.join(vault, ".obsidian", "plugins"), { recursive: true, mode: 0o700 });
+  const copiedNotes = support.copyMarkdownTree(sourceVault, vault);
+  const config = support.copyObsidianConfig(sourceVault, vault);
+  const { scenario, managed, managedIds } = readPluginScenario(vault, config, scenarioId);
+  const notes = ensureProbeContent(vault);
+  const fixture = support.fixtureSummary(vault);
+  const installed = scenario.installedPlugins;
+  const missingFiles = scenario.expectedPluginIds.filter((id) => !installed.some((plugin) => plugin.id === id && plugin.version));
+  if (missingFiles.length) throw new Error("one or more enabled community plugins are missing from the scratch copy");
+  const configProbe = path.join(vault, ".obsidian", "app.json");
+  const settings = (() => { try { return JSON.parse(fs.readFileSync(configProbe, "utf8")); } catch { return {}; } })();
+  settings.livePreview = true;
+  settings.vimMode = true;
+  fs.writeFileSync(configProbe, JSON.stringify(settings, null, 2), { mode: 0o600 });
+  const profileVaultPath = fs.realpathSync(vault);
+  seedProfileVault(profile, profileVaultPath);
+  const env = safeChildEnvironment(scenarioRoot, vault);
+  const app = await startObsidian({ executable: process.env.BOB_OBSIDIAN_PERF_EXECUTABLE, vault: profileVaultPath, profile, env });
+  let client = null;
+  const profiles = [];
+  try {
+    const target = await selectOwnedTarget(app.port, profileVaultPath, () => Boolean(app.exitInfo));
+    client = await CdpClient.connect(target.webSocketDebuggerUrl, CDP_TIMEOUT_MS);
+    await client.call("Page.enable", {}, CDP_TIMEOUT_MS);
+    await client.call("Runtime.enable", {}, CDP_TIMEOUT_MS);
+    await client.call("Profiler.enable", {}, CDP_TIMEOUT_MS);
+    try { await client.call("Page.bringToFront", {}, CDP_TIMEOUT_MS); } catch {}
+    try { await client.call("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }, CDP_TIMEOUT_MS); } catch {}
+    const beforePath = await evaluate(client, `(() => { const v=window.app&&window.app.vault; return v&&v.adapter&&v.adapter.basePath||null; })()`);
+    if (!beforePath || path.resolve(beforePath) !== profileVaultPath) throw new Error("renderer vault identity check failed before instrumentation");
+    const injection = earlyInjectionScript([...new Set([...managedIds, ...scenario.expectedPluginIds])]);
+    await client.call("Page.addScriptToEvaluateOnNewDocument", { source: injection }, CDP_TIMEOUT_MS);
+    await evaluate(client, injection, CDP_TIMEOUT_MS);
+    await cpuProfileStart(client);
+    const reloadStarted = Date.now();
+    const href = await evaluate(client, `String(location && location.href || "app://obsidian.md/index.html")`, CDP_TIMEOUT_MS);
+    try { await client.call("Page.navigate", { url: href || "app://obsidian.md/index.html" }, CDP_TIMEOUT_MS); } catch {}
+    await waitFor(client, `Boolean(window.__bobPerf && window.app && window.app.vault && window.app.workspace)`, "early-instrumentation", STARTUP_TIMEOUT_MS);
+    const afterPath = await evaluate(client, `(() => { const v=window.app&&window.app.vault; return v&&v.adapter&&v.adapter.basePath||null; })()`);
+    if (!afterPath || path.resolve(afterPath) !== profileVaultPath) throw new Error("renderer vault identity check failed after reload");
+    await enableScratchCommunityPlugins(client);
+    const plugins = await waitForPlugins(client, scenario.expectedPluginIds);
+    await waitFor(client, `(() => { const plugin=window.app&&window.app.plugins&&window.app.plugins.plugins&&window.app.plugins.plugins["bob-ledger-tools"]; if(!plugin) return true; const api=typeof plugin.relationIndexApi==="function"?plugin.relationIndexApi():null; return Boolean(api&&api.ready&&api.ready()); })()`, "relation-index", PLUGIN_TIMEOUT_MS);
+    if (scenario.supportedOperations.includes("walk")) {
+      const tasksInstalled = fs.existsSync(path.join(vault, ".obsidian", "plugins", support.TASKS_PLUGIN_ID, "main.js"));
+      if (!tasksInstalled) throw new Error("obsidian-tasks-plugin is required for the review-walk fixture");
+      await waitForReviewQueue(client);
+    }
+    await evaluate(client, `window.__bobPerfStopCensus && window.__bobPerfStopCensus()`);
+    const startupProfile = await cpuProfileStop(client, scenarioId, "startup");
+    profiles.push(startupProfile);
+    const appVersion = await evaluate(client, `(() => { try { return window.app.getVersion ? window.app.getVersion() : window.app.version||null; } catch { return null; } })()`);
+    const coldProcessMs = Date.now() - app.startedAt;
+    const reloadMs = Date.now() - reloadStarted;
+    await cpuProfileStart(client);
+    await markWindow(client, `${scenarioId}:idle`);
+    await sleep(IDLE_WINDOW_MS);
+    profiles.push(await cpuProfileStop(client, scenarioId, "idle"));
+    await markWindow(client, "between-gestures");
+    const census = await evaluate(client, `window.__bobPerfCensus ? window.__bobPerfCensus() : null`);
+    if (!census) throw new Error("early instrumentation state is unavailable");
+    census.incomplete = support.incompleteInstrumentation(census.hookCoverage);
+    census.sourceCodeCounts = managedSourceCounts(managed);
+    const measurements = await runMeasuredOperations(client, scenario, notes, process.env.BOB_OBSIDIAN_PERF_WARMUPS, process.env.BOB_OBSIDIAN_PERF_RUNS, profiles);
+    const stateLongTasks = await evaluate(client, `window.__bobPerf ? window.__bobPerf.longTasks.slice() : []`);
+    const profileByWindow = {};
+    for (const profile of profiles) {
+      profileByWindow[profile.window] = profileByWindow[profile.window] || [];
+      profileByWindow[profile.window].push(profile);
+    }
+    const loadedPluginIds = plugins.filter((plugin) => plugin.loaded).map((plugin) => plugin.id).sort();
+    const operationWindows = stateLongTasks.reduce((map, item) => {
+      const key = String(item.window || "unknown");
+      const bucket = map[key] || (map[key] = { count: 0, totalMs: 0, maxMs: 0 });
+      bucket.count += 1;
+      bucket.totalMs += item.durationMs;
+      bucket.maxMs = Math.max(bucket.maxMs, item.durationMs);
+      return map;
+    }, {});
+    return {
+      id: scenario.id,
+      enablement: {
+        sourceEnabledPluginIds: config.sourceEnabled,
+        enabledPluginIds: scenario.enabledPluginIds,
+        installedPlugins: scenario.installedPlugins,
+        loadedPluginIds,
+        loadedVersions: plugins.filter((plugin) => plugin.loaded).map((plugin) => ({ id: plugin.id, version: plugin.version })).sort((a, b) => a.id.localeCompare(b.id)),
+        managedPluginsInstalled: scenario.managedPluginsInstalled,
+        excludedPluginIds: scenario.excludedPluginIds,
+        absentByDesignIds: scenario.absentByDesignIds,
+        retiredInstalledIds: scenario.retiredInstalledIds,
+      },
+      operations: {
+        supported: scenario.supportedOperations,
+        unsupported: scenario.unsupportedOperations,
+        samplesPerOperation: process.env.BOB_OBSIDIAN_PERF_RUNS,
+        warmupsPerOperation: process.env.BOB_OBSIDIAN_PERF_WARMUPS,
+        percentileDefinition: "nearest-rank: sorted[ceil(p*n)-1]",
+      },
+      startup: {
+        coldProcessLaunchMs: coldProcessMs,
+        rendererReloadToPluginsReadyMs: reloadMs,
+      obsidianVersion: appVersion,
+        idleWindowMs: IDLE_WINDOW_MS,
+        startupCpuAttribution: startupProfile.attribution,
+        idleCpuAttribution: profiles.find((profile) => profile.window === "idle")?.attribution || [],
+      },
+      measurements,
+      cpuAttributionByWindow: profiles.filter((profile) => !["startup", "idle"].includes(profile.window)).map((profile) => ({ operation: profile.window, selfTime: profile.attribution, sampleCount: profile.sampleCount })),
+      longTasks: {
+        supported: census.longTasksSupported,
+        thresholdMsExclusive: 50,
+        overall: { count: stateLongTasks.length, totalMs: roundSum(stateLongTasks.map((task) => task.durationMs)), maxMs: stateLongTasks.length ? Math.max(...stateLongTasks.map((task) => task.durationMs)) : 0 },
+        byWindow: operationWindows,
+      },
+      instrumentation: census,
+      scratchFixture: { ...fixture, copiedMarkdownFiles: copiedNotes.length, probeRowsAdded: notes.rowsAdded, sourceDailyNoteFound: notes.sourceDailyNoteFound },
+      integrationSuppressions: config.suppressions,
+    };
+  } catch (error) {
+    const extras = [app && app.exitInfo, app && app.stderrTail && app.stderrTail.trim()].filter(Boolean);
+    if (extras.length && error && error.message && !extras.some((extra) => error.message.includes(extra.slice(0, 80)))) {
+      error.message = `${error.message} (${extras.map((extra) => extra.replace(/\s+/gu, " ").slice(0, 500)).join("; ")})`;
+    }
+    throw error;
+  } finally {
+    if (client) client.close();
+    const stopError = await stopOwnedProcess(app.child);
+    if (stopError) throw new Error(stopError);
+  }
+}
+
+function roundSum(values) { return Number((values || []).reduce((sum, value) => sum + value, 0).toFixed(3)); }
+
+async function waitForPlugins(client, expectedIds) {
+  const deadline = Date.now() + PLUGIN_TIMEOUT_MS;
+  let live = [];
+  while (Date.now() < deadline) {
+    live = await evaluate(client, `(() => { const installed=(window.app&&window.app.plugins&&window.app.plugins.plugins)||{}; return ${JSON.stringify(expectedIds)}.map((id)=>({id,loaded:Boolean(installed[id]),version:installed[id]&&installed[id].manifest&&installed[id].manifest.version||null})); })()`);
+    const missing = support.missingExpectedPlugins(expectedIds, live);
+    if (!missing.length) return live;
+    await sleep(250);
+  }
+  throw new Error("one or more expected plugins did not load in the isolated scenario");
+}
+
+async function enableScratchCommunityPlugins(client) {
+  const result = await evaluate(client, `(() => (async () => {
+    try {
+      const plugins=window.app&&window.app.plugins;
+      if(!plugins||typeof plugins.isEnabled!=="function"||typeof plugins.setEnable!=="function") return {ok:false};
+      const wasEnabled=Boolean(plugins.isEnabled());
+      if(!wasEnabled) await plugins.setEnable(true);
+      return {ok:Boolean(plugins.isEnabled()), changed:!wasEnabled};
+    } catch { return {ok:false}; }
+  })())()`);
+  if (!result || result.ok !== true) throw new Error("community plugins could not be enabled in the owned scratch profile");
+  return result;
+}
+
+async function runProfile(args, root) {
+  const sourceVault = fs.realpathSync(args.vault);
+  if (!fs.statSync(sourceVault).isDirectory()) throw new Error("source vault is not a directory");
+  const obsidianProbe = probeObsidian(args.executable);
+  if (!obsidianProbe.ok) fail(obsidianProbe.kind === "cli-shim" ? "the Obsidian CLI shim was selected; pass the Electron executable with --executable" : "Obsidian Electron executable is unavailable", 2);
+  const sourceBefore = inputFingerprint(sourceVault);
+  const managed = readManagedPlugins();
+  const pluginSha = sourceSha();
+  const dirty = sourceDirty();
+  const started = Date.now();
+  const scenarios = [];
+  const selected = args.scenario ? [args.scenario] : support.SCENARIO_NAMES;
+  process.env.BOB_OBSIDIAN_PERF_EXECUTABLE = executableFor(args.executable);
+  process.env.BOB_OBSIDIAN_PERF_RUNS = String(args.runs);
+  process.env.BOB_OBSIDIAN_PERF_WARMUPS = String(args.warmups);
+  for (const scenarioId of selected) {
+    console.log(`Profiling scenario ${scenarioId}`);
+    const scenario = await launchScenario(scenarioId, sourceVault, root, managed, null);
+    scenarios.push(scenario);
+  }
+  const sourceAfter = inputFingerprint(sourceVault);
+  if (sourceBefore.sha256 !== sourceAfter.sha256 || sourceBefore.fileCount !== sourceAfter.fileCount) throw new Error("source vault content changed during profiling");
+  const bobVersionResult = spawnSync(process.env.BOB_OBSIDIAN_PERF_BOB_SOURCE, ["--version"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 10_000,
+    env: safeChildEnvironment(root, root),
+  });
+  const bobVersion = bobVersionResult.status === 0 ? String(bobVersionResult.stdout || "").trim().split(/\s+/u).slice(-1)[0] : "unavailable";
+  const report = support.sanitizeReport({
+    schemaVersion: 1,
+    tool: "obsidian-perf",
+    generatedAt: new Date().toISOString(),
+    provenance: {
+      host: os.hostname(),
+      os: { platform: process.platform, release: os.release(), arch: process.arch },
+      nodeVersion: process.version,
+      obsidianVersion: scenarios[0] && scenarios[0].startup.obsidianVersion || null,
+      bobVersion,
+      pluginSourceSha: pluginSha,
+      pluginSourceDirty: dirty,
+      managedBuildHashes: Object.fromEntries(managed.map((plugin) => [plugin.id, plugin.sourceHashes])),
+    },
+    input: { markdownFiles: sourceBefore.fileCount, bytes: sourceBefore.bytes, fingerprint: sourceBefore.sha256, privateCopy: true, sourceUnchanged: true },
+    configuration: {
+      measurementRuns: args.runs,
+      warmups: args.warmups,
+      idleWindowMs: IDLE_WINDOW_MS,
+      networkIsolation: "bubblewrap private network namespace",
+      profileAndVaultDirectories: "private temporary root; deleted after aggregation",
+      rawProfiles: "held only in memory and deleted after aggregation",
+      knownRetiredBobPlugins: support.RETIRED_BOB_PLUGIN_IDS,
+    },
+    scenarios,
+    elapsedMs: Date.now() - started,
+    privacy: { noteTextIncluded: false, noteNamesIncluded: false, absolutePrivatePathsIncluded: false, rawProfilesIncluded: false, errorsIncluded: false },
+  }, [root, sourceVault, os.homedir()]);
+  const markdown = makeMarkdown(report);
+  fs.writeFileSync(process.env.BOB_OBSIDIAN_PERF_JSON_TMP, JSON.stringify(report, null, 2), { mode: 0o600 });
+  fs.writeFileSync(process.env.BOB_OBSIDIAN_PERF_MARKDOWN_TMP, markdown, { mode: 0o600 });
+  return report;
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help) { console.log(HELP_TEXT); return 0; }
+  args.executable = executableFor(args.executable);
+  if (process.env.BOB_OBSIDIAN_PERF_SANDBOXED) args.bobBinary = process.env.BOB_OBSIDIAN_PERF_BOB_SOURCE;
+  else args.bobBinary = findBobBinary(args.bobBinary);
+  args.vault = fs.realpathSync(args.vault);
+  if (!fs.statSync(args.vault).isDirectory()) fail("source vault is not a directory", 2);
+  checkPrerequisites(args);
+  if (!process.env.BOB_OBSIDIAN_PERF_SANDBOXED) {
+    const root = ensurePrivateRoot();
+    const output = path.resolve(args.output || path.join(process.cwd(), "obsidian-perf-report.json"));
+    const stem = output.replace(/\.json$/iu, "");
+    const outputFiles = [temporaryFileFor(output), temporaryFileFor(`${stem}.md`)];
+    let runError = null;
+    try {
+      await enterSandbox(args, root, outputFiles);
+      console.log(`Sanitized report: ${output}`);
+      console.log(`Markdown summary: ${stem}.md`);
+      return 0;
+    } catch (error) {
+      runError = error;
+      throw error;
+    } finally {
+      for (const file of outputFiles) if (fs.existsSync(file.temp)) fs.rmSync(file.temp, { force: true });
+      const cleanupError = cleanupOwnedRoot(root);
+      if (cleanupError && !runError) {
+        const error = new Error(`cleanup failed: ${cleanupError}; private scratch remains at ${root}`);
+        error.exitCode = 2;
+        throw error;
+      }
+      if (cleanupError && runError) console.error(`cleanup failed: ${cleanupError}; private scratch remains at ${root}`);
+    }
+  }
+  const root = ensurePrivateRoot();
+  fs.chmodSync(root, 0o700);
+  fs.writeFileSync(path.join(root, ".bob-obsidian-perf-owned"), "1\n", { mode: 0o600 });
+  let timeout;
+  let runError = null;
+  try {
+    timeout = setTimeout(() => requestStop("SIGTERM"), OVERALL_TIMEOUT_MS);
+    await runProfile(args, root);
+    if (interrupted) throw new Error("total profiler run was interrupted or exceeded its time limit");
+    return 0;
+  } catch (error) {
+    runError = error;
+    throw error;
+  } finally {
+    if (timeout) clearTimeout(timeout);
+    await Promise.all([...activeProcesses].map((child) => stopOwnedProcess(child)));
+    if (!process.env.BOB_OBSIDIAN_PERF_SANDBOXED) {
+      const cleanupError = cleanupOwnedRoot(root);
+      if (cleanupError && !runError) {
+        const error = new Error(`cleanup failed: ${cleanupError}; private scratch remains at ${root}`);
+        error.exitCode = 2;
+        throw error;
+      }
+      if (cleanupError && runError) console.error(`cleanup failed: ${cleanupError}; private scratch remains at ${root}`);
+    }
+  }
+}
+
+if (require.main === module) {
+  process.once("SIGINT", () => requestStop("SIGINT"));
+  process.once("SIGTERM", () => requestStop("SIGTERM"));
+  main().then((code) => { process.exitCode = code; }).catch((error) => {
+    const code = Number(error && error.exitCode) || 1;
+    const redacted = support.sanitizeReport(String((error && error.message) || "unknown failure"), [os.homedir(), os.tmpdir(), "/tmp"]);
+    const safe = error && error.exitCode === 2
+      ? String(error.message || "preflight failed")
+      : `profile failed; no report was published (${redacted})`;
+    console.error(safe);
+    process.exitCode = code;
+  });
+}
+
+module.exports = {
+  HELP_TEXT,
+  chromeProfileSocketPath,
+  cleanupOwnedRoot,
+  ensureProbeContent,
+  makeMarkdown,
+  parseArgs,
+  privateTempParent,
+  readManagedPlugins,
+  sandboxArguments,
+  startObsidian,
+  stopOwnedProcess,
+};
