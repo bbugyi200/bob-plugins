@@ -11,11 +11,11 @@ const support = require("./obsidian-perf-support.cjs");
 const { earlyInjectionScript } = require("./obsidian-perf-instrumentation.cjs");
 
 const repoRoot = path.resolve(__dirname, "..");
-const STARTUP_TIMEOUT_MS = 120_000;
-const PLUGIN_TIMEOUT_MS = 45_000;
+const STARTUP_TIMEOUT_MS = 300_000;
+const PLUGIN_TIMEOUT_MS = 180_000;
 const CDP_TIMEOUT_MS = 10_000;
-const GESTURE_TIMEOUT_MS = 8_000;
-const OVERALL_TIMEOUT_MS = 15 * 60_000;
+const GESTURE_TIMEOUT_MS = 20_000;
+const OVERALL_TIMEOUT_MS = 90 * 60_000;
 const IDLE_WINDOW_MS = 1_000;
 const WALK_PRESSES = 3;
 const FIXED_SENTENCE = "Bob profiler fixed sentence.";
@@ -49,8 +49,9 @@ const HELP_TEXT = [
   "",
   `Scenarios: ${support.SCENARIO_NAMES.join(", ")}`,
   "The full matrix requires 10 or more measured repetitions for percentile evidence.",
+  "The default three-scenario matrix is bounded to 90 minutes, including vault copies and startup.",
   "Node 22+ has WebSocket enabled by default. Node 20 requires --experimental-websocket.",
-  "Run under an independent Xvfb display, for example: xvfb-run -a node --experimental-websocket scripts/obsidian-perf.cjs -v ~/bob -o /tmp/obsidian-perf.json",
+  "Run under an independent Xvfb display, for example: xvfb-run -a node --experimental-websocket scripts/obsidian-perf.cjs -v ~/bob -e /snap/obsidian/current/app/obsidian -o /tmp/obsidian-perf.json",
 ].join("\n");
 
 function parseArgs(argv) {
@@ -357,7 +358,7 @@ async function enterSandbox(args, root, outputFiles) {
   const outcome = await new Promise((resolve, reject) => {
     timeout = setTimeout(async () => {
       await stopOwnedProcess(sandbox);
-      reject(new Error("total profiler run exceeded its 15 minute bound"));
+      reject(new Error(`total profiler run exceeded its ${OVERALL_TIMEOUT_MS / 60_000} minute bound`));
     }, OVERALL_TIMEOUT_MS + 30_000);
     sandbox.once("error", reject);
     sandbox.once("close", (code, signal) => resolve({ code, signal }));
@@ -1386,6 +1387,9 @@ if (require.main === module) {
 
 module.exports = {
   HELP_TEXT,
+  OVERALL_TIMEOUT_MS,
+  PLUGIN_TIMEOUT_MS,
+  STARTUP_TIMEOUT_MS,
   chromeProfileSocketPath,
   cleanupOwnedRoot,
   ensureProbeContent,

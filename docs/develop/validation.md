@@ -42,14 +42,17 @@ temporary root.
 then runs the explicit Node test list in `package.json` (`test:unit`),
 then runs CPU-budget files serially (`test:perf`). Both stages always
 run after the freshness checks; the combined exit status is nonzero if
-either stage fails. The unit list includes inventory scanner tests;
-keeping membership explicit makes the suite reviewable. Each test file
-belongs to exactly one stage. The serial stage is
-`scripts/test-block-id-prompt-task-wikilink-index-performance.cjs`,
-because `process.cpuUsage` charges V8 helper threads that inflate under
-parallel allocation-heavy siblings. It also runs focused tests for plugin
-behavior, source builds, API boundaries, and navigation and picker
-workflows.
+either stage fails. The unit list includes inventory scanner tests,
+the private Obsidian profiler offline suite
+(`scripts/test-obsidian-perf.cjs`), and the plugin bundle ceiling gate
+(`scripts/test-plugin-bundle-budgets.cjs`); keeping membership explicit
+makes the suite reviewable. Each test file belongs to exactly one
+stage. The serial `test:perf` stage runs because `process.cpuUsage`
+charges V8 helper threads that inflate under parallel allocation-heavy
+siblings. It includes the synthetic editor-update CPU gate
+(`scripts/test-editor-update-cpu-performance.cjs`) plus the existing
+plugin performance budgets. The real-Obsidian profiler is the separate
+`npm run profile:obsidian` command.
 
 Unit and perf processes load `scripts/hermetic-bob-env.cjs` first
 (`node --test --require`, and every plugin-booting `scripts/*harness*.cjs`).
@@ -79,6 +82,106 @@ BOB_CLI_DIR=<bob-cli-checkout> npm run docs:check
 then a managed cache clone of bob-cli origin `master`. It runs
 `just docs-check` with `BOB_DOCS_BOB_PLUGINS_DIR` set to this
 repository. Set `BOB_CLI_DIR` to the checkout you are working in.
+
+## Real Obsidian gesture profiler
+
+`scripts/obsidian-perf.cjs` copies a private vault snapshot, launches an
+owned Obsidian Electron process on an independent Xvfb display inside a
+bubblewrap network namespace, and measures startup, idle, and editor
+gestures. The live vault is copied read-only; Obsidian opens only that
+scratch copy. The runner always deletes its private scratch root
+(notes, config, profile, and raw CPU data), including on error, timeout,
+SIGINT, and SIGTERM. It ignores `BOB_E2E_KEEP_SCRATCH`. A cleanup
+failure is a failed measurement.
+
+Prerequisites on athena: `xvfb-run`, `bwrap` with `--unshare-net`, the
+Obsidian Electron binary (the Snap CLI shim is refused), a real `bob`
+binary, and Node 22+ (Node 20 needs `node --experimental-websocket`).
+The npm wrapper supplies the Xvfb display:
+
+```bash
+npm run profile:obsidian -- \
+  -v ~/bob \
+  -e /snap/obsidian/current/app/obsidian \
+  -b <bob-binary> \
+  -o /tmp/obsidian-perf.json
+```
+
+Public options (`-h` for the full list, alphabetical with short aliases):
+`-b/--bob-binary`, `-e/--executable`, `-o/--output`, `-r/--runs`
+(default 10, minimum 1), `-s/--scenario`, `-v/--vault` (required),
+`-w/--warmups` (default 3). The default matrix is three independent
+copies of one snapshot:
+
+1. `all-enabled` — every currently enabled community plugin, with current
+   managed builds installed.
+2. `without-metadata-menu-and-copy-chips` — the same set minus
+   `metadata-menu` and `bob-copy-chips`.
+3. `third-party-only` — third-party plugins only. Bob walk and close
+   gestures are marked unsupported with a reason string.
+
+Each supported operation records one first-use sample, then the warmup
+count, then the measured repetitions. Shared operations across all three
+scenarios are open-today, type, switch-note, and save. The first two
+scenarios also measure `]s` walk and Ctrl+Enter close. Percentiles are
+nearest-rank: `sorted[ceil(p*n)-1]`, with sample count in the report.
+The default full matrix is bounded to 90 minutes.
+
+The JSON report is schema v1. It records host/OS/Node/Obsidian/Bob
+versions, plugin source SHA and build hashes, a dirty-state indicator,
+fixture counts and fingerprint, scenario enablement, supported and
+unsupported operations, instrumentation coverage, first-use and
+steady-state min/median/p95, leaf-frame CPU self-time attribution, Long
+Tasks strictly over 50 ms, and registration/active-instance census. The
+Markdown summary is rendered from that JSON and uses the same stem as
+`-o`. CPU samples are leaf-frame self time in milliseconds; Long Tasks
+are a separate count/duration series with their own windows. Unknown
+script URLs become anonymous categories; known plugin URLs become
+`plugin:<id>`.
+
+The reports contain no note names or text, account identifiers, absolute
+private paths, unsanitized errors, script source, screenshots, or raw
+profiles. Run a sentinel scan on the JSON and Markdown before publishing.
+Athena numbers are a baseline versus a repeat of the same machine plus
+the plugin-ablation matrix. Later Mac memory-pressure work uses its own
+measurements. Incomplete instrumentation hooks are listed in the report
+(`editorExtensions` and `viewPluginFactory` on the current tree) and
+remain incomplete evidence.
+
+Offline coverage is `node --test scripts/test-obsidian-perf.cjs` (part of
+`test:unit`). The synthetic-vault smoke
+(`node scripts/test-obsidian-perf-smoke.cjs`) is a real Obsidian run
+with `--runs 1 --warmups 0`; it is not the live-vault baseline.
+
+## Plugin bundle and editor CPU budgets
+
+`scripts/plugin-bundle-budgets.json` is the reviewable ceiling file for
+every manifest-backed `plugins/*/main.js`. Each ceiling is
+`ceil(current_bytes * 1.05)` at the recorded SHA. The gate
+(`scripts/test-plugin-bundle-budgets.cjs`, in `test:unit` after the
+bundle freshness check) uses file byte sizes and rejects invalid,
+missing, stale, and newly added entries. Diagnostics name the plugin,
+actual bytes, ceiling, and excess. Normal `npm test` and `npm run build`
+runs never regenerate or raise ceilings.
+
+The synthetic editor-update CPU gate
+(`scripts/test-editor-update-cpu-performance.cjs`, serial `test:perf`)
+loads production ledger-tools and bob-chips bundles, instantiates the
+registered ViewPlugins and the title-slot `updateListener`, and
+dispatches typing (`docChanged`) versus cursor (`selectionSet` with a
+viewport-boundary move) on a 2,000-line synthetic daily note plus a
+bank note. Coverage is reported per extension so readers can see which
+registered paths ran. Enforcement uses the existing best-of-batch
+CPU policy (3 warmups, 7 samples). Checked-in budgets on SHA `460476d8`
+are 2.5 ms typing and 13.5 ms cursor: max baseline best × 1.25, rounded
+up to 0.5 ms. Min, median, and p95 are diagnostics beside the enforced
+best sample.
+
+Lower or change a ceiling only with new measured evidence and a
+deliberate JSON or test edit that records the SHA, host, fixture, and
+samples. A failing gate stays failing until that reviewed evidence
+exists. Production editor paths stay unchanged. Later optimization
+phases may lower ceilings after they publish that evidence.
 
 The offline wrapper `scripts/test-obsidian-frontmatter-ownership-spike.cjs`
 is part of `npm test`. It checks fixtures, the S1 verdict, and page-source

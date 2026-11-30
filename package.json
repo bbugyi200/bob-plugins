@@ -17,6 +17,7 @@
     "docs:check": "bash scripts/docs-check.sh",
     "test:e2e:task-settle-undo": "xvfb-run -a node scripts/test-obsidian-task-settle-undo.cjs",
     "test:e2e:task-cycle-settle": "xvfb-run -a node scripts/test-obsidian-task-cycle-settle-e2e.cjs",
+    "profile:obsidian": "xvfb-run -a node scripts/obsidian-perf.cjs",
     "smoke:obsidian": "node scripts/obsidian-startup-smoke.cjs",
     "test:e2e:cabinets": "xvfb-run -a node scripts/obsidian-cabinets-e2e.cjs"
   }
