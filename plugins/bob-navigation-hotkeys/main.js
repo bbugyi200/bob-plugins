@@ -9210,6 +9210,8 @@ const BLOCKS_NAVIGATION_BULLET_RE = new RegExp(
 // and when a gesture targets one (Rule 8).
 const BLOCKS_GENERATED_LINE_NOTICE =
   "🧱 BLOCKS is generated from DEPENDS ON lines · edit it with Ctrl+Shift+Alt+B";
+const MOVED_LINE_NOTICE =
+  "🧱 MOVED is a record of a closing label · it changes no dependencies";
 // Annotation machine BLOCKS writes carry so the hand-edit mirror listener
 // skips them (Rule 7: writers compare canonical output; machine writes are
 // annotated so nav's listeners ignore them).
@@ -9371,13 +9373,23 @@ function isTaskBlocksLine(lineText) {
   return parseBlocksLine(String(lineText || ""), {}).verdict !== "not-a-line";
 }
 
-// True for either managed dependency line (Depends-On or BLOCKS, any verdict
-// but not-a-line). Neither line is ever a Task Link (Rule 11, MC1/MC2).
+// MOVED is a frozen record, not dependency input. Keep its line shape in the
+// managed-line registry so link scanners never count its links as Task Links.
+function isManagedMovedLine(lineText) {
+  const text = String(lineText || "");
+  if (/^[ \t]*>/.test(text)) return false;
+  const match = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$/.exec(text);
+  return Boolean(match && /^[ \t]*🧱[ \t]+\*\*MOVED:\*\*/u.test(match[1] || ""));
+}
+
+// True for managed dependency lines and frozen MOVED records, any verdict
+// but not-a-line. None are Task Links (Rule 11, MC1/MC2/MC22).
 function isManagedDependencyLine(lineText) {
   const text = String(lineText || "");
   return (
     parseDependencyLine(text, {}).verdict !== "not-a-line" ||
-    parseBlocksLine(text, {}).verdict !== "not-a-line"
+    parseBlocksLine(text, {}).verdict !== "not-a-line" ||
+    isManagedMovedLine(text)
   );
 }
 
@@ -10028,6 +10040,7 @@ function isRelationSlotAnchor(lineText) {
       parseDependencyLine(text, { isDirectChildOfTask: true }).verdict !==
         "not-a-line" ||
       isTaskBlocksLine(text) ||
+      isManagedMovedLine(text) ||
       isProjectSubprojectsLine(text),
   );
 }
@@ -28201,6 +28214,9 @@ function findTransclusionToggleTargets(line) {
     return [];
   }
   if (parseBlocksLine(text, {}).verdict !== "not-a-line") {
+    return [];
+  }
+  if (isManagedMovedLine(text)) {
     return [];
   }
   if (isTaskRelationLine(text)) {
@@ -101235,6 +101251,11 @@ class BobNavigationHotkeysTransclusionLinkMixin {
       return false;
     }
 
+    if (isManagedMovedLine(lineText)) {
+      new Notice(MOVED_LINE_NOTICE);
+      return false;
+    }
+
     const result = toggleLineTransclusions(lineText);
     if (!result.found) {
       new Notice("No links found on current line");
@@ -101294,6 +101315,7 @@ class BobNavigationHotkeysTransclusionLinkMixin {
     // toggle; the notice reports the skipped Depends-On lines.
     let skippedDependencyLine = false;
     let skippedBlocksLine = false;
+    let skippedMovedLine = false;
     for (let line = startLine; line <= endLine; line += 1) {
       const lineText = String(lines[line] || "");
       if (parseDependencyLine(lineText, {}).verdict !== "not-a-line") {
@@ -101301,6 +101323,9 @@ class BobNavigationHotkeysTransclusionLinkMixin {
       }
       if (parseBlocksLine(lineText, {}).verdict !== "not-a-line") {
         skippedBlocksLine = true;
+      }
+      if (isManagedMovedLine(lineText)) {
+        skippedMovedLine = true;
       }
     }
     const result = toggleLineRangeTransclusions(lines, startLine, endLine);
@@ -101312,6 +101337,9 @@ class BobNavigationHotkeysTransclusionLinkMixin {
       }
       if (skippedBlocksLine) {
         new Notice(BLOCKS_GENERATED_LINE_NOTICE);
+      }
+      if (skippedMovedLine) {
+        new Notice(MOVED_LINE_NOTICE);
       }
       return false;
     }
@@ -150702,6 +150730,7 @@ function drawer_fenced_lines(spans) {
 function drawer_is_managed_line(line, body) {
   const text = String(body || "").trim();
   if (/^(?:🧩\s*)?\*\*SUB-PROJECTS(?::)?\*\*/iu.test(text)) return true;
+  if (/^🧱\s*\*\*MOVED:\*\*/u.test(text)) return true;
   if (/^(?:⛓️|🧱|🔗|🪢)\s*\*\*(?:DEPENDS ON|BLOCKS|LINKS|LINKS TO|LINKED FROM|BACKLINKS)(?::)?\*\*/iu.test(text)
     || /^\*\*(?:DEPENDS ON|BLOCKS|LINKS|LINKS TO|LINKED FROM|BACKLINKS)(?::)?\*\*/iu.test(text)) return true;
   if (text.startsWith("❌") && text.includes("CANCEL LOG")) return true;
@@ -150805,6 +150834,7 @@ const TASK_REQ_DEPENDS_ON_EMOJI = ["⛓️", "⛓", "\u{1f517}"];
 const TASK_REQ_DEPENDS_ON_LABELS = ["DEPENDS ON", "DEPENDENCIES"];
 const TASK_REQ_BLOCKS_EMOJI = ["\u{1f9f1}", "\u{1f6a7}", "⛓️", "⛓"];
 const TASK_REQ_BLOCKS_LABELS = ["BLOCKS", "BLOCKING"];
+const TASK_REQ_MOVED_EMOJI = "\u{1f9f1}";
 const TASK_REQ_RELATION_EMOJI = ["\u{1faa2}", "\u{1f517}"];
 const TASK_REQ_LINKS_LABELS = ["LINKS", "LINKS TO"];
 const TASK_REQ_LINKED_FROM_LABELS = ["LINKED FROM", "BACKLINKS"];
@@ -151039,6 +151069,16 @@ function taskReqIsBlocksLine(line) {
   return taskReqManagedHeader(line, TASK_REQ_BLOCKS_EMOJI, TASK_REQ_BLOCKS_LABELS) !== null;
 }
 
+// MOVED is a managed frozen record only in its writer glyph-and-label form.
+// A user drawer titled “Moved” remains an ordinary drawer.
+function taskReqIsMovedLine(line) {
+  const text = String(line);
+  const markerEnd = taskReqAfterListMarker(text, taskReqIndentLength(text));
+  if (markerEnd === null) return false;
+  return new RegExp(`^[ \\t]*${TASK_REQ_MOVED_EMOJI}[ \\t]+\\*\\*MOVED:\\*\\*`, "u")
+    .test(taskReqTrimStart(text.slice(markerEnd)));
+}
+
 // A malformed relation header reads as both a LINKS and a LINKED FROM line,
 // as `task_relations::parse_header` returns `Err` before the kind check.
 function taskReqRelationHeader(line) {
@@ -151061,7 +151101,7 @@ function taskReqIsLinkedFromLine(line) {
 
 // `task_dependencies::is_managed_link_line`.
 function taskReqIsManagedLinkLine(line) {
-  return taskReqIsDependencyLine(line) || taskReqIsBlocksLine(line) || taskReqRelationHeader(line) !== null;
+  return taskReqIsDependencyLine(line) || taskReqIsBlocksLine(line) || taskReqIsMovedLine(line) || taskReqRelationHeader(line) !== null;
 }
 
 function taskReqIsSubprojectsLine(line) {
@@ -151738,7 +151778,9 @@ function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter) {
       ? "depends-on"
       : taskReqIsBlocksLine(text)
         ? "blocks"
-        : taskReqIsLinksLine(text)
+        : taskReqIsMovedLine(text)
+          ? "moved"
+          : taskReqIsLinksLine(text)
           ? "links"
           : "linked-from";
     return { type: "managed-link", link };
@@ -155727,6 +155769,7 @@ try {
       TASK_REQ_MAX_DEPTH,
       TASK_REQ_GLOBAL_FILTER,
       TASK_REQ_DEFAULT_STATUS_TYPES,
+      TASK_REQ_MOVED_EMOJI,
       taskReqLineSpans,
       taskReqListItem,
       taskReqListItemBody,
@@ -155737,7 +155780,10 @@ try {
       taskReqIsDrawerTitle,
       taskReqDrawerKey,
       taskReqManagedLogKind,
+      taskReqIsMovedLine,
       taskReqIsManagedLinkLine,
+      isManagedMovedLine,
+      MOVED_LINE_NOTICE,
       taskReqIsCancelLog,
       taskReqTrailingBlockId,
       taskReqCleanDescription,

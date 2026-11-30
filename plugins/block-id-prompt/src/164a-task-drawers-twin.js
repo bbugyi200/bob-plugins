@@ -176,6 +176,7 @@ function drawer_fenced_lines(spans) {
 function drawer_is_managed_line(line, body) {
   const text = String(body || "").trim();
   if (/^(?:🧩\s*)?\*\*SUB-PROJECTS(?::)?\*\*/iu.test(text)) return true;
+  if (/^🧱\s*\*\*MOVED:\*\*/u.test(text)) return true;
   if (/^(?:⛓️|🧱|🔗|🪢)\s*\*\*(?:DEPENDS ON|BLOCKS|LINKS|LINKS TO|LINKED FROM|BACKLINKS)(?::)?\*\*/iu.test(text)
     || /^\*\*(?:DEPENDS ON|BLOCKS|LINKS|LINKS TO|LINKED FROM|BACKLINKS)(?::)?\*\*/iu.test(text)) return true;
   if (text.startsWith("❌") && text.includes("CANCEL LOG")) return true;

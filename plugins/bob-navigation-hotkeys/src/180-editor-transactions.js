@@ -428,6 +428,9 @@ function findTransclusionToggleTargets(line) {
   if (parseBlocksLine(text, {}).verdict !== "not-a-line") {
     return [];
   }
+  if (isManagedMovedLine(text)) {
+    return [];
+  }
   if (isTaskRelationLine(text)) {
     return [];
   }

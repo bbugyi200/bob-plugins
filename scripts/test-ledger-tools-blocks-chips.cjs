@@ -73,7 +73,7 @@ Module._load = originalLoad;
 
 const {
   parseBlocksLine, parseDependencyLine, blocksSortLinks, blocksDependentsIndex,
-  blocksLastBlocker, blocksChipModel, buildBlocksChipElement, computePlanBudget,
+  blocksLastBlocker, blocksChipModel, blocksChipEditEnabled, buildBlocksChipElement, computePlanBudget,
   BLOCKS_CHIP_TOOLTIP, BLOCKS_CHIP_EDIT_TOOLTIP, blockMarkReasonLine,
   dependencyChipBoxFill, buildBlockMarkElement,
 } = helpers;
@@ -335,6 +335,89 @@ function fire(node, type, extra = {}) {
     handler(event);
   }
 }
+
+test("MOVED renders as a frozen chip row in Live Preview and Reading view", async () => {
+  const owner = { ...task({ blockId: "owner", id: "source", description: "Source", status: "DONE", symbol: "x", lineNumber: 0 }), cancelled: "2026-11-29" };
+  const dep = task({ blockId: "dep", id: "dependent", dependsOn: ["target"], description: "Dependent", lineNumber: 2 });
+  const target = task({ blockId: "target", id: "target", description: "Target", lineNumber: 3 });
+  const lines = [
+    "- [x] #task Source ^owner",
+    "  - 🧱 **MOVED:** [[#^dep]] → [[#^target]]",
+    "- [ ] #task Dependent [dependsOn:: target] ^dep",
+    "- [ ] #task Target ^target",
+  ];
+  const memo = { tasks: [owner, dep, target], dateText: "2026-11-30" };
+  const model = blocksChipModel(lines[1], "a.md", owner, memo, lookupFor(memo.tasks), memo.dateText);
+  assert.equal(model.moved, true);
+  assert.equal(model.frozen, true);
+  assert.deepEqual(model.chips.map((chip) => chip.blockId), ["dep", "target"]);
+  assert.equal(model.chips[0].tooltip, "Waited on “Source” until 2026-11-29 · now waits on “Target”");
+  assert.equal(model.chips[1].tooltip, "Moved dependents now wait on “Target”");
+  assert.equal(blocksChipEditEnabled(model, true), false);
+  assert.equal(blocksChipModel("  - 🧱 **MOVED:** [[#^dep]] → [[#^target]] until Friday", "a.md", owner, memo, lookupFor(memo.tasks)), null,
+    "malformed MOVED stays ordinary Markdown");
+  const missing = blocksChipModel(lines[1], "a.md", owner, { tasks: [owner, target] }, lookupFor([owner, target]));
+  assert.equal(missing.chips[0].tooltip, "Waited on “Source” until 2026-11-29 · now waits on “Target”");
+  assert.match(missing.chips[0].ariaLabel, /Missing moved dependent/);
+
+  const plugin = new LedgerToolsPlugin(makeApp([owner, dep, target], lines.join("\n")), {});
+  plugin.dependencyChipsEnabled = true;
+  const liveDoc = makeDoc(lines);
+  const liveView = {
+    visibleRanges: [{ from: 0, to: liveDoc.length }],
+    state: {
+      doc: liveDoc,
+      selection: { ranges: [] },
+      field: (field) => field === editorLivePreviewField ? true : field === editorInfoField ? { file: { path: "a.md" } } : null,
+    },
+  };
+  const decorations = plugin.buildBlocksChipDecorations(liveView);
+  assert.equal(decorations.adds.length, 1, "Live Preview replaces the accepted MOVED line");
+  const widgetModel = decorations.adds[0].value.widget.model;
+  assert.equal(widgetModel.moved, true);
+  const liveRow = buildBlocksChipElement(new MiniDoc(), widgetModel, { interactive: true });
+  assert.equal(findByClass(liveRow, "bob-moved-row").length, 1);
+  assert.equal(findByClass(liveRow, "bob-moved-arrow").length, 1);
+  assert.equal(findByClass(liveRow, "is-moved-target").length, 1);
+  assert.equal(findByClass(liveRow, "bob-dep-add").length, 0);
+  assert.equal(findByClass(liveRow, "bob-dep-chip-remove").length, 0);
+
+  const readingDoc = new MiniDoc();
+  const root = readingDoc.createElement("div");
+  const ownerLi = readingDoc.createElement("li");
+  ownerLi.appendChild(readingDoc.createTextNode("#task Source"));
+  const list = readingDoc.createElement("ul");
+  ownerLi.appendChild(list);
+  const row = readingDoc.createElement("li");
+  row.appendChild(readingDoc.createTextNode("🧱 "));
+  const label = readingDoc.createElement("strong");
+  label.appendChild(readingDoc.createTextNode("MOVED:"));
+  row.appendChild(label);
+  row.appendChild(readingDoc.createTextNode(" "));
+  for (const [id, name] of [["dep", "Dependent"], ["target", "Target"]]) {
+    if (id === "target") row.appendChild(readingDoc.createTextNode(" → "));
+    const anchor = readingDoc.createElement("a");
+    anchor.classList.add("internal-link");
+    anchor.setAttribute("data-href", `#^${id}`);
+    anchor.setAttribute("href", `#^${id}`);
+    anchor.appendChild(readingDoc.createTextNode(name));
+    row.appendChild(anchor);
+  }
+  list.appendChild(row);
+  root.appendChild(ownerLi);
+  for (const name of ["Dependent", "Target"]) {
+    const li = readingDoc.createElement("li");
+    li.appendChild(readingDoc.createTextNode(`#task ${name}`));
+    root.appendChild(li);
+  }
+  await plugin.renderBlocksChipsIn(root, { sourcePath: "a.md", getSectionInfo: () => ({ lineStart: 0, lineEnd: 3 }) });
+  assert.ok(row.classList.contains("bob-moved-row"), "Reading view decorates MOVED");
+  assert.equal(findByClass(row, "bob-moved-arrow").length, 1);
+  assert.equal(findByClass(row, "is-moved-target").length, 1);
+  assert.equal(findByClass(row, "bob-dep-add").length, 0);
+  assert.equal(findByClass(row, "bob-dep-chip-remove").length, 0);
+  assert.match(row.getAttribute("aria-label"), /🧱 moved/);
+});
 
 test("Live Preview, Reading view, shared toggle, and malformed rows (BC12, BC14, BC15)", async () => {
   const owner = task({ blockId: "owner", id: "root", description: "Owner", lineNumber: 0 });

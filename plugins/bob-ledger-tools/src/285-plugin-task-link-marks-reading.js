@@ -15,7 +15,7 @@ const TASK_LINK_MARK_READING_TRACK_SLACK = 250;
 // Managed-row recognition in rendered lists. Labels are case-sensitive, as
 // in the source parsers; the glyph set is the managed rows' own marks.
 const TASK_LINK_MARK_READING_LABELS =
-  "(?:DEPENDS ON|DEPENDENCIES|BLOCKS|BLOCKING|LINKS(?: TO)?|LINKED FROM|BACKLINKS|Sub-projects)";
+  "(?:DEPENDS ON|DEPENDENCIES|BLOCKS|BLOCKING|MOVED|LINKS(?: TO)?|LINKED FROM|BACKLINKS|Sub-projects)";
 const TASK_LINK_MARK_READING_LEAD_TEXT_RE = /^[\s⛓🔗🪢🧱🚧🧩\uFE0F]*$/u;
 const TASK_LINK_MARK_READING_LABEL_RE = new RegExp(`^${TASK_LINK_MARK_READING_LABELS}\\s*:?$`, "u");
 const TASK_LINK_MARK_READING_FLAT_ROW_RE = new RegExp(

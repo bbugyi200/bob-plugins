@@ -188,6 +188,7 @@ module.exports.helpers = {
   loadRelationIndexMentionsEnabled,
   resetRelationIndexMentionsConfigCache,
   relationIndexResolveMentionPairs,
+  mentionIsEdgeLine,
   relationLabelSuggestionRows,
   relationInversePhrase,
   relationInverseForLabel,

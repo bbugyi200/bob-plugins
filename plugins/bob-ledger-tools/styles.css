@@ -1497,6 +1497,19 @@ body.bob-fresh-marks .markdown-source-view.is-live-preview .dataview.inline-fiel
   opacity: 0.68;
 }
 
+.bob-moved-row .bob-blocks-chip {
+  opacity: 0.68;
+}
+
+.bob-moved-row .bob-moved-arrow {
+  color: var(--text-muted);
+  padding: 0 0.25em;
+}
+
+.bob-moved-row .bob-blocks-chip.is-moved-target {
+  border-style: dashed;
+}
+
 .bob-blocks-key {
   display: inline-flex;
   align-items: center;

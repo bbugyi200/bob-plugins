@@ -472,6 +472,9 @@ function taskWikilinkContextAt(docLines, line, ch) {
     return { allowed: false, notice: null };
   }
 
+  if (isManagedMovedLine(lineText)) {
+    return { allowed: false, notice: TASK_MOVED_LINE_NOTICE };
+  }
   if (isManagedDependencyLine(lineText)) {
     if (isTaskDependencyLine(lineText) || isMalformedTaskDependencyLine(lineText)) {
       return { allowed: false, notice: TASK_DEPENDENCY_LINE_NOTICE };

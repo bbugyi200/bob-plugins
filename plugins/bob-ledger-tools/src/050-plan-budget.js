@@ -570,16 +570,18 @@ function planCanonicalTarget(target, dailyPath) {
 
 function planBlockLinks(line, dailyPath) {
   const text = String(line || "");
-  // Managed dependency rows are never Task Links. Keep the budget scanner
-  // aligned with Rust for both Depends-On and generated BLOCKS children.
+  // Managed dependency rows and frozen MOVED records are never Task Links.
+  // Keep the budget scanner aligned with Rust for each managed child shape.
   try {
     const dependency = typeof parseDependencyLine === "function" ? parseDependencyLine(text) : null;
     const blocks = typeof parseBlocksLine === "function" ? parseBlocksLine(text) : null;
     const relation = typeof isTaskRelationLine === "function" ? isTaskRelationLine(text) : false;
+    const moved = typeof isManagedMovedLine === "function" ? isManagedMovedLine(text) : false;
     if (
       (dependency && dependency.verdict !== "not-a-line") ||
       (blocks && blocks.verdict !== "not-a-line") ||
-      relation
+      relation ||
+      moved
     ) {
       return [];
     }

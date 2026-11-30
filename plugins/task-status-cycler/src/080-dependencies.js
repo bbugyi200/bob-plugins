@@ -709,6 +709,7 @@ function retireClosedTaskReferencesInText(
       !lines[lineNumber].includes("![[") ||
       isTaskDependencyLine(lines[lineNumber]) ||
       isTaskBlocksLine(lines[lineNumber]) ||
+      isManagedMovedLine(lines[lineNumber]) ||
       isTaskRelationLine(lines[lineNumber])
     ) {
       continue;
@@ -791,6 +792,7 @@ function restoreReopenedTaskReferencesInText(
       !lines[lineNumber].includes("[[") ||
       isTaskDependencyLine(lines[lineNumber]) ||
       isTaskBlocksLine(lines[lineNumber]) ||
+      isManagedMovedLine(lines[lineNumber]) ||
       isTaskRelationLine(lines[lineNumber])
     ) {
       continue;

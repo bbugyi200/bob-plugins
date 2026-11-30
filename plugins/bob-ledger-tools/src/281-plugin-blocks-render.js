@@ -43,7 +43,7 @@ class BobLedgerToolsBlocksRenderMixin {
             continue;
           }
           const ownText = dependencyReadingOwnText(li);
-          if (!/^\s*(?:🧱|🚧|⛓️|⛓)?\s*\*{0,2}(?:BLOCKS|BLOCKING)\b/.test(ownText)) {
+          if (!/^\s*(?:🧱|🚧|⛓️|⛓)?\s*\*{0,2}(?:BLOCKS|BLOCKING|MOVED)\b/.test(ownText)) {
             continue;
           }
           if (!dependencyReadingOwningTask(li, el)) {
@@ -105,7 +105,8 @@ class BobLedgerToolsBlocksRenderMixin {
           continue;
         }
         const parsed = parseBlocksLine(source.lines[rowLine]);
-        if (!parsed || (parsed.verdict !== "accept" && parsed.verdict !== "empty")) {
+        const moved = parseMovedLine(source.lines[rowLine], { isDirectChild: true });
+        if ((!parsed || (parsed.verdict !== "accept" && parsed.verdict !== "empty")) && moved.verdict !== "accepted") {
           continue;
         }
         const ownerLine = blocksReadingOwnerLine(source.lines, rowLine);
@@ -169,6 +170,7 @@ class BobLedgerToolsBlocksRenderMixin {
         label.setAttribute("data-bob-blocks-hidden", "1");
       }
       li.classList.add("bob-dep-row", "bob-blocks-row");
+      if (model.moved) li.classList.add("bob-moved-row");
       if (model.frozen) li.classList.add("is-frozen");
       li.setAttribute("role", "group");
       li.setAttribute("aria-label", model.label + (model.summary ? ", " + model.summary : ""));
@@ -184,9 +186,17 @@ class BobLedgerToolsBlocksRenderMixin {
           this.blocksDecorateReadingAnchor(anchor, chip, doc);
         } else if (chip.live) {
           anchor = this.blocksCreateReadingAnchor(chip, doc, sourcePath);
-          if (anchor) {
-            li.appendChild(anchor);
-          }
+        }
+        if (model.moved && chip.isMovedTarget) {
+          const arrow = doc.createElement("span");
+          arrow.setAttribute("class", "bob-moved-arrow");
+          arrow.setAttribute("aria-hidden", "true");
+          arrow.appendChild(doc.createTextNode("→"));
+          if (anchor && anchor.parentNode === li && typeof li.insertBefore === "function") li.insertBefore(arrow, anchor);
+          else li.appendChild(arrow);
+        }
+        if (anchor && !anchor.parentNode) {
+          li.appendChild(anchor);
         }
         if (interactive && chip.live && anchor) {
           this.blocksAttachReadingRemove(anchor, chip, doc, sourcePath, lineNumber);
@@ -250,6 +260,7 @@ class BobLedgerToolsBlocksRenderMixin {
   blocksDecorateReadingAnchor(anchor, chip, doc) {
     try {
       const classes = ["bob-dep-chip", "bob-blocks-chip", "is-" + String(chip.state || "todo")];
+      if (chip && chip.isMovedTarget) classes.push("is-moved-target");
       if (chip.stale) classes.push("is-stale");
       if (chip.hidden) classes.push("is-muted");
       if (chip.projectTask) classes.push("is-project");
@@ -327,7 +338,8 @@ function blocksReadingMappedLine(lines, low, high, rowIndex, rowCount) {
     for (let index = low; index <= high; index += 1) {
       if (fenced.has(index)) continue;
       const parsed = parseBlocksLine(lines[index]);
-      if (!parsed || (parsed.verdict !== "accept" && parsed.verdict !== "empty")) continue;
+      const moved = parseMovedLine(lines[index], { isDirectChild: true });
+      if ((!parsed || (parsed.verdict !== "accept" && parsed.verdict !== "empty")) && moved.verdict !== "accepted") continue;
       if (!dependencyChipLineOwnedByTask(lines, index)) continue;
       items.push(index);
     }
@@ -369,7 +381,7 @@ function blocksReadingLabelElement(li) {
       if (node !== li) {
         const tag = String(node.tagName || node.nodeName || "").toUpperCase();
         if (tag === "UL" || tag === "OL" || tag === "LI") continue;
-        if ((tag === "STRONG" || tag === "B") && /^(?:BLOCKS|BLOCKING):?$/.test(String(node.textContent || "").trim())) return node;
+        if ((tag === "STRONG" || tag === "B") && /^(?:BLOCKS|BLOCKING|MOVED):?$/.test(String(node.textContent || "").trim())) return node;
       }
       for (const child of Array.from(node.childNodes || []).reverse()) stack.push(child);
     }

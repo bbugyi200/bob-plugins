@@ -678,7 +678,7 @@ function taskLinkMarkDocWalk(list, frontEnd) {
 // marker needs a glyph, as the `⛓️ **DEPENDS ON:** …` shorthand writes it.
 // Ordinary prose that merely contains a label word is not a managed row.
 const TASK_LINK_MARK_MANAGED_LABEL =
-  "\\*\\*[ \\t]*(?:DEPENDS[ \\t]+ON|DEPENDENCIES|BLOCKS|BLOCKING|LINKS(?:[ \\t]+TO)?|LINKED[ \\t]+FROM|BACKLINKS|Sub-projects)[ \\t]*:?[ \\t]*\\*\\*";
+  "\\*\\*[ \\t]*(?:DEPENDS[ \\t]+ON|DEPENDENCIES|BLOCKS|BLOCKING|MOVED|LINKS(?:[ \\t]+TO)?|LINKED[ \\t]+FROM|BACKLINKS|Sub-projects)[ \\t]*:?[ \\t]*\\*\\*";
 const TASK_LINK_MARK_MANAGED_GLYPH = "(?:[⛓🔗🪢🧱🚧🧩]\\uFE0F?[ \\t]*)";
 const TASK_LINK_MARK_MANAGED_ROW_RE = new RegExp(
   "^[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+(?:\\[[^\\]\\n]\\][ \\t]+)?" +

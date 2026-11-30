@@ -82,6 +82,8 @@ module.exports.helpers = {
   isMalformedTaskBlocksLine,
   isManagedDependencyLine,
   TASK_BLOCKS_LINE_NOTICE,
+  isManagedMovedLine,
+  TASK_MOVED_LINE_NOTICE,
   isTaskRelationLine,
   isTaskLinkedFromLine,
   isTaskLinkExclusionLine,

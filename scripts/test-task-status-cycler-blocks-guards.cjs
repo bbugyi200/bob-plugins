@@ -57,6 +57,26 @@ test("cycler MC4 strike/restore skip BLOCKS lines", () => {
     () => ({ path: "n.md" }),
   );
   assert.equal(restored.text, struck);
+
+  const moved = [
+    "- [ ] #task T ^t",
+    "  - 🧱 **MOVED:** [[#^d]] → [[#^target]]",
+  ].join("\n");
+  const movedRetired = helpers.retireClosedTaskReferencesInText(
+    moved,
+    "n.md",
+    [{ path: "n.md", blockId: "d" }],
+    () => ({ path: "n.md" }),
+  );
+  assert.equal(movedRetired.text, moved, "closing D cannot strike the historical move record");
+  const movedStruck = moved.replace("[[#^d]]", "~~[[#^d]]~~");
+  const movedRestored = helpers.restoreReopenedTaskReferencesInText(
+    movedStruck,
+    "n.md",
+    [{ path: "n.md", blockId: "d" }],
+    () => ({ path: "n.md" }),
+  );
+  assert.equal(movedRestored.text, movedStruck, "reopening D cannot rewrite the historical move record");
 });
 
 test("cycler MC3 tree close skips BLOCKS embeds", () => {
@@ -68,6 +88,41 @@ test("cycler MC3 tree close skips BLOCKS embeds", () => {
     helpers.collectEmbeddedTranscludedTaskTargetsInListItemBlock(source, 0),
     [],
   );
+  const moved = [
+    "- [ ] #task T ^t",
+    "  - 🧱 **MOVED:** ![[#^d]] → [[#^target]]",
+  ].join("\n");
+  assert.deepEqual(helpers.collectEmbeddedTranscludedTaskTargetsInListItemBlock(moved, 0), []);
+});
+
+test("cycler moved rows stay outside Pomodoro links and plain-bullet formatting", () => {
+  const moved = "  - 🧱 **MOVED:** [[#^d]] → [[#^target]]";
+  assert.equal(helpers.isManagedMovedLine(moved), true);
+  assert.equal(helpers.isTaskLinkExclusionLine(moved), true);
+  assert.equal(helpers.parseSuccessorLiveLink(moved), null);
+  assert.equal(helpers.getPlainBulletFormatToggle(moved, 1), null);
+  const lines = ["- [ ] P (0900-0930)", "\t- 🧱 **MOVED:** ![[#^d]] → [[#^target]]"];
+  const classified = helpers.classifyPomodoroSubBullets(lines, { startLine: 1, endLine: 2 });
+  assert.equal(classified.copyableTaskLinkBullets.length, 0);
+  assert.equal(classified.transcludedTaskLinkBullets.length, 0);
+  assert.equal(classified.noteBullets.length, 1);
+});
+
+test("reopening a task with MOVED children appends the moved-dependent notice", async () => {
+  const { TaskStatusCyclerPlugin, notices } = require("./task-status-cycler-harness.cjs");
+  const plugin = Object.create(TaskStatusCyclerPlugin.prototype);
+  plugin.resolveTranscludedBlockTarget = async () => ({ lineText: "- [ ] #task Target ^target" });
+  const before = notices.length;
+  await plugin.showMovedDependentsReopenNotice({
+    file: { path: "n.md" },
+    sourceText: [
+      "- [ ] #task Source ^source",
+      "  - 🧱 **MOVED:** [[#^d]] → [[#^target]]",
+    ].join("\n"),
+    line: 0,
+  }, { activePath: "n.md" });
+  assert.equal(notices.length, before + 1);
+  assert.equal(notices.at(-1), "Task reopened · its 1 moved dependents keep waiting on “Target”");
 });
 
 test("cycler MC1/MC2 Pomodoro and successor scanners skip managed lines", () => {

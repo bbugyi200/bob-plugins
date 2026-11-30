@@ -314,6 +314,10 @@ class BlockIdPromptPomodoroLinksMixin {
     const currentLineText = cursor && typeof editor.getLine === "function"
       ? editor.getLine(cursor.line)
       : "";
+    if (isManagedMovedLine(currentLineText)) {
+      new Notice(TASK_MOVED_LINE_NOTICE);
+      return;
+    }
     if (isTaskRelationLine(currentLineText)) {
       new Notice(taskRelationLineNotice(currentLineText));
       return;
@@ -328,6 +332,10 @@ class BlockIdPromptPomodoroLinksMixin {
     this.promptOpen = true;
     try {
       const { link, lineNumber, lineText } = selection;
+      if (isManagedMovedLine(lineText)) {
+        new Notice(TASK_MOVED_LINE_NOTICE);
+        return;
+      }
       if (isTaskDependencyLine(lineText) || isMalformedTaskDependencyLine(lineText)) {
         new Notice(TASK_DEPENDENCY_LINE_NOTICE);
         return;

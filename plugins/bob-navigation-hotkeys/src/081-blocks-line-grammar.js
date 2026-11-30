@@ -33,6 +33,8 @@ const BLOCKS_NAVIGATION_BULLET_RE = new RegExp(
 // and when a gesture targets one (Rule 8).
 const BLOCKS_GENERATED_LINE_NOTICE =
   "🧱 BLOCKS is generated from DEPENDS ON lines · edit it with Ctrl+Shift+Alt+B";
+const MOVED_LINE_NOTICE =
+  "🧱 MOVED is a record of a closing label · it changes no dependencies";
 // Annotation machine BLOCKS writes carry so the hand-edit mirror listener
 // skips them (Rule 7: writers compare canonical output; machine writes are
 // annotated so nav's listeners ignore them).
@@ -194,13 +196,23 @@ function isTaskBlocksLine(lineText) {
   return parseBlocksLine(String(lineText || ""), {}).verdict !== "not-a-line";
 }
 
-// True for either managed dependency line (Depends-On or BLOCKS, any verdict
-// but not-a-line). Neither line is ever a Task Link (Rule 11, MC1/MC2).
+// MOVED is a frozen record, not dependency input. Keep its line shape in the
+// managed-line registry so link scanners never count its links as Task Links.
+function isManagedMovedLine(lineText) {
+  const text = String(lineText || "");
+  if (/^[ \t]*>/.test(text)) return false;
+  const match = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$/.exec(text);
+  return Boolean(match && /^[ \t]*🧱[ \t]+\*\*MOVED:\*\*/u.test(match[1] || ""));
+}
+
+// True for managed dependency lines and frozen MOVED records, any verdict
+// but not-a-line. None are Task Links (Rule 11, MC1/MC2/MC22).
 function isManagedDependencyLine(lineText) {
   const text = String(lineText || "");
   return (
     parseDependencyLine(text, {}).verdict !== "not-a-line" ||
-    parseBlocksLine(text, {}).verdict !== "not-a-line"
+    parseBlocksLine(text, {}).verdict !== "not-a-line" ||
+    isManagedMovedLine(text)
   );
 }
 

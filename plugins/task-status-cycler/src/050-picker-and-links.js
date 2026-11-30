@@ -765,6 +765,33 @@ function getBlockLinkTokenCandidates(lineText) {
   ].sort((left, right) => left.startIndex - right.startIndex);
 }
 
+// Parse one accepted MOVED record for the cycler's reopen notice. Dependents
+// and the single target remain inert links; this only reads their labels.
+function taskMovedLineNoticeParts(lineText) {
+  const line = String(lineText || "");
+  if (!isManagedMovedLine(line)) return null;
+  const marker = line.match(LIST_ITEM_MARKER_RE);
+  if (!marker) return null;
+  const body = marker[2] || "";
+  const header = /^[ \t]*🧱[ \t]+\*\*MOVED:\*\*[ \t]*/u.exec(body);
+  if (!header) return null;
+  const content = body.slice(header[0].length);
+  const arrows = Array.from(content.matchAll(/→|->/gu));
+  if (arrows.length !== 1) return null;
+  const readSide = (side) => {
+    const links = getBlockLinkTokenCandidates(side);
+    const rawLinks = String(side || "").match(/\[\[[^\]\n]+\]\]/gu) || [];
+    const residue = String(side || "").replace(/(?:~~)?!?\[\[[^\]\n]+\]\](?:~~)?/gu, "");
+    if (links.length !== rawLinks.length || residue.replace(/[\s•·,]/gu, "") !== "") return null;
+    return links;
+  };
+  const arrow = arrows[0];
+  const dependents = readSide(content.slice(0, arrow.index));
+  const targets = readSide(content.slice(arrow.index + arrow[0].length));
+  if (!dependents || dependents.length === 0 || !targets || targets.length !== 1) return null;
+  return { dependents: dependents.length, target: targets[0] };
+}
+
 // Depends-On line recogniser (contract docs/task-dependencies.md section 2,
 // DP vectors). Each plugin copies this small recogniser rather than importing
 // it, since deployed plugins must not import one another's main.js. The line
@@ -881,10 +908,19 @@ function isTaskBlocksLine(lineText) {
   return false;
 }
 
-// True for either managed dependency line (Depends-On or BLOCKS, any verdict
-// but not-a-line). Neither line is ever a Task Link (Rule 11, MC1/MC2).
+// MOVED is a frozen record, not dependency input. Keep its line shape in the
+// managed-line registry so no Task Link scanner treats its links as work.
+function isManagedMovedLine(lineText) {
+  const line = String(lineText || "");
+  if (/^[ \t]*>/.test(line)) return false;
+  const marker = line.match(LIST_ITEM_MARKER_RE);
+  return Boolean(marker && /^[ \t]*🧱[ \t]+\*\*MOVED:\*\*/u.test(marker[2] || ""));
+}
+
+// True for managed dependency lines and frozen MOVED records, any verdict
+// but not-a-line. None are Task Links (Rule 11, MC1/MC2/MC22).
 function isManagedDependencyLine(lineText) {
   const text = String(lineText || "");
-  return isTaskDependencyLine(text) || isTaskBlocksLine(text);
+  return isTaskDependencyLine(text) || isTaskBlocksLine(text) || isManagedMovedLine(text);
 }
 

@@ -61,6 +61,7 @@
   "145-plugin-cycle-settle.js",
   "150-plugin-commands.js",
   "160-plugin-completion.js",
+  "160a-plugin-moved-notice.js",
   "161-plugin-completion-links.js",
   "162-plugin-completion-restore.js",
   "163-plugin-snoozed-completion.js",

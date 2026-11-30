@@ -36,6 +36,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerCycleSettleMixin,
   TaskStatusCyclerCommandsMixin,
   TaskStatusCyclerCompletionMixin,
+  TaskStatusCyclerMovedNoticeMixin,
   TaskStatusCyclerCompletionLinksMixin,
   TaskStatusCyclerCompletionRestoreMixin,
   TaskStatusCyclerSnoozedCompletionMixin,

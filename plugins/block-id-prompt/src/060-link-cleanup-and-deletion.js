@@ -928,15 +928,25 @@ function isMalformedTaskBlocksLine(lineText) {
   return !isTaskBlocksLine(lineText);
 }
 
-// True for either managed dependency line (Depends-On or BLOCKS, accepted
-// or malformed). Neither line is ever a Task Link (Rule 11, MC1/MC2).
+// MOVED is a frozen record, not dependency input. Keep its line shape in the
+// managed-line registry so no Task Link scanner treats its links as work.
+function isManagedMovedLine(lineText) {
+  const line = normalizeMarkdownLine(lineText);
+  if (/^[ \t]*>/.test(line)) return false;
+  const prefix = LIST_ITEM_PREFIX_RE.exec(line);
+  return Boolean(prefix && /^[ \t]*🧱[ \t]+\*\*MOVED:\*\*/u.test(line.slice(prefix[0].length)));
+}
+
+// True for managed dependency lines and frozen MOVED records, accepted or
+// malformed. None are Task Links (Rule 11, MC1/MC2/MC22).
 function isManagedDependencyLine(lineText) {
   const text = String(lineText || "");
   return (
     isTaskDependencyLine(text) ||
     isMalformedTaskDependencyLine(text) ||
     isTaskBlocksLine(text) ||
-    isMalformedTaskBlocksLine(text)
+    isMalformedTaskBlocksLine(text) ||
+    isManagedMovedLine(text)
   );
 }
 

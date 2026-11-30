@@ -65,6 +65,10 @@ class BlockIdPromptTaskLinkOpenAndNoticesMixin {
 
     const activeContent = editor.getValue();
     const activeLineText = activeContent.split("\n")[source.line];
+    if (isManagedMovedLine(activeLineText)) {
+      new Notice(TASK_MOVED_LINE_NOTICE);
+      return false;
+    }
     if (isTaskDependencyLine(activeLineText) || isMalformedTaskDependencyLine(activeLineText)) {
       new Notice(TASK_DEPENDENCY_LINE_NOTICE);
       return false;

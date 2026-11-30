@@ -304,7 +304,7 @@ function mentionIsSubprojectsLine(line) {
 }
 
 // §19 M2: whether a line is a managed edge child (Depends-On, BLOCKS,
-// Sub-projects, LINKS, or LINKED FROM). Every verdict except not-a-line
+// MOVED, Sub-projects, LINKS, or LINKED FROM). Every verdict except not-a-line
 // counts, so malformed rows are excluded from mentions too.
 function mentionIsEdgeLine(line) {
   const text = String(line || "");
@@ -323,6 +323,9 @@ function mentionIsEdgeLine(line) {
       const blocks = parseBlocksLine(text, {});
       if (blocks && blocks.verdict && blocks.verdict !== "not-a-line") return true;
     }
+  } catch (error) { /* fall through */ }
+  try {
+    if (typeof isManagedMovedLine === "function" && isManagedMovedLine(text)) return true;
   } catch (error) { /* fall through */ }
   if (mentionIsSubprojectsLine(text)) return true;
   return false;

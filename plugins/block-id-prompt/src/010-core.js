@@ -70,6 +70,8 @@ const TASK_DEPENDENCY_LINE_NOTICE =
   "⛓ Dependency link — edit it with Ctrl+Shift+P";
 const TASK_BLOCKS_LINE_NOTICE =
   "🧱 BLOCKS is generated from DEPENDS ON lines · edit it with Ctrl+Shift+Alt+B";
+const TASK_MOVED_LINE_NOTICE =
+  "🧱 MOVED is a record of a closing label · it changes no dependencies";
 const TASK_LINK_CLOSED_NOTICE =
   "Task link target is closed; use Ctrl+Enter to reopen it";
 const TASK_LINK_NOT_A_TASK_NOTICE = "Task link does not point to a task";

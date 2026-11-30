@@ -683,7 +683,11 @@ class TaskStatusCyclerCompletionMixin {
       return { resolved: true, changed: false };
     }
     if (isDoneArchivePath(resolvedTarget.file.path)) {
-      return this.reopenArchivedTranscludedTaskTarget(resolvedTarget, context);
+      const archivedResult = await this.reopenArchivedTranscludedTaskTarget(resolvedTarget, context);
+      if (archivedResult && archivedResult.changed) {
+        await this.showMovedDependentsReopenNotice(resolvedTarget, context);
+      }
+      return archivedResult;
     }
 
     const changed = await this.replaceResolvedTranscludedTaskLine(
@@ -697,6 +701,7 @@ class TaskStatusCyclerCompletionMixin {
         [{ path: resolvedTarget.file.path, blockId: resolvedTarget.blockId }],
         context,
       );
+      await this.showMovedDependentsReopenNotice(resolvedTarget, context);
     }
     return { resolved: true, changed };
   }

@@ -110,6 +110,7 @@ function isRelationSlotAnchor(lineText) {
       parseDependencyLine(text, { isDirectChildOfTask: true }).verdict !==
         "not-a-line" ||
       isTaskBlocksLine(text) ||
+      isManagedMovedLine(text) ||
       isProjectSubprojectsLine(text),
   );
 }

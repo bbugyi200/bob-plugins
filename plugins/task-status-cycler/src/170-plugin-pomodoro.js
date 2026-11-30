@@ -595,6 +595,12 @@ class TaskStatusCyclerPomodoroMixin {
     }
     if (reopened) {
       this.clearReopenedPomodoroMarkers(editor, context.pomodoroLine);
+      await this.showMovedDependentsReopenNotice({
+        file: activeFile,
+        sourceText: this.getEditorLineTexts(editor).join("\n"),
+        line: context.pomodoroLine,
+        blockId: pomodoroIdentity && pomodoroIdentity.blockId,
+      }, targetContext);
     }
     return reopened;
   }

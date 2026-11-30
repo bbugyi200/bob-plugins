@@ -46,6 +46,7 @@ const TASK_REQ_DEPENDS_ON_EMOJI = ["⛓️", "⛓", "\u{1f517}"];
 const TASK_REQ_DEPENDS_ON_LABELS = ["DEPENDS ON", "DEPENDENCIES"];
 const TASK_REQ_BLOCKS_EMOJI = ["\u{1f9f1}", "\u{1f6a7}", "⛓️", "⛓"];
 const TASK_REQ_BLOCKS_LABELS = ["BLOCKS", "BLOCKING"];
+const TASK_REQ_MOVED_EMOJI = "\u{1f9f1}";
 const TASK_REQ_RELATION_EMOJI = ["\u{1faa2}", "\u{1f517}"];
 const TASK_REQ_LINKS_LABELS = ["LINKS", "LINKS TO"];
 const TASK_REQ_LINKED_FROM_LABELS = ["LINKED FROM", "BACKLINKS"];
@@ -280,6 +281,16 @@ function taskReqIsBlocksLine(line) {
   return taskReqManagedHeader(line, TASK_REQ_BLOCKS_EMOJI, TASK_REQ_BLOCKS_LABELS) !== null;
 }
 
+// MOVED is a managed frozen record only in its writer glyph-and-label form.
+// A user drawer titled “Moved” remains an ordinary drawer.
+function taskReqIsMovedLine(line) {
+  const text = String(line);
+  const markerEnd = taskReqAfterListMarker(text, taskReqIndentLength(text));
+  if (markerEnd === null) return false;
+  return new RegExp(`^[ \\t]*${TASK_REQ_MOVED_EMOJI}[ \\t]+\\*\\*MOVED:\\*\\*`, "u")
+    .test(taskReqTrimStart(text.slice(markerEnd)));
+}
+
 // A malformed relation header reads as both a LINKS and a LINKED FROM line,
 // as `task_relations::parse_header` returns `Err` before the kind check.
 function taskReqRelationHeader(line) {
@@ -302,7 +313,7 @@ function taskReqIsLinkedFromLine(line) {
 
 // `task_dependencies::is_managed_link_line`.
 function taskReqIsManagedLinkLine(line) {
-  return taskReqIsDependencyLine(line) || taskReqIsBlocksLine(line) || taskReqRelationHeader(line) !== null;
+  return taskReqIsDependencyLine(line) || taskReqIsBlocksLine(line) || taskReqIsMovedLine(line) || taskReqRelationHeader(line) !== null;
 }
 
 function taskReqIsSubprojectsLine(line) {

@@ -223,9 +223,10 @@ class BobLedgerToolsBlocksModelMixin {
             break;
           }
           try {
-            if (line.text.indexOf("BLOCKS") !== -1 || line.text.indexOf("BLOCKING") !== -1) {
+            if (line.text.indexOf("BLOCKS") !== -1 || line.text.indexOf("BLOCKING") !== -1 || line.text.indexOf("MOVED") !== -1) {
               const parsed = parseBlocksLine(line.text);
-              if (parsed && (parsed.verdict === "accept" || parsed.verdict === "empty")) {
+              const moved = parseMovedLine(line.text, { isDirectChild: true });
+              if ((parsed && (parsed.verdict === "accept" || parsed.verdict === "empty")) || moved.verdict === "accepted") {
                 const number = typeof line.number === "number" ? line.number : null;
                 const owned = number !== null && dependencyChipLineOwnedByTaskAtDoc(doc, number);
                 const revealed = selections.some((selection) => selection && selection.from <= line.to && selection.to >= line.from);

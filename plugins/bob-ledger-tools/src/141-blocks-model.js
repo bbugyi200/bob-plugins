@@ -471,10 +471,146 @@ function blocksBuildChip(task, linkpath, blockId, sourcePath, owner, memo, isLiv
   return chip;
 }
 
+// Frozen closing-label record. Its links are display-only; this reader never
+// feeds dependency state. Tolerance and the stored writer form follow
+// bob-cli `docs/task-dependencies.md` §14 and the shared moved_line vectors.
+function isManagedMovedLine(lineText) {
+  const text = String(lineText || "");
+  if (/^[ \t]*>/.test(text)) return false;
+  const prefix = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/.exec(text);
+  return Boolean(prefix && /^🧱[ \t]+\*\*MOVED:\*\*/u.test(text.slice(prefix[0].length)));
+}
+
+function movedLineSideLinks(sideText) {
+  const text = String(sideText || "");
+  const links = [];
+  const residue = [];
+  const linkRe = /(?:~~)?!?\[\[([^\]\n]+)\]\](?:~~)?/gu;
+  let last = 0;
+  let match;
+  while ((match = linkRe.exec(text)) !== null) {
+    residue.push(text.slice(last, match.index));
+    const rawTarget = String(match[1] || "").split("|")[0].trim();
+    const markerAt = rawTarget.lastIndexOf("#^");
+    const blockId = markerAt >= 0 ? rawTarget.slice(markerAt + 2) : "";
+    if (!blockId || !/^[A-Za-z0-9_-]+$/.test(blockId)) {
+      return { links: [], clean: false };
+    }
+    links.push({
+      linkpath: markerAt > 0 ? rawTarget.slice(0, markerAt) : "",
+      blockId,
+    });
+    last = linkRe.lastIndex;
+  }
+  residue.push(text.slice(last));
+  const clean = residue.join("").replace(/[\s•·,]/gu, "") === "";
+  return { links, clean };
+}
+
+function parseMovedLine(lineText, options = {}) {
+  const text = String(lineText || "");
+  if (
+    !isManagedMovedLine(text) ||
+    options.inCode === true ||
+    options.inFence === true ||
+    options.inWorkLog === true ||
+    options.isDirectChild === false ||
+    options.isDirectChildOfTask === false
+  ) {
+    return { verdict: "not-a-line", dependents: [], target: null };
+  }
+  const prefix = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/.exec(text);
+  const body = text.slice(prefix[0].length);
+  const header = /^🧱[ \t]+\*\*MOVED:\*\*[ \t]*/u.exec(body);
+  if (!header) return { verdict: "not-a-line", dependents: [], target: null };
+  const content = body.slice(header[0].length);
+  const arrows = Array.from(content.matchAll(/→|->/gu));
+  if (arrows.length !== 1) {
+    return { verdict: "malformed", dependents: [], target: null };
+  }
+  const arrow = arrows[0];
+  const left = movedLineSideLinks(content.slice(0, arrow.index));
+  const right = movedLineSideLinks(content.slice(arrow.index + arrow[0].length));
+  if (!left.clean || !right.clean || left.links.length === 0 || right.links.length !== 1) {
+    return { verdict: "malformed", dependents: [], target: null };
+  }
+  return {
+    verdict: "accepted",
+    dependents: left.links,
+    target: right.links[0],
+  };
+}
+
+function blocksMovedChipModel(lineText, sourcePath, owner, memo, lookup, today, blockMarkForTask, parsed) {
+  try {
+    const source = String(sourcePath || "");
+    const resolve = typeof lookup === "function" ? lookup : () => null;
+    const destination = parsed.target;
+    const targetTask = resolve(destination.linkpath, destination.blockId);
+    const sourceChip = blocksBuildChip(owner, source, planTaskBlockId(owner), source, owner, memo, false, true, today);
+    const targetChip = blocksBuildChip(targetTask, destination.linkpath, destination.blockId, source, owner, memo, Boolean(targetTask), true, today, blockMarkForTask);
+    const sourceName = String(sourceChip.fullText || "^" + (planTaskBlockId(owner) || "task"));
+    const targetName = String(targetChip.fullText || "^" + destination.blockId);
+    const closeDateValue = owner && (owner.cancelled || owner.completion);
+    const closeDate = closeDateValue == null ? "" : String(closeDateValue).trim();
+    const waitText = `Waited on “${sourceName}”${closeDate ? ` until ${closeDate}` : ""} · now waits on “${targetName}”`;
+    const chips = [];
+    for (const dependent of parsed.dependents) {
+      const task = resolve(dependent.linkpath, dependent.blockId);
+      const chip = blocksBuildChip(task, dependent.linkpath, dependent.blockId, source, owner, memo, Boolean(task), true, today, blockMarkForTask);
+      chip.tooltip = waitText;
+      if (!task) {
+        chip.state = "broken";
+        chip.symbol = "⚠";
+        chip.text = "^" + dependent.blockId + " not found";
+        chip.fullText = chip.text;
+        chip.ariaLabel = "Missing moved dependent ^" + dependent.blockId + "; " + waitText;
+        chip.live = false;
+      } else {
+        chip.tooltip = waitText;
+        chip.ariaLabel = `${chip.fullText}; ${waitText}`;
+      }
+      chip.isMovedDependent = true;
+      chips.push(chip);
+    }
+    if (!targetTask) {
+      targetChip.state = "broken";
+      targetChip.symbol = "⚠";
+      targetChip.text = "^" + destination.blockId + " not found";
+      targetChip.fullText = targetChip.text;
+      targetChip.tooltip = "⚠ ^" + destination.blockId + " not found";
+      targetChip.ariaLabel = "Missing moved target ^" + destination.blockId;
+      targetChip.live = false;
+    } else {
+      targetChip.tooltip = `Moved dependents now wait on “${targetName}”`;
+      targetChip.ariaLabel = targetChip.tooltip;
+    }
+    targetChip.isMovedTarget = true;
+    chips.push(targetChip);
+    return {
+      label: "🧱 moved",
+      chips,
+      moved: true,
+      frozen: true,
+      summary: "",
+      tooltip: "Frozen record of dependents moved when this task closed",
+      line: String(lineText || ""),
+    };
+  } catch (error) {
+    return null;
+  }
+}
+
 // Build one row model from the stored line and the memo's live reverse index.
 // `lookup(linkpath, blockId)` resolves a stored link to a Tasks task or null.
 function blocksChipModel(lineText, sourcePath, owner, memo, lookup, today, blockMarkForTask) {
   try {
+    const moved = parseMovedLine(String(lineText || ""));
+    if (moved.verdict !== "not-a-line") {
+      return moved.verdict === "accepted"
+        ? blocksMovedChipModel(lineText, sourcePath, owner, memo, lookup, today, blockMarkForTask, moved)
+        : null;
+    }
     const parsed = parseBlocksLine(String(lineText || ""));
     if (!parsed || (parsed.verdict !== "accept" && parsed.verdict !== "empty")) {
       return null;
@@ -582,7 +718,7 @@ function buildBlocksChipElement(doc, model, options) {
     const opts = options && typeof options === "object" ? options : {};
     const interactive = blocksChipEditEnabled(model, opts.interactive);
     const row = doc.createElement("span");
-    row.setAttribute("class", "bob-dep-row bob-blocks-row" + (model.frozen ? " is-frozen" : ""));
+    row.setAttribute("class", "bob-dep-row bob-blocks-row" + (model.moved ? " bob-moved-row" : "") + (model.frozen ? " is-frozen" : ""));
     row.setAttribute("role", "group");
     row.setAttribute("aria-label", String(model.label || "BLOCKS") + (model.summary ? ", " + model.summary : ""));
     row.setAttribute("title", blocksChipRowTooltip(model, interactive));
@@ -592,8 +728,16 @@ function buildBlocksChipElement(doc, model, options) {
     label.appendChild(doc.createTextNode(String(model.label || "🧱 blocks")));
     row.appendChild(label);
     for (const chip of Array.isArray(model.chips) ? model.chips : []) {
+      if (chip && chip.isMovedTarget) {
+        const arrow = doc.createElement("span");
+        arrow.setAttribute("class", "bob-moved-arrow");
+        arrow.setAttribute("aria-hidden", "true");
+        arrow.appendChild(doc.createTextNode("→"));
+        row.appendChild(arrow);
+      }
       const el = doc.createElement("span");
       const classes = ["bob-dep-chip", "bob-blocks-chip", "is-" + String(chip.state || "todo")];
+      if (chip && chip.isMovedTarget) classes.push("is-moved-target");
       if (chip.stale) classes.push("is-stale");
       if (chip.hidden) classes.push("is-muted");
       if (chip.projectTask) classes.push("is-project");

@@ -16,6 +16,8 @@ try {
       taskReqCarriesGlobalFilter,
       taskReqForest,
       taskReqInfoAtLine,
+      parseMovedLine,
+      isManagedMovedLine,
     });
   }
 } catch (error) {

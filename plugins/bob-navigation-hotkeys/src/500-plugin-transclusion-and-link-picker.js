@@ -215,6 +215,11 @@ class BobNavigationHotkeysTransclusionLinkMixin {
       return false;
     }
 
+    if (isManagedMovedLine(lineText)) {
+      new Notice(MOVED_LINE_NOTICE);
+      return false;
+    }
+
     const result = toggleLineTransclusions(lineText);
     if (!result.found) {
       new Notice("No links found on current line");
@@ -274,6 +279,7 @@ class BobNavigationHotkeysTransclusionLinkMixin {
     // toggle; the notice reports the skipped Depends-On lines.
     let skippedDependencyLine = false;
     let skippedBlocksLine = false;
+    let skippedMovedLine = false;
     for (let line = startLine; line <= endLine; line += 1) {
       const lineText = String(lines[line] || "");
       if (parseDependencyLine(lineText, {}).verdict !== "not-a-line") {
@@ -281,6 +287,9 @@ class BobNavigationHotkeysTransclusionLinkMixin {
       }
       if (parseBlocksLine(lineText, {}).verdict !== "not-a-line") {
         skippedBlocksLine = true;
+      }
+      if (isManagedMovedLine(lineText)) {
+        skippedMovedLine = true;
       }
     }
     const result = toggleLineRangeTransclusions(lines, startLine, endLine);
@@ -292,6 +301,9 @@ class BobNavigationHotkeysTransclusionLinkMixin {
       }
       if (skippedBlocksLine) {
         new Notice(BLOCKS_GENERATED_LINE_NOTICE);
+      }
+      if (skippedMovedLine) {
+        new Notice(MOVED_LINE_NOTICE);
       }
       return false;
     }

@@ -57,7 +57,9 @@ function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter) {
       ? "depends-on"
       : taskReqIsBlocksLine(text)
         ? "blocks"
-        : taskReqIsLinksLine(text)
+        : taskReqIsMovedLine(text)
+          ? "moved"
+          : taskReqIsLinksLine(text)
           ? "links"
           : "linked-from";
     return { type: "managed-link", link };

@@ -136,6 +136,7 @@ function taskReqIsStructuralContainer(line) {
     if (!item) return false;
     const body = item.body.trim();
     if (taskReqIsDrawerTitle(body)) return true;
+    if (/^🧱\s*\*\*MOVED:\*\*/u.test(body)) return true;
     if (/^(?:⛓️\s*)?\*\*(?:DEPENDS ON|BLOCKS|SUB-PROJECTS|LINKS|LINKED FROM)(?::)?\*\*/i.test(body)) return true;
     if (body.startsWith("❌") && body.includes("CANCEL LOG")) return true;
     if (/^(?:🗓️?\s*|🛠️\s*|🥀\uFE0F?\s*)?\*\*(?:SCHEDULE|WORK|ROTTEN) LOG(?::)?\*\*$/.test(body)) return true;

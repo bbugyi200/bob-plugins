@@ -3103,6 +3103,33 @@ function getBlockLinkTokenCandidates(lineText) {
   ].sort((left, right) => left.startIndex - right.startIndex);
 }
 
+// Parse one accepted MOVED record for the cycler's reopen notice. Dependents
+// and the single target remain inert links; this only reads their labels.
+function taskMovedLineNoticeParts(lineText) {
+  const line = String(lineText || "");
+  if (!isManagedMovedLine(line)) return null;
+  const marker = line.match(LIST_ITEM_MARKER_RE);
+  if (!marker) return null;
+  const body = marker[2] || "";
+  const header = /^[ \t]*🧱[ \t]+\*\*MOVED:\*\*[ \t]*/u.exec(body);
+  if (!header) return null;
+  const content = body.slice(header[0].length);
+  const arrows = Array.from(content.matchAll(/→|->/gu));
+  if (arrows.length !== 1) return null;
+  const readSide = (side) => {
+    const links = getBlockLinkTokenCandidates(side);
+    const rawLinks = String(side || "").match(/\[\[[^\]\n]+\]\]/gu) || [];
+    const residue = String(side || "").replace(/(?:~~)?!?\[\[[^\]\n]+\]\](?:~~)?/gu, "");
+    if (links.length !== rawLinks.length || residue.replace(/[\s•·,]/gu, "") !== "") return null;
+    return links;
+  };
+  const arrow = arrows[0];
+  const dependents = readSide(content.slice(0, arrow.index));
+  const targets = readSide(content.slice(arrow.index + arrow[0].length));
+  if (!dependents || dependents.length === 0 || !targets || targets.length !== 1) return null;
+  return { dependents: dependents.length, target: targets[0] };
+}
+
 // Depends-On line recogniser (contract docs/task-dependencies.md section 2,
 // DP vectors). Each plugin copies this small recogniser rather than importing
 // it, since deployed plugins must not import one another's main.js. The line
@@ -3219,11 +3246,20 @@ function isTaskBlocksLine(lineText) {
   return false;
 }
 
-// True for either managed dependency line (Depends-On or BLOCKS, any verdict
-// but not-a-line). Neither line is ever a Task Link (Rule 11, MC1/MC2).
+// MOVED is a frozen record, not dependency input. Keep its line shape in the
+// managed-line registry so no Task Link scanner treats its links as work.
+function isManagedMovedLine(lineText) {
+  const line = String(lineText || "");
+  if (/^[ \t]*>/.test(line)) return false;
+  const marker = line.match(LIST_ITEM_MARKER_RE);
+  return Boolean(marker && /^[ \t]*🧱[ \t]+\*\*MOVED:\*\*/u.test(marker[2] || ""));
+}
+
+// True for managed dependency lines and frozen MOVED records, any verdict
+// but not-a-line. None are Task Links (Rule 11, MC1/MC2/MC22).
 function isManagedDependencyLine(lineText) {
   const text = String(lineText || "");
-  return isTaskDependencyLine(text) || isTaskBlocksLine(text);
+  return isTaskDependencyLine(text) || isTaskBlocksLine(text) || isManagedMovedLine(text);
 }
 
 // ---- src/051-relation-line-grammar.js ----
@@ -6515,6 +6551,7 @@ function retireClosedTaskReferencesInText(
       !lines[lineNumber].includes("![[") ||
       isTaskDependencyLine(lines[lineNumber]) ||
       isTaskBlocksLine(lines[lineNumber]) ||
+      isManagedMovedLine(lines[lineNumber]) ||
       isTaskRelationLine(lines[lineNumber])
     ) {
       continue;
@@ -6597,6 +6634,7 @@ function restoreReopenedTaskReferencesInText(
       !lines[lineNumber].includes("[[") ||
       isTaskDependencyLine(lines[lineNumber]) ||
       isTaskBlocksLine(lines[lineNumber]) ||
+      isManagedMovedLine(lines[lineNumber]) ||
       isTaskRelationLine(lines[lineNumber])
     ) {
       continue;
@@ -29400,7 +29438,11 @@ class TaskStatusCyclerCompletionMixin {
       return { resolved: true, changed: false };
     }
     if (isDoneArchivePath(resolvedTarget.file.path)) {
-      return this.reopenArchivedTranscludedTaskTarget(resolvedTarget, context);
+      const archivedResult = await this.reopenArchivedTranscludedTaskTarget(resolvedTarget, context);
+      if (archivedResult && archivedResult.changed) {
+        await this.showMovedDependentsReopenNotice(resolvedTarget, context);
+      }
+      return archivedResult;
     }
 
     const changed = await this.replaceResolvedTranscludedTaskLine(
@@ -29414,6 +29456,7 @@ class TaskStatusCyclerCompletionMixin {
         [{ path: resolvedTarget.file.path, blockId: resolvedTarget.blockId }],
         context,
       );
+      await this.showMovedDependentsReopenNotice(resolvedTarget, context);
     }
     return { resolved: true, changed };
   }
@@ -29654,6 +29697,72 @@ function rewriteTaskLineAsDone(lineText, date) {
     return rewriteTaskLineForLocalFallback(line, "x", date);
   } catch (_error) {
     return line;
+  }
+}
+// ---- src/160a-plugin-moved-notice.js ----
+function taskMovedDisplayName(lineText, fallbackId) {
+  const name = String(lineText || "")
+    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[[^\]\r\n]\][ \t]*/u, "")
+    .replace(/(?:^|\s)#task(?=\s|$)/gu, " ")
+    .replace(/[ \t]+\[[A-Za-z][A-Za-z0-9_-]*::[^\]\r\n]*\]/gu, "")
+    .replace(/[ \t]+\^[A-Za-z0-9_-]+[ \t]*$/u, "")
+    .trim();
+  return name || `^${String(fallbackId || "task")}`;
+}
+
+class TaskStatusCyclerMovedNoticeMixin {
+  async showMovedDependentsReopenNotice(resolvedTarget, context) {
+    try {
+      if (!resolvedTarget || !resolvedTarget.file || !Number.isInteger(resolvedTarget.line)) return;
+      const sourceText = String(resolvedTarget.sourceText || "");
+      const lines = sourceText.split(/\r?\n/);
+      const parentLine = String(lines[resolvedTarget.line] || "");
+      const parentIndent = (parentLine.match(/^[ \t]*/) || [""])[0].replace(/\t/g, "    ").length;
+      let childIndent = null;
+      const counts = new Map();
+      for (let index = resolvedTarget.line + 1; index < lines.length; index += 1) {
+        const line = String(lines[index] || "");
+        if (!line.trim()) continue;
+        const rawIndent = (line.match(/^[ \t]*/) || [""])[0];
+        const indent = rawIndent.replace(/\t/g, "    ").length;
+        if (indent <= parentIndent) break;
+        if (!/^(?:[-*+]|\d+[.)])[ \t]+/.test(line.slice(rawIndent.length))) continue;
+        if (childIndent === null) childIndent = indent;
+        if (indent !== childIndent) continue;
+        const parts = taskMovedLineNoticeParts(line);
+        if (!parts) continue;
+        const target = parts.target;
+        const key = `${target.pathPart || ""}#^${target.blockId}`;
+        const entry = counts.get(key) || { target, dependents: 0 };
+        entry.dependents += parts.dependents;
+        counts.set(key, entry);
+      }
+      if (counts.size === 0) return;
+      const originPath = String(resolvedTarget.file.path || "");
+      const baseContext = {
+        ...(context && typeof context === "object" ? context : {}),
+        activePath: String((context && context.activePath) || originPath),
+        originPath,
+      };
+      const clauses = [];
+      for (const entry of counts.values()) {
+        let targetName = `^${entry.target.blockId}`;
+        try {
+          const target = await this.resolveTranscludedBlockTarget(entry.target, baseContext, {
+            taskStatusPredicate: () => true,
+          });
+          if (target && target.lineText) {
+            targetName = taskMovedDisplayName(target.lineText, entry.target.blockId);
+          }
+        } catch (error) {
+          // Keep the block id as a useful fallback when the target is unreadable.
+        }
+        clauses.push(`· its ${entry.dependents} moved dependents keep waiting on “${targetName}”`);
+      }
+      new Notice(`Task reopened ${clauses.join(" ")}`);
+    } catch (error) {
+      // A failed notice never blocks the reopen that already landed.
+    }
   }
 }
 // ---- src/161-plugin-completion-links.js ----
@@ -30822,6 +30931,12 @@ class TaskStatusCyclerPomodoroMixin {
     }
     if (reopened) {
       this.clearReopenedPomodoroMarkers(editor, context.pomodoroLine);
+      await this.showMovedDependentsReopenNotice({
+        file: activeFile,
+        sourceText: this.getEditorLineTexts(editor).join("\n"),
+        line: context.pomodoroLine,
+        blockId: pomodoroIdentity && pomodoroIdentity.blockId,
+      }, targetContext);
     }
     return reopened;
   }
@@ -35680,6 +35795,7 @@ function drawer_fenced_lines(spans) {
 function drawer_is_managed_line(line, body) {
   const text = String(body || "").trim();
   if (/^(?:🧩\s*)?\*\*SUB-PROJECTS(?::)?\*\*/iu.test(text)) return true;
+  if (/^🧱\s*\*\*MOVED:\*\*/u.test(text)) return true;
   if (/^(?:⛓️|🧱|🔗|🪢)\s*\*\*(?:DEPENDS ON|BLOCKS|LINKS|LINKS TO|LINKED FROM|BACKLINKS)(?::)?\*\*/iu.test(text)
     || /^\*\*(?:DEPENDS ON|BLOCKS|LINKS|LINKS TO|LINKED FROM|BACKLINKS)(?::)?\*\*/iu.test(text)) return true;
   if (text.startsWith("❌") && text.includes("CANCEL LOG")) return true;
@@ -35783,6 +35899,7 @@ const TASK_REQ_DEPENDS_ON_EMOJI = ["⛓️", "⛓", "\u{1f517}"];
 const TASK_REQ_DEPENDS_ON_LABELS = ["DEPENDS ON", "DEPENDENCIES"];
 const TASK_REQ_BLOCKS_EMOJI = ["\u{1f9f1}", "\u{1f6a7}", "⛓️", "⛓"];
 const TASK_REQ_BLOCKS_LABELS = ["BLOCKS", "BLOCKING"];
+const TASK_REQ_MOVED_EMOJI = "\u{1f9f1}";
 const TASK_REQ_RELATION_EMOJI = ["\u{1faa2}", "\u{1f517}"];
 const TASK_REQ_LINKS_LABELS = ["LINKS", "LINKS TO"];
 const TASK_REQ_LINKED_FROM_LABELS = ["LINKED FROM", "BACKLINKS"];
@@ -36017,6 +36134,16 @@ function taskReqIsBlocksLine(line) {
   return taskReqManagedHeader(line, TASK_REQ_BLOCKS_EMOJI, TASK_REQ_BLOCKS_LABELS) !== null;
 }
 
+// MOVED is a managed frozen record only in its writer glyph-and-label form.
+// A user drawer titled “Moved” remains an ordinary drawer.
+function taskReqIsMovedLine(line) {
+  const text = String(line);
+  const markerEnd = taskReqAfterListMarker(text, taskReqIndentLength(text));
+  if (markerEnd === null) return false;
+  return new RegExp(`^[ \\t]*${TASK_REQ_MOVED_EMOJI}[ \\t]+\\*\\*MOVED:\\*\\*`, "u")
+    .test(taskReqTrimStart(text.slice(markerEnd)));
+}
+
 // A malformed relation header reads as both a LINKS and a LINKED FROM line,
 // as `task_relations::parse_header` returns `Err` before the kind check.
 function taskReqRelationHeader(line) {
@@ -36039,7 +36166,7 @@ function taskReqIsLinkedFromLine(line) {
 
 // `task_dependencies::is_managed_link_line`.
 function taskReqIsManagedLinkLine(line) {
-  return taskReqIsDependencyLine(line) || taskReqIsBlocksLine(line) || taskReqRelationHeader(line) !== null;
+  return taskReqIsDependencyLine(line) || taskReqIsBlocksLine(line) || taskReqIsMovedLine(line) || taskReqRelationHeader(line) !== null;
 }
 
 function taskReqIsSubprojectsLine(line) {
@@ -36716,7 +36843,9 @@ function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter) {
       ? "depends-on"
       : taskReqIsBlocksLine(text)
         ? "blocks"
-        : taskReqIsLinksLine(text)
+        : taskReqIsMovedLine(text)
+          ? "moved"
+          : taskReqIsLinksLine(text)
           ? "links"
           : "linked-from";
     return { type: "managed-link", link };
@@ -43702,6 +43831,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerCycleSettleMixin,
   TaskStatusCyclerCommandsMixin,
   TaskStatusCyclerCompletionMixin,
+  TaskStatusCyclerMovedNoticeMixin,
   TaskStatusCyclerCompletionLinksMixin,
   TaskStatusCyclerCompletionRestoreMixin,
   TaskStatusCyclerSnoozedCompletionMixin,
@@ -44055,6 +44185,8 @@ module.exports.helpers = {
   isTaskDependencyLine,
   isTaskBlocksLine,
   isManagedDependencyLine,
+  isManagedMovedLine,
+  taskMovedLineNoticeParts,
   isTaskRelationLine,
   isTaskLinkExclusionLine,
   isTaskLinkGestureLine,
@@ -44130,6 +44262,7 @@ Object.assign(module.exports.helpers, {
   TASK_REQ_MAX_DEPTH,
   TASK_REQ_GLOBAL_FILTER,
   TASK_REQ_DEFAULT_STATUS_TYPES,
+  TASK_REQ_MOVED_EMOJI,
   taskReqLineSpans,
   taskReqListItem,
   taskReqListItemBody,
@@ -44140,6 +44273,7 @@ Object.assign(module.exports.helpers, {
   taskReqIsDrawerTitle,
   taskReqDrawerKey,
   taskReqManagedLogKind,
+  taskReqIsMovedLine,
   taskReqIsManagedLinkLine,
   taskReqIsCancelLog,
   taskReqTrailingBlockId,

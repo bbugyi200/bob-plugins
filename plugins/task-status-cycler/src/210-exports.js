@@ -330,6 +330,8 @@ module.exports.helpers = {
   isTaskDependencyLine,
   isTaskBlocksLine,
   isManagedDependencyLine,
+  isManagedMovedLine,
+  taskMovedLineNoticeParts,
   isTaskRelationLine,
   isTaskLinkExclusionLine,
   isTaskLinkGestureLine,

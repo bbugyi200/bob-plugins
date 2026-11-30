@@ -37,6 +37,18 @@ test("bip MC5 Ctrl+Shift+Enter refuses BLOCKS with the generated notice", () => 
     helpers.TASK_BLOCKS_LINE_NOTICE,
     "🧱 BLOCKS is generated from DEPENDS ON lines · edit it with Ctrl+Shift+Alt+B",
   );
+  assert.equal(
+    helpers.TASK_MOVED_LINE_NOTICE,
+    "🧱 MOVED is a record of a closing label · it changes no dependencies",
+  );
+  const moved = "  - 🧱 **MOVED:** [[#^d]] → [[#^t]]";
+  assert.equal(helpers.isManagedDependencyLine(moved), true);
+  assert.equal(helpers.isManagedDependencyLine("  - 🧱 **MOVED:** [[#^d]] →"), true, "malformed records are still protected");
+  assert.deepEqual(
+    helpers.taskWikilinkContextAt([moved], 0, moved.indexOf("[[") + 1),
+    { allowed: false, notice: helpers.TASK_MOVED_LINE_NOTICE },
+    "typing on MOVED is refused with the frozen-record notice",
+  );
 });
 
 test("bip MC1/MC2 Pomodoro scanners skip managed lines", () => {
@@ -55,4 +67,14 @@ test("bip MC1/MC2 Pomodoro scanners skip managed lines", () => {
   );
   assert.equal(plan.removedCount, 0);
   assert.deepEqual(plan.edits, []);
+
+  const movedLines = ["- [ ] P (0900-0930)", "  - 🧱 **MOVED:** ![[#^d]] → [[#^target]]"];
+  assert.deepEqual(helpers.collectPomodoroEntryBlockLinks(movedLines, 1, 1), []);
+  const movedPlan = helpers.planPomodoroLinkCleanupForRanges(
+    movedLines.join("\n"),
+    [{ startLine: 0, endLine: 1 }],
+    { targetPath: "n.md", targetBlockId: "d", resolveTarget: () => "n.md", sourcePath: "n.md" },
+  );
+  assert.equal(movedPlan.removedCount, 0);
+  assert.deepEqual(movedPlan.edits, []);
 });

@@ -90,6 +90,8 @@ const TASK_DEPENDENCY_LINE_NOTICE =
   "⛓ Dependency link — edit it with Ctrl+Shift+P";
 const TASK_BLOCKS_LINE_NOTICE =
   "🧱 BLOCKS is generated from DEPENDS ON lines · edit it with Ctrl+Shift+Alt+B";
+const TASK_MOVED_LINE_NOTICE =
+  "🧱 MOVED is a record of a closing label · it changes no dependencies";
 const TASK_LINK_CLOSED_NOTICE =
   "Task link target is closed; use Ctrl+Enter to reopen it";
 const TASK_LINK_NOT_A_TASK_NOTICE = "Task link does not point to a task";
@@ -1688,6 +1690,9 @@ function taskWikilinkContextAt(docLines, line, ch) {
     return { allowed: false, notice: null };
   }
 
+  if (isManagedMovedLine(lineText)) {
+    return { allowed: false, notice: TASK_MOVED_LINE_NOTICE };
+  }
   if (isManagedDependencyLine(lineText)) {
     if (isTaskDependencyLine(lineText) || isMalformedTaskDependencyLine(lineText)) {
       return { allowed: false, notice: TASK_DEPENDENCY_LINE_NOTICE };
@@ -6595,15 +6600,25 @@ function isMalformedTaskBlocksLine(lineText) {
   return !isTaskBlocksLine(lineText);
 }
 
-// True for either managed dependency line (Depends-On or BLOCKS, accepted
-// or malformed). Neither line is ever a Task Link (Rule 11, MC1/MC2).
+// MOVED is a frozen record, not dependency input. Keep its line shape in the
+// managed-line registry so no Task Link scanner treats its links as work.
+function isManagedMovedLine(lineText) {
+  const line = normalizeMarkdownLine(lineText);
+  if (/^[ \t]*>/.test(line)) return false;
+  const prefix = LIST_ITEM_PREFIX_RE.exec(line);
+  return Boolean(prefix && /^[ \t]*🧱[ \t]+\*\*MOVED:\*\*/u.test(line.slice(prefix[0].length)));
+}
+
+// True for managed dependency lines and frozen MOVED records, accepted or
+// malformed. None are Task Links (Rule 11, MC1/MC2/MC22).
 function isManagedDependencyLine(lineText) {
   const text = String(lineText || "");
   return (
     isTaskDependencyLine(text) ||
     isMalformedTaskDependencyLine(text) ||
     isTaskBlocksLine(text) ||
-    isMalformedTaskBlocksLine(text)
+    isMalformedTaskBlocksLine(text) ||
+    isManagedMovedLine(text)
   );
 }
 
@@ -16784,6 +16799,10 @@ class BlockIdPromptPomodoroLinksMixin {
     const currentLineText = cursor && typeof editor.getLine === "function"
       ? editor.getLine(cursor.line)
       : "";
+    if (isManagedMovedLine(currentLineText)) {
+      new Notice(TASK_MOVED_LINE_NOTICE);
+      return;
+    }
     if (isTaskRelationLine(currentLineText)) {
       new Notice(taskRelationLineNotice(currentLineText));
       return;
@@ -16798,6 +16817,10 @@ class BlockIdPromptPomodoroLinksMixin {
     this.promptOpen = true;
     try {
       const { link, lineNumber, lineText } = selection;
+      if (isManagedMovedLine(lineText)) {
+        new Notice(TASK_MOVED_LINE_NOTICE);
+        return;
+      }
       if (isTaskDependencyLine(lineText) || isMalformedTaskDependencyLine(lineText)) {
         new Notice(TASK_DEPENDENCY_LINE_NOTICE);
         return;
@@ -19751,6 +19774,10 @@ class BlockIdPromptTaskLinkOpenAndNoticesMixin {
 
     const activeContent = editor.getValue();
     const activeLineText = activeContent.split("\n")[source.line];
+    if (isManagedMovedLine(activeLineText)) {
+      new Notice(TASK_MOVED_LINE_NOTICE);
+      return false;
+    }
     if (isTaskDependencyLine(activeLineText) || isMalformedTaskDependencyLine(activeLineText)) {
       new Notice(TASK_DEPENDENCY_LINE_NOTICE);
       return false;
@@ -22974,6 +23001,7 @@ function drawer_fenced_lines(spans) {
 function drawer_is_managed_line(line, body) {
   const text = String(body || "").trim();
   if (/^(?:🧩\s*)?\*\*SUB-PROJECTS(?::)?\*\*/iu.test(text)) return true;
+  if (/^🧱\s*\*\*MOVED:\*\*/u.test(text)) return true;
   if (/^(?:⛓️|🧱|🔗|🪢)\s*\*\*(?:DEPENDS ON|BLOCKS|LINKS|LINKS TO|LINKED FROM|BACKLINKS)(?::)?\*\*/iu.test(text)
     || /^\*\*(?:DEPENDS ON|BLOCKS|LINKS|LINKS TO|LINKED FROM|BACKLINKS)(?::)?\*\*/iu.test(text)) return true;
   if (text.startsWith("❌") && text.includes("CANCEL LOG")) return true;
@@ -23077,6 +23105,7 @@ const TASK_REQ_DEPENDS_ON_EMOJI = ["⛓️", "⛓", "\u{1f517}"];
 const TASK_REQ_DEPENDS_ON_LABELS = ["DEPENDS ON", "DEPENDENCIES"];
 const TASK_REQ_BLOCKS_EMOJI = ["\u{1f9f1}", "\u{1f6a7}", "⛓️", "⛓"];
 const TASK_REQ_BLOCKS_LABELS = ["BLOCKS", "BLOCKING"];
+const TASK_REQ_MOVED_EMOJI = "\u{1f9f1}";
 const TASK_REQ_RELATION_EMOJI = ["\u{1faa2}", "\u{1f517}"];
 const TASK_REQ_LINKS_LABELS = ["LINKS", "LINKS TO"];
 const TASK_REQ_LINKED_FROM_LABELS = ["LINKED FROM", "BACKLINKS"];
@@ -23311,6 +23340,16 @@ function taskReqIsBlocksLine(line) {
   return taskReqManagedHeader(line, TASK_REQ_BLOCKS_EMOJI, TASK_REQ_BLOCKS_LABELS) !== null;
 }
 
+// MOVED is a managed frozen record only in its writer glyph-and-label form.
+// A user drawer titled “Moved” remains an ordinary drawer.
+function taskReqIsMovedLine(line) {
+  const text = String(line);
+  const markerEnd = taskReqAfterListMarker(text, taskReqIndentLength(text));
+  if (markerEnd === null) return false;
+  return new RegExp(`^[ \\t]*${TASK_REQ_MOVED_EMOJI}[ \\t]+\\*\\*MOVED:\\*\\*`, "u")
+    .test(taskReqTrimStart(text.slice(markerEnd)));
+}
+
 // A malformed relation header reads as both a LINKS and a LINKED FROM line,
 // as `task_relations::parse_header` returns `Err` before the kind check.
 function taskReqRelationHeader(line) {
@@ -23333,7 +23372,7 @@ function taskReqIsLinkedFromLine(line) {
 
 // `task_dependencies::is_managed_link_line`.
 function taskReqIsManagedLinkLine(line) {
-  return taskReqIsDependencyLine(line) || taskReqIsBlocksLine(line) || taskReqRelationHeader(line) !== null;
+  return taskReqIsDependencyLine(line) || taskReqIsBlocksLine(line) || taskReqIsMovedLine(line) || taskReqRelationHeader(line) !== null;
 }
 
 function taskReqIsSubprojectsLine(line) {
@@ -24123,6 +24162,8 @@ module.exports.helpers = {
   isMalformedTaskBlocksLine,
   isManagedDependencyLine,
   TASK_BLOCKS_LINE_NOTICE,
+  isManagedMovedLine,
+  TASK_MOVED_LINE_NOTICE,
   isTaskRelationLine,
   isTaskLinkedFromLine,
   isTaskLinkExclusionLine,
@@ -24274,6 +24315,7 @@ Object.assign(module.exports.helpers, {
   TASK_REQ_MAX_DEPTH,
   TASK_REQ_GLOBAL_FILTER,
   TASK_REQ_DEFAULT_STATUS_TYPES,
+  TASK_REQ_MOVED_EMOJI,
   taskReqLineSpans,
   taskReqListItem,
   taskReqListItemBody,
@@ -24284,6 +24326,7 @@ Object.assign(module.exports.helpers, {
   taskReqIsDrawerTitle,
   taskReqDrawerKey,
   taskReqManagedLogKind,
+  taskReqIsMovedLine,
   taskReqIsManagedLinkLine,
   taskReqIsCancelLog,
   taskReqTrailingBlockId,
