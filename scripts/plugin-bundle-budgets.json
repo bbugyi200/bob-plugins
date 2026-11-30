@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "sha": "460476d895453be603be7ed09f5d1cdf15672535",
+  "policy": "ceil(current_bytes * 1.05) at the inspected tree; normal test/build runs never regenerate or raise ceilings",
+  "bundles": {
+    "block-id-prompt": {
+      "bytes": 800166,
+      "ceiling": 840175,
+      "sha": "24ced5d4f6f4701f"
+    },
+    "bob-articles": {
+      "bytes": 112544,
+      "ceiling": 118172,
+      "sha": "48effd18deffcb72"
+    },
+    "bob-chips": {
+      "bytes": 415574,
+      "ceiling": 436353,
+      "sha": "5e2a8664f6129a92"
+    },
+    "bob-command-mode": {
+      "bytes": 409711,
+      "ceiling": 430197,
+      "sha": "eca65089c1d2f715"
+    },
+    "bob-emoji": {
+      "bytes": 353374,
+      "ceiling": 371043,
+      "sha": "daed561adb6eb31e"
+    },
+    "bob-ledger-tools": {
+      "bytes": 8335327,
+      "ceiling": 8752094,
+      "sha": "19e2b0a5afd91fed"
+    },
+    "bob-mail": {
+      "bytes": 119145,
+      "ceiling": 125103,
+      "sha": "ebd0bb7be8eab756"
+    },
+    "bob-navigation-hotkeys": {
+      "bytes": 5441067,
+      "ceiling": 5713121,
+      "sha": "dcbe2999091410da"
+    },
+    "bob-project-tasks": {
+      "bytes": 8641,
+      "ceiling": 9074,
+      "sha": "d288a4569ecf63aa"
+    },
+    "bob-vim-surround": {
+      "bytes": 32666,
+      "ceiling": 34300,
+      "sha": "3f5585028fb2b95f"
+    },
+    "bob-vim-yank-flash": {
+      "bytes": 12760,
+      "ceiling": 13398,
+      "sha": "212f9fae284434b2"
+    },
+    "task-status-cycler": {
+      "bytes": 1579246,
+      "ceiling": 1658209,
+      "sha": "01962c65d3a9dc4c"
+    }
+  }
+}
