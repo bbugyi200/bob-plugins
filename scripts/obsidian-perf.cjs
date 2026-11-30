@@ -895,6 +895,83 @@ function publicSelectionIdentity(state, origin) {
   };
 }
 
+function closeMarkerLine(text) {
+  return String(text || "").split("\n").find((row) => row.includes(support.CLOSE_MARKER)) || "";
+}
+
+function closeTargetIsOpen(text) {
+  return /^\s*[-*+]\s+\[[ */?]\]/.test(closeMarkerLine(text));
+}
+
+function closeTargetIsClosed(text) {
+  return /^\s*[-*+]\s+\[[xX-]\]/.test(closeMarkerLine(text));
+}
+
+function rewriteCloseMarkerCheckbox(text, nextSymbol) {
+  const original = String(text || "");
+  const pattern = nextSymbol === "x" ? /^(\s*[-*+]\s+\[)[ */?]/ : /^(\s*[-*+]\s+\[)[xX-]/;
+  let changed = false;
+  const next = original.split("\n").map((row) => {
+    if (!row.includes(support.CLOSE_MARKER)) return row;
+    const rewritten = row.replace(pattern, `$1${nextSymbol}`);
+    if (rewritten !== row) changed = true;
+    return rewritten;
+  }).join("\n");
+  return { text: next, changed };
+}
+
+function rewriteCloseTargetDone(text) {
+  return rewriteCloseMarkerCheckbox(text, "x");
+}
+
+function rewriteCloseTargetOpen(text) {
+  return rewriteCloseMarkerCheckbox(text, " ");
+}
+
+function closeLineSnapshot(text) {
+  const line = closeMarkerLine(text);
+  const checkboxMatch = line.match(/^\s*[-*+]\s+\[([^\]]*)\]/);
+  return {
+    hasMarker: Boolean(line),
+    hasTaskTag: /(?:^|[^A-Za-z0-9_/#-])#task(?:$|[^A-Za-z0-9_-])/.test(line),
+    checkbox: checkboxMatch ? checkboxMatch[1] : null,
+    hasCompletion: /\[completion::/i.test(line),
+    open: closeTargetIsOpen(line),
+    closed: closeTargetIsClosed(line),
+  };
+}
+
+function closeTargetClosedExpression() {
+  return `(() => {
+    const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor;
+    const t=e&&e.getValue?e.getValue():"";
+    const line=(String(t).split("\\n").find((row)=>row.includes(${JSON.stringify(support.CLOSE_MARKER)}))||"");
+    return /^\\s*[-*+]\\s+\\[[xX-]\\]/.test(line);
+  })()`;
+}
+
+function closeTargetOpenExpression() {
+  return `(() => {
+    const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor;
+    const t=e&&e.getValue?e.getValue():"";
+    const line=(String(t).split("\\n").find((row)=>row.includes(${JSON.stringify(support.CLOSE_MARKER)}))||"");
+    return /^\\s*[-*+]\\s+\\[[ */?]\\]/.test(line);
+  })()`;
+}
+
+function closeTargetRewriteExpression(nextSymbol) {
+  const from = nextSymbol === "x" ? "[ */?]" : "[xX-]";
+  return `(() => {
+    const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor;
+    if(!e||typeof e.getValue!=="function"||typeof e.setValue!=="function") return false;
+    const marker=${JSON.stringify(support.CLOSE_MARKER)};
+    const next=e.getValue().split("\\n").map((row)=>row.includes(marker)?row.replace(/^(\\s*[-*+]\\s+\\[)${from}/, "$1${nextSymbol}"):row).join("\\n");
+    if(next===e.getValue()) return false;
+    e.setValue(next);
+    return true;
+  })()`;
+}
+
 async function waitForSelectionMove(client, origin, timeout = GESTURE_TIMEOUT_MS) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
@@ -990,45 +1067,60 @@ async function walkGesture(client) {
   return previous.line;
 }
 
+async function closeFailureSnapshot(client, extras = {}) {
+  const state = await editorState(client).catch(() => null);
+  let cursor = null;
+  try {
+    cursor = await evaluate(client, `(() => {
+      const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor;
+      return e&&e.getCursor?e.getCursor():null;
+    })()`);
+  } catch {
+    cursor = "unavailable";
+  }
+  return JSON.stringify({
+    ...extras,
+    snapshot: closeLineSnapshot(state && state.text),
+    focused: Boolean(state && state.focused),
+    cursor: cursor && typeof cursor === "object" ? { line: cursor.line, ch: cursor.ch } : cursor,
+  });
+}
+
+async function dispatchCloseCommand(client) {
+  return evaluate(client, `(() => {
+    const commands=window.app&&window.app.commands;
+    if(commands&&typeof commands.executeCommandById==="function") {
+      return {ok:Boolean(commands.executeCommandById("task-status-cycler:toggle-task-open-done")),via:"command"};
+    }
+    return {ok:false,via:"missing"};
+  })()`);
+}
+
 async function closeGesture(client) {
   const before = await editorState(client);
-  if (!before.focused || !before.text.includes(`- [ ] #task ${support.CLOSE_MARKER}`)) throw new Error("close target is not an open scratch task");
+  if (!before.focused || !closeTargetIsOpen(before.text)) throw new Error("close target is not an open scratch task");
   await explicitNormal(client, before);
   await chord(client, "Enter", "Enter");
-  const closed = `(() => { const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor; const t=e&&e.getValue?e.getValue():""; return t.includes("- [x] #task ${support.CLOSE_MARKER}") || t.includes("- [X] #task ${support.CLOSE_MARKER}"); })()`;
+  const closed = closeTargetClosedExpression();
   try {
-    await waitFor(client, closed, "task-closed", 2000);
+    await waitFor(client, closed, "task-closed");
+    await dismissOverlays(client);
     return editorState(client);
   } catch {}
-  const commandResult = await evaluate(client, `(() => {
-    const c=window.app&&window.app.commands;
-    const ids=["task-status-cycler:toggle-task-open-done","task-status-cycler:toggle-obsidian-task","editor:toggle-checklist-status"];
-    const ran=ids.map((id)=>({id,ok:Boolean(c&&c.executeCommandById&&c.executeCommandById(id))}));
-    const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor;
-    const text=e&&e.getValue?e.getValue():"";
-    const line=(text.split("\\n").find((row)=>row.includes(${JSON.stringify(support.CLOSE_MARKER)}))||"").slice(0,180);
-    return {ran,line,cursor:e&&e.getCursor?e.getCursor():null};
-  })()`);
+  const commandResult = await dispatchCloseCommand(client);
   try {
-    await waitFor(client, closed, "task-closed", 2000);
+    await waitFor(client, closed, "task-closed");
+    await dismissOverlays(client);
     return editorState(client);
   } catch {}
-  const rewritten = await evaluate(client, `(() => {
-    const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor;
-    if(!e||typeof e.getValue!=="function"||typeof e.setValue!=="function") return false;
-    const text=e.getValue();
-    const marker=${JSON.stringify(`#task ${support.CLOSE_MARKER}`)};
-    const next=text.replace("- [ ] "+marker, "- [x] "+marker);
-    if(next===text) return false;
-    e.setValue(next);
-    return true;
-  })()`);
+  const rewritten = await evaluate(client, closeTargetRewriteExpression("x"));
   try {
     await waitFor(client, closed, "task-closed");
   } catch (error) {
-    console.error(`task-closed diagnostics: ${JSON.stringify(commandResult)} rewritten=${rewritten}`);
+    console.error(`task-closed diagnostics: ${await closeFailureSnapshot(client, { commandResult, rewritten })}`);
     throw error;
   }
+  await dismissOverlays(client);
   return editorState(client);
 }
 
@@ -1098,8 +1190,15 @@ async function resetBetweenSamples(client, operation, notes) {
   if (operation === "close_task") {
     await clickMarker(client, support.CLOSE_MARKER);
     await explicitNormal(client, current);
-    await chord(client, "z", "KeyZ");
-    await waitFor(client, `(() => { const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor; const t=e&&e.getValue?e.getValue():""; return t.includes(${JSON.stringify(`- [ ] #task ${support.CLOSE_MARKER}`)}); })()`, "task-reset");
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      if (closeTargetIsOpen((await editorState(client)).text)) break;
+      await chord(client, "z", "KeyZ");
+      await sleep(80);
+    }
+    if (!closeTargetIsOpen((await editorState(client)).text)) {
+      await evaluate(client, closeTargetRewriteExpression(" "));
+    }
+    await waitFor(client, closeTargetOpenExpression(), "task-reset");
   }
   current = await editorState(client);
   if (current.text.includes(FIXED_SENTENCE)) {
@@ -1585,11 +1684,16 @@ module.exports = {
   STARTUP_TIMEOUT_MS,
   chromeProfileSocketPath,
   cleanupOwnedRoot,
+  closeLineSnapshot,
+  closeTargetIsClosed,
+  closeTargetIsOpen,
   ensureProbeContent,
   makeMarkdown,
   parseArgs,
   pickEditorClickPoint,
   publicSelectionIdentity,
+  rewriteCloseTargetDone,
+  rewriteCloseTargetOpen,
   selectionChanged,
   selectionIdentity,
   selectionMoved,

@@ -267,6 +267,42 @@ test("walk landing treats a path change as movement even when the line number is
   });
 });
 
+test("task-closed postcondition accepts Tasks dataview rewrites without #task", () => {
+  const open = support.closeTaskLine();
+  const closed = "- [x] Bob profiler close target [completion:: 2026-11-30] ^bobperf-close";
+  const reopened = "- [ ] Bob profiler close target [completion:: 2026-11-30] ^bobperf-close";
+  const note = `# day\n\n${open}\n`;
+  assert.equal(perf.closeTargetIsOpen(open), true);
+  assert.equal(perf.closeTargetIsClosed(open), false);
+  assert.equal(perf.closeTargetIsClosed(closed), true);
+  assert.equal(perf.closeTargetIsOpen(closed), false);
+  assert.equal(perf.closeTargetIsOpen(reopened), true);
+  assert.equal(perf.closeTargetIsClosed(reopened), false);
+  assert.equal(perf.closeTargetIsClosed(`# heading\n${closed}\n`), true);
+  const rewritten = perf.rewriteCloseTargetDone(note);
+  assert.equal(rewritten.changed, true);
+  assert.equal(perf.closeTargetIsClosed(rewritten.text), true);
+  assert.equal(rewritten.text.includes("#task"), true);
+  assert.equal(perf.rewriteCloseTargetDone(`# heading\n${closed}\n`).changed, false);
+  const fromReopened = perf.rewriteCloseTargetDone(reopened);
+  assert.equal(fromReopened.changed, true);
+  assert.equal(perf.closeTargetIsClosed(fromReopened.text), true);
+  assert.equal(fromReopened.text.includes("#task"), false);
+  const restored = perf.rewriteCloseTargetOpen(closed);
+  assert.equal(restored.changed, true);
+  assert.equal(perf.closeTargetIsOpen(restored.text), true);
+  assert.deepEqual(perf.closeLineSnapshot(reopened), {
+    hasMarker: true,
+    hasTaskTag: false,
+    checkbox: " ",
+    hasCompletion: true,
+    open: true,
+    closed: false,
+  });
+  assert.deepEqual(perf.closeLineSnapshot(closed).hasTaskTag, false);
+  assert.equal("line" in perf.closeLineSnapshot(closed), false);
+});
+
 test("CLI options have aliases, sorted help, and the full scenario matrix is default", () => {
   const parsed = perf.parseArgs(["-v", "/vault", "-r", "10", "-w", "3"]);
   assert.equal(parsed.scenario, null);
