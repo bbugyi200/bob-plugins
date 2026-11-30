@@ -755,15 +755,28 @@ async function clickMarker(client, marker) {
   }
 }
 
-async function editorState(client) {
-  return evaluate(client, `(() => {
+function editorSelectionExpression() {
+  return `(() => {
     const a=window.app; const w=a&&a.workspace; const file=w&&w.getActiveFile&&w.getActiveFile();
     const editor=w&&w.activeEditor&&w.activeEditor.editor;
-    let text=""; let line=null; let head=null;
-    try { text=editor&&editor.getValue?editor.getValue():""; } catch {}
+    let line=null; let head=null;
     try { const cm=editor&&editor.cm; head=cm&&cm.state&&cm.state.selection.main.head; line=cm&&cm.state&&cm.state.doc.lineAt(head).number; } catch {}
     const vimConfig=Boolean(a&&a.vault&&a.vault.getConfig&&a.vault.getConfig("vimMode"));
-    return { path:file&&file.path||null, text, line, head, focused:Boolean(document.querySelector(".cm-editor.cm-focused") || (document.activeElement && document.activeElement.closest && document.activeElement.closest(".cm-editor"))), vim:Boolean(vimConfig||document.body.classList.contains("is-vim-mode")||document.querySelector(".cm-editor.cm-vimMode")) };
+    return { path:file&&file.path||null, line, head, focused:Boolean(document.querySelector(".cm-editor.cm-focused") || (document.activeElement && document.activeElement.closest && document.activeElement.closest(".cm-editor"))), vim:Boolean(vimConfig||document.body.classList.contains("is-vim-mode")||document.querySelector(".cm-editor.cm-vimMode")) };
+  })()`;
+}
+
+async function editorSelection(client, timeout = CDP_TIMEOUT_MS) {
+  return evaluate(client, editorSelectionExpression(), timeout);
+}
+
+async function editorState(client) {
+  return evaluate(client, `(() => {
+    const selection=${editorSelectionExpression()};
+    const editor=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor;
+    let text="";
+    try { text=editor&&editor.getValue?editor.getValue():""; } catch {}
+    return Object.assign(selection, { text });
   })()`);
 }
 
@@ -845,32 +858,136 @@ async function waitForReviewQueue(client) {
   }
 }
 
-async function walkGesture(client) {
-  const before = await editorState(client);
-  if (!before.focused) throw new Error("walk requires a focused editor");
-  await explicitNormal(client, before);
-  let previousLine = before.line;
-  for (let index = 0; index < WALK_PRESSES; index += 1) {
-    await sendKey(client, "]", "BracketRight", 0, "]");
-    await sendKey(client, "s", "KeyS", 0, "s");
-    await sleep(180);
-    let after = await editorState(client);
-    if (after.line == null || (previousLine != null && after.line === previousLine)) {
-      await sendKey(client, "j", "KeyJ", modifiers({ ctrl: true, alt: true }));
-      await sleep(180);
-      after = await editorState(client);
-    }
-    if (after.line == null || (previousLine != null && after.line === previousLine)) {
-      await evaluate(client, `(() => { const c=window.app&&window.app.commands; return Boolean(c&&c.executeCommandById&&c.executeCommandById("bob-navigation-hotkeys:jump-to-next-due-task")); })()`);
-      await sleep(180);
-      after = await editorState(client);
-    }
-    if (!after.focused || after.line == null || (previousLine != null && after.line === previousLine)) {
-      throw new Error(`review walk did not move the focused editor selection ${await reviewQueueSnapshot(client)}`);
-    }
-    previousLine = after.line;
+function selectionChanged(before, after) {
+  if (!after || after.line == null) return false;
+  const origin = before && typeof before === "object" ? before : {};
+  if (origin.path && after.path && origin.path !== after.path) return true;
+  if (origin.line != null && after.line !== origin.line) return true;
+  if (origin.head != null && after.head !== origin.head) return true;
+  return false;
+}
+
+function selectionMoved(before, after) {
+  return Boolean(after && after.focused === true && selectionChanged(before, after));
+}
+
+function selectionIdentity(state) {
+  const value = state && typeof state === "object" ? state : {};
+  return {
+    path: value.path || null,
+    line: value.line == null ? null : value.line,
+    head: value.head == null ? null : value.head,
+    focused: Boolean(value.focused),
+    vim: Boolean(value.vim),
+  };
+}
+
+function publicSelectionIdentity(state, origin) {
+  const id = selectionIdentity(state);
+  const originPath = origin && origin.path;
+  return {
+    hasPath: Boolean(id.path),
+    pathChanged: Boolean(originPath && id.path && originPath !== id.path),
+    line: id.line,
+    head: id.head,
+    focused: id.focused,
+    vim: id.vim,
+  };
+}
+
+async function waitForSelectionMove(client, origin, timeout = GESTURE_TIMEOUT_MS) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (interrupted) throw new Error(`profile interrupted by ${interrupted}`);
+    try {
+      const after = await editorSelection(client, 3000);
+      if (selectionChanged(origin, after)) return after;
+    } catch {}
+    await sleep(100);
   }
-  return previousLine;
+  return null;
+}
+
+async function walkFailureSnapshot(client, origin) {
+  const queue = await reviewQueueSnapshot(client);
+  const after = await editorSelection(client).catch(() => null);
+  let nav = null;
+  try {
+    nav = await evaluate(client, `(() => {
+      const plugin=window.app&&window.app.plugins&&window.app.plugins.plugins["bob-navigation-hotkeys"];
+      const current=plugin&&plugin.reviewWalkCurrent;
+      const landing=plugin&&plugin.reviewLanding;
+      const commands=window.app&&window.app.commands;
+      const commandId="bob-navigation-hotkeys:jump-to-next-due-task";
+      return {
+        busy:Boolean(plugin&&typeof plugin.reviewWalkBusy==="function"&&plugin.reviewWalkBusy()),
+        hasJump:Boolean(plugin&&typeof plugin.jumpToDueTask==="function"),
+        command:Boolean(commands&&((typeof commands.findCommand==="function"&&commands.findCommand(commandId))||(commands.commands&&commands.commands[commandId]))),
+        current:current?{hasPath:Boolean(current.path),line:current.line==null?null:current.line,hasKey:Boolean(current.key),tier:current.tier||null}:null,
+        landing:landing?{hasPath:Boolean(landing.path),hasKey:Boolean(landing.key),tier:landing.tier||null}:null
+      };
+    })()`);
+  } catch {
+    nav = "unavailable";
+  }
+  let parsedQueue = queue;
+  try { parsedQueue = JSON.parse(queue); } catch {}
+  return JSON.stringify({
+    origin: publicSelectionIdentity(origin),
+    after: publicSelectionIdentity(after, origin),
+    nav,
+    queue: parsedQueue,
+  });
+}
+
+async function dispatchReviewWalkCommand(client) {
+  return evaluate(client, `(() => (async () => {
+    const nav=window.app&&window.app.plugins&&window.app.plugins.plugins["bob-navigation-hotkeys"];
+    if(nav&&typeof nav.jumpToDueTask==="function") {
+      try { return {ok:Boolean(await nav.jumpToDueTask(1)),via:"jumpToDueTask"}; }
+      catch { return {ok:false,via:"jumpToDueTask"}; }
+    }
+    const commands=window.app&&window.app.commands;
+    if(commands&&typeof commands.executeCommandById==="function") {
+      return {ok:Boolean(commands.executeCommandById("bob-navigation-hotkeys:jump-to-next-due-task")),via:"command"};
+    }
+    return {ok:false,via:"missing"};
+  })())()`, GESTURE_TIMEOUT_MS);
+}
+
+async function walkGesture(client) {
+  let previous = await editorSelection(client);
+  if (!previous.focused) throw new Error("walk requires a focused editor");
+  await explicitNormal(client, previous);
+  for (let index = 0; index < WALK_PRESSES; index += 1) {
+    const origin = selectionIdentity(previous);
+    await sendKey(client, "]", "BracketRight", 0, "]");
+    await sleep(50);
+    await sendKey(client, "s", "KeyS", 0, "s");
+    let after = await waitForSelectionMove(client, origin, GESTURE_TIMEOUT_MS);
+    if (!after) {
+      await sendKey(client, "j", "KeyJ", modifiers({ ctrl: true, alt: true }));
+      after = await waitForSelectionMove(client, origin, GESTURE_TIMEOUT_MS);
+    }
+    if (!after) {
+      await dispatchReviewWalkCommand(client);
+      after = await waitForSelectionMove(client, origin, GESTURE_TIMEOUT_MS);
+    }
+    if (!after) {
+      throw new Error(`review walk did not move the focused editor selection ${await walkFailureSnapshot(client, origin)}`);
+    }
+    previous = after;
+    if (!previous.focused) {
+      await focusEditor(client);
+      try {
+        await waitFor(client, editorFocusedExpression(), "editor-focus");
+      } catch (error) {
+        throw new Error(`${error.message} ${await editorFocusSnapshot(client)}`);
+      }
+      previous = await editorSelection(client);
+    }
+  }
+  return previous.line;
 }
 
 async function closeGesture(client) {
@@ -1472,6 +1589,10 @@ module.exports = {
   makeMarkdown,
   parseArgs,
   pickEditorClickPoint,
+  publicSelectionIdentity,
+  selectionChanged,
+  selectionIdentity,
+  selectionMoved,
   privateTempParent,
   readManagedPlugins,
   sandboxArguments,

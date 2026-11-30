@@ -239,6 +239,34 @@ test("editor click points land below property-card overlays and prefer the caret
   assert.equal(perf.pickEditorClickPoint(null), null);
 });
 
+test("walk landing treats a path change as movement even when the line number is unchanged", () => {
+  const origin = { path: "2026/20261130.md", line: 12, head: 80, focused: true };
+  const otherFile = { path: "prj/other.md", line: 12, head: 40, focused: true };
+  assert.equal(perf.selectionChanged(origin, otherFile), true);
+  assert.equal(perf.selectionMoved(origin, otherFile), true);
+  assert.equal(perf.selectionChanged(origin, { path: "prj/other.md", line: 12, head: 40, focused: false }), true);
+  assert.equal(perf.selectionMoved(origin, { path: "prj/other.md", line: 12, head: 40, focused: false }), false);
+  assert.equal(perf.selectionMoved(origin, { path: "2026/20261130.md", line: 40, head: 200, focused: true }), true);
+  assert.equal(perf.selectionMoved(origin, { path: "2026/20261130.md", line: 12, head: 81, focused: true }), true);
+  assert.equal(perf.selectionMoved(origin, { path: "2026/20261130.md", line: 12, head: 80, focused: true }), false);
+  assert.equal(perf.selectionChanged(origin, { path: "prj/other.md", line: null, head: null, focused: true }), false);
+  assert.deepEqual(perf.selectionIdentity({ path: "note.md", line: 3, head: 9, focused: true, vim: true, text: "secret" }), {
+    path: "note.md",
+    line: 3,
+    head: 9,
+    focused: true,
+    vim: true,
+  });
+  assert.deepEqual(perf.publicSelectionIdentity(otherFile, origin), {
+    hasPath: true,
+    pathChanged: true,
+    line: 12,
+    head: 40,
+    focused: true,
+    vim: false,
+  });
+});
+
 test("CLI options have aliases, sorted help, and the full scenario matrix is default", () => {
   const parsed = perf.parseArgs(["-v", "/vault", "-r", "10", "-w", "3"]);
   assert.equal(parsed.scenario, null);
