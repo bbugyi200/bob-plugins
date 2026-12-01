@@ -833,7 +833,7 @@ test("profiler failures name the scenario, operation, phase, sample, and stage o
 test("dependency baseline times the registered hotkey through persisted managed bytes", () => {
   const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
   const gesture = source.slice(source.indexOf("async function dependencyEditGesture("), source.indexOf("async function supportedOperationIds("));
-  assert.match(gesture, /chord\(client, "d", "KeyD", \{ ctrl: true, shift: true \}/u);
+  assert.match(gesture, /chord\(client, "D", "KeyD", \{ ctrl: true, shift: true \}/u);
   assert.match(gesture, /typeText\(client, notes\.dependencyTargetMarker/u);
   assert.match(gesture, /sendKey\(client, "Tab", "Tab"/u);
   assert.match(gesture, /sendKey\(client, "Enter", "Enter"/u);
