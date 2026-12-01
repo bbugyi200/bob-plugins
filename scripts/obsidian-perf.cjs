@@ -1144,12 +1144,16 @@ async function waitForQuickSwitcherSelection(client, notePath, timeout = GESTURE
     if (interrupted) throw new Error(`profile interrupted by ${interrupted}`);
     try {
       const selected = await evaluate(client, quickSwitcherSelectionExpression(), Math.min(3000, Math.max(500, deadline - Date.now())));
-      if (quickSwitcherSelectionMatches(notePath, selected)) return selected;
+      // Obsidian may render a note's visible title while omitting its path from the
+      // suggestion DOM. A pathless selected row is therefore only a selectable
+      // result; quickSwitcherGesture verifies the exact active file after Enter.
+      if (selected && selected.path && quickSwitcherSelectionMatches(notePath, selected)) return selected;
+      if (selected && !selected.path && String(selected.text || "").trim()) return selected;
     } catch {}
     await sleep(Math.min(100, Math.max(1, deadline - Date.now())));
   }
   const snapshot = await evaluate(client, quickSwitcherDiagnosticsExpression(notePath, path.basename(notePath).replace(/\.md$/iu, "")), 3000).catch(() => null);
-  throw new Error(`quick switcher did not settle on the requested target ${snapshot ? JSON.stringify(snapshot) : ""}`.trim());
+  throw new Error(`quick switcher did not expose a selectable result ${snapshot ? JSON.stringify(snapshot) : ""}`.trim());
 }
 
 async function clickMarker(client, marker) {
@@ -1552,16 +1556,39 @@ async function closeFailureSnapshot(client, notePath, extras = {}) {
   });
 }
 
+async function installCloseKeyDiagnostic(client) {
+  if (process.env.BOB_OBSIDIAN_PERF_KEY_DIAG !== "1") return false;
+  return evaluate(client, `(() => {
+    const events=[];
+    const capture=(event)=>events.push({key:String(event.key||""),code:String(event.code||""),ctrl:Boolean(event.ctrlKey),shift:Boolean(event.shiftKey),targetEditor:Boolean(event.target&&event.target.closest&&event.target.closest(".cm-editor"))});
+    document.addEventListener("keydown",capture,true);
+    document.addEventListener("keyup",capture,true);
+    window.__bobPerfCloseKeyDiagnostic=()=>{
+      document.removeEventListener("keydown",capture,true);
+      document.removeEventListener("keyup",capture,true);
+      const plugins=window.app&&window.app.plugins&&window.app.plugins.plugins||{};
+      const cycler=plugins["task-status-cycler"];
+      return {events,cyclerLoaded:Boolean(cycler),vimMappingsRegistered:Boolean(cycler&&cycler.vimMappingsRegistered),hasVimToggle:Boolean(cycler&&typeof cycler.handleVimTaskToggleOpenDone==="function"),vim:Boolean(document.querySelector(".cm-editor.cm-vimMode")||document.body.classList.contains("is-vim-mode"))};
+    };
+    return true;
+  })()`);
+}
+
 async function closeGesture(client, dailyNote) {
   const before = await editorState(client);
   if (before.path !== dailyNote || !before.focused || !closeTargetIsOpen(before.text)) throw new Error("close target is not an open scratch task in the active target note");
   const closed = closeTargetClosedExpression(dailyNote);
+  const keyDiagnostic = await installCloseKeyDiagnostic(client).catch(() => false);
   await chord(client, "Enter", "Enter");
   try {
     await waitFor(client, closed, "task-closed");
-    return await editorSelection(client);
+    const selection = await editorSelection(client);
+    if (keyDiagnostic) await evaluate(client, "window.__bobPerfCloseKeyDiagnostic&&window.__bobPerfCloseKeyDiagnostic()").catch(() => null);
+    return selection;
   } catch (error) {
-    throw new Error(`${error.message} ${await closeFailureSnapshot(client, dailyNote)}`);
+    const snapshot = await closeFailureSnapshot(client, dailyNote);
+    const keys = keyDiagnostic ? await evaluate(client, "window.__bobPerfCloseKeyDiagnostic&&window.__bobPerfCloseKeyDiagnostic()").catch(() => null) : null;
+    throw new Error(`${error.message} ${snapshot}${keys ? ` key diagnostics ${JSON.stringify(keys)}` : ""}`);
   }
 }
 

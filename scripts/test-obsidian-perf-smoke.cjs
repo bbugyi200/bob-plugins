@@ -106,6 +106,7 @@ async function main() {
     const output = path.join(root, "report.json");
     const managed = readManagedPlugins();
     const fixture = support.writeSyntheticVault(source, managed);
+    if (!fixture.vimrcPlugin) throw new Error("synthetic profile smoke requires the installed obsidian-vimrc-support plugin to exercise the public ]s mapping");
     fs.appendFileSync(path.join(source, fixture.otherPath), `\n${SENTINEL}\n`);
     const nodeMajor = Number(process.versions.node.split(".")[0]);
     const nodeFlags = nodeMajor === 20 ? ["--experimental-websocket"] : [];

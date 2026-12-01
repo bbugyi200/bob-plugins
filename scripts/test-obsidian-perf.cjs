@@ -528,7 +528,19 @@ test("quick switcher waits past a stale selected row until the requested target 
   assert.equal(reads, 2);
 
   const staleClient = { evaluate: async () => wrong };
-  await assert.rejects(perf.waitForQuickSwitcherSelection(staleClient, "2026/20261130.md", 50), /did not settle/u);
+  await assert.rejects(perf.waitForQuickSwitcherSelection(staleClient, "2026/20261130.md", 50), /selectable result/u);
+});
+
+test("quick switcher accepts a pathless visible title and verifies the exact note after Enter", async () => {
+  const selected = { path: null, text: "December 1, 2026" };
+  const client = { evaluate: async () => selected };
+  assert.deepEqual(await perf.waitForQuickSwitcherSelection(client, "2026/20261201.md", 50), selected);
+
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  const gesture = source.slice(source.indexOf("async function quickSwitcherGesture("), source.indexOf("async function waitForQuickSwitcherQuery("));
+  assert.match(gesture, /await sendKey\(client, "Enter", "Enter"\)/u);
+  assert.match(gesture, /quick-switcher-target-and-focus/u);
+  assert.match(gesture, /after\.path !== notePath/u);
 });
 
 test("quick switcher waits for the typed query to reach the focused input", async () => {
@@ -713,17 +725,27 @@ test("synthetic vault seeds Tasks and PRE probe rows for the review walk", (t) =
   fs.mkdirSync(tasksSource, { recursive: true });
   fs.writeFileSync(path.join(tasksSource, "manifest.json"), JSON.stringify({ id: "obsidian-tasks-plugin", version: "7.0.0" }));
   fs.writeFileSync(path.join(tasksSource, "main.js"), "module.exports = {};\n");
+  const vimrcSource = path.join(root, "obsidian-vimrc-support");
+  fs.mkdirSync(vimrcSource, { recursive: true });
+  fs.writeFileSync(path.join(vimrcSource, "manifest.json"), JSON.stringify({ id: support.VIMRC_SUPPORT_PLUGIN_ID, version: "1.0.0" }));
+  fs.writeFileSync(path.join(vimrcSource, "main.js"), "module.exports = {};\n");
   const vault = path.join(root, "vault");
-  const fixture = support.writeSyntheticVault(vault, [{ id: "bob-ledger-tools" }], { tasksPluginDir: tasksSource });
+  const fixture = support.writeSyntheticVault(vault, [{ id: "bob-ledger-tools" }], { tasksPluginDir: tasksSource, vimrcPluginDir: vimrcSource });
   assert.equal(fixture.tasksPlugin, true);
+  assert.equal(fixture.vimrcPlugin, true);
   assert.equal(fixture.taskCount, 7);
   const daily = fs.readFileSync(path.join(vault, fixture.dailyPath), "utf8");
   assert.equal(daily.includes(support.probeTaskLine(1)), true);
   assert.equal(daily.includes(support.closeTaskLine()), true);
   assert.equal(daily.includes("Bob profiler typing anchor."), true);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "community-plugins.json"), "utf8")).includes(support.TASKS_PLUGIN_ID), true);
+  const enabled = JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "community-plugins.json"), "utf8"));
+  assert.equal(enabled.includes(support.TASKS_PLUGIN_ID), true);
+  assert.equal(enabled.includes(support.VIMRC_SUPPORT_PLUGIN_ID), true);
+  assert.match(fs.readFileSync(path.join(vault, "obsidian_vimrc.md"), "utf8"), /nnoremap \]s :bob_next_due<CR>/u);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "plugins", support.VIMRC_SUPPORT_PLUGIN_ID, "data.json"), "utf8")).vimrcFileName, "obsidian_vimrc.md");
   assert.equal(JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "plugins", support.TASKS_PLUGIN_ID, "data.json"), "utf8")).globalFilter, "#task");
   assert.equal(perf.ensureProbeContent(vault).rowsAdded, 0);
-  const missing = support.writeSyntheticVault(path.join(root, "empty"), [], { tasksPluginDir: path.join(root, "missing-tasks") });
+  const missing = support.writeSyntheticVault(path.join(root, "empty"), [], { tasksPluginDir: path.join(root, "missing-tasks"), vimrcPluginDir: path.join(root, "missing-vimrc") });
   assert.equal(missing.tasksPlugin, false);
+  assert.equal(missing.vimrcPlugin, false);
 });

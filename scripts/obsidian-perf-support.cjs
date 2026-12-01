@@ -13,6 +13,16 @@ if (!Array.isArray(retiredPluginEntries) || retiredPluginEntries.some((entry) =>
 const RETIRED_BOB_PLUGIN_IDS = Object.freeze([...new Set(retiredPluginEntries.map((entry) => entry.id))].sort());
 const SCENARIO_NAMES = Object.freeze(["all-enabled", "without-metadata-menu-and-copy-chips", "third-party-only"]);
 const TASKS_PLUGIN_ID = "obsidian-tasks-plugin";
+const VIMRC_SUPPORT_PLUGIN_ID = "obsidian-vimrc-support";
+const SYNTHETIC_VIMRC = [
+  "---",
+  "parent: profiler-other.md",
+  "---",
+  "",
+  "exmap bob_next_due obcommand bob-navigation-hotkeys:jump-to-next-due-task",
+  "nnoremap ]s :bob_next_due<CR>",
+  "",
+].join("\n");
 const PROBE_MARKER = "Bob profiler scratch probe";
 const CLOSE_MARKER = "Bob profiler close target";
 const TASKS_FIXTURE_DATA = Object.freeze({
@@ -502,6 +512,41 @@ function installTasksPlugin(vaultRoot, overrideDir) {
   return fs.existsSync(path.join(targetDir, "main.js")) && fs.existsSync(path.join(targetDir, "manifest.json"));
 }
 
+function findVimrcSupportPluginSource(overrideDir) {
+  const configured = overrideDir || process.env.BOB_OBSIDIAN_PERF_VIMRC_PLUGIN_DIR;
+  const candidates = configured
+    ? [path.resolve(configured)]
+    : [path.join(os.homedir(), "bob", ".obsidian", "plugins", VIMRC_SUPPORT_PLUGIN_ID)];
+  for (const candidate of candidates) {
+    if (isRegularFileNoFollow(path.join(candidate, "main.js")) && isRegularFileNoFollow(path.join(candidate, "manifest.json"))) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function installVimrcSupportPlugin(vaultRoot, overrideDir) {
+  const source = findVimrcSupportPluginSource(overrideDir);
+  if (!source) return false;
+  const targetDir = path.join(vaultRoot, ".obsidian", "plugins", VIMRC_SUPPORT_PLUGIN_ID);
+  fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+  let copiedMain = false;
+  for (const name of ["manifest.json", "main.js", "styles.css"]) {
+    const copied = copyFileRegular(path.join(source, name), path.join(targetDir, name));
+    if (name === "main.js") copiedMain = copied;
+  }
+  if (!copiedMain) return false;
+  fs.writeFileSync(path.join(targetDir, "data.json"), JSON.stringify({
+    vimrcFileName: "obsidian_vimrc.md",
+    displayChord: false,
+    displayVimMode: false,
+    fixedNormalModeLayout: false,
+    capturedKeyboardMap: {},
+    supportJsCommands: false,
+  }, null, 2), { mode: 0o600 });
+  return true;
+}
+
 function writeSyntheticVault(vaultRoot, managedPlugins = [], options = {}) {
   fs.mkdirSync(vaultRoot, { recursive: true, mode: 0o700 });
   const date = new Date();
@@ -518,14 +563,16 @@ function writeSyntheticVault(vaultRoot, managedPlugins = [], options = {}) {
   const config = path.join(vaultRoot, ".obsidian");
   fs.mkdirSync(config, { recursive: true, mode: 0o700 });
   const tasksPlugin = installTasksPlugin(vaultRoot, options.tasksPluginDir);
-  const enabled = [...managedPlugins.map((plugin) => plugin.id), ...(tasksPlugin ? [TASKS_PLUGIN_ID] : [])].sort();
+  const vimrcPlugin = installVimrcSupportPlugin(vaultRoot, options.vimrcPluginDir);
+  const enabled = [...managedPlugins.map((plugin) => plugin.id), ...(tasksPlugin ? [TASKS_PLUGIN_ID] : []), ...(vimrcPlugin ? [VIMRC_SUPPORT_PLUGIN_ID] : [])].sort();
+  if (vimrcPlugin) fs.writeFileSync(path.join(vaultRoot, "obsidian_vimrc.md"), SYNTHETIC_VIMRC, { mode: 0o600 });
   fs.writeFileSync(path.join(config, "community-plugins.json"), JSON.stringify(enabled, null, 2), { mode: 0o600 });
   fs.writeFileSync(path.join(config, "core-plugins.json"), JSON.stringify(["command-palette", "daily-notes", "file-explorer", "switcher"], null, 2), { mode: 0o600 });
   fs.writeFileSync(path.join(config, "app.json"), JSON.stringify({ livePreview: true, vimMode: true }, null, 2), { mode: 0o600 });
   fs.writeFileSync(path.join(config, "hotkeys.json"), JSON.stringify({
     "bob-navigation-hotkeys:jump-to-next-due-task": [{ modifiers: ["Mod", "Alt"], key: "J" }],
   }, null, 2), { mode: 0o600 });
-  return { dailyPath, otherPath: "profiler-other.md", taskCount: tasks.length, tasksPlugin };
+  return { dailyPath, otherPath: "profiler-other.md", taskCount: tasks.length, tasksPlugin, vimrcPlugin };
 }
 
 module.exports = {
@@ -536,6 +583,7 @@ module.exports = {
   RETIRED_BOB_PLUGIN_IDS,
   SCENARIO_NAMES,
   TASKS_PLUGIN_ID,
+  VIMRC_SUPPORT_PLUGIN_ID,
   assertContained,
   attributeCpuProfile,
   configureScenario,
@@ -549,6 +597,8 @@ module.exports = {
   incompleteInstrumentation,
   installManagedPlugins,
   installTasksPlugin,
+  findVimrcSupportPluginSource,
+  installVimrcSupportPlugin,
   missingExpectedPlugins,
   normalizeScriptUrl,
   percentileSummary,
