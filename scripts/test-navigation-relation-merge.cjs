@@ -396,6 +396,8 @@ test("merge card Ctrl+J shows no chip and changes nothing", async () => {
 function makePicker(overrides = {}) {
   const calls = { apply: [], picker: [], undo: [], commits: [], api: [] };
   const vaultTexts = { ...(overrides.vaultText || {}) };
+  const diskTexts = overrides.diskText ? { ...overrides.diskText } : null;
+  const editorTexts = { ...(overrides.editorText || {}) };
   const rawApi = overrides.api === undefined
     ? {
       preview: async (sources, into) => {
@@ -413,14 +415,44 @@ function makePicker(overrides = {}) {
     }
     : overrides.api;
   const api = rawApi === null ? null : { version: 1, ...rawApi };
+  function queuedText(map, path) {
+    const queued = map[path];
+    if (Array.isArray(queued)) return String(queued.shift() ?? "");
+    return queued === undefined ? undefined : String(queued);
+  }
+  async function readDisk(path) {
+    if (diskTexts && Object.prototype.hasOwnProperty.call(diskTexts, path)) {
+      return String(diskTexts[path]);
+    }
+    const queued = queuedText(vaultTexts, path);
+    if (queued !== undefined) return queued;
+    throw new Error(`missing ${path}`);
+  }
   const app = {
     plugins: { plugins: { "bob-ledger-tools": { api: { taskMerge: api } } } },
     vault: {
       getAbstractFileByPath: (path) => ({ path }),
       cachedRead: async (file) => {
-        const queued = vaultTexts[file.path];
-        if (Array.isArray(queued)) return String(queued.shift() ?? "");
-        return String(queued ?? "");
+        const queued = queuedText(vaultTexts, file.path);
+        return queued === undefined ? "" : queued;
+      },
+      read: async (file) => readDisk(file.path),
+      adapter: {
+        read: async (path) => readDisk(path),
+        readBinary: async (path) => Buffer.from(String(await readDisk(path)), "utf8"),
+      },
+    },
+    workspace: {
+      iterateAllLeaves(callback) {
+        for (const [path, text] of Object.entries(editorTexts)) {
+          callback({
+            view: {
+              file: { path },
+              editor: { getValue: () => String(text) },
+              save: async () => {},
+            },
+          });
+        }
       },
     },
   };
@@ -707,6 +739,86 @@ test("linked-from merges the picked task into the cursor task", async () => {
   assert.equal(calls.api.length, 1);
   assert.deepEqual(calls.api[0].sources, [OPEN_SOURCE]);
   assert.deepEqual(calls.api[0].into, INTO_TARGET);
+});
+
+test("merge postimages read disk even when the editor still holds the old text", async () => {
+  notices.length = 0;
+  const applied = offerlessReport();
+  applied.applied_paths = ["inbox.md"];
+  const { picker, calls } = makePicker({
+    sources: [OPEN_SOURCE],
+    targets: [INTO_TARGET],
+    previewResult: { ok: true, report: offerlessReport() },
+    applyResult: { ok: true, report: applied },
+    vaultText: { "inbox.md": "old editor text" },
+    diskText: { "inbox.md": "disk after bob" },
+    editorText: { "inbox.md": "old editor text" },
+  });
+  const committed = await picker.commitRelationMergeLabel({}, "merged into", WITH_LABEL);
+  assert.equal(committed, true);
+  assert.equal(calls.undo.length, 1);
+  const restores = calls.undo[0][1];
+  assert.deepEqual(
+    restores.map((restore) => [restore.path, restore.before, restore.after]),
+    [["inbox.md", "old editor text", "disk after bob"]],
+  );
+});
+
+test("disk snapshots hash exact bytes including CRLF and null created files", async () => {
+  const crypto = require("node:crypto");
+  const crlf = "line\r\nnext\r\n";
+  const hash = helpers.sha256HexExactBytes(crlf);
+  assert.equal(hash, crypto.createHash("sha256").update(crlf, "utf8").digest("hex"));
+  assert.notEqual(
+    hash,
+    crypto.createHash("sha256").update("line\nnext\n", "utf8").digest("hex"),
+  );
+  const app = {
+    vault: {
+      adapter: {
+        read: async (path) => {
+          if (path === "new.md") throw new Error("ENOENT");
+          return crlf;
+        },
+        readBinary: async (path) => {
+          if (path === "new.md") throw new Error("ENOENT");
+          return Buffer.from(crlf, "utf8");
+        },
+      },
+    },
+    workspace: { iterateAllLeaves() {} },
+  };
+  const snap = await helpers.snapshotVaultDiskPaths(app, ["inbox.md", "new.md"]);
+  assert.equal(snap.ok, true);
+  assert.equal(snap.snapshots[0].text, crlf);
+  assert.equal(snap.snapshots[0].sha256, hash);
+  assert.equal(snap.snapshots[1].text, null);
+  assert.equal(snap.snapshots[1].sha256, null);
+});
+
+test("disk snapshots refuse duplicate disagreeing editor buffers", async () => {
+  const app = {
+    vault: {
+      adapter: {
+        read: async () => "disk",
+        readBinary: async () => Buffer.from("disk"),
+      },
+    },
+    workspace: {
+      iterateAllLeaves(callback) {
+        callback({
+          view: { file: { path: "inbox.md" }, editor: { getValue: () => "one" } },
+        });
+        callback({
+          view: { file: { path: "inbox.md" }, editor: { getValue: () => "two" } },
+        });
+      },
+    },
+  };
+  const snap = await helpers.snapshotVaultDiskPaths(app, ["inbox.md"]);
+  assert.equal(snap.ok, false);
+  assert.equal(snap.code, "editor-conflict");
+  assert.equal(snap.message, helpers.RELATION_DISK_EDITOR_CONFLICT_MESSAGE);
 });
 
 test("an unchanged re-run writes nothing and stays quiet", async () => {

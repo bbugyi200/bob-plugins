@@ -621,6 +621,21 @@ function bobSpawnJson(args, decode, options = {}) {
       if (Number.isInteger(failure.configProblems)) {
         outcome.configProblems = failure.configProblems;
       }
+      if (failure.error && typeof failure.error === "object" && !Array.isArray(failure.error)) {
+        outcome.error = failure.error;
+      }
+      if (Array.isArray(failure.applied)) {
+        outcome.applied = failure.applied;
+      }
+      if (Array.isArray(failure.warnings)) {
+        outcome.warnings = failure.warnings;
+      }
+      if (Array.isArray(failure.planned_paths)) {
+        outcome.planned_paths = failure.planned_paths;
+      }
+      if (Array.isArray(failure.write_images)) {
+        outcome.write_images = failure.write_images;
+      }
       return outcome;
     };
     const notFound = () => ({

@@ -512,7 +512,7 @@ class BulletPropertyPickerRelationMergeMixin extends FilteredPickerModal {
       if (!path || !preimages.has(path)) continue;
       const before = preimages.get(path);
       if (typeof before !== "string") continue;
-      const after = await this.readRelationMergeNoteText(path);
+      const after = await readVaultDiskText(this.app, path);
       if (typeof after !== "string" || after === before) continue;
       let file = null;
       try {

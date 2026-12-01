@@ -169,6 +169,7 @@
   "428b-picker-relation-successor-preview.js",
   "429-relation-label-management.js",
   "429a-relation-merge-commit.js",
+  "429c-relation-disk-snapshots.js",
   "430-picker-vault-batch.js",
   "440-picker-vault-commit.js",
   "450-picker-keydown.js",

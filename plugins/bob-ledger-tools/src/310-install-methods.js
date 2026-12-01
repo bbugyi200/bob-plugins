@@ -134,6 +134,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsDependencyModelMixin,
   BobLedgerToolsRelationLabelsMixin,
   BobLedgerToolsTaskMergeMixin,
+  BobLedgerToolsTaskRelateMixin,
   BobLedgerToolsTaskSettleMixin,
   BobLedgerToolsTaskSettlePendingMixin,
   BobLedgerToolsNotebooksMixin,

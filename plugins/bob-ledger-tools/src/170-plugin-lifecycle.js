@@ -445,9 +445,15 @@ class BobLedgerToolsPlugin extends Plugin {
       relationIndex: this.relationIndexApi(),
       relationLabels: this.relationLabelsApi(),
       taskMerge: this.taskMergeApi(), // v1: Links-stage merge preview/apply
+      taskRelate: this.taskRelateApi(), // v1: moving cancel/complete preview/apply
       notebooks: this.notebooksApi(), // v1: bob notebooks create
       attachments: this.attachmentsApi(),
     });
+    try {
+      this.taskRelateWarmCapability();
+    } catch (_error) {
+      // Capability probe is best-effort at load.
+    }
     if (typeof this.registerMarkdownCodeBlockProcessor === "function") {
       this.registerMarkdownCodeBlockProcessor("bob-plan", (source, el, ctx) =>
         this.renderPlanBlock(el, ctx),

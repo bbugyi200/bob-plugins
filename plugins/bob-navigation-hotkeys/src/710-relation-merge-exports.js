@@ -25,4 +25,11 @@ Object.assign(module.exports.helpers, {
   RELATION_MERGE_ALREADY_CLOSED_MESSAGE,
   RELATION_MERGE_UNCHANGED_MESSAGE,
   RELATION_MERGE_MISSING_ID_MESSAGE,
+  sha256HexExactBytes,
+  readVaultDiskText,
+  readVaultDiskBytes,
+  snapshotVaultDiskPaths,
+  collectRelationDiskEditorTexts,
+  RELATION_DISK_EDITOR_CONFLICT_MESSAGE,
+  RELATION_DISK_SAVE_FAILED_MESSAGE,
 });
