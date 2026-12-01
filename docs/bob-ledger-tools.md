@@ -73,6 +73,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Toggle mail link marks | `toggle-mail-link-marks` | — |
 | Toggle root marks | `toggle-root-marks` | — |
 | Toggle snooze marks | `toggle-snooze-marks` | — |
+| Toggle task anatomy marks | `toggle-task-anatomy-marks` | — |
 | Toggle task date marks | `toggle-date-marks` | — |
 | Toggle task drawer marks | `toggle-task-drawer-marks` | — |
 | Toggle task freshness marks | `toggle-freshness-marks` | — |
@@ -354,16 +355,15 @@ Marks are display-only; session toggles restore source rendering:
   toggle restores checkboxes.
 - Drawer trays: **Toggle task drawer marks** (default on) is display-only
   ([contract](https://bobs-org.github.io/task-drawers/)).
+- Task anatomy: **Toggle task anatomy marks** (default on) adds quiet log glyphs.
 - The task type mark renders each explicit `[type:: NAME]` field (and legacy
   `[theme:: NAME]` field) on a task line as one readable `#TYPE` mark in Live
   Preview, Reading view, and Tasks/Dataview task rows. The pill text is
   the canonical component spelling with normal text color and the shared
   16% light / 24% dark hue tint; there is no glyph and no `theme` label.
-  Unknown names stay neutral with a dotted underline, and duplicate or
-  invalid fields show the dashed repair treatment instead of a
-  trustworthy pill. No field means no pill, even when a note or reading
-  default exists; a stored field on a closed task still shows its
-  history. Native Dataview `type | NAME` chips are replaced only when they
+  Unknown names are neutral and underlined; duplicates or invalid fields get
+  a dashed repair mark. No field means no pill despite defaults; stored
+  closed-task fields remain visible. Native Dataview `type | NAME` chips are replaced only when they
   represent an explicit task-line field; a page-default `task.theme` is
   left alone. Surrounding links, emphasis, tags, and nested lists stay in
   place. Touching the field in Live Preview reveals the source; clicking

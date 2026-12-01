@@ -109,6 +109,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsTaskTagMarksMixin,
   BobLedgerToolsTaskReqMarksMixin,
   BobLedgerToolsTaskDrawerMarksMixin,
+  BobLedgerToolsTaskAnatomyMarksMixin,
   BobLedgerToolsNoReplyPillsMixin,
   BobLedgerToolsTaskTagStageLabelsMixin,
   BobLedgerToolsTaskTagTypeMixin,

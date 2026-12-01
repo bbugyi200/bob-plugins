@@ -8652,6 +8652,176 @@ body.bob-task-drawer-marks .markdown-preview-view li[data-bob-drawer="true"].is-
   }
 }
 
+/* Task anatomy marks (bob-task-anatomy-render-v1): managed log headers and
+   entries own a quiet mark in the native list-marker slot. Link and wire rows
+   are annotated by the same forest but receive their glyphs in the next phase. */
+body.bob-task-anatomy-marks {
+  --bob-anatomy-glyph-cancel: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='5.9'/%3E%3Cpath d='M3.83 3.83l8.34 8.34'/%3E%3C/svg%3E");
+  --bob-anatomy-glyph-schedule: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.2h11v9.3h-11zM2.5 7.3h11M5.3 2.2v3M10.7 2.2v3'/%3E%3C/svg%3E");
+  --bob-anatomy-glyph-work: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.8 2.4a3.4 3.4 0 0 0-3.9 4.5L3 10.8a1.5 1.5 0 1 0 2.1 2.1l3.9-3.9a3.4 3.4 0 0 0 4.5-3.9l-2 2-1.8-1.8z'/%3E%3C/svg%3E");
+  --bob-anatomy-glyph-rotten: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 13.8V7.2 M8 7.2C8 4.2 10.5 2.4 13.5 2.4c0 3.2-2.1 5.6-5.5 5.6 M8 8.8C5.4 8.8 3.2 7.2 2.5 4.8c2.4 0 4.5 1.2 5.5 4'/%3E%3C/svg%3E");
+  --bob-anatomy-glyph-reopen: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.2 5.5A5.6 5.6 0 1 1 2.7 9.8 M3.2 2.3v3.4h3.4'/%3E%3C/svg%3E");
+  --bob-anatomy-glyph-entry: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 4.6v6.8'/%3E%3C/svg%3E");
+  --bob-anatomy-ink-log-header: var(--text-muted);
+  --bob-anatomy-ink-log-entry: var(--text-faint);
+  --bob-anatomy-opacity-log-header: 0.9;
+  --bob-anatomy-opacity-log-entry: 0.72;
+}
+
+body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"] {
+  --bob-anatomy-ink: var(--bob-anatomy-ink-log-header);
+  --bob-anatomy-opacity: var(--bob-anatomy-opacity-log-header);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"][data-bob-anatomy-kind="cancel"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-cancel);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"][data-bob-anatomy-kind="schedule"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-schedule);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"][data-bob-anatomy-kind="work"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-work);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"][data-bob-anatomy-kind="rotten"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-rotten);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"][data-bob-anatomy-kind="reopen"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-reopen);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="log-entry"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-entry);
+  --bob-anatomy-ink: var(--bob-anatomy-ink-log-entry);
+  --bob-anatomy-opacity: var(--bob-anatomy-opacity-log-entry);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"][data-bob-anatomy-owner-state="done"],
+body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"][data-bob-anatomy-owner-state="cancelled"],
+body.bob-task-anatomy-marks [data-bob-anatomy-role="log-entry"][data-bob-anatomy-owner-state="done"],
+body.bob-task-anatomy-marks [data-bob-anatomy-role="log-entry"][data-bob-anatomy-owner-state="cancelled"] {
+  --bob-anatomy-owner-fade: 0.58;
+}
+
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"] .cm-formatting-list,
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"] .cm-formatting-list {
+  position: relative;
+  color: transparent;
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"] .cm-formatting-list .list-bullet,
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"] .cm-formatting-list .list-bullet {
+  color: transparent;
+  opacity: 0;
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"] .cm-formatting-list::before,
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"] .cm-formatting-list::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -0.05em;
+  top: 50%;
+  width: 0.95em;
+  height: 0.95em;
+  transform: translateY(-50%);
+  background-color: var(--bob-anatomy-ink);
+  opacity: var(--bob-anatomy-opacity);
+  -webkit-mask: var(--bob-anatomy-mask) center / contain no-repeat;
+  mask: var(--bob-anatomy-mask) center / contain no-repeat;
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"] .cm-strong {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"][data-bob-anatomy-owner-state="done"] .cm-formatting-list::before,
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"][data-bob-anatomy-owner-state="cancelled"] .cm-formatting-list::before,
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"][data-bob-anatomy-owner-state="done"] .cm-formatting-list::before,
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"][data-bob-anatomy-owner-state="cancelled"] .cm-formatting-list::before {
+  filter: grayscale(1);
+  opacity: 0.58;
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"]:has(.cm-fold-indicator.is-collapsed)::after,
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"].is-collapsed::after {
+  content: " · " attr(data-bob-anatomy-count);
+  color: var(--text-muted);
+  font-size: 0.82em;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"]:is(.cm-active, .cm-activeLine) .cm-formatting-list,
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"]:is(.cm-active, .cm-activeLine) .cm-formatting-list {
+  color: var(--text-normal);
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"]:is(.cm-active, .cm-activeLine) .cm-formatting-list .list-bullet,
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"]:is(.cm-active, .cm-activeLine) .cm-formatting-list .list-bullet {
+  color: var(--text-normal);
+  opacity: 1;
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"]:is(.cm-active, .cm-activeLine) .cm-formatting-list::before,
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"]:is(.cm-active, .cm-activeLine) .cm-formatting-list::before {
+  display: none;
+}
+
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"],
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"] {
+  position: relative;
+}
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"]::marker,
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"]::marker {
+  color: transparent;
+}
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"] > .list-bullet,
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"] > .list-bullet {
+  color: transparent;
+  opacity: 0;
+}
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"]::before,
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -1.05em;
+  top: 0.37em;
+  width: 0.95em;
+  height: 0.95em;
+  background-color: var(--bob-anatomy-ink);
+  opacity: var(--bob-anatomy-opacity);
+  -webkit-mask: var(--bob-anatomy-mask) center / contain no-repeat;
+  mask: var(--bob-anatomy-mask) center / contain no-repeat;
+}
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"] > p:first-of-type > strong,
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"] > strong {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"].is-collapsed::after {
+  content: " · " attr(data-bob-anatomy-count);
+  color: var(--text-muted);
+  font-size: 0.82em;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+body.bob-task-anatomy-marks .markdown-preview-view span[data-bob-anatomy-source-emoji="true"] {
+  display: none;
+}
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"][data-bob-anatomy-owner-state="done"]::before,
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"][data-bob-anatomy-owner-state="cancelled"]::before,
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"][data-bob-anatomy-owner-state="done"]::before,
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"][data-bob-anatomy-owner-state="cancelled"]::before {
+  filter: grayscale(1);
+  opacity: 0.58;
+}
+
+@media (forced-colors: active) {
+  body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"] {
+    --bob-anatomy-ink: CanvasText !important;
+    --bob-anatomy-opacity: 1 !important;
+  }
+  body.bob-task-anatomy-marks [data-bob-anatomy-role="log-entry"] {
+    --bob-anatomy-ink: GrayText !important;
+    --bob-anatomy-opacity: 1 !important;
+  }
+  body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"]::before,
+  body.bob-task-anatomy-marks [data-bob-anatomy-role="log-entry"]::before,
+  body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"] .cm-formatting-list::before,
+  body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"] .cm-formatting-list::before {
+    forced-color-adjust: none;
+  }
+}
+
 /* Keep inbox indicator (keep-indicator-view): calm intake item beside the
    review footer. The review footer keeps `margin-right: auto`; this item
    never flexes so the footer shrinks first. */
