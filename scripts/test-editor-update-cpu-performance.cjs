@@ -17,12 +17,24 @@ const assert = require("node:assert/strict");
 const Module = require("node:module");
 const os = require("node:os");
 const test = require("node:test");
+const { performance } = require("node:perf_hooks");
 const {
   cpuBudgetDiagnostic,
   cpuClockSource,
   isWithinCpuBudget,
   sampleCpuWork,
 } = require("./cpu-work-perf-support.cjs");
+
+const RealDate = Date;
+const FROZEN_NOW = new RealDate(2026, 10, 30, 10, 0, 0);
+class FrozenDate extends RealDate {
+  constructor(...args) {
+    super(...(args.length ? args : [FROZEN_NOW.getTime()]));
+  }
+  static now() { return FROZEN_NOW.getTime(); }
+}
+global.Date = FrozenDate;
+test.after(() => { global.Date = RealDate; });
 
 // ---------------------------------------------------------------------------
 // Module stubs (modeled on the existing editor-test harnesses).
@@ -157,45 +169,39 @@ const BATCH_OPS = 20;
 
 function buildDailyLines() {
   const lines = ["# 2026-11-30", ""];
-  lines.push("## Events", "");
+  lines.push(
+    "## Events",
+    "- [ ] #task **0945-1015** Standup [root:: bob] [type:: MEET] ^event-standup",
+  );
   for (let i = 0; i < 40; i += 1) {
     lines.push(
-      `- [ ] #task Event ${i} standup 09:${String(i % 60).padStart(2, "0")} [scheduled:: 2026-11-30] ^ev-${i}`,
+      `- [ ] #task **0945-1015** Event ${i} [root:: bob] [type:: MEET] ^ev-${i}`,
     );
   }
-  lines.push("", "## Pomodoros", "");
+  lines.push("", "## Pomodoros", "- [ ] () — MEET", "\t- [[#^event-standup]]", "- [ ] () — FOCUS", "\t- [[#^type-row]]");
   const themes = ["FOCUS", "WRITING", "DECKS", "ADMIN"];
   for (let i = 0; i < 60; i += 1) {
     lines.push(
       `- [ ] (25m) \u2014 ${themes[i % themes.length]} +${themes[i % themes.length]} on [[Project ${i % 12}]] ^pom-${i}`,
     );
   }
-  lines.push("", "## Tasks", "");
+  lines.push("", "## Tasks", "", "- [ ] #task Requirement owner [type:: BUILD] ^req-owner", "\t- [ ] Requirement child", "- [ ] #task Typed task [type:: BUILD] ^type-row");
+  lines.push("- [ ] #task Reply [[mail/2026/261107_lease_renewal|✉️ Lease renewal · Ada]] ^mail-thread");
   let chips = 0;
   while (lines.length < DAILY_LINES - 60) {
     const n = lines.length;
-    const kind = n % 10;
-    if (kind === 0 && chips < 200) {
+    const kind = n % 20;
+    if ((kind === 0 || kind === 1) && chips < 200) {
       lines.push(`- [ ] #task Task ${n} with \`copy: payload-${n}\` and notes ^task-${n}`);
       chips += 1;
-    } else if (kind === 1) {
-      lines.push(`- [ ] #task Task ${n} [scheduled:: 2026-11-30] [dependsOn:: ^task-${n - 1}] ^task-${n}`);
     } else if (kind === 2) {
-      lines.push(`- [?] #task Waiting ${n} [scheduled:: 2026-12-01] ^task-${n}`);
+      lines.push(`- [ ] #task Task ${n} [type:: BUILD] [scheduled:: 2026-11-30] [dependsOn:: ^task-${n - 1}] ^task-${n}`);
     } else if (kind === 3) {
-      lines.push(`- [ ] #task Mail follow-up ${n} [mail:: thread-${n}] ^task-${n}`);
+      lines.push(`- [?] #task Waiting ${n} [scheduled:: 2026-12-01] ^task-${n}`);
     } else if (kind === 4) {
       lines.push(`- [ ] #task Read [[Note ${n % 50}]] and summarize **point ${n}** ^task-${n}`);
-    } else if (kind === 5) {
-      lines.push(`- [ ] $61.20 ShopRite [cat:: groceries] ^bank-${n}`);
-    } else if (kind === 6) {
-      lines.push(`\`copy: fenced-${n}\` stays inline but ≠ a chip row ${n}`);
-    } else if (kind === 7) {
-      lines.push(`- [x] #task Done ${n} [completed:: 2026-11-29] ^task-${n}`);
-    } else if (kind === 8) {
-      lines.push(`Prose line ${n} with [[Link ${n % 25}]] and enough words to resemble a real note body.`);
     } else {
-      lines.push(`- [ ] #task Task ${n} plain row with #task tag ^task-${n}`);
+      lines.push(`Prose line ${n} with [[Link ${n % 25}]] and enough words to resemble a real note body.`);
     }
   }
   while (lines.length < DAILY_LINES) {
@@ -205,7 +211,7 @@ function buildDailyLines() {
 }
 
 function buildBankLines() {
-  const lines = ["---", "bank: checking", "---", "", "# 2026-11", ""];
+  const lines = ["---", "bank: checking", "---", "", "# 2026-11", "", "## 2026-11-01"];
   for (let i = 0; i < 120; i += 1) {
     lines.push(`- [ ] $${(61.2 + i).toFixed(2)} ShopRite [cat:: groceries] ^b-${i}`);
   }
@@ -222,15 +228,28 @@ function makeDoc(lines) {
   }
   return {
     length: source.length,
-    sliceString: () => source,
+    sliceString(from = 0, to = source.length) {
+      return source.slice(Math.max(0, from), Math.min(source.length, to));
+    },
     toString: () => source,
     lineAt(pos) {
       const point = Math.max(0, Math.min(Number(pos) || 0, source.length));
+      let low = 0;
+      let high = starts.length - 1;
       let index = 0;
-      for (let i = 0; i < starts.length; i += 1) {
-        if (starts[i] <= point) index = i;
-        else break;
+      while (low <= high) {
+        const middle = (low + high) >> 1;
+        if (starts[middle] <= point) {
+          index = middle;
+          low = middle + 1;
+        } else {
+          high = middle - 1;
+        }
       }
+      return { text: lines[index], from: starts[index], to: starts[index] + lines[index].length, number: index + 1 };
+    },
+    line(number) {
+      const index = Math.max(0, Math.min(lines.length - 1, Number(number) - 1));
       return { text: lines[index], from: starts[index], to: starts[index] + lines[index].length, number: index + 1 };
     },
   };
@@ -242,7 +261,8 @@ function lineOffset(lines, lineIndex) {
   return offset;
 }
 
-function stateFor(doc, { live = true, path = "daily/2026-11-30.md" } = {}) {
+function stateFor(doc, { live = true, path = "2026/20261130.md", cursor = 0 } = {}) {
+  const range = { from: cursor, to: cursor, head: cursor, anchor: cursor };
   return {
     doc,
     field(field) {
@@ -250,17 +270,23 @@ function stateFor(doc, { live = true, path = "daily/2026-11-30.md" } = {}) {
       if (field === editorInfoField) return { file: { path } };
       throw new Error("Unknown state field");
     },
-    selection: { ranges: [] },
+    selection: { ranges: [range], main: range },
   };
 }
 
-function makeView(lines, { fromLine = VISIBLE_FROM_LINE, toLine = VISIBLE_TO_LINE, path = "daily/2026-11-30.md" } = {}) {
+function makeView(lines, { fromLine = VISIBLE_FROM_LINE, toLine = VISIBLE_TO_LINE, path = "2026/20261130.md" } = {}) {
   const doc = makeDoc(lines);
   const from = lineOffset(lines, fromLine);
   const lastLine = lines[toLine] || "";
   const to = lineOffset(lines, toLine) + lastLine.length;
   return {
     state: stateFor(doc, { path }),
+    _lines: lines.slice(),
+    _typingLine: Math.min(Math.max(4, fromLine + 20), lines.length - 1),
+    _typingToggle: false,
+    _typingAt: null,
+    _cursorFar: false,
+    _cursorStep: 0,
     visibleRanges: [{ from, to }],
     dom: { addEventListener() {}, removeEventListener() {} },
     dispatch() {},
@@ -291,9 +317,23 @@ function fakeApp() {
       cachedRead: async () => null,
       on: () => ({}),
     },
-    metadataCache: { getFileCache: () => null, on: () => ({}) },
+    metadataCache: {
+      getFileCache: () => ({ frontmatter: {
+        type: "[[mail]]",
+        gmail_url: "https://mail.google.com/mail/u/0/#all/thread",
+        gmail_thread_id: "thread-ada",
+        who: "Ada",
+        turn: "yours",
+        turnSince: "2026-11-30T09:00:00",
+      } }),
+      getFirstLinkpathDest: () => ({ path: "mail/2026/261107_lease_renewal.md" }),
+      on: () => ({}),
+    },
     workspace: { on: () => ({}), onLayoutReady: () => {}, getLeavesOfType: () => [], trigger: () => {} },
-    plugins: { plugins: { "obsidian-tasks-plugin": { getTasks: () => [] } } },
+    plugins: { plugins: {
+      "obsidian-tasks-plugin": { getTasks: () => [] },
+      "bob-mail": { mailGmailOpenKeymap: 1 },
+    } },
   };
 }
 
@@ -306,25 +346,50 @@ function buildWorkload(dailyLines, bankLines) {
   ledger.blockMarkResumeWindows = new WeakSet();
   ledger.registerDomEvent = () => {};
 
-  const registered = [];
-  const register = (label, extension) => {
-    assert.ok(extension, `${label} must register (missing CodeMirror dependency or empty set must fail, not silently idle)`);
-    registered.push({ label, extension });
-  };
-
-  const viewPlugins = [];
+  const extensionLabels = new WeakMap();
   for (const name of LEDGER_HOTSPOTS) {
-    const extension = ledger[name]();
-    register(`ledger:${name}`, extension);
-    assert.ok(extension._syntheticViewPlugin && typeof extension.cls === "function", `${name} must be a ViewPlugin spec`);
-    viewPlugins.push({ label: `ledger:${name}`, cls: extension.cls });
+    const original = ledger[name];
+    ledger[name] = function productionFactoryLabel(...args) {
+      const extension = original.apply(this, args);
+      if (extension && typeof extension === "object") extensionLabels.set(extension, `ledger:${name}`);
+      return extension;
+    };
   }
 
-  // One production updateListener, registered by onload in production.
+  // These are the production entry points that register each target hotspot.
+  // Factory wrappers only attach labels to their returned specs for coverage.
+  ledger.setupTaskReqMarks();
+  ledger.setupLedgerTypeMarks();
+  ledger.setupBlockMarks();
+  ledger.setupMailLinkMarks();
+  ledger.setupGmailOpenHint();
+  ledger.setupBankMarks();
+  ledger.setupPomodoroThemeChips();
+  ledger.setupGcalEvents();
+  ledger.taskTagMarksEnabled = true;
+  ledger.taskReqMarksEnabled = true;
+  ledger.bankMarksSessionEnabled = true;
+  ledger.bankMarksConfigLastEnabled = true;
+  ledger.pomodoroThemeColorsEnabled = true;
+  ledger.eventLinkTimesEnabled = true;
+  ledger.calendarEventPaintingEnabled = true;
+  ledger.pomodoroThemeTodayPath = () => "2026/20261130.md";
+  ledger.taskTypeSources = () => ({ vocab: ["BUILD", "FIX", "FOCUS"], exempt: ["PLAN"], inventory: [] });
+  const registered = ledger.extensions.map((extension) => ({
+    label: extensionLabels.get(extension) || "ledger:other",
+    extension,
+  }));
+
+  // Exact production registration expression from lifecycle setupEditorExtensions().
   const titleSlotExtension = LedgerToolsPlugin.helpers.propertyCardTitleSlotEditorExtension();
-  register("ledger:updateListener:titleSlot", titleSlotExtension);
+  ledger.registerEditorExtension(titleSlotExtension);
+  registered.push({ label: "ledger:updateListener:titleSlot", extension: titleSlotExtension });
   assert.ok(titleSlotExtension._syntheticUpdateListener, "title-slot extension must be an updateListener");
   const updateListeners = [{ label: "ledger:updateListener:titleSlot", listener: titleSlotExtension.listener }];
+
+  const viewPlugins = registered
+    .filter(({ extension }) => extension && extension._syntheticViewPlugin && typeof extension.cls === "function")
+    .map(({ label, extension }) => ({ label, cls: extension.cls }));
 
   // bob-chips Live Preview via its production onload registration path.
   const chips = new ChipsPlugin(fakeApp());
@@ -364,46 +429,74 @@ function instantiateAll(viewPlugins, view) {
 }
 
 function dispatchTyping(instances, updateListeners, view) {
-  const update = { docChanged: true, viewportChanged: false, selectionSet: false, view, state: view.state, startState: view.state, transactions: [] };
+  const startState = view.state;
+  const line = view._lines[view._typingLine];
+  const at = view._typingAt === null
+    ? Math.min(line.length, Math.max(8, Math.floor(line.length / 2)))
+    : view._typingAt;
+  view._typingAt = at;
+  const nextLine = view._typingToggle
+    ? `${line.slice(0, at)}${line.slice(at + 1)}`
+    : `${line.slice(0, at)}x${line.slice(at)}`;
+  if (view._typingToggle) assert.equal(line[at], "x", "the prior insert must be removed from the document");
+  view._typingToggle = !view._typingToggle;
+  view._lines = view._lines.slice();
+  view._lines[view._typingLine] = nextLine;
+  const doc = makeDoc(view._lines);
+  const cursor = lineOffset(view._lines, view._typingLine) + at + (view._typingToggle ? 1 : 0);
+  const state = stateFor(doc, { path: startState.field(editorInfoField).file.path, cursor });
+  view.state = state;
+  const transaction = { startState, state, docChanged: true, selectionSet: true, effects: [], changes: { empty: false } };
+  const update = { docChanged: true, viewportChanged: false, selectionSet: true, view, state, startState, transactions: [transaction] };
   for (const entry of instances) {
     entry.instance.update(update);
     entry.updateCalls += 1;
   }
-  for (const { listener } of updateListeners) {
-    try {
-      listener(update);
-    } catch {
-      // Production listeners are best-effort; delivery still counts.
-    }
-  }
+  for (const { listener } of updateListeners) listener(update);
 }
 
 function dispatchCursor(instances, updateListeners, view) {
-  const update = { docChanged: false, viewportChanged: true, selectionSet: true, view, state: view.state, startState: view.state, transactions: [] };
+  const startState = view.state;
+  view._cursorFar = !view._cursorFar;
+  view._cursorStep += 1;
+  const longNote = view._lines.length > CURSOR_FAR_TO_LINE;
+  const fromLine = longNote
+    ? (view._cursorFar ? CURSOR_FAR_FROM_LINE : VISIBLE_FROM_LINE)
+    : (view._cursorFar ? Math.floor(view._lines.length * 0.7) : 0);
+  const toLine = longNote
+    ? (view._cursorFar ? CURSOR_FAR_TO_LINE : VISIBLE_TO_LINE)
+    : (view._cursorFar ? view._lines.length - 1 : Math.min(50, view._lines.length - 1));
+  const cursor = lineOffset(view._lines, Math.min(toLine, fromLine + (view._cursorFar ? 5 : 25)));
+  const state = stateFor(startState.doc, { path: startState.field(editorInfoField).file.path, cursor });
+  view.state = state;
+  view.visibleRanges = [{
+    from: lineOffset(view._lines, fromLine),
+    to: lineOffset(view._lines, toLine) + view._lines[toLine].length,
+  }];
+  const transaction = { startState, state, docChanged: false, selectionSet: true, effects: [], changes: { empty: true } };
+  const update = { docChanged: false, viewportChanged: true, selectionSet: true, view, state, startState, transactions: [transaction] };
   for (const entry of instances) {
     entry.instance.update(update);
     entry.updateCalls += 1;
   }
-  for (const { listener } of updateListeners) {
-    try {
-      listener(update);
-    } catch {
-      // Best-effort delivery still counts.
-    }
-  }
+  for (const { listener } of updateListeners) listener(update);
 }
 
 // Budgets: max baseline best x 1.25, rounded UP to the next 0.5 ms.
-// Baseline evidence (athena, Node 22.14.0, SHA 460476d8, 2000-line daily note
-// with 183 chips + 126-line bank note, batch 20 ops fanning out across
-// daily/bank views, 3 warmups, 7 samples per run):
+// Historical budget evidence (athena, Node 22.14.0, SHA 460476d8, 2000-line
+// daily note with 183 chips + 126-line bank note, batch 20 ops across two
+// daily views and one bank view, 3 warmups, 7 samples per run):
 //   typing bests: 1.92 / 1.69 / 1.66 / 1.66 ms per op -> 1.92*1.25=2.40 -> 2.5 ms
 //   cursor bests: 10.76 / 8.24 / 8.17 / 8.14 ms per op -> 10.76*1.25=13.45 -> 13.5 ms
-// Cursor costs more than typing because every cursor op carries viewportChanged
-// across two viewports, rebuilding all twelve ViewPlugins per op. Lower these
-// ceilings only with new measured evidence, never to silence a failure.
-const TYPING_BUDGET_MS = 2.5;
-const CURSOR_BUDGET_MS = 13.5;
+// Current calibration (unchanged tree, athena, Node 20.19.2, process.cpuUsage,
+// load averages 2.0/2.1/2.8, 64 CPUs; 3 warmups and 7 batches of 20 ops each):
+//   typing per-run bests 10.91 / 11.12 / 10.54 ms/op -> 11.12*1.25=13.90 -> 14 ms
+//   cursor per-run bests 10.72 / 10.53 / 11.04 ms/op -> 11.04*1.25=13.80 -> 14 ms
+// These runs use production registration paths, persistent editor instances,
+// actual document transitions, and home/far viewport crossings. The previous
+// 2.5/13.5 ms budgets used a narrower synthetic workload and are not comparable.
+const TYPING_BUDGET_MS = 14;
+const CURSOR_BUDGET_MS = 14;
 
 test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => {
   const { lines: dailyLines, chips } = buildDailyLines();
@@ -418,44 +511,73 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
     assert.ok(workload.registered.some((entry) => entry.label === `ledger:${name}`), `${name} must be registered`);
   }
 
-  const dailyView = () => makeView(dailyLines, { fromLine: VISIBLE_FROM_LINE, toLine: VISIBLE_TO_LINE });
-  const bankView = () => makeView(bankLines, { fromLine: 0, toLine: bankLines.length - 1, path: "bank/2026-11.md" });
-  const farView = () => makeView(dailyLines, { fromLine: CURSOR_FAR_FROM_LINE, toLine: CURSOR_FAR_TO_LINE });
+  const dailyView = makeView(dailyLines, { fromLine: VISIBLE_FROM_LINE, toLine: VISIBLE_TO_LINE });
+  const bankView = makeView(bankLines, { fromLine: 0, toLine: bankLines.length - 1, path: "bank/2026-11.md" });
 
-  // Correctness: every required extension receives updates; output is nonempty.
-  const probe = instantiateAll(workload.viewPlugins, dailyView());
-  const bankCls = workload.viewPlugins.find((entry) => entry.label === "ledger:createBankMarkExtension").cls;
-  const bankProbe = new bankCls(bankView());
-  dispatchTyping(probe, workload.updateListeners, dailyView());
-  bankProbe.update({ docChanged: true, view: bankView(), state: bankView().state, startState: bankView().state });
+  // Correctness: each actual setup API registered its target extension, and
+  // the fixture produces output from every required production renderer.
+  const mailLine = dailyLines.findIndex((line) => line.includes("mail/2026/261107_lease_renewal"));
+  const mailCursor = lineOffset(dailyLines, mailLine);
+  dailyView.state = stateFor(dailyView.state.doc, { cursor: mailCursor });
+  const probe = instantiateAll(workload.viewPlugins, dailyView);
+  const bankPlugins = workload.viewPlugins.filter((entry) => entry.label === "ledger:createBankMarkExtension");
+  assert.equal(bankPlugins.length, 1, "bank marks must be registered once via setupBankMarks");
+  const bankProbe = new bankPlugins[0].cls(bankView);
+  const probeUpdate = {
+    docChanged: true,
+    viewportChanged: false,
+    selectionSet: false,
+    view: dailyView,
+    state: dailyView.state,
+    startState: dailyView.state,
+    transactions: [],
+  };
+  for (const entry of probe) {
+    entry.instance.update(probeUpdate);
+    entry.updateCalls += 1;
+  }
+  for (const { listener } of workload.updateListeners) listener(probeUpdate);
+  bankProbe.update({ docChanged: true, view: bankView, state: bankView.state, startState: bankView.state, transactions: [] });
   for (const entry of probe) {
     assert.ok(entry.updateCalls >= 1, `${entry.label} must receive updates`);
   }
   const coverage = probe.map((entry) => ({ label: entry.label, decorations: decorationSize(entry.instance.decorations) }));
   coverage.push({ label: "ledger:createBankMarkExtension(bank-note)", decorations: decorationSize(bankProbe.decorations) });
+  for (const name of LEDGER_HOTSPOTS) {
+    if (name === "createBankMarkExtension") continue;
+    const rendered = coverage.find((entry) => entry.label === `ledger:${name}`);
+    assert.ok(rendered && rendered.decorations > 0, `${name} must render fixture output: ${JSON.stringify(coverage)}`);
+  }
+  assert.ok(coverage.find((entry) => entry.label.includes("chips:livePreview"))?.decorations > 0, "bob-chips must render fixture output");
+  assert.ok(coverage.find((entry) => entry.label === "ledger:createBankMarkExtension(bank-note)")?.decorations > 0, "bank-note renderer must render fixture rows");
   const totalDecorations = coverage.reduce((sum, entry) => sum + entry.decorations, 0);
   assert.ok(totalDecorations > 0, `expected nonempty decoration output, saw ${JSON.stringify(coverage)}`);
 
   // First-use cost is captured separately (cold construction + first dispatch).
   const coldStart = process.hrtime.bigint();
-  const coldInstances = instantiateAll(workload.viewPlugins, dailyView());
-  dispatchTyping(coldInstances, workload.updateListeners, dailyView());
+  const coldView = makeView(dailyLines);
+  const coldInstances = instantiateAll(workload.viewPlugins, coldView);
+  dispatchTyping(coldInstances, workload.updateListeners, coldView);
   const firstUseMs = Number(process.hrtime.bigint() - coldStart) / 1e6;
 
   // Steady-state typing: insertion/deletion batches outside fixture setup.
   // Every batch fans out across daily + bank views so each sample has
   // identical composition (no cross-sample view alternation).
-  const typingViews = [dailyView(), dailyView(), bankView()];
-  const makeTypingRun = () => {
-    const sets = typingViews.map((view) => ({ view, instances: instantiateAll(workload.viewPlugins, view) }));
-    return () => {
-      for (let i = 0; i < BATCH_OPS; i += 1) {
-        const set = sets[i % sets.length];
-        dispatchTyping(set.instances, workload.updateListeners, set.view);
-      }
-    };
+  const typingDaily = makeView(dailyLines);
+  const typingBank = makeView(bankLines, { toLine: bankLines.length - 1, path: "bank/2026-11.md" });
+  const typingDailySecond = makeView(dailyLines);
+  const typingSets = [
+    { view: typingDaily, instances: instantiateAll(workload.viewPlugins, typingDaily) },
+    { view: typingDailySecond, instances: instantiateAll(workload.viewPlugins, typingDailySecond) },
+    { view: typingBank, instances: instantiateAll(workload.viewPlugins, typingBank) },
+  ];
+  const typingRun = () => {
+    for (let i = 0; i < BATCH_OPS; i += 1) {
+      const set = typingSets[i % typingSets.length];
+      dispatchTyping(set.instances, workload.updateListeners, set.view);
+    }
   };
-  const typing = sampleCpuWork(makeTypingRun, { warmups: 3, samples: 7 });
+  const typing = sampleCpuWork(() => typingRun, { warmups: 3, samples: 7 });
   const typingPerOp = typing.cpuSamples.map((sample) => sample / BATCH_OPS);
   const typingBest = Math.min(...typingPerOp);
   const typingSorted = typingPerOp.slice().sort((a, b) => a - b);
@@ -465,17 +587,17 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
   // Steady-state cursor: pure selection movement, including a viewport jump.
   // Every batch covers both the home viewport and the far viewport so each
   // sample includes the boundary crossing.
-  const cursorViews = [dailyView(), farView()];
-  const makeCursorRun = () => {
-    const sets = cursorViews.map((view) => ({ view, instances: instantiateAll(workload.viewPlugins, view) }));
-    return () => {
-      for (let i = 0; i < BATCH_OPS; i += 1) {
-        const set = sets[i % sets.length];
-        dispatchCursor(set.instances, workload.updateListeners, set.view);
-      }
-    };
+  const cursorDaily = makeView(dailyLines);
+  const cursorSets = [
+    { view: cursorDaily, instances: instantiateAll(workload.viewPlugins, cursorDaily) },
+  ];
+  const cursorRun = () => {
+    for (let i = 0; i < BATCH_OPS; i += 1) {
+      const set = cursorSets[i % cursorSets.length];
+      dispatchCursor(set.instances, workload.updateListeners, set.view);
+    }
   };
-  const cursor = sampleCpuWork(makeCursorRun, { warmups: 3, samples: 7 });
+  const cursor = sampleCpuWork(() => cursorRun, { warmups: 3, samples: 7 });
   const cursorPerOp = cursor.cpuSamples.map((sample) => sample / BATCH_OPS);
   const cursorBest = Math.min(...cursorPerOp);
   const cursorSorted = cursorPerOp.slice().sort((a, b) => a - b);
@@ -490,7 +612,7 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
     `(budget ${TYPING_BUDGET_MS} ms; batch ${BATCH_OPS} ops x${typing.cpuSamples.length}; per-op [${typingPerOp.map((v) => v.toFixed(2)).join(", ")}]); ` +
     `cursor best ${cursorBest.toFixed(2)} median ${cursorMedian.toFixed(2)} p95 ${cursorP95.toFixed(2)} ms/op ` +
     `(budget ${CURSOR_BUDGET_MS} ms; batch ${BATCH_OPS} ops x${cursorPerOp.length}; per-op [${cursorPerOp.map((v) => v.toFixed(2)).join(", ")}]); ` +
-    `first-use ${(firstUseMs / BATCH_OPS).toFixed(2)} ms/op cold batch; ` +
+    `first-use ${firstUseMs.toFixed(2)} ms total for all target extensions and one daily-note update; ` +
     `coverage ${JSON.stringify(coverage)}; fixture ${DAILY_LINES} daily lines (${chips} chips) + ${bankLines.length} bank lines; ` +
     `visible ${VISIBLE_FROM_LINE}-${VISIBLE_TO_LINE} then ${CURSOR_FAR_FROM_LINE}-${CURSOR_FAR_TO_LINE}; ` +
     `clock ${cpuClockSource()}; load ${os.loadavg().map((v) => v.toFixed(1)).join("/")} on ${os.cpus().length} cpus; ` +
@@ -514,8 +636,8 @@ test("a deliberately expensive update breaches the gate", async () => {
   const instances = instantiateAll(workload.viewPlugins, makeView(dailyLines));
   const view = makeView(dailyLines);
   const makeExpensiveRun = () => () => {
-    const end = Date.now() + TYPING_BUDGET_MS + 25;
-    while (Date.now() < end) {
+    const end = performance.now() + TYPING_BUDGET_MS + 25;
+    while (performance.now() < end) {
       // Busy-loop: simulate a pathological decoration pass.
     }
     dispatchTyping(instances, workload.updateListeners, view);

@@ -5,7 +5,12 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const RETIRED_BOB_PLUGIN_IDS = Object.freeze(["bob-copy-chips"]);
+const retiredPluginFile = path.join(__dirname, "..", "retired-plugins.json");
+const retiredPluginEntries = JSON.parse(fs.readFileSync(retiredPluginFile, "utf8"));
+if (!Array.isArray(retiredPluginEntries) || retiredPluginEntries.some((entry) => !entry || typeof entry.id !== "string")) {
+  throw new Error("retired-plugins.json must be an array of plugin entries with ids");
+}
+const RETIRED_BOB_PLUGIN_IDS = Object.freeze([...new Set(retiredPluginEntries.map((entry) => entry.id))].sort());
 const SCENARIO_NAMES = Object.freeze(["all-enabled", "without-metadata-menu-and-copy-chips", "third-party-only"]);
 const TASKS_PLUGIN_ID = "obsidian-tasks-plugin";
 const PROBE_MARKER = "Bob profiler scratch probe";
@@ -229,11 +234,26 @@ function installManagedPlugins(vaultRoot, pluginRepoRoot, managedPlugins) {
     if (!plugin || !plugin.id) continue;
     const sourceDir = path.join(pluginRepoRoot, "plugins", plugin.id);
     const targetDir = path.join(destinationRoot, plugin.id);
-    fs.rmSync(targetDir, { recursive: true, force: true });
+    try {
+      if (fs.lstatSync(targetDir).isSymbolicLink()) throw new Error("managed plugin destination must not be a symlink");
+    } catch (error) {
+      if (error && error.code !== "ENOENT") throw error;
+    }
     fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
     for (const name of ["manifest.json", "main.js", "styles.css"]) {
       const source = path.join(sourceDir, name);
-      if (isRegularFileNoFollow(source)) copyFileRegular(source, path.join(targetDir, name));
+      const target = path.join(targetDir, name);
+      if (isRegularFileNoFollow(source)) {
+        try {
+          if (fs.lstatSync(target).isSymbolicLink()) throw new Error("managed plugin build file must not be a symlink");
+        } catch (error) {
+          if (error && error.code !== "ENOENT") throw error;
+        }
+        fs.rmSync(target, { force: true });
+        copyFileRegular(source, target);
+      } else {
+        fs.rmSync(target, { force: true });
+      }
     }
     const manifest = readJson(path.join(targetDir, "manifest.json"), null);
     installed.push({ id: plugin.id, version: manifest && manifest.version || plugin.version || null });
@@ -267,7 +287,7 @@ function configureScenario(vaultRoot, scenario, baselineEnabled, managedIds, ret
     enabledPluginIds: enabled,
     excludedPluginIds: actualExcluded,
     absentByDesignIds: [...excluded].filter((id) => !(baselineEnabled || []).includes(id)).sort(),
-    retiredInstalledIds: RETIRED_BOB_PLUGIN_IDS.filter((id) => installedBefore.includes(id)),
+    retiredInstalledIds: [...retired].filter((id) => installedBefore.includes(id)).sort(),
     supportedOperations: scenario === "third-party-only" ? ["open_today", "type", "switch_note", "save"] : ["open_today", "walk", "close_task", "type", "switch_note", "save"],
     unsupportedOperations: scenario === "third-party-only"
       ? [{ id: "walk", reason: "managed Bob plugins are excluded in the third-party-only control" }, { id: "close_task", reason: "managed Bob plugins are excluded in the third-party-only control" }]
@@ -306,20 +326,35 @@ function roundMs(value) {
 
 function normalizeScriptUrl(url, knownPluginIds) {
   const text = typeof url === "string" ? url : "";
-  const segments = text.split(/[\\/]/u);
+  let parsed = null;
+  try { parsed = new URL(text); } catch {}
+  const segments = parsed ? parsed.pathname.split("/").filter(Boolean) : [];
   const plugins = [...(knownPluginIds || [])].sort((a, b) => b.length - a.length);
   for (const id of plugins) {
-    if (segments.includes(id) || text.includes(`plugin:${id}`)) return `plugin:${id}`;
+    const pluginSegment = segments.findIndex((part) => part === "plugins");
+    const explicitPluginUrl = text === `plugin:${id}` || text.startsWith(`plugin:${id}/`);
+    const appPluginUrl = parsed && parsed.protocol === "app:" && parsed.hostname === "obsidian.md" && pluginSegment === 0 && segments[1] === id;
+    const filePluginUrl = parsed && parsed.protocol === "file:" && pluginSegment > 0 && segments[pluginSegment - 1] === ".obsidian" && segments[pluginSegment + 1] === id;
+    if (explicitPluginUrl || appPluginUrl || filePluginUrl) return `plugin:${id}`;
   }
   if (!text || text === "native" || text.startsWith("node:internal")) return "unknown";
   if (/\b(?:garbage collector|v8\.collectGarbage)\b/iu.test(text)) return "gc";
   if (/\b(?:idle|v8\.platform\.idle)\b/iu.test(text)) return "idle";
   if (/^(?:app|file):\/\/(?:obsidian\.md\/)?(?:app|main|renderer|preload)(?:\.|\/|$)/iu.test(text) || text.includes("obsidian.md/app")) return "core";
-  if (/^https?:\/\//iu.test(text) || text.startsWith("file://")) return "anonymous:external-or-file";
   return "unknown";
 }
 
-function attributeCpuProfile(profile, knownPluginIds) {
+function scriptOwnersFromParsed(parsedScripts, knownPluginIds) {
+  const owners = new Map();
+  for (const script of parsedScripts || []) {
+    if (!script || script.scriptId == null) continue;
+    const bucket = normalizeScriptUrl(script.url, knownPluginIds);
+    if (bucket.startsWith("plugin:")) owners.set(String(script.scriptId), bucket.slice("plugin:".length));
+  }
+  return owners;
+}
+
+function attributeCpuProfile(profile, knownPluginIds, scriptOwners = new Map()) {
   const nodes = new Map(((profile && profile.nodes) || []).map((node) => [node.id, node]));
   const samples = Array.isArray(profile && profile.samples) ? profile.samples : [];
   const deltas = Array.isArray(profile && profile.timeDeltas) ? profile.timeDeltas : [];
@@ -330,7 +365,8 @@ function attributeCpuProfile(profile, knownPluginIds) {
     const frame = node && node.callFrame || {};
     const url = frame.url || "";
     const fn = frame.functionName || "";
-    let bucket = normalizeScriptUrl(url, knownPluginIds);
+    const scriptOwner = scriptOwners instanceof Map ? scriptOwners.get(String(frame.scriptId)) : scriptOwners && scriptOwners[String(frame.scriptId)];
+    let bucket = scriptOwner && (knownPluginIds || []).includes(scriptOwner) ? `plugin:${scriptOwner}` : normalizeScriptUrl(url, knownPluginIds);
     if (/garbage collector|collectGarbage/iu.test(fn)) bucket = "gc";
     else if (/^\(idle\)$/u.test(fn)) bucket = "idle";
     const milliseconds = Math.max(0, Number(deltas[index]) || 0) / 1000;
@@ -340,6 +376,17 @@ function attributeCpuProfile(profile, knownPluginIds) {
     buckets.set(bucket, row);
   }
   return [...buckets.entries()].map(([bucket, value]) => ({ bucket, selfTimeMs: roundMs(value.selfTimeMs), samples: value.samples })).sort((a, b) => b.selfTimeMs - a.selfTimeMs || a.bucket.localeCompare(b.bucket));
+}
+
+function classifyLongTasks(entries, windows) {
+  const sortedWindows = (windows || []).filter((window) => window && Number.isFinite(window.startMs) && Number.isFinite(window.endMs))
+    .slice().sort((a, b) => a.startMs - b.startMs);
+  return (entries || []).filter((entry) => entry && Number(entry.durationMs) > 50).map((entry) => {
+    const startMs = Number(entry.startMs);
+    // Windows are half-open: a task beginning exactly at a boundary belongs to the later window.
+    const window = sortedWindows.find((candidate) => startMs >= candidate.startMs && startMs < candidate.endMs);
+    return { window: window ? window.id : "unassigned", durationMs: Number(entry.durationMs), startMs };
+  });
 }
 
 function sanitizeReport(value, roots = []) {
@@ -492,6 +539,7 @@ module.exports = {
   assertContained,
   attributeCpuProfile,
   configureScenario,
+  classifyLongTasks,
   copyMarkdownTree,
   copyObsidianConfig,
   findTasksPluginSource,
@@ -509,6 +557,7 @@ module.exports = {
   readEnabledPluginIds,
   rewritePathValues,
   sanitizeReport,
+  scriptOwnersFromParsed,
   walkRegularFiles,
   writeSyntheticVault,
 };

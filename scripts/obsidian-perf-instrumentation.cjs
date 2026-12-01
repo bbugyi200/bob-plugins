@@ -11,7 +11,7 @@ function earlyInjectionScript(pluginIds) {
         hookEarly: document.readyState === "loading",
         installedAt: performance.now(),
         activeWindow: "startup",
-        windows: [],
+        windows: [{ id: "startup", startMs: performance.now(), endMs: null }],
         longTasks: [],
         longTasksSupported: false,
         censusEnabled: true,
@@ -51,15 +51,19 @@ function earlyInjectionScript(pluginIds) {
       };
       const setInactive = (record) => { if (record) record.active = false; };
 
-      // Long Tasks are kept separate from sampled CPU self-time.
+      // Long Tasks are classified by occurrence time after pending observer
+      // records have been flushed. Observer callback timing is not their window.
       try {
         const NativePerformanceObserver = window.PerformanceObserver;
         if (NativePerformanceObserver && NativePerformanceObserver.supportedEntryTypes && NativePerformanceObserver.supportedEntryTypes.includes("longtask")) {
-          const observer = new NativePerformanceObserver((list) => {
-            for (const entry of list.getEntries()) {
-              if (entry.duration > 50) state.longTasks.push({ window: state.activeWindow || "unassigned", durationMs: entry.duration, startMs: entry.startTime });
+          const recordEntries = (entries) => {
+            for (const entry of entries || []) {
+              if (entry.duration > 50) state.longTasks.push({ durationMs: entry.duration, startMs: entry.startTime });
             }
-          });
+          };
+          const observer = new NativePerformanceObserver((list) => recordEntries(list.getEntries()));
+          state.longTaskObserver = observer;
+          state.flushLongTasks = () => recordEntries(observer.takeRecords());
           observer.observe({ type: "longtask", buffered: true });
           state.longTasksSupported = true;
           state.hookCoverage.longTasks = true;
@@ -290,11 +294,25 @@ function earlyInjectionScript(pluginIds) {
       }, true);
 
       window.__bobPerfMark = (name) => {
+        try { state.flushLongTasks && state.flushLongTasks(); } catch {}
         const end = performance.now();
-        const open = state.windows.find((entry) => entry.id === name);
+        const open = state.windows[state.windows.length - 1];
         if (open && open.endMs == null) open.endMs = end;
-        else state.windows.push({ id: String(name), startMs: end, endMs: null });
+        state.windows.push({ id: String(name), startMs: end, endMs: null });
         state.activeWindow = String(name);
+      };
+      window.__bobPerfLongTasks = () => {
+        try { state.flushLongTasks && state.flushLongTasks(); } catch {}
+        const now = performance.now();
+        const windows = state.windows.map((entry, index) => ({
+          id: entry.id,
+          startMs: entry.startMs,
+          endMs: entry.endMs == null ? (index === state.windows.length - 1 ? now : entry.startMs) : entry.endMs,
+        }));
+        return state.longTasks.map((task) => {
+          const window = windows.find((candidate) => task.startMs >= candidate.startMs && task.startMs < candidate.endMs);
+          return { window: window ? window.id : "unassigned", durationMs: task.durationMs, startMs: task.startMs };
+        });
       };
       window.__bobPerfCensus = () => {
         const active = (rows) => rows.filter((row) => row.active).length;
@@ -322,6 +340,7 @@ function earlyInjectionScript(pluginIds) {
           sourceCodeCounts: null,
           longTasksSupported: state.longTasksSupported,
           longTasks: state.longTasks.slice(),
+          windows: state.windows.map((entry) => ({ id: entry.id, startMs: entry.startMs, endMs: entry.endMs })),
           hookCoverage: state.hookCoverage,
           hookEarly: state.hookEarly,
           censusDurationMs: state.censusFinishedAt == null ? null : state.censusFinishedAt - state.installedAt,

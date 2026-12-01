@@ -8,6 +8,7 @@ const path = require("node:path");
 const test = require("node:test");
 const perf = require("./obsidian-perf.cjs");
 const support = require("./obsidian-perf-support.cjs");
+const smoke = require("./test-obsidian-perf-smoke.cjs");
 const { earlyInjectionScript } = require("./obsidian-perf-instrumentation.cjs");
 
 function temporaryDirectory() {
@@ -73,6 +74,71 @@ test("Obsidian config copies only enabled plugins and rewrites source vault path
   assert.equal(fs.existsSync(path.join(target, ".obsidian", "plugins", "third-party", "unused.lock")), false);
 });
 
+test("managed build installation replaces runtime files and preserves per-vault plugin settings", (t) => {
+  const root = temporaryDirectory();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const vault = path.join(root, "vault");
+  const source = path.join(root, "repo", "plugins", "bob-test");
+  const target = path.join(vault, ".obsidian", "plugins", "bob-test");
+  fs.mkdirSync(source, { recursive: true });
+  fs.mkdirSync(target, { recursive: true });
+  fs.writeFileSync(path.join(source, "manifest.json"), JSON.stringify({ id: "bob-test", version: "2.0.0" }));
+  fs.writeFileSync(path.join(source, "main.js"), "new managed build\n");
+  fs.writeFileSync(path.join(target, "manifest.json"), JSON.stringify({ id: "bob-test", version: "1.0.0" }));
+  fs.writeFileSync(path.join(target, "main.js"), "old managed build\n");
+  fs.writeFileSync(path.join(target, "styles.css"), "old styles\n");
+  fs.writeFileSync(path.join(target, "data.json"), JSON.stringify({ userSetting: "keep", enabled: false }));
+
+  const installed = support.installManagedPlugins(vault, path.join(root, "repo"), [{ id: "bob-test", version: "2.0.0" }]);
+  assert.deepEqual(installed, [{ id: "bob-test", version: "2.0.0" }]);
+  assert.equal(fs.readFileSync(path.join(target, "main.js"), "utf8"), "new managed build\n");
+  assert.equal(fs.existsSync(path.join(target, "styles.css")), false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target, "data.json"), "utf8")), { userSetting: "keep", enabled: false });
+});
+
+test("the retired plugin set comes from retired-plugins.json", () => {
+  const entries = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "retired-plugins.json"), "utf8"));
+  const expected = [...new Set(entries.map((entry) => entry.id))].sort();
+  assert.deepEqual(support.RETIRED_BOB_PLUGIN_IDS, expected);
+  assert.equal(expected.includes("bob-copy-chips"), true);
+});
+
+test("frozen input pins its date and Dataview settings across scenario copies", (t) => {
+  const root = temporaryDirectory();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  fs.mkdirSync(path.join(source, ".obsidian", "plugins", "third-party"), { recursive: true });
+  fs.writeFileSync(path.join(source, ".obsidian", "community-plugins.json"), JSON.stringify(["third-party"]));
+  fs.writeFileSync(path.join(source, ".obsidian", "app.json"), JSON.stringify({ prettyRenderInlineFieldsInLivePreview: false, customSetting: "keep" }));
+  fs.writeFileSync(path.join(source, ".obsidian", "plugins", "third-party", "data.json"), JSON.stringify({ vault: source, customSetting: "keep" }));
+  fs.mkdirSync(path.join(source, "2026"), { recursive: true });
+  fs.writeFileSync(path.join(source, "2026", "20261130.md"), "# 2026-11-30\n\n## Tasks\n\n");
+
+  const frozen = perf.prepareFrozenInput(source, path.join(root, "owned"), "2026-11-30");
+  assert.equal(frozen.notes.effectiveDay, "2026-11-30");
+  assert.equal(frozen.notes.sourceDailyNoteFound, true);
+  assert.equal(frozen.notes.rowsAdded, 7);
+  assert.equal(frozen.notes.otherNoteAdded, true);
+  const config = JSON.parse(fs.readFileSync(path.join(frozen.vault, ".obsidian", "app.json"), "utf8"));
+  assert.equal(config.prettyRenderInlineFieldsInLivePreview, true);
+  assert.equal(config.livePreview, true);
+  assert.equal(config.vimMode, true);
+  assert.equal(config.customSetting, "keep");
+  const pluginSettings = JSON.parse(fs.readFileSync(path.join(frozen.vault, ".obsidian", "plugins", "third-party", "data.json"), "utf8"));
+  assert.equal(pluginSettings.customSetting, "keep");
+  assert.equal(pluginSettings.vault, `${frozen.vault}`);
+
+  const scenarios = ["s1", "s2"].map((name) => {
+    const vault = path.join(root, name);
+    support.copyMarkdownTree(frozen.vault, vault);
+    support.copyObsidianConfig(frozen.vault, vault);
+    return support.fixtureSummary(vault).fingerprint;
+  });
+  assert.deepEqual(scenarios, [frozen.fixture.fingerprint, frozen.fixture.fingerprint]);
+  assert.equal(perf.assertEffectiveDay("2026-11-30", new Date(2026, 10, 30, 23, 59)), "2026-11-30");
+  assert.throws(() => perf.assertEffectiveDay("2026-11-30", new Date(2026, 11, 1, 0, 1)), /effective day changed/u);
+});
+
 test("three scenario memberships preserve the enabled baseline and explain absent plugins", (t) => {
   const root = temporaryDirectory();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -135,6 +201,64 @@ test("CPU attribution uses leaf samples and converts timeDeltas from microsecond
   ]);
 });
 
+test("parsed script identity attributes bundled plugin frames without guessing external files", () => {
+  const owners = support.scriptOwnersFromParsed([
+    { scriptId: "41", url: "file:///profile/.obsidian/plugins/bob-ledger-tools/main.js" },
+    { scriptId: "42", url: "file:///profile/vendor/plugins/not-a-plugin/main.js" },
+    { scriptId: "43", url: "https://cdn.example/plugins/bob-ledger-tools/main.js" },
+  ], ["bob-ledger-tools"]);
+  assert.deepEqual([...owners.entries()], [["41", "bob-ledger-tools"]]);
+  const rows = support.attributeCpuProfile({
+    nodes: [
+      { id: 1, callFrame: { functionName: "bundle", scriptId: "41", url: "file:///profile/app.bundle.js" } },
+      { id: 2, callFrame: { functionName: "external", scriptId: "42", url: "file:///profile/vendor/plugins/not-a-plugin/main.js" } },
+    ],
+    samples: [1, 2],
+    timeDeltas: [2000, 3000],
+  }, ["bob-ledger-tools"], owners);
+  assert.deepEqual(rows.slice(0, 2), [
+    { bucket: "unknown", selfTimeMs: 3, samples: 1 },
+    { bucket: "plugin:bob-ledger-tools", selfTimeMs: 2, samples: 1 },
+  ]);
+});
+
+test("long tasks are assigned by occurrence time to half-open gesture windows", () => {
+  const windows = [
+    { id: "open:steady-state:1", startMs: 10, endMs: 20 },
+    { id: "open:steady-state:2", startMs: 20, endMs: 30 },
+  ];
+  assert.deepEqual(support.classifyLongTasks([
+    { startMs: 9.9, durationMs: 51 },
+    { startMs: 10, durationMs: 75 },
+    { startMs: 19.999, durationMs: 60 },
+    { startMs: 20, durationMs: 90 },
+    { startMs: 30, durationMs: 99 },
+    { startMs: 21, durationMs: 50 },
+  ], windows), [
+    { window: "unassigned", durationMs: 51, startMs: 9.9 },
+    { window: "open:steady-state:1", durationMs: 75, startMs: 10 },
+    { window: "open:steady-state:1", durationMs: 60, startMs: 19.999 },
+    { window: "open:steady-state:2", durationMs: 90, startMs: 20 },
+    { window: "unassigned", durationMs: 99, startMs: 30 },
+  ]);
+});
+
+test("source dirtiness probe is read-only, distinguishes dirty state, and reports probe failures", () => {
+  const calls = [];
+  const clean = perf.sourceDirty((command, args, options) => {
+    calls.push({ command, args, options });
+    return { status: 0, stdout: "", stderr: "" };
+  });
+  assert.deepEqual(clean, { ok: true, dirty: false });
+  assert.equal(calls[0].command, "git");
+  assert.equal(calls[0].args.includes("status"), true);
+  assert.equal(calls[0].options.env.GIT_OPTIONAL_LOCKS, "0");
+  assert.equal(calls[0].args.includes("--no-optional-locks"), false);
+  assert.deepEqual(perf.sourceDirty(() => ({ status: 0, stdout: " M scripts/example.cjs\n" })), { ok: true, dirty: true });
+  assert.deepEqual(perf.sourceDirty(() => ({ status: null, error: { code: "EIO" } })), { ok: false, error: "EIO" });
+  assert.deepEqual(perf.sourceDirty(() => ({ status: 128, stdout: "" })), { ok: false, error: "git-status-exit-128" });
+});
+
 test("nearest-rank min, median, and p95 remain distinct for repeated samples", () => {
   assert.deepEqual(support.percentileSummary([10, 1, 9, 2, 8, 3, 7, 4, 6, 5]), {
     count: 10,
@@ -183,6 +307,30 @@ test("missing hook support is reported as incomplete instrumentation", () => {
   assert.deepEqual(support.incompleteInstrumentation({ domListeners: true, obsidianEvents: true, observers: true, editorExtensions: true, viewPluginFactory: false, longTasks: false }), ["viewPluginFactory", "longTasks"]);
 });
 
+test("cold startup, instrumented reload, and app-version fallback are separate and exact", (t) => {
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  const launch = source.slice(source.indexOf("async function launchScenario("), source.indexOf("function roundSum("));
+  assert.match(launch, /workspace\.layoutReady===true/u);
+  assert.match(launch, /phase: "cold-process"/u);
+  assert.match(launch, /Page\.addScriptToEvaluateOnNewDocument/u);
+  assert.match(launch, /phase: "census-pass"/u);
+  assert.match(launch, /rendererReloadToPluginsReadyMs: reloadMs/u);
+  assert.match(launch, /coldProcessLaunchMs: coldProcessMs/u);
+  assert.match(launch, /scriptOwnersFromParsed/);
+  assert.match(source, /Debugger\.scriptParsed/);
+  assert.match(source, /phase: details\.phase \|\| window/u);
+  assert.match(source, /sampleIndex: Number\.isInteger\(details\.sampleIndex\)/);
+
+  const root = temporaryDirectory();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const executable = path.join(root, "snap", "obsidian", "current", "app", "obsidian");
+  const appDirectory = path.dirname(executable);
+  fs.mkdirSync(appDirectory, { recursive: true });
+  fs.writeFileSync(executable, "");
+  fs.writeFileSync(path.join(appDirectory, "package.json"), JSON.stringify({ version: "1.9.12" }));
+  assert.equal(perf.readInstalledObsidianVersion(executable), "1.9.12");
+});
+
 test("cleanup only removes marked private roots and stops an owned process tree", async (t) => {
   const root = path.join(os.tmpdir(), `bob-obsidian-perf-${process.pid}-${Date.now()}`);
   fs.mkdirSync(root, { mode: 0o700 });
@@ -201,6 +349,34 @@ test("cleanup only removes marked private roots and stops an owned process tree"
   assert.equal(perf.cleanupOwnedRoot(unmarked), "private-root ownership marker is missing");
   assert.equal(fs.existsSync(unmarked), true);
   fs.rmSync(unmarked, { recursive: true, force: true });
+});
+
+test("smoke process driver reaps successful, failed, and timed-out process groups", async () => {
+  const successful = spawn(process.execPath, ["-e", "process.exit(0)"], { detached: true, stdio: "ignore" });
+  await new Promise((resolve) => successful.once("spawn", resolve));
+  assert.equal(await smoke.stopProcess(successful), null);
+  assert.equal(smoke.processGroupAlive(successful.pid), false);
+
+  await assert.rejects(smoke.runOwnedProcess(process.execPath, ["-e", "process.exit(7)"], { stdio: "ignore" }, 2000), /failed \(exit=7/u);
+  await assert.rejects(smoke.runOwnedProcess(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }, 100), /exceeded its 0 minute bound/u);
+  await assert.rejects(smoke.runOwnedProcess(path.join(os.tmpdir(), "missing-perf-smoke-child"), [], { stdio: "ignore" }, 100), /could not be started/u);
+});
+
+test("smoke always deletes its private root after success and failure", async () => {
+  let successfulRoot = null;
+  const result = await smoke.withPrivateRoot(async (root) => {
+    successfulRoot = root;
+    return "complete";
+  });
+  assert.equal(result, "complete");
+  assert.equal(fs.existsSync(successfulRoot), false);
+
+  let failedRoot = null;
+  await assert.rejects(smoke.withPrivateRoot(async (root) => {
+    failedRoot = root;
+    throw new Error("synthetic failure");
+  }), /synthetic failure/u);
+  assert.equal(fs.existsSync(failedRoot), false);
 });
 
 test("Obsidian spawn errors are reported without an unhandled child-process error", async () => {
@@ -322,12 +498,44 @@ test("note-open treats a markdown leaf with the target file as open and omits pa
   assert.match(source, /sendKeyBestEffort/);
   assert.match(source, /removeOverlayDom/);
   assert.match(source, /tryCreateLeafOpen/);
-  assert.equal(source.includes("switcher:open"), false);
-  assert.equal(source.includes('chord(client, "o", "KeyO")'), false);
-  const openNote = source.slice(source.indexOf("async function openNote("), source.indexOf("async function clickMarker("));
+  const openNote = source.slice(source.indexOf("async function openNote("), source.indexOf("async function quickSwitcherGesture("));
   assert.match(openNote, /await removeOverlayDom\(client\)/);
   assert.equal(/await sendKey\(client/.test(openNote), false);
   assert.equal(/await typeText\(client/.test(openNote), false);
+  const quickSwitcher = source.slice(source.indexOf("async function quickSwitcherGesture("), source.indexOf("async function clickMarker("));
+  assert.match(quickSwitcher, /chord\(client, "o", "KeyO", \{ ctrl: true \}\)/);
+  assert.match(quickSwitcher, /await typeText\(client, query\)/);
+  assert.match(quickSwitcher, /quickSwitcherSelectionMatches\(notePath, selected\)/);
+  assert.match(quickSwitcher, /quick-switcher-target-and-focus/u);
+  assert.equal(/executeCommandById/.test(quickSwitcher), false);
+});
+
+test("quick-switcher postcondition requires the exact target note", () => {
+  assert.equal(perf.quickSwitcherSelectionMatches("2026/20261130.md", { path: "2026/20261130.md", text: "Nov 30" }), true);
+  assert.equal(perf.quickSwitcherSelectionMatches("2026/20261130.md", { text: "20261130" }), true);
+  assert.equal(perf.quickSwitcherSelectionMatches("2026/20261130.md", { path: "2026/20261129.md", text: "20261130" }), false);
+  assert.equal(perf.quickSwitcherSelectionMatches("2026/20261130.md", { text: "Other note" }), false);
+});
+
+test("walk samples send three real ]s gestures and await the settled product landing", () => {
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  const gesture = source.slice(source.indexOf("async function walkGesture("), source.indexOf("async function closeFailureSnapshot("));
+  assert.match(source, /const WALK_PRESSES = 3/u);
+  assert.match(gesture, /sendKey\(client, "\]", "BracketRight"/);
+  assert.match(gesture, /sendKey\(client, "s", "KeyS"/);
+  assert.match(gesture, /review-walk-settled/u);
+  assert.match(gesture, /reviewWalkLandingValid\(origin, settled, priorEpoch\)/);
+  assert.equal(/executeCommandById|dispatchReviewWalkCommand/.test(gesture), false);
+  assert.equal(perf.reviewWalkLandingValid(
+    { path: "2026/20261130.md", line: 3, head: 10, focused: true },
+    { path: "2026/20261130.md", line: 20, head: 90, focused: true, lineText: "landed", landingPath: "2026/20261130.md", landingText: "landed", epoch: 5, busy: false },
+    4,
+  ), true);
+  assert.equal(perf.reviewWalkLandingValid(
+    { path: "2026/20261130.md", line: 3, head: 10, focused: true },
+    { path: "2026/20261130.md", line: 20, head: 90, focused: true, lineText: "landed", landingPath: "2026/20261130.md", landingText: "landed", epoch: 5, busy: true },
+    4,
+  ), false);
 });
 
 test("setup overlay dismiss does not fail the profile on CDP input timeout", () => {
@@ -352,6 +560,9 @@ test("task-closed postcondition accepts Tasks dataview rewrites without #task", 
   assert.equal(perf.closeTargetIsOpen(closed), false);
   assert.equal(perf.closeTargetIsOpen(reopened), true);
   assert.equal(perf.closeTargetIsClosed(reopened), false);
+  const canceled = "- [-] Bob profiler close target ^bobperf-close";
+  assert.equal(perf.closeTargetIsClosed(canceled), false);
+  assert.equal(perf.closeTargetIsOpen(canceled), false);
   assert.equal(perf.closeTargetIsClosed(`# heading\n${closed}\n`), true);
   const rewritten = perf.rewriteCloseTargetDone(note);
   assert.equal(rewritten.changed, true);
@@ -377,15 +588,45 @@ test("task-closed postcondition accepts Tasks dataview rewrites without #task", 
   assert.equal("line" in perf.closeLineSnapshot(closed), false);
 });
 
+test("close gesture uses Ctrl+Enter and waits for the persisted target in the intended note", () => {
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  const gesture = source.slice(source.indexOf("async function closeGesture("), source.indexOf("async function typeGesture("));
+  assert.match(gesture, /chord\(client, "Enter", "Enter"\)/);
+  assert.match(gesture, /closeTargetClosedExpression\(dailyNote\)/);
+  assert.match(gesture, /waitFor\(client, closed, "task-closed"\)/);
+  assert.equal(/setValue|closeTargetRewriteExpression/.test(gesture), false);
+  assert.match(source, /adapter\.read\(\$\{JSON\.stringify\(notePath\)\}\)/);
+});
+
+test("save gesture isolates a fresh edit and verifies adapter persistence after Ctrl+S", () => {
+  assert.throws(() => perf.assertFreshSaveBoundary({ readable: false, contains: false }, "before the gesture"), /could not read/u);
+  assert.throws(() => perf.assertFreshSaveBoundary({ readable: true, contains: true }, "before Ctrl+S"), /autosaved/u);
+  assert.doesNotThrow(() => perf.assertFreshSaveBoundary({ readable: true, contains: false }, "before Ctrl+S"));
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  const preparation = source.slice(source.indexOf("async function prepareSaveGesture("), source.indexOf("async function saveGesture("));
+  const gesture = source.slice(source.indexOf("async function saveGesture("), source.indexOf("async function runOperationSample("));
+  assert.match(preparation, /state\.path !== dailyNote/);
+  assert.match(preparation, /e\.offsetToPos\(e\.getValue\(\)\.length\)/);
+  assert.match(gesture, /adapterContainsExpression\(dailyNote, token\)/);
+  assert.match(gesture, /chord\(client, "s", "KeyS"\)/);
+  assert.match(gesture, /fresh-save-persisted/u);
+  assert.equal(/setValue/.test(gesture), false);
+});
+
 test("CLI options have aliases, sorted help, and the full scenario matrix is default", () => {
-  const parsed = perf.parseArgs(["-v", "/vault", "-r", "10", "-w", "3"]);
+  const parsed = perf.parseArgs(["-v", "/vault", "-r", "10", "-w", "3", "--fixture-date", "2026-11-30"]);
   assert.equal(parsed.scenario, null);
   assert.equal(parsed.runs, 10);
   assert.equal(parsed.warmups, 3);
+  assert.equal(parsed.fixtureDate, "2026-11-30");
   assert.equal(perf.parseArgs(["--help"]).help, true);
   assert.throws(() => perf.parseArgs(["-v", "/vault", "-s", "bad"]), /scenario/u);
+  assert.throws(() => perf.parseArgs(["-v", "/vault", "--fixture-date", "2026-02-30"]), /real date/u);
   const optionNames = [...perf.HELP_TEXT.matchAll(/^  -[a-z], --([a-z-]+)/gmu)].map((match) => match[1]);
   assert.deepEqual(optionNames, optionNames.slice().sort());
+  assert.match(perf.HELP_TEXT, /--fixture-date DATE/u);
+  const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
+  assert.match(packageJson.scripts["profile:obsidian"], /--experimental-websocket/u);
 });
 
 test("overall timeout covers the default three-scenario 10-run live-vault matrix", () => {

@@ -97,7 +97,7 @@ failure is a failed measurement.
 Prerequisites on athena: `xvfb-run`, `bwrap` with `--unshare-net`, the
 Obsidian Electron binary (the Snap CLI shim is refused), a real `bob`
 binary, and Node 22+ (Node 20 needs `node --experimental-websocket`).
-The npm wrapper supplies the Xvfb display:
+The npm wrapper supplies the independent Xvfb display and WebSocket flag:
 
 ```bash
 npm run profile:obsidian -- \
@@ -108,7 +108,8 @@ npm run profile:obsidian -- \
 ```
 
 Public options (`-h` for the full list, alphabetical with short aliases):
-`-b/--bob-binary`, `-e/--executable`, `-o/--output`, `-r/--runs`
+`-b/--bob-binary`, `-e/--executable`, `-f/--fixture-date`, `-h/--help`,
+`-o/--output`, `-r/--runs`
 (default 10, minimum 1), `-s/--scenario`, `-v/--vault` (required),
 `-w/--warmups` (default 3). The default matrix is three independent
 copies of one snapshot:
@@ -120,6 +121,13 @@ copies of one snapshot:
 3. `third-party-only` — third-party plugins only. Bob walk and close
    gestures are marked unsupported with a reason string.
 
+The input snapshot and effective fixture date are frozen once per profile. An explicit
+`--fixture-date YYYY-MM-DD` pins the daily note across midnight; without it, the run
+fails if the local day changes during profiling. Each scenario starts from an independent
+copy of that same Markdown and configuration snapshot. The runner sets
+`prettyRenderInlineFieldsInLivePreview=true` and records the source-input, effective
+configuration, and fixture fingerprints. It rejects source or frozen-input drift.
+
 Each supported operation records one first-use sample, then the warmup
 count, then the measured repetitions. Shared operations across all three
 scenarios are open-today, type, switch-note, and save. The first two
@@ -127,17 +135,29 @@ scenarios also measure `]s` walk and Ctrl+Enter close. Percentiles are
 nearest-rank: `sorted[ceil(p*n)-1]`, with sample count in the report.
 The default full matrix is bounded to 180 minutes.
 
+Open-today and switch-note use Obsidian's public quick switcher and verify the exact
+target note and editor focus. Walk samples send three real `]s` gestures after setup,
+then wait for the expected settled landing, including cross-file movement. Close uses
+Ctrl+Enter on the prepared target and verifies its persisted completion even if the walk
+moves to another note. Save makes a unique fresh edit in the active daily note, sends
+Ctrl+S, and confirms the new bytes through the vault adapter; Obsidian autosave remains
+enabled. Setup and reset work stay outside each timed gesture. Failed gestures fail the
+profile rather than using an internal helper or checkbox rewrite as a successful sample.
+
 The JSON report is schema v1. It records host/OS/Node/Obsidian/Bob
-versions, plugin source SHA and build hashes, a dirty-state indicator,
-fixture counts and fingerprint, scenario enablement, supported and
+versions, Bob executable hash, plugin source SHA and build hashes, tool source hash, a
+dirty-state indicator, source and effective config fingerprints, fixture counts and
+fingerprint, the frozen fixture date and augmentations, scenario enablement, supported and
 unsupported operations, instrumentation coverage, first-use and
 steady-state min/median/p95, leaf-frame CPU self-time attribution, Long
 Tasks strictly over 50 ms, and registration/active-instance census. The
 Markdown summary is rendered from that JSON and uses the same stem as
-`-o`. CPU samples are leaf-frame self time in milliseconds; Long Tasks
-are a separate count/duration series with their own windows. Unknown
-script URLs become anonymous categories; known plugin URLs become
-`plugin:<id>`.
+`-o`. CPU samples are leaf-frame self time in milliseconds; Long Tasks are
+classified by task start time into non-overlapping, half-open windows. Startup CPU
+profiling stops at the cold workspace-layout milestone; the instrumented renderer
+reload and census are reported separately. Script IDs and verified plugin script URLs
+attribute managed and third-party frames to `plugin:<id>`; unknown frames remain in an
+explicit `unknown` bucket.
 
 The reports contain no note names or text, account identifiers, absolute
 private paths, unsanitized errors, script source, screenshots, or raw
@@ -149,22 +169,44 @@ measurements. Incomplete instrumentation hooks are listed in the report
 remain incomplete evidence. Live-vault notes that paint property or home
 cards are focused by clicking a body line below those overlays; the
 runner also enables CDP focus emulation so the Xvfb window can hold
-editor focus. Note-open uses the workspace API, including
-`getLeaf("tab")` when no markdown leaf exists, and never types into the
-quick switcher. Overlay Escape and setup mouse clicks treat
+editor focus. Direct workspace opens prepare and reset fixtures outside the measured
+interval. Overlay Escape and setup mouse clicks treat
 `Input.dispatchKeyEvent` / `Input.dispatchMouseEvent` timeouts as
 best-effort because Chromium can stall those RPCs on Xvfb before a
-markdown editor is presented. Cross-file `]s` landings open the destination note and
-then move the cursor asynchronously (the navigation plugin's 1.5 s
-settle window). The profiler waits until the focused editor path or line
-changes, and treats a path change as movement even when the destination
-task shares the origin line number. That is isolated measurement, not an
-unrestricted desktop session.
+markdown editor is presented. A public walk is successful only after the navigation
+plugin settles on the expected focused editor and task. The profiler operates only in
+its network-disabled scratch vault, not in the live desktop session.
 
 Offline coverage is `node --test scripts/test-obsidian-perf.cjs` (part of
-`test:unit`). The synthetic-vault smoke
+`test:unit`). Repeat-driver checks are in
+`scripts/test-obsidian-perf-repeat.cjs` (`test:unit`). The synthetic-vault smoke
 (`node scripts/test-obsidian-perf-smoke.cjs`) is a real Obsidian run
 with `--runs 1 --warmups 0`; it is not the live-vault baseline.
+
+For two comparable athena matrices, use the checked-in repeat driver after the synthetic
+smoke. It copies the vault once to a private 0700 snapshot, fixes the fixture date, and
+uses that same input for both full three-scenario runs. Before each run, the 1-minute
+host load average must stay below 5 for three checks 60 seconds apart; waiting is
+bounded to 120 minutes. Each matrix uses ten samples and three warmups, and a mismatch
+in source/config/build/Bob/Obsidian identity or sample count aborts publication. Reports
+are written only after both runs pass and private-data checks succeed:
+
+```bash
+node scripts/run-obsidian-perf-repeat.cjs \
+  --vault ~/bob \
+  --executable /snap/obsidian/current/app/obsidian \
+  --bob-binary <bob-binary> \
+  --output-dir /tmp/obsidian-perf-repeat \
+  --fixture-date YYYY-MM-DD
+```
+
+The output directory receives `obsidian-perf-repeat-1.json/.md`,
+`obsidian-perf-repeat-2.json/.md`, and `obsidian-perf-repeat-comparison.json/.md`.
+The Markdown comparison reports per-operation median variation, cold startup versus
+instrumented reload, idle CPU, Long Tasks, the actual plugin-set difference, top
+steady-state CPU buckets, and the unknown fraction. It does not infer a speedup from
+the ablation. A full pair can take several hours; keep the command under the SASE monitor
+so owned processes and private input are cleaned up when it ends.
 
 ## Plugin bundle and editor CPU budgets
 
@@ -179,16 +221,25 @@ runs never regenerate or raise ceilings.
 
 The synthetic editor-update CPU gate
 (`scripts/test-editor-update-cpu-performance.cjs`, serial `test:perf`)
-loads production ledger-tools and bob-chips bundles, instantiates the
-registered ViewPlugins and the title-slot `updateListener`, and
-dispatches typing (`docChanged`) versus cursor (`selectionSet` with a
-viewport-boundary move) on a 2,000-line synthetic daily note plus a
-bank note. Coverage is reported per extension so readers can see which
-registered paths ran. Enforcement uses the existing best-of-batch
-CPU policy (3 warmups, 7 samples). Checked-in budgets on SHA `460476d8`
-are 2.5 ms typing and 13.5 ms cursor: max baseline best × 1.25, rounded
-up to 0.5 ms. Min, median, and p95 are diagnostics beside the enforced
-best sample.
+loads production ledger-tools and bob-chips bundles through their production setup
+functions, captures registered extensions, and installs the title-slot update listener.
+It exercises actual insertion/deletion document transitions and cursor movement on
+persistent editor instances, including a viewport-boundary move, with a 2,000-line
+synthetic daily note and a bank note. Coverage asserts useful output for task-requirement,
+ledger-type, block, mail, Gmail, bank, Pomodoro-theme, calendar-event and event-time
+renderers, plus command-chip live preview and the title-slot listener. Fixture setup and
+the first-use measurement stay outside the steady-state batches. Listener errors fail
+the gate.
+
+Enforcement retains best-of-batch CPU policy: 3 warmups and 7 measured batches of 20
+operations, with `process.cpuUsage` elapsed time divided by batch size. The checked-in
+typing and cursor ceilings are each 14 ms per update, based on three unchanged athena
+runs of the corrected workload on Node 20.19.2 (64 CPUs, load averages 2.0/2.1/2.8).
+Run bests were 10.91/11.12/10.54 ms for typing and 10.72/10.53/11.04 ms for cursor;
+the ceiling is max baseline best × 1.25, rounded up to 0.5 ms. Min, median, and p95
+remain diagnostics beside the enforced best. The earlier 2.5/13.5 ms values used a
+narrower synthetic workload and are not comparable. A deliberately expensive update
+must still fail the gate.
 
 Lower or change a ceiling only with new measured evidence and a
 deliberate JSON or test edit that records the SHA, host, fixture, and
