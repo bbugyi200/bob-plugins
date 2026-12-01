@@ -158,16 +158,30 @@ function sourceSha() {
   return result.status === 0 ? result.stdout.trim() : "unknown";
 }
 
+// Runs in the unsandboxed parent with the caller's git configuration, the same view
+// as a developer's `git status`. Inside the sandbox HOME is private, so git there
+// cannot read the global excludes file and would count globally ignored files
+// (Python bytecode, editor swap files) as untracked source changes.
 function sourceDirty(runSpawn = spawnSync) {
+  const env = { PATH: process.env.PATH || "/usr/bin:/bin", HOME: process.env.HOME, GIT_OPTIONAL_LOCKS: "0" };
+  if (process.env.XDG_CONFIG_HOME) env.XDG_CONFIG_HOME = process.env.XDG_CONFIG_HOME;
   const result = runSpawn("git", ["-c", "core.fsmonitor=false", "status", "--porcelain"], {
     cwd: repoRoot,
     encoding: "utf8",
     timeout: 5000,
-    env: { PATH: process.env.PATH || "/usr/bin:/bin", HOME: process.env.HOME, GIT_OPTIONAL_LOCKS: "0" },
+    env,
   });
   if (result.error) return { ok: false, error: result.error.code || "spawn-error" };
   if (result.status !== 0) return { ok: false, error: `git-status-exit-${result.status}` };
   return { ok: true, dirty: Boolean(result.stdout.trim()) };
+}
+
+// The sandboxed child receives only the parent's verdict; a missing or malformed
+// value fails closed instead of re-probing with the wrong git configuration.
+function forwardedSourceDirty(value = process.env.BOB_OBSIDIAN_PERF_SOURCE_DIRTY) {
+  if (value === "0") return { ok: true, dirty: false };
+  if (value === "1") return { ok: true, dirty: true };
+  return { ok: false, error: "source-dirtiness-not-forwarded" };
 }
 
 function inputFingerprint(vault) {
@@ -351,7 +365,7 @@ function stageXauthority(root) {
   return null;
 }
 
-function sandboxArguments(root, sourceVault, outputFiles, bobBinary, xauthority, keyDiagnostics = process.env.BOB_OBSIDIAN_PERF_KEY_DIAG === "1") {
+function sandboxArguments(root, sourceVault, outputFiles, bobBinary, xauthority, pluginSourceDirty, keyDiagnostics = process.env.BOB_OBSIDIAN_PERF_KEY_DIAG === "1") {
   const home = os.homedir();
   const args = ["--die-with-parent", "--new-session", "--unshare-net", "--ro-bind", "/", "/", "--dev", "/dev", "--tmpfs", "/dev/shm", "--tmpfs", home];
   const dirs = new Set();
@@ -369,6 +383,7 @@ function sandboxArguments(root, sourceVault, outputFiles, bobBinary, xauthority,
     BOB_OBSIDIAN_PERF_SANDBOXED: "1",
     BOB_OBSIDIAN_PERF_ROOT: root,
     BOB_OBSIDIAN_PERF_BOB_SOURCE: bobBinary,
+    BOB_OBSIDIAN_PERF_SOURCE_DIRTY: pluginSourceDirty === true ? "1" : pluginSourceDirty === false ? "0" : "",
     BOB_OBSIDIAN_PERF_JSON_TMP: outputFiles[0].temp,
     BOB_OBSIDIAN_PERF_MARKDOWN_TMP: outputFiles[1].temp,
     HOME: path.join(root, "home"),
@@ -450,10 +465,12 @@ function publishOutput(temp, target) {
 
 async function enterSandbox(args, root, outputFiles) {
   const sourceVault = fs.realpathSync(args.vault);
+  const sourceProbe = sourceDirty();
+  if (!sourceProbe.ok) throw new Error("plugin source dirtiness could not be verified; refusing to start an unproven comparison");
   const privateBob = copyBobIntoPrivateHome(root, args.bobBinary);
   copyNodeIntoPrivateRoot(root);
   const xauthority = stageXauthority(root);
-  const sandbox = spawn("bwrap", sandboxArguments(root, sourceVault, outputFiles, privateBob, xauthority), {
+  const sandbox = spawn("bwrap", sandboxArguments(root, sourceVault, outputFiles, privateBob, xauthority, sourceProbe.dirty), {
     cwd: repoRoot,
     detached: true,
     stdio: "inherit",
@@ -2256,7 +2273,7 @@ async function runProfile(args, root) {
   const sourceMarkdown = support.fixtureSummary(sourceVault);
   const managed = readManagedPlugins();
   const pluginSha = sourceSha();
-  const dirtyProbe = sourceDirty();
+  const dirtyProbe = forwardedSourceDirty();
   if (!dirtyProbe.ok) throw new Error("plugin source dirtiness could not be verified; refusing to start an unproven comparison");
   const started = Date.now();
   const scenarios = [];
@@ -2296,7 +2313,7 @@ async function runProfile(args, root) {
       bobExecutableSha256: sha256File(process.env.BOB_OBSIDIAN_PERF_BOB_SOURCE),
       pluginSourceSha: pluginSha,
       pluginSourceDirty: dirtyProbe.dirty,
-      pluginSourceStatusProbe: "git status --porcelain with GIT_OPTIONAL_LOCKS=0",
+      pluginSourceStatusProbe: "git status --porcelain with GIT_OPTIONAL_LOCKS=0 and the caller's git configuration, before sandbox entry",
       toolSourceSha256: support.hashFiles(repoRoot, (relative) => ["scripts/obsidian-perf.cjs", "scripts/obsidian-perf-support.cjs", "scripts/obsidian-perf-instrumentation.cjs"].includes(relative)).sha256,
       managedBuildHashes: Object.fromEntries(managed.map((plugin) => [plugin.id, plugin.sourceHashes])),
     },
@@ -2433,6 +2450,7 @@ module.exports = {
   closeTargetIsOpen,
   dateStamp,
   ensureProbeContent,
+  forwardedSourceDirty,
   inStep,
   isValidDateStamp,
   makeMarkdown,

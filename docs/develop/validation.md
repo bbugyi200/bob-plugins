@@ -163,6 +163,11 @@ fingerprint, the frozen fixture date and augmentations, scenario enablement, sup
 unsupported operations, instrumentation coverage, first-use and
 steady-state min/median/p95, leaf-frame CPU self-time attribution, Long
 Tasks strictly over 50 ms, and registration/active-instance census. The
+dirty-state indicator is `git status --porcelain` run by the unsandboxed parent with
+the caller's git configuration, so it matches a developer's own `git status`: files the
+caller's global excludes ignore, such as Python bytecode, do not count. The sandboxed
+child has a private HOME and cannot see those excludes, so it receives only the
+parent's verdict and refuses to profile without one. The
 Markdown summary is rendered from that JSON and uses the same stem as
 `-o`. CPU samples are leaf-frame self time in milliseconds; Long Tasks are
 classified by task start time into non-overlapping, half-open windows. Startup CPU

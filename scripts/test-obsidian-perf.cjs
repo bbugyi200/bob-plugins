@@ -292,6 +292,31 @@ test("source dirtiness probe is read-only, distinguishes dirty state, and report
   assert.deepEqual(perf.sourceDirty(() => ({ status: 128, stdout: "" })), { ok: false, error: "git-status-exit-128" });
 });
 
+test("source dirtiness is probed with the caller's git configuration and only the verdict enters the sandbox", (t) => {
+  const previous = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = "/tmp/caller-xdg-config";
+  t.after(() => {
+    if (previous == null) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = previous;
+  });
+  let env;
+  perf.sourceDirty((command, args, options) => { env = options.env; return { status: 0, stdout: "" }; });
+  assert.equal(env.HOME, process.env.HOME);
+  assert.equal(env.XDG_CONFIG_HOME, "/tmp/caller-xdg-config");
+  assert.deepEqual(perf.forwardedSourceDirty("0"), { ok: true, dirty: false });
+  assert.deepEqual(perf.forwardedSourceDirty("1"), { ok: true, dirty: true });
+  for (const value of [undefined, "", "true", "false"]) {
+    assert.deepEqual(perf.forwardedSourceDirty(value), { ok: false, error: "source-dirtiness-not-forwarded" });
+  }
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  const runProfileBody = source.slice(source.indexOf("async function runProfile("), source.indexOf("async function main("));
+  assert.match(runProfileBody, /forwardedSourceDirty\(\)/u);
+  assert.doesNotMatch(runProfileBody, /\bsourceDirty\(/u, "the sandboxed child must not re-probe under its private HOME");
+  const enterStart = source.indexOf("async function enterSandbox(");
+  const enterBody = source.slice(enterStart, source.indexOf("\n}\n", enterStart));
+  assert.match(enterBody, /sourceDirty\(\)/u);
+});
+
 test("source vault must be write-protected and concurrent source edits are recorded, not fatal", () => {
   const denied = (code) => () => { const error = new Error(code); error.code = code; throw error; };
   for (const code of ["EROFS", "EACCES", "EPERM"]) assert.doesNotThrow(() => perf.assertSourceReadOnly("/vault", denied(code)));
@@ -849,7 +874,7 @@ test("sandbox arguments provide a writable /dev and keep the private network nam
     { temp: "/tmp/report.json.tmp" },
     { temp: "/tmp/report.md.tmp" },
   ], "/tmp/bob-obsidian-perf-root/home/.cargo/bin/bob", "/tmp/bob-obsidian-perf-root/xdg/runtime/Xauthority"];
-  const args = perf.sandboxArguments(...inputs, false);
+  const args = perf.sandboxArguments(...inputs, false, false);
   assert.equal(args.includes("--unshare-net"), true);
   assert.equal(args.includes("--dev"), true);
   assert.equal(args[args.indexOf("--dev") + 1], "/dev");
@@ -859,8 +884,13 @@ test("sandbox arguments provide a writable /dev and keep the private network nam
   const sourceBind = args.findIndex((value, index) => value === "/tmp/source-vault" && args[index - 1] === "--ro-bind");
   assert.ok(sourceBind > 0, "source vault must be read-only bound into the sandbox");
   assert.equal(args.some((value, index) => value === "/tmp/source-vault" && args[index - 1] === "--bind"), false);
-  const diagnosticArgs = perf.sandboxArguments(...inputs, true);
+  const diagnosticArgs = perf.sandboxArguments(...inputs, false, true);
   assert.equal(diagnosticArgs[diagnosticArgs.indexOf("BOB_OBSIDIAN_PERF_KEY_DIAG") + 1], "1");
+  assert.equal(args[args.indexOf("BOB_OBSIDIAN_PERF_SOURCE_DIRTY") + 1], "0");
+  const dirtyArgs = perf.sandboxArguments(...inputs, true, false);
+  assert.equal(dirtyArgs[dirtyArgs.indexOf("BOB_OBSIDIAN_PERF_SOURCE_DIRTY") + 1], "1");
+  const unprobedArgs = perf.sandboxArguments(...inputs, undefined, false);
+  assert.equal(unprobedArgs.includes("BOB_OBSIDIAN_PERF_SOURCE_DIRTY"), false, "an unprobed parent must leave the child to fail closed");
 });
 
 test("cleanup allows /tmp roots and the configured sandbox root even when TMPDIR is nested", (t) => {
