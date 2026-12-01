@@ -25,6 +25,10 @@ const SYNTHETIC_VIMRC = [
 ].join("\n");
 const PROBE_MARKER = "Bob profiler scratch probe";
 const CLOSE_MARKER = "Bob profiler close target";
+const DEPENDENCY_SOURCE_MARKER = "Bob profiler dependency source";
+const DEPENDENCY_TARGET_MARKER = "Bob profiler dependency target";
+const DEPENDENCY_SOURCE_BLOCK = "profiler-dependency-source";
+const DEPENDENCY_TARGET_BLOCK = "profiler-dependency-target";
 const TASKS_FIXTURE_DATA = Object.freeze({
   globalFilter: "#task",
   taskFormat: "dataview",
@@ -226,6 +230,7 @@ function copyObsidianConfig(sourceVault, targetVault, options = {}) {
     hotkeys: {
       "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }],
       "task-status-cycler:toggle-task-open-done": [{ modifiers: ["Ctrl"], key: "Enter" }],
+      "bob-navigation-hotkeys:edit-task-dependencies": [{ modifiers: ["Ctrl", "Shift"], key: "D" }],
     },
   };
   for (const name of CORE_CONFIG_FILES) {
@@ -313,9 +318,9 @@ function configureScenario(vaultRoot, scenario, baselineEnabled, managedIds, ret
     excludedPluginIds: actualExcluded,
     absentByDesignIds: [...excluded].filter((id) => !(baselineEnabled || []).includes(id)).sort(),
     retiredInstalledIds: [...retired].filter((id) => installedBefore.includes(id)).sort(),
-    supportedOperations: scenario === "third-party-only" ? ["open_today", "type", "switch_note", "save"] : ["open_today", "walk", "close_task", "type", "switch_note", "save"],
+    supportedOperations: scenario === "third-party-only" ? ["open_today", "type", "switch_note", "save"] : ["open_today", "walk", "close_task", "dependency_edit", "type", "switch_note", "save"],
     unsupportedOperations: scenario === "third-party-only"
-      ? [{ id: "walk", reason: "managed Bob plugins are excluded in the third-party-only control" }, { id: "close_task", reason: "managed Bob plugins are excluded in the third-party-only control" }]
+      ? [{ id: "walk", reason: "managed Bob plugins are excluded in the third-party-only control" }, { id: "close_task", reason: "managed Bob plugins are excluded in the third-party-only control" }, { id: "dependency_edit", reason: "bob-navigation-hotkeys is excluded in the third-party-only control" }]
       : [],
   };
 }
@@ -500,6 +505,14 @@ function closeTaskLine() {
   return `- [ ] #task ${CLOSE_MARKER} ^bobperf-close`;
 }
 
+function dependencySourceLine() {
+  return `- [ ] #task ${DEPENDENCY_SOURCE_MARKER} ^${DEPENDENCY_SOURCE_BLOCK}`;
+}
+
+function dependencyTargetLine() {
+  return `- [ ] #task ${DEPENDENCY_TARGET_MARKER} ^${DEPENDENCY_TARGET_BLOCK}`;
+}
+
 function findTasksPluginSource(overrideDir) {
   const configured = overrideDir || process.env.BOB_OBSIDIAN_PERF_TASKS_PLUGIN_DIR;
   const candidates = configured
@@ -569,12 +582,12 @@ function writeSyntheticVault(vaultRoot, managedPlugins = [], options = {}) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   const dailyPath = `${year}/${year}${month}${day}.md`;
-  const tasks = [...Array.from({ length: 6 }, (_, index) => probeTaskLine(index + 1)), closeTaskLine()];
+  const tasks = [...Array.from({ length: 6 }, (_, index) => probeTaskLine(index + 1)), closeTaskLine(), dependencySourceLine()];
   const content = ["---", "parent: profiler-other.md", "---", "", `# ${year}-${month}-${day}`, "", "## Tasks", ...tasks, "", "Bob profiler typing anchor.", "", "## Events", "", "## Pomodoros", "", "## Notes", "Synthetic profiler fixture.", ""].join("\n");
   const daily = path.join(vaultRoot, dailyPath);
   fs.mkdirSync(path.dirname(daily), { recursive: true });
   fs.writeFileSync(daily, content, { mode: 0o600 });
-  fs.writeFileSync(path.join(vaultRoot, "profiler-other.md"), "---\nparent: profiler-other.md\n---\n\n# Profiler switch target\n\n", { mode: 0o600 });
+  fs.writeFileSync(path.join(vaultRoot, "profiler-other.md"), ["---", "parent: profiler-other.md", "---", "", "# Profiler switch target", "", dependencyTargetLine(), ""].join("\n"), { mode: 0o600 });
   const config = path.join(vaultRoot, ".obsidian");
   fs.mkdirSync(config, { recursive: true, mode: 0o700 });
   const tasksPlugin = installTasksPlugin(vaultRoot, options.tasksPluginDir);
@@ -586,6 +599,7 @@ function writeSyntheticVault(vaultRoot, managedPlugins = [], options = {}) {
   fs.writeFileSync(path.join(config, "app.json"), JSON.stringify({ livePreview: true, vimMode: true }, null, 2), { mode: 0o600 });
   fs.writeFileSync(path.join(config, "hotkeys.json"), JSON.stringify({
     "bob-navigation-hotkeys:jump-to-next-due-task": [{ modifiers: ["Mod", "Alt"], key: "J" }],
+    "bob-navigation-hotkeys:edit-task-dependencies": [{ modifiers: ["Ctrl", "Shift"], key: "D" }],
     "task-status-cycler:toggle-task-open-done": [{ modifiers: ["Ctrl"], key: "Enter" }],
   }, null, 2), { mode: 0o600 });
   return { dailyPath, otherPath: "profiler-other.md", taskCount: tasks.length, tasksPlugin, vimrcPlugin };
@@ -595,6 +609,10 @@ module.exports = {
   AUTO_SYNC_PLUGIN_IDS,
   CORE_CONFIG_FILES,
   CLOSE_MARKER,
+  DEPENDENCY_SOURCE_BLOCK,
+  DEPENDENCY_SOURCE_MARKER,
+  DEPENDENCY_TARGET_BLOCK,
+  DEPENDENCY_TARGET_MARKER,
   PROBE_MARKER,
   RETIRED_BOB_PLUGIN_IDS,
   SCENARIO_NAMES,
@@ -619,6 +637,8 @@ module.exports = {
   normalizeScriptUrl,
   percentileSummary,
   closeTaskLine,
+  dependencySourceLine,
+  dependencyTargetLine,
   probeTaskLine,
   readEnabledPluginIds,
   rewritePathValues,

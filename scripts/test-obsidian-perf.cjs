@@ -76,12 +76,14 @@ test("Obsidian config copies only enabled plugins and rewrites source vault path
     ...sourceHotkeys,
     "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }],
     "task-status-cycler:toggle-task-open-done": [{ modifiers: ["Ctrl"], key: "Enter" }],
+    "bob-navigation-hotkeys:edit-task-dependencies": [{ modifiers: ["Ctrl", "Shift"], key: "D" }],
   });
   assert.deepEqual(result.fixtureOverrides, {
     corePlugins: { switcher: { enabled: true, added: true } },
     hotkeys: {
       "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }],
       "task-status-cycler:toggle-task-open-done": [{ modifiers: ["Ctrl"], key: "Enter" }],
+      "bob-navigation-hotkeys:edit-task-dependencies": [{ modifiers: ["Ctrl", "Shift"], key: "D" }],
     },
   });
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(source, ".obsidian", "hotkeys.json"), "utf8")), sourceHotkeys);
@@ -185,6 +187,7 @@ test("three scenario memberships preserve the enabled baseline and explain absen
 
   const all = support.configureScenario(vault, "all-enabled", enabled, managed);
   assert.deepEqual(all.enabledPluginIds, enabled.slice().sort());
+  assert.equal(all.supportedOperations.includes("dependency_edit"), true);
   assert.deepEqual(all.retiredInstalledIds, ["bob-copy-chips"]);
   const ablated = support.configureScenario(vault, "without-metadata-menu-and-copy-chips", enabled, managed);
   assert.deepEqual(ablated.excludedPluginIds, ["bob-copy-chips", "metadata-menu"]);
@@ -193,8 +196,8 @@ test("three scenario memberships preserve the enabled baseline and explain absen
   for (const id of enabled) fs.mkdirSync(path.join(pluginRoot, id), { recursive: true });
   const thirdParty = support.configureScenario(vault, "third-party-only", enabled, managed);
   assert.deepEqual(thirdParty.enabledPluginIds, ["metadata-menu", "third-party"]);
-  assert.deepEqual(thirdParty.unsupportedOperations.map((item) => item.id), ["walk", "close_task"]);
-  assert.match(thirdParty.unsupportedOperations[0].reason, /managed Bob plugins/u);
+  assert.deepEqual(thirdParty.unsupportedOperations.map((item) => item.id), ["walk", "close_task", "dependency_edit"]);
+  assert.match(thirdParty.unsupportedOperations[2].reason, /bob-navigation-hotkeys/u);
 
   const absent = support.configureScenario(vault, "without-metadata-menu-and-copy-chips", ["third-party"], managed);
   assert.deepEqual(absent.absentByDesignIds, ["bob-copy-chips", "metadata-menu"]);
@@ -208,8 +211,9 @@ test("missing expected plugins fail and unsupported operations are never zero sa
     const vault = path.join(root, "vault");
     fs.mkdirSync(path.join(vault, ".obsidian", "plugins"), { recursive: true });
     const third = support.configureScenario(vault, "third-party-only", ["third-party"], ["bob-navigation-hotkeys"]);
-    assert.deepEqual(third.unsupportedOperations.map((entry) => entry.id), ["walk", "close_task"]);
+    assert.deepEqual(third.unsupportedOperations.map((entry) => entry.id), ["walk", "close_task", "dependency_edit"]);
     assert.equal(third.supportedOperations.includes("walk"), false);
+    assert.equal(third.supportedOperations.includes("dependency_edit"), false);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -720,7 +724,7 @@ test("each step's input acknowledgement shares the step's postcondition budget",
   assert.match(type, /typeText\(client, FIXED_SENTENCE, remainingMs\(deadline\)\)/u);
   assert.match(type, /"fixed-sentence-typed", remainingMs\(deadline\)/u);
   const reset = source.slice(source.indexOf("async function resetBetweenSamples("), source.indexOf("function supportedOperationIds("));
-  assert.equal((reset.match(/chord\(client, "s", "KeyS", \{ ctrl: true \}, remainingMs\(deadline\)\)/gu) || []).length, 2);
+  assert.equal((reset.match(/chord\(client, "s", "KeyS", \{ ctrl: true \}, remainingMs\(deadline\)\)/gu) || []).length, 3);
   const normal = source.slice(source.indexOf("async function explicitNormal("), source.indexOf("async function reviewQueueSnapshot("));
   assert.match(normal, /"vim-normal-mode", remainingMs\(deadline\)/u);
 });
@@ -782,6 +786,20 @@ test("profiler failures name the scenario, operation, phase, sample, and stage o
   assert.match(sample, /inStep\(`\$\{label\} gesture`/u);
   const measured = source.slice(source.indexOf("async function runMeasuredOperations("), source.indexOf("function makeMarkdown("));
   assert.match(measured, /\$\{phase\}:\$\{index\} reset`/u);
+});
+
+test("dependency baseline times the registered hotkey through persisted managed bytes", () => {
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  const gesture = source.slice(source.indexOf("async function dependencyEditGesture("), source.indexOf("async function supportedOperationIds("));
+  assert.match(gesture, /chord\(client, "d", "KeyD", \{ ctrl: true, shift: true \}/u);
+  assert.match(gesture, /typeText\(client, notes\.dependencyTargetMarker/u);
+  assert.match(gesture, /sendKey\(client, "Tab", "Tab"/u);
+  assert.match(gesture, /sendKey\(client, "Enter", "Enter"/u);
+  assert.match(gesture, /dependsOn::/u);
+  assert.match(gesture, /profiler-other#\^/u);
+  assert.match(gesture, /dependency-edit-projection-persisted/u);
+  const support = fs.readFileSync(path.join(__dirname, "obsidian-perf-support.cjs"), "utf8");
+  assert.match(support, /bob-navigation-hotkeys:edit-task-dependencies/u);
 });
 
 test("CDP sends virtual key codes for named keys used in Obsidian chords", async () => {
@@ -929,16 +947,19 @@ test("synthetic vault seeds Tasks and PRE probe rows for the review walk", (t) =
   const fixture = support.writeSyntheticVault(vault, [{ id: "bob-ledger-tools" }], { tasksPluginDir: tasksSource, vimrcPluginDir: vimrcSource });
   assert.equal(fixture.tasksPlugin, true);
   assert.equal(fixture.vimrcPlugin, true);
-  assert.equal(fixture.taskCount, 7);
+  assert.equal(fixture.taskCount, 8);
   const daily = fs.readFileSync(path.join(vault, fixture.dailyPath), "utf8");
   assert.equal(daily.includes(support.probeTaskLine(1)), true);
   assert.equal(daily.includes(support.closeTaskLine()), true);
+  assert.equal(daily.includes(support.dependencySourceLine()), true);
+  assert.equal(fs.readFileSync(path.join(vault, fixture.otherPath), "utf8").includes(support.dependencyTargetLine()), true);
   assert.equal(daily.includes("Bob profiler typing anchor."), true);
   const enabled = JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "community-plugins.json"), "utf8"));
   assert.equal(enabled.includes(support.TASKS_PLUGIN_ID), true);
   assert.equal(enabled.includes(support.VIMRC_SUPPORT_PLUGIN_ID), true);
   const hotkeys = JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "hotkeys.json"), "utf8"));
   assert.deepEqual(hotkeys["task-status-cycler:toggle-task-open-done"], [{ modifiers: ["Ctrl"], key: "Enter" }]);
+  assert.deepEqual(hotkeys["bob-navigation-hotkeys:edit-task-dependencies"], [{ modifiers: ["Ctrl", "Shift"], key: "D" }]);
   assert.match(fs.readFileSync(path.join(vault, "obsidian_vimrc.md"), "utf8"), /nnoremap \]s :bob_next_due<CR>/u);
   assert.equal(JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "plugins", support.VIMRC_SUPPORT_PLUGIN_ID, "data.json"), "utf8")).vimrcFileName, "obsidian_vimrc.md");
   assert.equal(JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "plugins", support.TASKS_PLUGIN_ID, "data.json"), "utf8")).globalFilter, "#task");

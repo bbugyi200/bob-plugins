@@ -592,7 +592,32 @@ function ensureProbeContent(vaultRoot, now = new Date()) {
   const otherPath = path.join(vaultRoot, otherNote);
   const otherNoteAdded = !fs.existsSync(otherPath);
   if (otherNoteAdded) fs.writeFileSync(otherPath, "---\nparent: profiler-other.md\n---\n\n# Bob profiler switch target\n\n", { mode: 0o600 });
-  return { dailyNote, otherNote, rowsAdded, sourceDailyNoteFound, effectiveDay: dateStamp(now), otherNoteAdded };
+  const dependencySource = support.dependencySourceLine();
+  const dependencyTarget = support.dependencyTargetLine();
+  let dependencyRowsAdded = 0;
+  content = fs.readFileSync(dailyPath, "utf8");
+  if (!content.includes(dependencySource)) {
+    fs.appendFileSync(dailyPath, `${content.endsWith("\n") ? "" : "\n"}${dependencySource}\n`);
+    dependencyRowsAdded += 1;
+  }
+  let otherContent = fs.readFileSync(otherPath, "utf8");
+  if (!otherContent.includes(dependencyTarget)) {
+    fs.appendFileSync(otherPath, `${otherContent.endsWith("\n") ? "" : "\n"}${dependencyTarget}\n`);
+    dependencyRowsAdded += 1;
+  }
+  return {
+    dailyNote,
+    otherNote,
+    dependencySourceMarker: support.DEPENDENCY_SOURCE_MARKER,
+    dependencyTargetMarker: support.DEPENDENCY_TARGET_MARKER,
+    dependencySourceBlock: support.DEPENDENCY_SOURCE_BLOCK,
+    dependencyTargetBlock: support.DEPENDENCY_TARGET_BLOCK,
+    rowsAdded,
+    dependencyRowsAdded,
+    sourceDailyNoteFound,
+    effectiveDay: dateStamp(now),
+    otherNoteAdded,
+  };
 }
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
@@ -1825,6 +1850,7 @@ async function runOperationSample(client, scenario, operation, notes, profiles, 
     if (operation === "open_today") await quickSwitcherGesture(client, notes.dailyNote);
     else if (operation === "walk") await walkGesture(client);
     else if (operation === "close_task") await closeGesture(client, notes.dailyNote);
+    else if (operation === "dependency_edit") await dependencyEditGesture(client, notes);
     else if (operation === "type") await typeGesture(client);
     else if (operation === "switch_note") await quickSwitcherGesture(client, notes.otherNote);
     else if (operation === "save") await saveGesture(client, notes.dailyNote, notes.lastSaveToken);
@@ -1833,7 +1859,11 @@ async function runOperationSample(client, scenario, operation, notes, profiles, 
 }
 
 async function prepareOperationSample(client, operation, notes) {
-  if (operation === "open_today") {
+  if (operation === "dependency_edit") {
+    await resetDependencyProbe(client, notes);
+    await openNote(client, notes.dailyNote);
+    await clickMarker(client, notes.dependencySourceMarker);
+  } else if (operation === "open_today") {
     await openNote(client, notes.otherNote);
   } else {
     await openNote(client, notes.dailyNote);
@@ -1870,6 +1900,9 @@ async function resetBetweenSamples(client, operation, notes) {
       await waitFor(client, closeTargetPersistedOpenExpression(notes.dailyNote), "task-reset-persisted", remainingMs(deadline));
     }
   }
+  if (operation === "dependency_edit") {
+    await resetDependencyProbe(client, notes);
+  }
   current = await editorState(client);
   const toRemove = operation === "save" ? notes.lastSaveToken : (operation === "type" ? FIXED_SENTENCE : null);
   if (toRemove && current.text.includes(toRemove)) {
@@ -1880,6 +1913,54 @@ async function resetBetweenSamples(client, operation, notes) {
   }
   if (operation === "save") notes.lastSaveToken = null;
   await openNote(client, notes.otherNote);
+}
+
+async function resetDependencyProbe(client, notes) {
+  await openNote(client, notes.dailyNote);
+  const reset = await evaluate(client, `(() => {
+    const editor=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor;
+    if(!editor||typeof editor.getValue!=="function"||typeof editor.setValue!=="function") return false;
+    const rows=String(editor.getValue()||"").split(/\\r?\\n/);
+    const source=${JSON.stringify(support.dependencySourceLine())};
+    const marker=${JSON.stringify(notes.dependencySourceMarker)};
+    const index=rows.findIndex((row)=>row.includes(marker));
+    if(index<0) return false;
+    rows[index]=source;
+    while(index+1<rows.length && /^\\s+- ⛓️ \\*\\*DEPENDS ON:\\*\\*/u.test(rows[index+1])) rows.splice(index+1,1);
+    editor.setValue(rows.join("\\n"));
+    if(typeof editor.focus==="function") editor.focus();
+    return true;
+  })()`);
+  if (!reset) throw new Error("dependency fixture could not be reset in the scratch editor");
+  const deadline = stepDeadline();
+  await chord(client, "s", "KeyS", { ctrl: true }, remainingMs(deadline));
+  await waitFor(client, `(() => {
+    const adapter=window.app&&window.app.vault&&window.app.vault.adapter;
+    if(!adapter||typeof adapter.read!=="function") return Promise.resolve(false);
+    return adapter.read(${JSON.stringify(notes.dailyNote)}).then((text)=>{
+      const body=String(text||"");
+      return body.includes(${JSON.stringify(support.dependencySourceLine())}) && !body.includes(${JSON.stringify(`__${notes.dependencyTargetBlock}`)}) && !body.includes(${JSON.stringify(`[[profiler-other#^${notes.dependencyTargetBlock}]]`)});
+    }).catch(()=>false);
+  })()`, "dependency-fixture-reset-persisted", remainingMs(deadline));
+}
+
+async function dependencyEditGesture(client, notes) {
+  const deadline = stepDeadline();
+  await chord(client, "d", "KeyD", { ctrl: true, shift: true }, remainingMs(deadline));
+  await waitFor(client, `Boolean(document.querySelector(".bob-cnp-input"))`, "dependency-picker-open", remainingMs(deadline));
+  await typeText(client, notes.dependencyTargetMarker, remainingMs(deadline));
+  await waitFor(client, `(() => [...document.querySelectorAll(".bob-cnp-dep-row")].some((row)=>row.textContent.includes(${JSON.stringify(notes.dependencyTargetMarker)})))()`, "dependency-target-selectable", remainingMs(deadline));
+  await sendKey(client, "Tab", "Tab", 0, undefined, remainingMs(deadline));
+  await waitFor(client, `Boolean(document.querySelector(".bob-cnp-consequence-strip")?.textContent.includes("adds 1"))`, "dependency-target-marked", remainingMs(deadline));
+  await sendKey(client, "Enter", "Enter", 0, undefined, remainingMs(deadline));
+  await waitFor(client, `(() => {
+    const adapter=window.app&&window.app.vault&&window.app.vault.adapter;
+    if(!adapter||typeof adapter.read!=="function") return Promise.resolve(false);
+    return adapter.read(${JSON.stringify(notes.dailyNote)}).then((text)=>{
+      const body=String(text||"");
+      return /\\[dependsOn:: [^\\]]*__${notes.dependencyTargetBlock}\\]/u.test(body) && body.includes(${JSON.stringify(`[[profiler-other#^${notes.dependencyTargetBlock}]]`)});
+    }).catch(()=>false);
+  })()`, "dependency-edit-projection-persisted", remainingMs(deadline));
 }
 
 function supportedOperationIds(scenario) { return scenario.supportedOperations.slice(); }
