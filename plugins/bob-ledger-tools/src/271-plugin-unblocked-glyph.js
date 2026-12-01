@@ -115,6 +115,8 @@ class BobLedgerToolsUnblockedGlyphMixin {
         constructor(view) {
           try {
             this.decorations = plugin.buildUnblockedGlyphDecorations(view);
+            try { this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges); } catch (error) { this.visibleSpans = []; }
+            try { this.syntaxTree = editorSyntaxTree(view, view.state); } catch (error) { this.syntaxTree = null; }
           } catch (error) {
             try {
               this.decorations = Decoration.none;
@@ -127,8 +129,7 @@ class BobLedgerToolsUnblockedGlyphMixin {
         update(u) {
           try {
             if (plugin.unblockedGlyphShouldRebuild(u)) {
-              this.decorations =
-                plugin.buildUnblockedGlyphDecorations(u.view);
+              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, u, this, "buildUnblockedGlyphDecorations", { selectionSensitive: false, refresh: (typeof ensureUnblockedGlyphRefresh === "function" ? ensureUnblockedGlyphRefresh() : null) });
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -264,7 +265,7 @@ class BobLedgerToolsUnblockedGlyphMixin {
     }
   }
 
-  buildUnblockedGlyphDecorations(view) {
+  buildUnblockedGlyphDecorations(view, options = {}) {
     try {
       if (!this.unblockedGlyphEnabled) {
         return Decoration.none;
@@ -306,7 +307,15 @@ class BobLedgerToolsUnblockedGlyphMixin {
       if (!dailyPath || !sameVaultPath(filePath, dailyPath)) {
         return Decoration.none;
       }
+      const updateToken = options && options.updateToken;
+      const lineFacts = editorVisibleLineFacts(
+        view,
+        updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      if (!lineFacts) return Decoration.none;
       const builder = new RangeSetBuilder();
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       const doc = view.state.doc;
       if (
         !doc ||
@@ -315,9 +324,12 @@ class BobLedgerToolsUnblockedGlyphMixin {
       ) {
         return builder.finish();
       }
+      // The task text comes from the shared document facts so one
+      // materialization serves every visible-line provider.
       let content = "";
       try {
-        content = doc.toString();
+        const sharedFacts = editorDocumentFacts(doc);
+        content = sharedFacts ? sharedFacts.text() : doc.toString();
       } catch (error) {
         return builder.finish();
       }
@@ -340,7 +352,7 @@ class BobLedgerToolsUnblockedGlyphMixin {
       } catch (error) {
         entries = [];
       }
-      const ranges = (view && view.visibleRanges) || [];
+      const visibleLines = new Set(lineFacts.lineNumbers);
       for (const entry of entries) {
         try {
           if (!entry || typeof entry.blockId !== "string") {
@@ -356,39 +368,21 @@ class BobLedgerToolsUnblockedGlyphMixin {
           if (!line || typeof line.from !== "number") {
             continue;
           }
+          if (!visibleLines.has(entry.line + 1)) {
+            continue;
+          }
           const endCh = this.unblockedGlyphLinkEndCh(line.text);
           if (typeof endCh !== "number") {
             continue;
           }
           const pos = line.from + endCh;
-          let visible = false;
-          for (const range of ranges) {
-            try {
-              if (
-                range &&
-                typeof range.from === "number" &&
-                typeof range.to === "number" &&
-                pos >= range.from &&
-                pos <= range.to
-              ) {
-                visible = true;
-                break;
-              }
-            } catch (error) {
-              continue;
-            }
-          }
-          if (!visible) {
-            continue;
-          }
-          builder.add(
-            pos,
-            pos,
-            Decoration.widget({
-              widget: new UnblockedGlyphWidget(tooltip),
-              side: 1,
-            }),
-          );
+          const decoration = Decoration.widget({
+            widget: new UnblockedGlyphWidget(tooltip),
+            side: 1,
+          });
+          builder.add(pos, pos, decoration);
+          const range = editorDecorationRange(decoration, pos, pos);
+          if (range && additions) additions.push(range);
         } catch (error) {
           continue;
         }

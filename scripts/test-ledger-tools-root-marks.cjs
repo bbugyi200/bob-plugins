@@ -188,7 +188,12 @@ test("Live Preview replaces the field, respects selection reveal, and the sessio
   plugin.taskRootMarksEnabled = true;
   const view = {
     state: {
-      doc: { lineAt: () => ({ from: 0, to: lineText.length, text: lineText }) },
+      doc: {
+        length: lineText.length,
+        lines: 1,
+        line: (number) => (Number(number) === 1 ? { from: 0, to: lineText.length, text: lineText, number: 1 } : null),
+        lineAt: () => ({ from: 0, to: lineText.length, text: lineText, number: 1 }),
+      },
       field: (field) => field === editorLivePreviewField ? true : { file: { path: "inbox.md" } },
       selection: { ranges: [] },
     },

@@ -171,6 +171,8 @@ class BobLedgerToolsTodayMarksMixin {
         constructor(view) {
           try {
             this.decorations = plugin.buildTodayMarkDecorations(view);
+            try { this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges); } catch (error) { this.visibleSpans = []; }
+            try { this.syntaxTree = editorSyntaxTree(view, view.state); } catch (error) { this.syntaxTree = null; }
           } catch (error) {
             this.decorations = Decoration.none;
           }
@@ -179,8 +181,7 @@ class BobLedgerToolsTodayMarksMixin {
         update(update) {
           try {
             if (plugin.todayMarkShouldRebuild(update)) {
-              this.decorations =
-                plugin.buildTodayMarkDecorations(update.view);
+              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, update, this, "buildTodayMarkDecorations", { selectionSensitive: false, refresh: (typeof ensureTodayMarksRefresh === "function" ? ensureTodayMarksRefresh() : null) });
             }
           } catch (error) {
             // A failed rebuild leaves the last valid decorations in place.
@@ -260,7 +261,7 @@ class BobLedgerToolsTodayMarksMixin {
     }
   }
 
-  buildTodayMarkDecorations(view, now) {
+  buildTodayMarkDecorations(view, now, options = {}) {
     try {
       if (!this.todayMarksEnabled) {
         return Decoration.none;
@@ -295,6 +296,11 @@ class BobLedgerToolsTodayMarksMixin {
       if (!filePath || PLAN_DAILY_PATH_RE.test(filePath)) {
         return Decoration.none;
       }
+      if (now && typeof now === "object" && !(now instanceof Date)) {
+        options = now;
+        now = undefined;
+      }
+      const updateToken = options && options.updateToken;
       let clock = null;
       try {
         clock = now instanceof Date ? now : this.todayMarksNow();
@@ -326,21 +332,10 @@ class BobLedgerToolsTodayMarksMixin {
         return Decoration.none;
       }
 
-      let tree = null;
-      try {
-        if (typeof syntaxTree === "function") {
-          tree = syntaxTree(view.state);
-        } else if (
-          syntaxTree &&
-          typeof syntaxTree.resolveInner === "function"
-        ) {
-          tree = syntaxTree;
-        }
-      } catch (error) {
-        tree = null;
-      }
-      // Without a syntax tree we cannot distinguish inline/fenced code,
-      // so stay neutral until the Live Preview parser is ready.
+      // The syntax tree stays shared per view update; without it we
+      // cannot distinguish inline/fenced code, so stay neutral until
+      // the Live Preview parser is ready.
+      const tree = editorSyntaxTree(view, updateToken);
       if (!tree || typeof tree.resolveInner !== "function") {
         return Decoration.none;
       }
@@ -354,58 +349,31 @@ class BobLedgerToolsTodayMarksMixin {
       ) {
         return Decoration.none;
       }
-      const visible = (view.visibleRanges || []).slice();
+      const lineFacts = editorVisibleLineFacts(
+        view,
+        updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      if (!lineFacts) return Decoration.none;
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       const candidates = [];
-      const seenLines = new Set();
-      for (const range of visible) {
-        if (!range || typeof range.from !== "number") {
-          continue;
-        }
-        let position = Math.max(0, range.from);
-        const end =
-          typeof range.to === "number"
-            ? Math.min(range.to, doc.length)
-            : doc.length;
-        let guard = 0;
-        while (position <= end && guard < 10000) {
-          guard += 1;
-          let line = null;
+      for (const line of lineFacts.lines) {
+        if (line.text.indexOf("#task") !== -1) {
+          let trailing = null;
           try {
-            line = doc.lineAt(position);
+            trailing = todayMarkTrailingBlockId(line.text);
           } catch (error) {
-            break;
+            trailing = null;
           }
-          if (!line || typeof line.text !== "string") {
-            break;
-          }
-          if (!seenLines.has(line.from)) {
-            seenLines.add(line.from);
-            if (line.text.indexOf("#task") !== -1) {
-              let trailing = null;
-              try {
-                trailing = todayMarkTrailingBlockId(line.text);
-              } catch (error) {
-                trailing = null;
-              }
-              if (!trailing || !ids.has(trailing)) {
-                // Not in Today's id set for this note: skip before the
-                // candidate parse.
-              } else {
-                const candidate = todayMarkLineCandidate(line.text);
-                if (candidate) {
-                  candidates.push({ line, candidate });
-                }
-              }
+          if (!trailing || !ids.has(trailing)) {
+            // Not in Today's id set for this note: skip before the
+            // candidate parse.
+          } else {
+            const candidate = todayMarkLineCandidate(line.text);
+            if (candidate) {
+              candidates.push({ line, candidate });
             }
           }
-          if (
-            typeof line.to !== "number" ||
-            line.to >= end ||
-            line.to < position
-          ) {
-            break;
-          }
-          position = line.to + 1;
         }
       }
       if (candidates.length === 0) {
@@ -457,8 +425,9 @@ class BobLedgerToolsTodayMarksMixin {
           const line = item.line;
           const candidate = item.candidate;
           if (
-            freshnessMarkPosInCode(
-              tree,
+            editorPositionExcludedBySyntax(
+              view,
+              updateToken,
               line.from + candidate.tagFrom + 1,
             )
           ) {
@@ -498,11 +467,11 @@ class BobLedgerToolsTodayMarksMixin {
               void this.jumpTodayTaskLink(clickedKey);
             },
           );
-          builder.add(
-            line.from + candidate.insertCh,
-            line.from + candidate.insertCh,
-            Decoration.widget({ widget, side: -1 }),
-          );
+          const insertPos = line.from + candidate.insertCh;
+          const decoration = Decoration.widget({ widget, side: -1 });
+          builder.add(insertPos, insertPos, decoration);
+          const range = editorDecorationRange(decoration, insertPos, insertPos);
+          if (range && additions) additions.push(range);
         } catch (error) {
           continue;
         }

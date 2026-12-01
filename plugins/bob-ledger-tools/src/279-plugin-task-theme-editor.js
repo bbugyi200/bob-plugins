@@ -121,6 +121,8 @@ class BobLedgerToolsTaskThemeEditorMixin {
           this.view = view;
           try {
             this.decorations = plugin.buildTaskThemeMarkDecorations(view);
+            try { this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges); } catch (error) { this.visibleSpans = []; }
+            try { this.syntaxTree = editorSyntaxTree(view, view.state); } catch (error) { this.syntaxTree = null; }
           } catch (error) {
             try {
               this.decorations = Decoration.none;
@@ -138,7 +140,7 @@ class BobLedgerToolsTaskThemeEditorMixin {
         update(u) {
           try {
             if (plugin.taskThemeMarkShouldRebuild(u)) {
-              this.decorations = plugin.buildTaskThemeMarkDecorations(u.view);
+              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, u, this, "buildTaskThemeMarkDecorations", { selectionSensitive: true, refresh: (typeof ensureTaskThemeMarksRefresh === "function" ? ensureTaskThemeMarksRefresh() : null) });
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -422,7 +424,7 @@ class BobLedgerToolsTaskThemeEditorMixin {
     }
   }
 
-  buildTaskThemeMarkDecorations(view) {
+  buildTaskThemeMarkDecorations(view, options = {}) {
     try {
       if (!this.taskThemeMarksEnabled) {
         return Decoration.none;
@@ -455,7 +457,13 @@ class BobLedgerToolsTaskThemeEditorMixin {
       if (!filePath) {
         return Decoration.none;
       }
-      const ranges = (view && view.visibleRanges) || [];
+      const updateToken = options && options.updateToken;
+      const lineFacts = editorVisibleLineFacts(
+        view,
+        updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      if (!lineFacts) return Decoration.none;
       let selectionRanges = [];
       try {
         selectionRanges =
@@ -463,48 +471,14 @@ class BobLedgerToolsTaskThemeEditorMixin {
       } catch (error) {
         selectionRanges = [];
       }
-      let tree = null;
-      try {
-        if (syntaxTree && typeof syntaxTree === "function" && view.state) {
-          tree = syntaxTree(view.state);
-        } else if (
-          syntaxTree &&
-          typeof syntaxTree.resolveInner === "function"
-        ) {
-          tree = syntaxTree;
-        }
-      } catch (error) {
-        tree = null;
-      }
       const builder = new RangeSetBuilder();
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       const doc = view.state.doc;
       if (!doc || typeof doc.lineAt !== "function") {
         return builder.finish();
       }
-      const docLength =
-        typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      for (const range of ranges) {
+      for (const line of lineFacts.lines) {
         try {
-          if (!range || typeof range.from !== "number") {
-            continue;
-          }
-          let pos = Math.max(0, range.from);
-          const end = Math.min(
-            typeof range.to === "number" ? range.to : docLength,
-            docLength,
-          );
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            let line = null;
-            try {
-              line = doc.lineAt(pos);
-            } catch (error) {
-              break;
-            }
-            if (!line || typeof line.text !== "string") {
-              break;
-            }
             try {
               const sources =
                 typeof taskThemeMarkSourcesInText === "function"
@@ -555,9 +529,7 @@ class BobLedgerToolsTaskThemeEditorMixin {
                   if (fold !== null) {
                     let inCode = false;
                     try {
-                      if (tree) {
-                        inCode = freshnessMarkPosInCode(tree, absFrom);
-                      }
+                      inCode = editorPositionExcludedBySyntax(view, updateToken, absFrom);
                     } catch (error) {
                       inCode = false;
                     }
@@ -568,17 +540,16 @@ class BobLedgerToolsTaskThemeEditorMixin {
                       );
                       if (model) {
                         const from = absFrom - fold;
-                        builder.add(
-                          from,
-                          absTo,
-                          Decoration.replace({
-                            widget: new TaskThemeMarkWidget(
-                              model,
-                              fold,
-                              this.taskThemeMarksGeneration || 0,
-                            ),
-                          }),
-                        );
+                        const decoration = Decoration.replace({
+                          widget: new TaskThemeMarkWidget(
+                            model,
+                            fold,
+                            this.taskThemeMarksGeneration || 0,
+                          ),
+                        });
+                        builder.add(from, absTo, decoration);
+                        const range = editorDecorationRange(decoration, from, absTo);
+                        if (range && additions) additions.push(range);
                       }
                     }
                   }
@@ -587,14 +558,6 @@ class BobLedgerToolsTaskThemeEditorMixin {
             } catch (error) {
               // One bad line never breaks the build.
             }
-            if (typeof line.to !== "number" || line.to >= end) {
-              break;
-            }
-            if (line.to < pos) {
-              break;
-            }
-            pos = line.to + 1;
-          }
         } catch (error) {
           continue;
         }

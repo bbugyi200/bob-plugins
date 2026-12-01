@@ -219,6 +219,8 @@ class BobLedgerToolsSnoozeRowPaintMixin {
           try {
             this.decorations =
               plugin.buildSnoozeRowPaintDecorations(view);
+            try { this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges); } catch (error) { this.visibleSpans = []; }
+            try { this.syntaxTree = editorSyntaxTree(view, view.state); } catch (error) { this.syntaxTree = null; }
           } catch (error) {
             this.decorations = Decoration.none;
           }
@@ -227,8 +229,7 @@ class BobLedgerToolsSnoozeRowPaintMixin {
         update(update) {
           try {
             if (plugin.snoozeRowPaintShouldRebuild(update)) {
-              this.decorations =
-                plugin.buildSnoozeRowPaintDecorations(update.view);
+              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, update, this, "buildSnoozeRowPaintDecorations", { selectionSensitive: false, refresh: (typeof ensureSnoozeMarksRefresh === "function" ? ensureSnoozeMarksRefresh() : null) });
             }
           } catch (error) {
             // Keep the last valid decoration set.
@@ -531,7 +532,7 @@ class BobLedgerToolsSnoozeRowPaintMixin {
     }
   }
 
-  buildSnoozeRowPaintDecorations(view) {
+  buildSnoozeRowPaintDecorations(view, options = {}) {
     try {
       if (
         !this.snoozeMarksEnabled ||
@@ -570,7 +571,10 @@ class BobLedgerToolsSnoozeRowPaintMixin {
       if (!doc || typeof doc.toString !== "function") {
         return Decoration.none;
       }
-      const text = doc.toString().replace(/\r\n/g, "\n");
+      // Shared document facts: one materialization per document.
+      let rawText = "";
+      try { const facts = editorDocumentFacts(doc); rawText = facts ? facts.text() : doc.toString(); } catch (error) { rawText = doc.toString(); }
+      const text = rawText.replace(/\r\n/g, "\n");
       let clock = null;
       try {
         clock =
@@ -592,9 +596,20 @@ class BobLedgerToolsSnoozeRowPaintMixin {
         return Decoration.none;
       }
       const builder = new RangeSetBuilder();
-      const ranges = Array.isArray(view.visibleRanges)
-        ? view.visibleRanges
-        : [];
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
+      // Capture every emitted decoration (history helper included) so
+      // bounded rebuilds can map retained ranges.
+      try {
+        const rawAdd = builder.add.bind(builder);
+        builder.add = (from, to, value) => {
+          try { const range = editorDecorationRange(value, from, to); if (range && additions) additions.push(range); } catch (error) {}
+          return rawAdd(from, to, value);
+        };
+      } catch (error) {}
+      // Incremental rebuilds scope to dirty lines through one predicate
+      // so the history helper paints exactly the rebuilt spans.
+      let ranges = Array.isArray(view.visibleRanges) ? view.visibleRanges : [];
+      try { if (options && Array.isArray(options.lineNumbers) && options.lineNumbers.length > 0) ranges = editorLineSpansForNumbers(doc, options.lineNumbers); } catch (error) {}
       const inRange = (pos) => {
         if (!ranges.length) {
           return true;

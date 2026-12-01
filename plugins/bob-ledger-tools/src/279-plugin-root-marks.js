@@ -81,10 +81,12 @@ class BobLedgerToolsTaskRootMarksMixin {
         constructor(view) {
           this.view = view;
           this.decorations = plugin.buildRootMarkDecorations(view);
+          try { this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges); } catch (error) { this.visibleSpans = []; }
+          try { this.syntaxTree = editorSyntaxTree(view, view.state); } catch (error) { this.syntaxTree = null; }
         }
         update(update) {
           try {
-            if (plugin.rootMarkShouldRebuild(update)) this.decorations = plugin.buildRootMarkDecorations(update.view);
+            if (plugin.rootMarkShouldRebuild(update)) this.decorations = updateTaskMarkDecorations(plugin, this.decorations, update, this, "buildRootMarkDecorations", { selectionSensitive: true, refresh: (typeof ensureRootMarksRefresh === "function" ? ensureRootMarksRefresh() : null) });
           } catch (error) {
             // Keep the last valid decorations on one bad update.
           }
@@ -112,7 +114,7 @@ class BobLedgerToolsTaskRootMarksMixin {
     }
   }
 
-  buildRootMarkDecorations(view) {
+  buildRootMarkDecorations(view, options = {}) {
     try {
       if (!this.taskRootMarksEnabled || !view || !view.state || !view.visibleRanges || !RangeSetBuilder || !Decoration) return Decoration.none;
       if (editorLivePreviewField) {
@@ -121,13 +123,14 @@ class BobLedgerToolsTaskRootMarksMixin {
       const info = editorInfoField ? view.state.field(editorInfoField, false) : null;
       const sourcePath = info && info.file && info.file.path ? info.file.path : "";
       const doc = view.state.doc;
+      const updateToken = options && options.updateToken;
+      const lineFacts = editorVisibleLineFacts(view, updateToken, options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined);
+      if (!lineFacts) return Decoration.none;
       const builder = new RangeSetBuilder();
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       const selection = view.state.selection && view.state.selection.ranges ? view.state.selection.ranges : [];
-      const tree = typeof syntaxTree === "function" ? syntaxTree(view.state) : null;
-      for (const range of view.visibleRanges) {
-        let pos = range.from;
-        while (pos <= range.to) {
-          const line = doc.lineAt(pos);
+      for (const line of lineFacts.lines) {
+        try {
           const source = this.rootMarkSource(line.text);
           if (source) {
             const model = this.rootMarkResolveModel(line.text, sourcePath);
@@ -135,15 +138,20 @@ class BobLedgerToolsTaskRootMarksMixin {
               let fold = dateMarkFoldLength(line.text, source.fieldStart, dateMarkContentStart(line.text));
               fold = dateMarkSelectionFold(line.from + source.fieldStart, line.from + source.fieldEnd, fold, selection);
               let inCode = false;
-              try { inCode = Boolean(tree && freshnessMarkPosInCode(tree, line.from + source.fieldStart)); } catch (error) {}
+              try { inCode = editorPositionExcludedBySyntax(view, updateToken, line.from + source.fieldStart); } catch (error) {}
               if (fold !== null && !inCode) {
                 const widget = new RootMarkWidget(model, fold, this.app);
-                builder.add(line.from + source.fieldStart - fold, line.from + source.fieldEnd, Decoration.replace({ widget }));
+                const from = line.from + source.fieldStart - fold;
+                const to = line.from + source.fieldEnd;
+                const decoration = Decoration.replace({ widget });
+                builder.add(from, to, decoration);
+                const range = editorDecorationRange(decoration, from, to);
+                if (range && additions) additions.push(range);
               }
             }
           }
-          if (line.to >= range.to) break;
-          pos = line.to + 1;
+        } catch (error) {
+          // One bad line never breaks the build.
         }
       }
       return builder.finish();

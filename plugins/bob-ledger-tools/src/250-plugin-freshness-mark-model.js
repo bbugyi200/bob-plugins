@@ -84,6 +84,8 @@ class BobLedgerToolsFreshnessMarkModelMixin {
         constructor(view) {
           try {
             this.decorations = plugin.buildFreshnessMarkDecorations(view);
+            try { this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges); } catch (error) { this.visibleSpans = []; }
+            try { this.syntaxTree = editorSyntaxTree(view, view.state); } catch (error) { this.syntaxTree = null; }
           } catch (error) {
             try {
               this.decorations = Decoration.none;
@@ -96,8 +98,7 @@ class BobLedgerToolsFreshnessMarkModelMixin {
         update(u) {
           try {
             if (plugin.freshnessMarkShouldRebuild(u)) {
-              this.decorations =
-                plugin.buildFreshnessMarkDecorations(u.view);
+              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, u, this, "buildFreshnessMarkDecorations", { selectionSensitive: true, refresh: (typeof freshnessMarksRefresh !== "undefined" ? freshnessMarksRefresh : null) });
             }
           } catch (error) {
             // Keep previous decorations on failure.

@@ -115,6 +115,8 @@ class BobLedgerToolsTaskTagMarksMixin {
         constructor(view) {
           try {
             this.decorations = plugin.buildTaskTagMarkDecorations(view);
+            try { this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges); } catch (error) { this.visibleSpans = []; }
+            try { this.syntaxTree = editorSyntaxTree(view, view.state); } catch (error) { this.syntaxTree = null; }
           } catch (error) {
             try {
               this.decorations = Decoration.none;
@@ -127,8 +129,7 @@ class BobLedgerToolsTaskTagMarksMixin {
         update(u) {
           try {
             if (plugin.taskTagMarkShouldRebuild(u)) {
-              this.decorations =
-                plugin.buildTaskTagMarkDecorations(u.view);
+              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, u, this, "buildTaskTagMarkDecorations", { selectionSensitive: true, refresh: (typeof ensureTaskTagMarksRefresh === "function" ? ensureTaskTagMarksRefresh() : null) });
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -240,7 +241,7 @@ class BobLedgerToolsTaskTagMarksMixin {
     }
   }
 
-  buildTaskTagMarkDecorations(view) {
+  buildTaskTagMarkDecorations(view, options = {}) {
     try {
       if (!this.taskTagMarksEnabled) {
         return Decoration.none;
@@ -280,7 +281,13 @@ class BobLedgerToolsTaskTagMarksMixin {
       if (!filePath) {
         return Decoration.none;
       }
-      const ranges = (view && view.visibleRanges) || [];
+      const updateToken = options && options.updateToken;
+      const lineFacts = editorVisibleLineFacts(
+        view,
+        updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      if (!lineFacts) return Decoration.none;
       let selectionRanges = [];
       try {
         selectionRanges =
@@ -288,48 +295,14 @@ class BobLedgerToolsTaskTagMarksMixin {
       } catch (error) {
         selectionRanges = [];
       }
-      let tree = null;
-      try {
-        if (syntaxTree && typeof syntaxTree === "function" && view.state) {
-          tree = syntaxTree(view.state);
-        } else if (
-          syntaxTree &&
-          typeof syntaxTree.resolveInner === "function"
-        ) {
-          tree = syntaxTree;
-        }
-      } catch (error) {
-        tree = null;
-      }
       const builder = new RangeSetBuilder();
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       const doc = view.state.doc;
       if (!doc || typeof doc.lineAt !== "function") {
         return builder.finish();
       }
-      const docLength =
-        typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      for (const range of ranges) {
+      for (const line of lineFacts.lines) {
         try {
-          if (!range || typeof range.from !== "number") {
-            continue;
-          }
-          let pos = Math.max(0, range.from);
-          const end = Math.min(
-            typeof range.to === "number" ? range.to : docLength,
-            docLength,
-          );
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            let line = null;
-            try {
-              line = doc.lineAt(pos);
-            } catch (error) {
-              break;
-            }
-            if (!line || typeof line.text !== "string") {
-              break;
-            }
             try {
               if (line.text.indexOf("#task") !== -1) {
                 const sources = taskTagMarkRanges(line.text);
@@ -393,9 +366,7 @@ class BobLedgerToolsTaskTagMarksMixin {
                     }
                     let inCode = false;
                     try {
-                      if (tree) {
-                        inCode = freshnessMarkPosInCode(tree, absFrom + 1);
-                      }
+                      inCode = editorPositionExcludedBySyntax(view, updateToken, absFrom + 1);
                     } catch (error) {
                       inCode = false;
                     }
@@ -426,13 +397,12 @@ class BobLedgerToolsTaskTagMarksMixin {
                             : source && source.kind === "hide"
                               ? new HideTagMarkWidget()
                               : new TaskTagMarkWidget(identity, inheritedEnabled);
-                    builder.add(
-                      absFrom,
-                      absTo,
-                      Decoration.replace({
-                        widget,
-                      }),
-                    );
+                    const decoration = Decoration.replace({
+                      widget,
+                    });
+                    builder.add(absFrom, absTo, decoration);
+                    const range = editorDecorationRange(decoration, absFrom, absTo);
+                    if (range && additions) additions.push(range);
                   } catch (error) {
                     continue;
                   }
@@ -441,14 +411,6 @@ class BobLedgerToolsTaskTagMarksMixin {
             } catch (error) {
               // One bad line never breaks the build.
             }
-            if (typeof line.to !== "number" || line.to >= end) {
-              break;
-            }
-            if (line.to < pos) {
-              break;
-            }
-            pos = line.to + 1;
-          }
         } catch (error) {
           continue;
         }

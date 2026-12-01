@@ -84,6 +84,8 @@ class BobLedgerToolsDateMarksMixin {
         constructor(view) {
           try {
             this.decorations = plugin.buildDateMarkDecorations(view);
+            try { this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges); } catch (error) { this.visibleSpans = []; }
+            try { this.syntaxTree = editorSyntaxTree(view, view.state); } catch (error) { this.syntaxTree = null; }
           } catch (error) {
             try {
               this.decorations = Decoration.none;
@@ -97,7 +99,7 @@ class BobLedgerToolsDateMarksMixin {
         update(u) {
           try {
             if (plugin.dateMarkShouldRebuild(u)) {
-              this.decorations = plugin.buildDateMarkDecorations(u.view);
+              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, u, this, "buildDateMarkDecorations", { selectionSensitive: true, refresh: (typeof ensureDateMarksRefresh === "function" ? ensureDateMarksRefresh() : null) });
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -206,7 +208,7 @@ class BobLedgerToolsDateMarksMixin {
     }
   }
 
-  buildDateMarkDecorations(view) {
+  buildDateMarkDecorations(view, options = {}) {
     try {
       if (!this.dateMarksEnabled) {
         return Decoration.none;
@@ -248,7 +250,13 @@ class BobLedgerToolsDateMarksMixin {
       if (!today) {
         return Decoration.none;
       }
-      const ranges = (view && view.visibleRanges) || [];
+      const updateToken = options && options.updateToken;
+      const lineFacts = editorVisibleLineFacts(
+        view,
+        updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      if (!lineFacts) return Decoration.none;
       let selectionRanges = [];
       try {
         selectionRanges =
@@ -256,48 +264,14 @@ class BobLedgerToolsDateMarksMixin {
       } catch (error) {
         selectionRanges = [];
       }
-      let tree = null;
-      try {
-        if (syntaxTree && typeof syntaxTree === "function" && view.state) {
-          tree = syntaxTree(view.state);
-        } else if (
-          syntaxTree &&
-          typeof syntaxTree.resolveInner === "function"
-        ) {
-          tree = syntaxTree;
-        }
-      } catch (error) {
-        tree = null;
-      }
       const builder = new RangeSetBuilder();
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       const doc = view.state.doc;
       if (!doc || typeof doc.lineAt !== "function") {
         return builder.finish();
       }
-      const docLength =
-        typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      for (const range of ranges) {
+      for (const line of lineFacts.lines) {
         try {
-          if (!range || typeof range.from !== "number") {
-            continue;
-          }
-          let pos = Math.max(0, range.from);
-          const end = Math.min(
-            typeof range.to === "number" ? range.to : docLength,
-            docLength,
-          );
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            let line = null;
-            try {
-              line = doc.lineAt(pos);
-            } catch (error) {
-              break;
-            }
-            if (!line || typeof line.text !== "string") {
-              break;
-            }
             try {
               if (line.text.indexOf("::") !== -1) {
                 const sources = dateFamilyMarkSources(line.text);
@@ -318,9 +292,7 @@ class BobLedgerToolsDateMarksMixin {
                     }
                     let inCode = false;
                     try {
-                      if (tree) {
-                        inCode = freshnessMarkPosInCode(tree, absFrom);
-                      }
+                      inCode = editorPositionExcludedBySyntax(view, updateToken, absFrom);
                     } catch (error) {
                       inCode = false;
                     }
@@ -332,13 +304,12 @@ class BobLedgerToolsDateMarksMixin {
                       continue;
                     }
                     const from = absFrom - fold;
-                    builder.add(
-                      from,
-                      absTo,
-                      Decoration.replace({
-                        widget: new DateMarkWidget(model, fold),
-                      }),
-                    );
+                    const decoration = Decoration.replace({
+                      widget: new DateMarkWidget(model, fold),
+                    });
+                    builder.add(from, absTo, decoration);
+                    const range = editorDecorationRange(decoration, from, absTo);
+                    if (range && additions) additions.push(range);
                   } catch (error) {
                     continue;
                   }
@@ -347,14 +318,6 @@ class BobLedgerToolsDateMarksMixin {
             } catch (error) {
               // One bad line never breaks the build.
             }
-            if (typeof line.to !== "number" || line.to >= end) {
-              break;
-            }
-            if (line.to < pos) {
-              break;
-            }
-            pos = line.to + 1;
-          }
         } catch (error) {
           continue;
         }

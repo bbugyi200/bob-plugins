@@ -711,6 +711,129 @@ test("priority marks reuse shared facts and update only changed visible lines", 
   assert.equal(counters.commonLineScans, lines.length + editedDoc.lines, "each document identity is scanned once across both views");
 });
 
+test("task marks share visible-line facts and bound selection/edit work", () => {
+  const lines = [
+    "# Marks",
+    "- [ ] #task Alpha [priority:: high] [created:: 2026-10-07]",
+    "plain note",
+    "- [ ] #task Beta [priority:: low] [created:: 2026-10-08]",
+    "tail",
+  ];
+  const doc = makeDoc(lines);
+  const ledger = new LedgerToolsPlugin(fakeApp());
+  ledger.priorityLadderSnapshot = () => ({ ladder: null });
+  const providers = [
+    { setup: "setupPriorityMarks", build: "buildPriorityMarkDecorations", check: "priorityMarkShouldRebuild" },
+    { setup: "setupDateMarks", build: "buildDateMarkDecorations", check: "dateMarkShouldRebuild" },
+    { setup: "setupTaskTagMarks", build: "buildTaskTagMarkDecorations", check: "taskTagMarkShouldRebuild" },
+    { setup: "setupTaskThemeMarks", build: "buildTaskThemeMarkDecorations", check: "taskThemeMarkShouldRebuild" },
+    { setup: "setupTaskRootMarks", build: "buildRootMarkDecorations", check: "rootMarkShouldRebuild" },
+    { setup: "setupFreshnessMarks", build: "buildFreshnessMarkDecorations", check: "freshnessMarkShouldRebuild" },
+    { setup: "setupProgressMarks", build: "buildProgressMarkDecorations", check: "progressMarkShouldRebuild" },
+    { setup: "setupUnblockedGlyph", build: "buildUnblockedGlyphDecorations", check: "unblockedGlyphShouldRebuild" },
+    { setup: "setupTodayMarks", build: "buildTodayMarkDecorations", check: "todayMarkShouldRebuild" },
+    { setup: "setupSnoozeMarks", build: "buildSnoozeMarkDecorations", check: "snoozeMarkShouldRebuild" },
+    { setup: "setupSnoozeRowPaint", build: "buildSnoozeRowPaintDecorations", check: "snoozeRowPaintShouldRebuild" },
+    { setup: "setupSnoozeWokenPills", build: "buildSnoozeWokenPillDecorations", check: "snoozeWokenPillRebuildReason" },
+  ];
+  const registered = [];
+  for (const provider of providers) {
+    const before = ledger.extensions.length;
+    ledger[provider.setup]();
+    const entries = ledger.extensions.slice(before).filter((entry) => entry && entry._syntheticViewPlugin);
+    assert.ok(entries.length > 0, provider.setup + " registers an editor extension");
+    registered.push({ ...provider, extension: entries[0] });
+  }
+
+  const makeSmallView = (state, visibleRanges = [{ from: 0, to: state.doc.length }]) => ({
+    state,
+    visibleRanges,
+    dom: { addEventListener() {}, removeEventListener() {} },
+    dispatch() {},
+  });
+  const view = makeSmallView(stateFor(doc, { path: "2026/20261130.md" }));
+  const helpers = LedgerToolsPlugin.helpers;
+  helpers.editorFactsTestCountersReset();
+  const instances = registered.map(({ extension }) => new extension.cls(view));
+  const addsKey = (decorations) => {
+    if (!decorations || !Array.isArray(decorations.adds)) return [];
+    return decorations.adds.map((range) => [range.from, range.to]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  };
+  const fullKey = (provider) => addsKey(ledger[provider.build](view));
+  const built = helpers.editorFactsTestCountersSnapshot();
+  assert.ok(built.fullTextMaterializations <= 1, "initial visible builds share one text materialization, got " + built.fullTextMaterializations);
+  assert.ok(built.commonLineScans <= lines.length, "one shared line scan serves every provider, got " + built.commonLineScans);
+
+  // Pure cursor movement onto the Alpha line: gated providers must match
+  // fresh full builds with no text materialization; ungated providers
+  // must keep every decoration untouched.
+  const markFrom = doc.line(2).from + 2;
+  const selectedState = stateFor(doc, {
+    path: "2026/20261130.md",
+    selectionRanges: [{ from: markFrom, to: markFrom }],
+  });
+  const previousState = view.state;
+  view.state = selectedState;
+  const emptyChanges = ChangeSet.of([], doc.length);
+  const selectionUpdate = {
+    docChanged: false,
+    viewportChanged: false,
+    selectionSet: true,
+    view,
+    state: selectedState,
+    startState: previousState,
+    changes: emptyChanges,
+    transactions: [{ effects: [], changes: emptyChanges }],
+  };
+  registered.forEach(({ build, check }, index) => {
+    const instance = instances[index];
+    const before = addsKey(instance.decorations);
+    if (ledger[check](selectionUpdate)) {
+      instance.update(selectionUpdate);
+      assert.deepEqual(addsKey(instance.decorations), addsKey(ledger[build](view)), build + " incremental selection update matches a full rebuild");
+    } else {
+      assert.deepEqual(addsKey(instance.decorations), before, build + " skips selection-only updates");
+    }
+  });
+  assert.equal(helpers.editorFactsTestCountersSnapshot().fullTextMaterializations, built.fullTextMaterializations, "cursor movement never stringifies the document");
+
+  // Newline insertion above the viewport: mapped ranges plus changed
+  // visible lines must equal fresh full builds, unaffected decoration
+  // objects are retained, and the new document text materializes once.
+  const priorityBeta = instances[0].decorations && Array.isArray(instances[0].decorations.adds)
+    ? instances[0].decorations.adds.find((range) => range.from >= doc.line(4).from)
+    : null;
+  const insertAt = doc.line(1).to;
+  const insertChange = ChangeSet.of([{ from: insertAt, to: insertAt, insert: "\n" }], doc.length);
+  const editedDoc = insertChange.apply(doc);
+  const editedState = stateFor(editedDoc, { path: "2026/20261130.md" });
+  view.state = editedState;
+  view.visibleRanges = [{ from: 0, to: editedDoc.length }];
+  helpers.editorFactsTestCountersReset();
+  const editUpdate = {
+    docChanged: true,
+    viewportChanged: false,
+    selectionSet: false,
+    view,
+    state: editedState,
+    startState: selectedState,
+    changes: insertChange,
+    transactions: [{ effects: [], changes: insertChange }],
+  };
+  registered.forEach(({ build, check }, index) => {
+    if (ledger[check](editUpdate)) {
+      instances[index].update(editUpdate);
+      assert.deepEqual(addsKey(instances[index].decorations), addsKey(ledger[build](view)), build + " incremental edit update matches a full rebuild");
+    }
+  });
+  if (priorityBeta) {
+    const retained = instances[0].decorations.adds.find((range) => range.from === priorityBeta.from + 1);
+    assert.ok(retained && retained.value === priorityBeta.value, "newline insertion maps retained decoration objects");
+  }
+  const editCounters = helpers.editorFactsTestCountersSnapshot();
+  assert.ok(editCounters.fullTextMaterializations <= 1, "edited-document text materializes at most once across providers, got " + editCounters.fullTextMaterializations);
+});
+
 function decorationSize(decorations) {
   if (!decorations) return 0;
   if (Array.isArray(decorations.adds)) return decorations.adds.length;

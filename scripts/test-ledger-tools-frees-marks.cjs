@@ -263,8 +263,13 @@ function makeDoc(content) {
   });
   return {
     length: Math.max(0, offset - 1),
+    lines: lineRows.length,
     toString: () => String(content),
     line: (number) => lineRows[number - 1],
+    lineAt: (pos) => {
+      const safe = Math.max(0, Math.min(Number(pos) || 0, Math.max(0, offset - 1)));
+      return lineRows.find((row) => safe >= row.from && safe <= row.to) || lineRows[lineRows.length - 1];
+    },
   };
 }
 

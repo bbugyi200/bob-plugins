@@ -403,8 +403,12 @@ function makeDoc(lines) {
   });
   return {
     length: Math.max(0, offset - 1),
+    lines: lineObjs.length,
     toString() {
       return lines.join("\n");
+    },
+    line(number) {
+      return lineObjs[Math.max(0, Math.min(lineObjs.length - 1, Number(number) - 1))] || null;
     },
     lineAt(pos) {
       for (const line of lineObjs) {

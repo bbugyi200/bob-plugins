@@ -93,7 +93,7 @@ class BobLedgerToolsFreshnessMarkRenderMixin {
     }
   }
 
-  buildFreshnessMarkDecorations(view) {
+  buildFreshnessMarkDecorations(view, options = {}) {
     try {
       if (!this.freshnessMarksEnabled) {
         return Decoration.none;
@@ -130,8 +130,13 @@ class BobLedgerToolsFreshnessMarkRenderMixin {
       if (!snapshot) {
         return Decoration.none;
       }
-      const ranges =
-        (view && view.visibleRanges) || [];
+      const updateToken = options && options.updateToken;
+      const lineFacts = editorVisibleLineFacts(
+        view,
+        updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      if (!lineFacts) return Decoration.none;
       let selectionRanges = [];
       try {
         selectionRanges =
@@ -139,48 +144,14 @@ class BobLedgerToolsFreshnessMarkRenderMixin {
       } catch (error) {
         selectionRanges = [];
       }
-      let tree = null;
-      try {
-        if (syntaxTree && typeof syntaxTree === "function" && view.state) {
-          tree = syntaxTree(view.state);
-        } else if (
-          syntaxTree &&
-          typeof syntaxTree.resolveInner === "function"
-        ) {
-          tree = syntaxTree;
-        }
-      } catch (error) {
-        tree = null;
-      }
       const builder = new RangeSetBuilder();
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       const doc = view.state.doc;
       if (!doc || typeof doc.lineAt !== "function") {
         return builder.finish();
       }
-      const docLength =
-        typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      for (const range of ranges) {
+      for (const line of lineFacts.lines) {
         try {
-          if (!range || typeof range.from !== "number") {
-            continue;
-          }
-          let pos = Math.max(0, range.from);
-          const end = Math.min(
-            typeof range.to === "number" ? range.to : docLength,
-            docLength,
-          );
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            let line = null;
-            try {
-              line = doc.lineAt(pos);
-            } catch (error) {
-              break;
-            }
-            if (!line || typeof line.text !== "string") {
-              break;
-            }
             try {
               if (line.text.indexOf("fresh::") !== -1) {
                 const source = freshnessMarkSource(
@@ -210,9 +181,7 @@ class BobLedgerToolsFreshnessMarkRenderMixin {
                   if (!revealed) {
                     let inCode = false;
                     try {
-                      if (tree) {
-                        inCode = freshnessMarkPosInCode(tree, absFrom);
-                      }
+                      inCode = editorPositionExcludedBySyntax(view, updateToken, absFrom);
                     } catch (error) {
                       inCode = false;
                     }
@@ -232,16 +201,15 @@ class BobLedgerToolsFreshnessMarkRenderMixin {
                           line.from +
                           source.fieldStart -
                           (source.foldSpace ? 1 : 0);
-                        builder.add(
-                          from,
-                          absTo,
-                          Decoration.replace({
-                            widget: new FreshnessMarkWidget(
-                              model,
-                              source.foldSpace,
-                            ),
-                          }),
-                        );
+                        const decoration = Decoration.replace({
+                          widget: new FreshnessMarkWidget(
+                            model,
+                            source.foldSpace,
+                          ),
+                        });
+                        builder.add(from, absTo, decoration);
+                        const range = editorDecorationRange(decoration, from, absTo);
+                        if (range && additions) additions.push(range);
                       }
                     }
                   }
@@ -250,14 +218,6 @@ class BobLedgerToolsFreshnessMarkRenderMixin {
             } catch (error) {
               // One bad line never breaks the build.
             }
-            if (typeof line.to !== "number" || line.to >= end) {
-              break;
-            }
-            if (line.to < pos) {
-              break;
-            }
-            pos = line.to + 1;
-          }
         } catch (error) {
           continue;
         }

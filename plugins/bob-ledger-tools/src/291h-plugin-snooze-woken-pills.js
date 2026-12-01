@@ -80,12 +80,14 @@ class BobLedgerToolsSnoozeWokenPillsMixin {
           try { plugin.snoozeWokenViews.add(view); } catch (error) {}
           try { this.decorations = plugin.buildSnoozeWokenPillDecorations(view); }
           catch (error) { this.decorations = Decoration.none; }
+          try { this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges); } catch (error) { this.visibleSpans = []; }
+          try { this.syntaxTree = editorSyntaxTree(view, view.state); } catch (error) { this.syntaxTree = null; }
         }
 
         update(update) {
           try {
             if (plugin.snoozeWokenPillRebuildReason(update)) {
-              this.decorations = plugin.buildSnoozeWokenPillDecorations(update.view);
+              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, update, this, "buildSnoozeWokenPillDecorations", { selectionSensitive: false, refresh: (typeof ensureSnoozeMarksRefresh === "function" ? ensureSnoozeMarksRefresh() : null) });
             }
           } catch (error) {
             // Keep the last valid decoration set.
@@ -191,7 +193,7 @@ class BobLedgerToolsSnoozeWokenPillsMixin {
     }
   }
 
-  buildSnoozeWokenPillDecorations(view) {
+  buildSnoozeWokenPillDecorations(view, options = {}) {
     try {
       if (!this.snoozeMarksEnabled || !Decoration || !RangeSetBuilder || !SnoozeWokenWidget || !editorInfoField || !editorLivePreviewField) return Decoration.none;
       if (!view || !view.state || !view.state.field(editorLivePreviewField)) return Decoration.none;
@@ -200,7 +202,25 @@ class BobLedgerToolsSnoozeWokenPillsMixin {
       if (!sourcePath || !PLAN_DAILY_PATH_RE.test(sourcePath)) return Decoration.none;
       const doc = view.state.doc;
       if (!doc || typeof doc.toString !== "function") return Decoration.none;
-      const lines = doc.toString().replace(/\r\n/g, "\n").split("\n");
+      const updateToken = options && options.updateToken;
+      const lineFacts = editorVisibleLineFacts(
+        view,
+        updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      if (!lineFacts) return Decoration.none;
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
+      const visibleLines = new Set(lineFacts.lineNumbers);
+      // The note text comes from the shared document facts so one
+      // materialization serves every visible-line provider.
+      let rawText = "";
+      try {
+        const sharedFacts = editorDocumentFacts(doc);
+        rawText = sharedFacts ? sharedFacts.text() : doc.toString();
+      } catch (error) {
+        rawText = doc.toString();
+      }
+      const lines = rawText.replace(/\r\n/g, "\n").split("\n");
       const text = lines.join("\n");
       const parsed = snoozeParseSection(text);
       if (!parsed || !Array.isArray(parsed.rows)) return Decoration.none;
@@ -231,7 +251,6 @@ class BobLedgerToolsSnoozeWokenPillsMixin {
       try { today = formatLocalDate(now); } catch (error) { today = ""; }
       let noteDate = "";
       try { noteDate = typeof snoozedNoteDateFromDailyPath === "function" ? snoozedNoteDateFromDailyPath(sourcePath) || "" : ""; } catch (error) {}
-      const ranges = Array.isArray(view.visibleRanges) ? view.visibleRanges : [];
       const builder = new RangeSetBuilder();
       for (const link of links) {
         try {
@@ -258,15 +277,18 @@ class BobLedgerToolsSnoozeWokenPillsMixin {
             toggles: { snooze_marks: true },
           });
           if (model.pill === "none") continue;
+          if (!visibleLines.has(link.line + 1)) continue;
           const line = doc.line(link.line + 1);
           if (!line || typeof line.from !== "number") continue;
           const position = line.from + link.ch;
-          if (!ranges.some((range) => range && position >= range.from && position <= range.to)) continue;
-          builder.add(position, position, Decoration.widget({
+          const decoration = Decoration.widget({
             widget: new SnoozeWokenWidget(model, sourcePath, targetPath, link.blockId,
               (navigation, path, block) => { void this.jumpToSnoozeWokenHistory(navigation, path, block); }),
             side: SNOOZE_WOKEN_SIDE,
-          }));
+          });
+          builder.add(position, position, decoration);
+          const range = editorDecorationRange(decoration, position, position);
+          if (range && additions) additions.push(range);
         } catch (error) { continue; }
       }
       return builder.finish();

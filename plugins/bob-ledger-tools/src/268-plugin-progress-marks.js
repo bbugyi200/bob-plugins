@@ -110,6 +110,8 @@ class BobLedgerToolsProgressMarksMixin {
         constructor(view) {
           try {
             this.decorations = plugin.buildProgressMarkDecorations(view);
+            try { this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges); } catch (error) { this.visibleSpans = []; }
+            try { this.syntaxTree = editorSyntaxTree(view, view.state); } catch (error) { this.syntaxTree = null; }
           } catch (error) {
             try {
               this.decorations = Decoration.none;
@@ -122,8 +124,7 @@ class BobLedgerToolsProgressMarksMixin {
         update(u) {
           try {
             if (plugin.progressMarkShouldRebuild(u)) {
-              this.decorations =
-                plugin.buildProgressMarkDecorations(u.view);
+              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, u, this, "buildProgressMarkDecorations", { selectionSensitive: false, refresh: (typeof ensureProgressMarksRefresh === "function" ? ensureProgressMarksRefresh() : null) });
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -431,7 +432,7 @@ class BobLedgerToolsProgressMarksMixin {
     }
   }
 
-  buildProgressMarkDecorations(view) {
+  buildProgressMarkDecorations(view, options = {}) {
     try {
       if (!this.progressMarksEnabled) {
         return Decoration.none;
@@ -473,7 +474,15 @@ class BobLedgerToolsProgressMarksMixin {
       if (!dailyPath || !sameVaultPath(filePath, dailyPath)) {
         return Decoration.none;
       }
+      const updateToken = options && options.updateToken;
+      const lineFacts = editorVisibleLineFacts(
+        view,
+        updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      if (!lineFacts) return Decoration.none;
       const builder = new RangeSetBuilder();
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       const doc = view.state.doc;
       if (
         !doc ||
@@ -485,9 +494,12 @@ class BobLedgerToolsProgressMarksMixin {
       // Parse the whole Pomodoros section once per doc version
       // (daily notes are small and the open/closed state needs the
       // entry lines), then emit widgets only inside visible ranges.
+      // The text comes from the shared document facts so one
+      // materialization serves every visible-line provider.
       let content = "";
       try {
-        content = doc.toString();
+        const sharedFacts = editorDocumentFacts(doc);
+        content = sharedFacts ? sharedFacts.text() : doc.toString();
       } catch (error) {
         return builder.finish();
       }
@@ -518,7 +530,7 @@ class BobLedgerToolsProgressMarksMixin {
       } catch (error) {
         // Target tracking is best-effort.
       }
-      const ranges = (view && view.visibleRanges) || [];
+      const visibleLines = new Set(lineFacts.lineNumbers);
       for (const link of links) {
         try {
           if (!link || typeof link.blockId !== "string") {
@@ -542,35 +554,17 @@ class BobLedgerToolsProgressMarksMixin {
           if (!line || typeof line.from !== "number") {
             continue;
           }
-          const pos = line.from + link.ch;
-          let visible = false;
-          for (const range of ranges) {
-            try {
-              if (
-                range &&
-                typeof range.from === "number" &&
-                typeof range.to === "number" &&
-                pos >= range.from &&
-                pos <= range.to
-              ) {
-                visible = true;
-                break;
-              }
-            } catch (error) {
-              continue;
-            }
-          }
-          if (!visible) {
+          if (!visibleLines.has(link.line + 1)) {
             continue;
           }
-          builder.add(
-            pos,
-            pos,
-            Decoration.widget({
-              widget: new ProgressMarkWidget(link.blockId),
-              side: -1,
-            }),
-          );
+          const pos = line.from + link.ch;
+          const decoration = Decoration.widget({
+            widget: new ProgressMarkWidget(link.blockId),
+            side: -1,
+          });
+          builder.add(pos, pos, decoration);
+          const range = editorDecorationRange(decoration, pos, pos);
+          if (range && additions) additions.push(range);
         } catch (error) {
           continue;
         }
