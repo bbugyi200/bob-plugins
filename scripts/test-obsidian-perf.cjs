@@ -525,6 +525,7 @@ test("note-open treats a markdown leaf with the target file as open and omits pa
   assert.match(source, /getLeaf\("tab"\)/);
   assert.match(source, /note-open diagnostics/);
   assert.match(source, /sendKeyBestEffort/);
+  assert.match(source, /const QUICK_SWITCHER_INPUT_TIMEOUT_MS = GESTURE_TIMEOUT_MS/u);
   assert.match(source, /removeOverlayDom/);
   assert.match(source, /tryCreateLeafOpen/);
   const openNote = source.slice(source.indexOf("async function openNote("), source.indexOf("async function quickSwitcherGesture("));
@@ -532,8 +533,8 @@ test("note-open treats a markdown leaf with the target file as open and omits pa
   assert.equal(/await sendKey\(client/.test(openNote), false);
   assert.equal(/await typeText\(client/.test(openNote), false);
   const quickSwitcher = source.slice(source.indexOf("async function quickSwitcherGesture("), source.indexOf("async function clickMarker("));
-  assert.match(quickSwitcher, /chord\(client, "o", "KeyO", \{ ctrl: true \}\)/);
-  assert.match(quickSwitcher, /await typeText\(client, query\)/);
+  assert.match(quickSwitcher, /chord\(client, "o", "KeyO", \{ ctrl: true \}, QUICK_SWITCHER_INPUT_TIMEOUT_MS\)/);
+  assert.match(quickSwitcher, /await typeText\(client, query, QUICK_SWITCHER_INPUT_TIMEOUT_MS\)/);
   assert.match(quickSwitcher, /await waitForQuickSwitcherQuery\(client, query\)/);
   assert.match(quickSwitcher, /await waitForQuickSwitcherSelection\(client, notePath\)/);
   assert.match(quickSwitcher, /quickSwitcherSelectionMatches\(notePath, selected\)/);
@@ -568,7 +569,7 @@ test("quick switcher accepts a pathless visible title and verifies the exact not
 
   const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
   const gesture = source.slice(source.indexOf("async function quickSwitcherGesture("), source.indexOf("async function waitForQuickSwitcherQuery("));
-  assert.match(gesture, /await sendKey\(client, "Enter", "Enter"\)/u);
+  assert.match(gesture, /await sendKey\(client, "Enter", "Enter", 0, undefined, QUICK_SWITCHER_INPUT_TIMEOUT_MS\)/u);
   assert.match(gesture, /quick-switcher-target-and-focus/u);
   assert.match(gesture, /after\.path !== notePath/u);
 });

@@ -17,6 +17,10 @@ const CDP_TIMEOUT_MS = 10_000;
 const GESTURE_INPUT_TIMEOUT_MS = 4_000;
 const SETUP_INPUT_TIMEOUT_MS = 2_000;
 const GESTURE_TIMEOUT_MS = 20_000;
+// Opening/searching the Quick Switcher can synchronously index a large live-vault
+// copy. Keep the real gesture measured, but let its CDP calls use the same bound as
+// the gesture postcondition instead of failing at the generic 4s input limit.
+const QUICK_SWITCHER_INPUT_TIMEOUT_MS = GESTURE_TIMEOUT_MS;
 // Live-vault sample 2026-11-30: all-enabled plus part of a second scenario took
 // 89 minutes on the 7.6k-note vault before the old 90-minute bound self-fired.
 const OVERALL_TIMEOUT_MS = 180 * 60_000;
@@ -1153,7 +1157,7 @@ function quickSwitcherSelectionExpression() {
 async function quickSwitcherGesture(client, notePath) {
   const before = await editorSelection(client);
   if (before.path === notePath) throw new Error("quick switcher setup did not begin on a different note");
-  await chord(client, "o", "KeyO", { ctrl: true });
+  await chord(client, "o", "KeyO", { ctrl: true }, QUICK_SWITCHER_INPUT_TIMEOUT_MS);
   try {
     await waitFor(client, quickSwitcherInputExpression(), "quick-switcher-input");
   } catch (error) {
@@ -1161,10 +1165,10 @@ async function quickSwitcherGesture(client, notePath) {
     throw new Error(`${error.message}; quick-switcher runtime diagnostics ${JSON.stringify(diagnostics)}`);
   }
   const query = path.basename(notePath).replace(/\.md$/iu, "");
-  await typeText(client, query);
+  await typeText(client, query, QUICK_SWITCHER_INPUT_TIMEOUT_MS);
   await waitForQuickSwitcherQuery(client, query);
   await waitForQuickSwitcherSelection(client, notePath);
-  await sendKey(client, "Enter", "Enter");
+  await sendKey(client, "Enter", "Enter", 0, undefined, QUICK_SWITCHER_INPUT_TIMEOUT_MS);
   await waitFor(client, `(() => { const w=window.app&&window.app.workspace; const f=w&&w.getActiveFile&&w.getActiveFile(); return Boolean(f&&f.path===${JSON.stringify(notePath)}&&${editorFocusedExpression()}); })()`, "quick-switcher-target-and-focus");
   const after = await editorSelection(client);
   if (!after || after.path !== notePath || !after.focused) throw new Error("quick switcher did not leave the exact target focused");
