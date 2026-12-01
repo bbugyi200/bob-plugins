@@ -571,6 +571,7 @@ function writeSyntheticVault(vaultRoot, managedPlugins = [], options = {}) {
   fs.writeFileSync(path.join(config, "app.json"), JSON.stringify({ livePreview: true, vimMode: true }, null, 2), { mode: 0o600 });
   fs.writeFileSync(path.join(config, "hotkeys.json"), JSON.stringify({
     "bob-navigation-hotkeys:jump-to-next-due-task": [{ modifiers: ["Mod", "Alt"], key: "J" }],
+    "task-status-cycler:toggle-task-open-done": [{ modifiers: ["Ctrl"], key: "Enter" }],
   }, null, 2), { mode: 0o600 });
   return { dailyPath, otherPath: "profiler-other.md", taskCount: tasks.length, tasksPlugin, vimrcPlugin };
 }

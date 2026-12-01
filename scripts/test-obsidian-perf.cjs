@@ -745,6 +745,8 @@ test("synthetic vault seeds Tasks and PRE probe rows for the review walk", (t) =
   const enabled = JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "community-plugins.json"), "utf8"));
   assert.equal(enabled.includes(support.TASKS_PLUGIN_ID), true);
   assert.equal(enabled.includes(support.VIMRC_SUPPORT_PLUGIN_ID), true);
+  const hotkeys = JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "hotkeys.json"), "utf8"));
+  assert.deepEqual(hotkeys["task-status-cycler:toggle-task-open-done"], [{ modifiers: ["Ctrl"], key: "Enter" }]);
   assert.match(fs.readFileSync(path.join(vault, "obsidian_vimrc.md"), "utf8"), /nnoremap \]s :bob_next_due<CR>/u);
   assert.equal(JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "plugins", support.VIMRC_SUPPORT_PLUGIN_ID, "data.json"), "utf8")).vimrcFileName, "obsidian_vimrc.md");
   assert.equal(JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "plugins", support.TASKS_PLUGIN_ID, "data.json"), "utf8")).globalFilter, "#task");
