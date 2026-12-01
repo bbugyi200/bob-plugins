@@ -664,20 +664,21 @@
         ledger.walkerFooterOverlayPaintText(overlay, payload);
         return overlay;
       };
-      const noOtherPayload = {
+      // An all-closed four-rung card: the resolver's rule 3 opens the lowest rung.
+      const allClosedPayload = {
         kind: "cabinets",
         label: "▤ Cabinets",
-        lead: { key: "-", verb: "no other cabinets", noun: "", muted: true },
+        lead: { key: "-", verb: "open", noun: "Areas", muted: false },
         chips: [
           { key: "0", noun: "Properties", state: "closed", target: null, role: "properties" },
-          { key: "1", noun: "Areas", state: "closed", target: null, role: "rung" },
+          { key: "1", noun: "Areas", state: "closed", target: "open", role: "rung" },
           { key: "2", noun: "Projects", state: "closed", target: null, role: "rung" },
           { key: "3", noun: "Notebooks", state: "closed", target: null, role: "rung" },
           { key: "4", noun: "Albums", state: "closed", target: null, role: "rung" },
         ],
         cancel: "esc",
-        text: "▤ Cabinets   [-] no other cabinets   0 Properties ▸ · 1 Areas ▸ · 2 Projects ▸ · 3 Notebooks ▸ · 4 Albums ▸   esc",
-        announce: "Cabinets. Minus: no other cabinets. 0 Properties, closed. 1 Areas, closed. 2 Projects, closed. 3 Notebooks, closed. 4 Albums, closed. Escape cancels.",
+        text: "▤ Cabinets   [-] open Areas   0 Properties ▸ · 1 Areas ▸ · 2 Projects ▸ · 3 Notebooks ▸ · 4 Albums ▸   esc",
+        announce: "Cabinets. Minus opens Areas. 0 Properties, closed. 1 Areas, closed. 2 Projects, closed. 3 Notebooks, closed. 4 Albums, closed. Escape cancels.",
       };
       const openLeadPayload = {
         kind: "cabinets",
@@ -733,7 +734,7 @@
         text: "▤ Cabinets   [-] no other cabinets   0 Properties   esc",
         announce: "Cabinets. No other cabinets. 0 Properties, closed. Escape cancels.",
       };
-      const cabinetOverlay = paintCabinet("Cabinet pick overlay at 420 px", 420, noOtherPayload);
+      const cabinetOverlay = paintCabinet("Cabinet pick overlay at 420 px", 420, allClosedPayload);
       const openLeadOverlay = paintCabinet("Cabinet overlay: open lead", 700, openLeadPayload);
       const closeLeadOverlay = paintCabinet("Cabinet overlay: close lead", 700, closeLeadPayload);
       const propertiesTargetOverlay = paintCabinet("Cabinet overlay: Properties target", 700, propertiesTargetPayload);
@@ -749,7 +750,9 @@
         width: Math.round(cabinetOverlay.getBoundingClientRect().width),
         cancelHidden: Boolean(cancel && getComputedStyle(cancel).display === "none"),
         labelVisible: cabinetOverlay.querySelector(".bob-walker-footer-overlay-label")?.textContent === "▤ Cabinets",
-        keysVisible: cabinetOverlay.querySelectorAll(".bob-walker-footer-overlay-key").length === 5,
+        // The lead's `-` keycap never sheds, and every chip keeps its own keycap.
+        keysVisible: cabinetOverlay.querySelectorAll(".bob-walker-footer-overlay-lead > .bob-walker-footer-overlay-key").length === 1
+          && cabinetOverlay.querySelectorAll(".bob-walker-footer-overlay-chip > .bob-walker-footer-overlay-key").length === 5,
         nounEllipsisReady: Boolean(noun && getComputedStyle(noun).textOverflow === "ellipsis"),
       };
       const readLead = (overlay) => ({
