@@ -336,6 +336,8 @@ class BobLedgerToolsRelationRenderMixin {
           // Best-effort.
         }
       }
+      // The same quiet label Live Preview draws (`🪢 linked from`).
+      dependencyReadingInsertLabel(li, doc, String(model.label || "🪢 relations"), "bob-dep-label bob-relation-label");
       const groups = relationChipGroups(model);
       const rowClasses = ["bob-dep-row", "bob-relation-row"];
       if (model.direction === "from") rowClasses.push("is-incoming");

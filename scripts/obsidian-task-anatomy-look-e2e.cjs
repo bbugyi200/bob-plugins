@@ -9,6 +9,10 @@ const CASES = ["light", "dark"].flatMap((theme) => ["live", "reading"].map((mode
   name: "task anatomy " + theme + " " + mode, theme, mode,
 })));
 
+const SCREENSHOT_CASES = ["light", "dark"].flatMap((theme) => ["live", "reading"].map((mode) => ({
+  name: "task anatomy screenshot task " + theme + " " + mode, theme, mode,
+})));
+
 const SOURCE = [
   "# Task anatomy marks",
   "",
@@ -45,102 +49,201 @@ const SOURCE = [
   "End of anatomy sheet.",
 ].join("\n");
 
+// The reference screenshot's task (~/tmp/screenshots/20261201_101300.png),
+// byte for byte from the vault, with its LINKED FROM targets seeded below.
+const SCREENSHOT_TASK = [
+  "- [ ] #task Rank each task link with a number starting at 1! [fresh:: 2026-11-29] [keeps:: 1] [created::2026-11-20] [priority:: high] ^ranked-task-links",
+  "\t- 🪢 **LINKED FROM:** [[done/bob_done#^current-intentions]] (superseded by) • [[done/bob_done#^forever-checklist]] (superseded by)",
+  "\t- [ ] Every next task should be required to have a rank too?!",
+  "\t\t- WIP task ranks should be optional (only when rolled) and removed when refreshed!",
+  "\t- **Notes**",
+  "\t\t- This should work well with [[bob#^numbered-capture-refs]]!",
+  "\t- 🗓️ **SCHEDULE LOG**",
+  "\t\t- _2026-11-26 → 2026-11-21_ — 🍅 pulled into today's Pomodoro",
+  "\t\t- *2026-11-26* — 🎲 P0 → P1 · in **6** (3–8) days",
+  "\t- 🥀 **ROTTEN LOG**",
+  "\t\t- *2026-11-29 10:11* — 🤷 no reason given · kept 1× at P1",
+  "\t\t- *2026-11-26* — 🍂 Next → Ready · after 2 keeps",
+  "\t\t- *2026-11-25* — 🤷 no reason given · kept 2× in Next",
+  "\t\t- *2026-11-23* — 🤷 no reason given · kept 1× in Next",
+];
+const SCREENSHOT_SOURCE = ["# Screenshot task", "", ...SCREENSHOT_TASK, ""].join("\n");
+const SCREENSHOT_TARGETS_PATH = "done/bob_done.md";
+const SCREENSHOT_TARGETS = [
+  "# bob done",
+  "",
+  "- [-] #task Add support for \"current intentions\"! [fresh:: 2026-11-20] [created::2026-11-19] [priority:: high] [cancelled:: 2026-11-20] ^current-intentions",
+  "\t- 🪢 **LINKS:** superseded by [[task-reqs-fixture#^ranked-task-links]]",
+  "- [-] #task Add \"forever checklist” to bob-capture-app to replace need for notebook?! [fresh:: 2026-11-18] [created::2026-11-17] [priority:: high] [scheduled:: 2026-11-21] [cancelled:: 2026-11-21] ^forever-checklist",
+  "\t- 🪢 **LINKS:** superseded by [[task-reqs-fixture#^ranked-task-links]]",
+  "",
+].join("\n");
+
+// Notes the screenshot task must keep dotted, and the rows that must not.
+const SCREENSHOT_DOTTED = [
+  "WIP task ranks should be optional",
+  "This should work well with",
+];
+
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const evaluate = (client, fn, arg) => client.evaluate(
   "(" + fn.toString() + ")(" + JSON.stringify(arg === undefined ? null : arg) + ")",
 );
 
+// In-page: every list row of the active view with its native-dot state,
+// anatomy attributes, slot glyph geometry, and computed ink contrast.
 function pageRows() {
   const view = window.app.workspace.activeLeaf.view;
   const root = view.contentEl;
   const activeMode = typeof view.getMode === "function" ? view.getMode() : "";
-  const live = [...root.querySelectorAll(".cm-line[data-bob-anatomy-role]")]
+  const isLive = activeMode ? activeMode === "source" : Boolean(root.querySelector(".cm-line"));
+  const transparent = (color) => !color || color === "transparent" || /rgba\([^)]*,\s*0\)$/.test(color);
+  // Obsidian draws the list dot as `.list-bullet::after`; Reading view may
+  // also expose `li::marker`.
+  const dotVisible = (bullet, li) => {
+    if (bullet) {
+      const style = getComputedStyle(bullet);
+      if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity) === 0) return false;
+      const after = getComputedStyle(bullet, "::after");
+      if (after.display !== "none" && !transparent(after.backgroundColor) && parseFloat(after.width) > 0) return true;
+      return !transparent(style.color) && (bullet.textContent || "").trim() !== "";
+    }
+    if (li && getComputedStyle(li).listStyleType !== "none") {
+      return !transparent(getComputedStyle(li, "::marker").color);
+    }
+    return false;
+  };
+  const parseRgb = (color) => {
+    const match = String(color || "").match(/rgba?\(([^)]+)\)/);
+    if (!match) return null;
+    const parts = match[1].split(",").map((part) => parseFloat(part));
+    return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 };
+  };
+  const background = (() => {
+    let node = isLive ? root.querySelector(".cm-content") : root.querySelector(".markdown-preview-view");
+    while (node && node.nodeType === 1) {
+      const color = getComputedStyle(node).backgroundColor;
+      if (!transparent(color)) return parseRgb(color);
+      node = node.parentElement;
+    }
+    return document.body.classList.contains("theme-dark") ? { r: 30, g: 30, b: 30, a: 1 } : { r: 255, g: 255, b: 255, a: 1 };
+  })();
+  const luminance = ({ r, g, b }) => {
+    const channel = (value) => {
+      const c = value / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+  };
+  const contrast = (ink, opacity) => {
+    const color = parseRgb(ink);
+    if (!color || !background) return 0;
+    const alpha = Math.max(0, Math.min(1, (color.a == null ? 1 : color.a) * (Number.isFinite(opacity) ? opacity : 1)));
+    const mixed = {
+      r: color.r * alpha + background.r * (1 - alpha),
+      g: color.g * alpha + background.g * (1 - alpha),
+      b: color.b * alpha + background.b * (1 - alpha),
+    };
+    const a = luminance(mixed);
+    const b = luminance(background);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  };
+  const parseGeometry = (image, width, height, em) => {
+    if (!image || image === "none" || !width || !height || !em) return null;
+    const match = String(image).match(/url\(["']?(.*?)["']?\)/);
+    if (!match) return null;
+    let svgText = match[1];
+    try {
+      if (svgText.includes("%3C")) svgText = decodeURIComponent(svgText);
+    } catch (_) { return null; }
+    const start = svgText.indexOf("<svg");
+    if (start < 0) return null;
+    const doc = new DOMParser().parseFromString(svgText.slice(start), "image/svg+xml");
+    if (doc.querySelector("parsererror")) return null;
+    const svg = doc.querySelector("svg");
+    if (!svg) return null;
+    const viewBox = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+    const stroke = parseFloat(svg.getAttribute("stroke-width"));
+    if (viewBox.length !== 4 || !(viewBox[2] > 0) || !(viewBox[3] > 0) || !(stroke > 0)) return null;
+    const scale = Math.min(width / viewBox[2], height / viewBox[3]);
+    return { viewBox: viewBox.join(" "), stroke, renderedStrokeEm: stroke * scale / em };
+  };
+  const rect = (el) => {
+    if (!el) return null;
+    const box = el.getBoundingClientRect();
+    return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, height: box.height, width: box.width };
+  };
+  const all = [...root.querySelectorAll(isLive ? ".cm-line.HyperMD-list-line" : ".markdown-preview-view li")]
     .filter((el) => el.getBoundingClientRect().height);
-  const reading = [...root.querySelectorAll('li[data-bob-anatomy-role]')]
-    .filter((el) => el.getBoundingClientRect().height);
-  const isLive = activeMode ? activeMode === "source" && live.length > 0 : live.length > 0;
-  const rows = (isLive ? live : reading).map((row) => {
+  const lists = all.map((row) => {
     const marker = isLive ? row.querySelector(".cm-formatting-list") : null;
-    const pseudo = marker ? getComputedStyle(marker, "::before") : getComputedStyle(row, "::before");
-    const bullet = marker
-      ? marker.querySelector(".list-bullet")
+    const bullet = isLive
+      ? row.querySelector(".cm-formatting-list .list-bullet")
       : row.querySelector(":scope > .list-bullet");
-    const bulletStyle = bullet ? getComputedStyle(bullet) : null;
-    const listMarker = getComputedStyle(row, "::marker");
-    const emoji = row.querySelector('span[data-bob-anatomy-source-emoji="true"]');
-    const kind = row.getAttribute("data-bob-anatomy-kind") || "";
+    const pseudo = marker ? getComputedStyle(marker, "::before") : getComputedStyle(row, "::before");
     const role = row.getAttribute("data-bob-anatomy-role") || "";
-    const activeText = row.textContent || "";
-    const header = row.querySelector(".cm-strong, strong");
+    const kind = row.getAttribute("data-bob-anatomy-kind") || "";
+    const header = row.querySelector(".cm-strong, :scope > strong, :scope > p > strong");
     const headerStyle = header ? getComputedStyle(header) : null;
     const boxW = parseFloat(pseudo.width) || 0;
     const boxH = parseFloat(pseudo.height) || 0;
-    const fontSize = parseFloat(getComputedStyle(row).fontSize) || 16;
+    const fontSize = parseFloat(getComputedStyle(marker || row).fontSize) || 16;
     const mask = pseudo.webkitMaskImage || pseudo.maskImage || pseudo.mask;
-    const parseGeometry = (image, width, height, em) => {
-      if (!image || image === "none" || !width || !height || !em) return null;
-      const match = String(image).match(/url\(["']?(.*?)["']?\)/);
-      if (!match) return null;
-      let svgText = match[1];
-      try {
-        if (svgText.includes("%3C")) svgText = decodeURIComponent(svgText);
-      } catch (_) { return null; }
-      const start = svgText.indexOf("<svg");
-      if (start < 0) return null;
-      const doc = new DOMParser().parseFromString(svgText.slice(start), "image/svg+xml");
-      if (doc.querySelector("parsererror")) return null;
-      const svg = doc.querySelector("svg");
-      if (!svg) return null;
-      const viewBox = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
-      const stroke = parseFloat(svg.getAttribute("stroke-width"));
-      if (viewBox.length !== 4 || !(viewBox[2] > 0) || !(viewBox[3] > 0) || !(stroke > 0)) return null;
-      const scale = Math.min(width / viewBox[2], height / viewBox[3]);
-      return {
-        viewBox: viewBox.join(" "),
-        stroke,
-        renderedStrokeEm: stroke * scale / em,
-      };
-    };
-    const box = parseGeometry(mask, boxW, boxH, fontSize);
-    const hidden = bullet
-      ? (bulletStyle.opacity === "0" || bulletStyle.color === "rgba(0, 0, 0, 0)")
-      : (listMarker.color === "rgba(0, 0, 0, 0)");
+    const label = row.querySelector(":scope .bob-dep-label");
+    const labelEmoji = label ? label.querySelector(".bob-link-label-emoji") : null;
+    const sourceEmoji = row.querySelector('span[data-bob-anatomy-source-emoji="true"]');
+    // Own visible text: nested lists excluded, display:none spans skipped.
+    let visible = "";
+    if (isLive) visible = row.innerText || "";
+    else {
+      for (const child of row.childNodes) {
+        if (child.nodeType === 3) visible += child.nodeValue;
+        else if (child.nodeType === 1 && !/^(UL|OL)$/.test(child.tagName)
+          && getComputedStyle(child).display !== "none") visible += child.innerText || "";
+      }
+    }
+    const opacity = parseFloat(pseudo.opacity);
+    let ownText = "";
+    if (isLive) ownText = row.textContent || "";
+    else {
+      for (const child of row.childNodes) {
+        if (child.nodeType === 3) ownText += child.nodeValue;
+        else if (child.nodeType === 1 && !/^(UL|OL)$/.test(child.tagName)) ownText += child.textContent || "";
+      }
+    }
     return {
       role,
       kind,
       origin: row.getAttribute("data-bob-anatomy-origin") || "",
       state: row.getAttribute("data-bob-anatomy-owner-state") || "",
       count: row.getAttribute("data-bob-anatomy-count") || "",
-      depth: row.getAttribute("data-bob-anatomy-depth") || "",
-      text: activeText,
-      containsSourceEmoji: /[❌🗓🛠🥀📬]/u.test(activeText),
-      emojiDisplay: emoji ? getComputedStyle(emoji).display : "",
-      bulletHidden: hidden,
-      mask,
+      text: ownText.slice(0, 120),
+      visible: visible.slice(0, 200),
+      containsSourceEmoji: /[❌🗓🛠🥀📬⛓🪢🔗🧱🚧🧩✉]/u.test(visible),
+      emojiDisplay: sourceEmoji ? getComputedStyle(sourceEmoji).display : "",
+      labelEmojiDisplay: labelEmoji ? getComputedStyle(labelEmoji).display : "",
+      dot: dotVisible(bullet, isLive ? null : row),
+      mask: mask && mask !== "none" ? mask : "",
       boxW,
       boxH,
       fontSize,
-      expectedSlot: fontSize * 0.95,
-      geometry: box,
+      geometry: parseGeometry(mask, boxW, boxH, fontSize),
       ink: pseudo.backgroundColor,
-      opacity: parseFloat(pseudo.opacity),
+      opacity,
+      contrast: mask && mask !== "none" ? contrast(pseudo.backgroundColor, opacity) : 0,
       headerWeight: headerStyle ? headerStyle.fontWeight : "",
-      headerColor: headerStyle ? headerStyle.color : "",
       folded: row.classList.contains("is-collapsed")
         || Boolean(row.querySelector(".cm-fold-indicator.is-collapsed")),
       after: getComputedStyle(row, "::after").content,
+      marker: rect(marker || bullet),
+      label: rect(label),
+      widget: rect(row.querySelector(".bob-dep-row")),
+      chipped: Boolean(row.querySelector(".bob-dep-row") || row.classList.contains("bob-dep-row")),
     };
   });
-  const findTextRow = (needle) => {
-    const candidates = [...root.querySelectorAll(isLive ? ".cm-line" : ".markdown-preview-view li")];
-    return candidates.find((row) => (row.textContent || "").includes(needle)) || null;
-  };
+  const rows = lists.filter((row) => row.role);
+  const findTextRow = (needle) => lists.find((row) => row.text.includes(needle)) || null;
   const note = findTextRow("Ordinary note stays dotted");
-  const noteMarker = note && (isLive
-    ? note.querySelector(".cm-formatting-list .list-bullet")
-    : note.querySelector(":scope > .list-bullet"));
-  const noteMarkerStyle = noteMarker ? getComputedStyle(noteMarker) : null;
-  const nativeMarker = note ? getComputedStyle(note, "::marker") : null;
   const req = root.querySelector('[data-bob-req="true"]');
   const drawer = root.querySelector('[data-bob-drawer="true"]');
   let diamond = null;
@@ -153,33 +256,14 @@ function pageRows() {
     const height = parseFloat(style.height) || 0;
     const size = parseFloat(getComputedStyle(target).fontSize) || 16;
     const image = style.webkitMaskImage || style.maskImage || style.mask;
-    const match = String(image || "").match(/url\(["']?(.*?)["']?\)/);
-    if (match && width && height) {
-      let svgText = match[1];
-      try { if (svgText.includes("%3C")) svgText = decodeURIComponent(svgText); } catch (_) {}
-      const start = svgText.indexOf("<svg");
-      if (start >= 0) {
-        const doc = new DOMParser().parseFromString(svgText.slice(start), "image/svg+xml");
-        const svg = doc.querySelector("svg");
-        if (svg) {
-          const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
-          const stroke = parseFloat(svg.getAttribute("stroke-width"));
-          if (vb.length === 4 && stroke > 0) {
-            diamond = {
-              renderedStrokeEm: stroke * Math.min(width / vb[2], height / vb[3]) / size,
-            };
-          }
-        }
-      }
-    }
+    diamond = parseGeometry(image, width, height, size);
   }
   return {
     rows,
+    lists: lists.map((row) => ({ text: row.text.slice(0, 60), role: row.role, dot: row.dot })),
     live: isLive,
     activeMode,
-    noteVisible: noteMarkerStyle
-      ? noteMarkerStyle.opacity !== "0" && noteMarkerStyle.color !== "rgba(0, 0, 0, 0)"
-      : Boolean(nativeMarker && nativeMarker.color !== "rgba(0, 0, 0, 0)"),
+    noteVisible: Boolean(note && note.dot),
     req: Boolean(req),
     drawer: Boolean(drawer),
     diamond,
@@ -207,11 +291,20 @@ async function toggleReadingFold(client, kind) {
   await pause(450);
 }
 
-async function captureShot(client, args, entry) {
+async function captureShot(client, args, name, clipToView) {
   if (!args || !args.report) return null;
-  const filename = path.join(path.dirname(path.resolve(args.report)), "anatomy-" + entry.theme + "-" + entry.mode + ".png");
+  const filename = path.join(path.dirname(path.resolve(args.report)), name + ".png");
   fs.mkdirSync(path.dirname(filename), { recursive: true });
-  const shot = await client.call("Page.captureScreenshot", { format: "png" });
+  const params = { format: "png" };
+  if (clipToView) {
+    const clip = await evaluate(client, () => {
+      const el = window.app.workspace.activeLeaf.view.containerEl;
+      const box = el.getBoundingClientRect();
+      return { x: box.left, y: box.top, width: box.width, height: box.height };
+    });
+    if (clip && clip.width > 0 && clip.height > 0) params.clip = { ...clip, scale: 1 };
+  }
+  const shot = await client.call("Page.captureScreenshot", params);
   const bytes = Buffer.from(shot.data, "base64");
   fs.writeFileSync(filename, bytes);
   assert.ok(bytes.length > 800, "screenshot is empty");
@@ -219,29 +312,28 @@ async function captureShot(client, args, entry) {
   return filename;
 }
 
-async function run(client, entry, { setDoc, setMode, waitFor, args }) {
-  await client.call("Emulation.setDeviceMetricsOverride", {
-    width: 1280, height: 1050, deviceScaleFactor: 1, mobile: false,
-  });
-  await client.evaluate("(async () => { const file = window.app.vault.getAbstractFileByPath('task-reqs-fixture.md'); if (!file) return { ok: false }; const leaf = window.app.workspace.getLeaf(false); await leaf.openFile(file, { state: { mode: 'source', source: false } }); window.app.workspace.setActiveLeaf(leaf, { focus: true }); const view = leaf.view; if (view && view.editor && view.editor.focus) view.editor.focus(); return { ok: !!(view && view.editor) }; })()");
-  await pause(400);
-  await evaluate(client, async ({ theme }) => {
+async function prepare(client, entry, { setDoc, setMode }, source, gate, caret) {
+  await evaluate(client, async ({ theme, gate: wantGate }) => {
+    const file = window.app.vault.getAbstractFileByPath("task-reqs-fixture.md");
+    const leaf = window.app.workspace.getLeaf(false);
+    await leaf.openFile(file, { state: { mode: "source", source: false } });
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
     document.body.classList.toggle("theme-dark", theme === "dark");
     document.body.classList.toggle("theme-light", theme === "light");
-    const view = window.app.workspace.activeLeaf.view;
+    const view = leaf.view;
     await view.setState({ ...view.getState(), mode: "source", source: false }, { history: false });
     const plugin = window.app.plugins.plugins["bob-ledger-tools"];
     if (!plugin || typeof plugin.toggleTaskAnatomyMarks !== "function") {
       throw new Error("bob-ledger-tools anatomy marks did not load");
     }
-    if (plugin.taskAnatomyMarksEnabled === false) await plugin.toggleTaskAnatomyMarks();
+    if ((plugin.taskAnatomyMarksEnabled !== false) !== wantGate) await plugin.toggleTaskAnatomyMarks();
     if (plugin.taskReqMarksEnabled === false) plugin.toggleTaskReqMarks();
     if (plugin.taskDrawerMarksEnabled === false) plugin.toggleTaskDrawerMarks();
-  }, entry);
+    if (view.editor && view.editor.focus) view.editor.focus();
+  }, { theme: entry.theme, gate });
   await setMode(client, false, true);
   await pause(300);
-  const scheduleLine = SOURCE.split("\n").findIndex((line) => line.includes("SCHEDULE LOG"));
-  await setDoc(client, SOURCE, [2, 0]);
+  await setDoc(client, source, caret || [0, 0]);
   if (entry.mode === "reading") {
     await evaluate(client, async () => {
       const view = window.app.workspace.activeLeaf.view;
@@ -249,12 +341,41 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
       await view.setState({ ...view.getState(), mode: "preview" }, { history: false });
     });
   }
+}
+
+const KIND_ORIGIN = {
+  "depends-on": "authored",
+  links: "authored",
+  blocks: "generated",
+  "linked-from": "generated",
+  moved: "frozen",
+  subprojects: "legacy",
+};
+
+function assertSlotGlyph(row, diamond, label) {
+  assert.equal(row.dot, false, label + " native dot is hidden");
+  assert.ok(row.geometry && row.geometry.viewBox === "0 0 16 16", label + " SVG uses the 16×16 family");
+  assert.equal(row.geometry.stroke, 1.75, label + " SVG stroke width");
+  assert.ok(Math.abs(row.boxW - row.fontSize * 0.95) < 0.6, label + " glyph sits in the 0.95em slot");
+  const strokeDelta = Math.abs(row.geometry.renderedStrokeEm - diamond.renderedStrokeEm) / diamond.renderedStrokeEm;
+  assert.ok(strokeDelta <= 0.05, label + " glyph stroke is within 5% of the diamond");
+}
+
+async function run(client, entry, { setDoc, setMode, waitFor, args }) {
+  await client.call("Emulation.setDeviceMetricsOverride", {
+    width: 1280, height: 1050, deviceScaleFactor: 1, mobile: false,
+  });
+  await prepare(client, entry, { setDoc, setMode }, SOURCE, true);
+  const scheduleLine = SOURCE.split("\n").findIndex((line) => line.includes("SCHEDULE LOG"));
+  const movedLine = SOURCE.split("\n").findIndex((line) => line.includes("MOVED:"));
   await waitFor(client, "(" + pageRows.toString() + ")()", (state) =>
     state && state.rows && state.rows.filter((row) => row.role === "log-header").length === 6
-      && state.rows.filter((row) => row.role === "log-entry").length === 7,
-  "all log rows annotated", 12000);
+      && state.rows.filter((row) => row.role === "log-entry").length === 7
+      && state.rows.filter((row) => row.role === "link").length === 6
+      && state.rows.filter((row) => row.role === "wire").length === 1,
+  "all managed rows annotated", 12000);
   await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
-  await pause(200);
+  await pause(400);
   const state = await evaluate(client, pageRows);
   const evidence = {
     theme: entry.theme,
@@ -263,25 +384,33 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
     activeMode: state.activeMode,
     bodyGate: state.bodyGate,
     rows: state.rows.map((row) => ({
-      role: row.role, kind: row.kind, state: row.state, count: row.count,
-      bulletHidden: row.bulletHidden, containsSourceEmoji: row.containsSourceEmoji,
-      emojiDisplay: row.emojiDisplay, mask: row.mask, boxW: row.boxW, boxH: row.boxH,
-      expectedSlot: row.expectedSlot, geometry: row.geometry, ink: row.ink,
-      opacity: row.opacity, headerWeight: row.headerWeight, folded: row.folded, after: row.after,
+      role: row.role, kind: row.kind, origin: row.origin, state: row.state, count: row.count,
+      dot: row.dot, visible: row.visible, containsSourceEmoji: row.containsSourceEmoji,
+      emojiDisplay: row.emojiDisplay, labelEmojiDisplay: row.labelEmojiDisplay,
+      boxW: row.boxW, fontSize: row.fontSize, geometry: row.geometry, ink: row.ink,
+      opacity: row.opacity, contrast: row.contrast, headerWeight: row.headerWeight,
+      folded: row.folded, after: row.after, chipped: row.chipped,
     })),
+    lists: state.lists,
     noteVisible: state.noteVisible,
     req: state.req,
     drawer: state.drawer,
     diamond: state.diamond,
   };
   try {
-    await captureShot(client, args, entry);
+    await captureShot(client, args, "anatomy-" + entry.theme + "-" + entry.mode, false);
     assert.equal(state.bodyGate, true);
     assert.equal(state.live, entry.mode === "live");
     assert.equal(state.noteVisible, true, "authored note bullets keep their native dot");
     assert.equal(state.req, true, "the existing requirement mark remains present");
     assert.equal(state.drawer, true, "the existing drawer tray remains present");
     assert.ok(state.diamond && state.diamond.renderedStrokeEm > 0, "diamond stroke is available");
+    const dotted = state.lists.filter((row) => row.dot).map((row) => row.text);
+    assert.ok(dotted.some((text) => text.includes("Ordinary note stays dotted")), "loose note keeps its dot");
+    assert.ok(dotted.some((text) => text.includes("Requirement note stays dotted")), "req note keeps its dot");
+    assert.ok(dotted.some((text) => text.includes("Drawer note stays dotted")), "drawer note keeps its dot");
+    assert.ok(state.lists.filter((row) => row.role).every((row) => !row.dot), "no managed row wears the default dot");
+
     const byKey = new Map(state.rows.map((row) => [row.role + "/" + row.kind + "/" + row.state, row]));
     const expectedHeaders = [
       ["schedule", "open", "2"],
@@ -295,12 +424,7 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
       const row = byKey.get("log-header/" + kind + "/" + ownerState);
       assert.ok(row, "missing " + kind + " log header for " + ownerState);
       assert.equal(row.count, count, kind + " direct folded-entry count");
-      assert.ok(row.bulletHidden, kind + " header native dot is hidden");
-      assert.ok(row.geometry && row.geometry.viewBox === "0 0 16 16", kind + " SVG uses the 16×16 family");
-      assert.equal(row.geometry.stroke, 1.75, kind + " SVG stroke width");
-      const strokeDelta = Math.abs(row.geometry.renderedStrokeEm - state.diamond.renderedStrokeEm)
-        / state.diamond.renderedStrokeEm;
-      assert.ok(strokeDelta <= 0.05, kind + " glyph stroke is within 5% of the diamond");
+      assertSlotGlyph(row, state.diamond, kind + " header");
       if (ownerState === "open") {
         assert.ok(row.headerWeight === "600" || row.headerWeight === "bold", kind + " label is semibold");
         assert.equal(row.containsSourceEmoji, false, kind + " leading emoji is hidden at rest");
@@ -311,36 +435,55 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
     }
     const entries = state.rows.filter((row) => row.role === "log-entry");
     assert.equal(entries.length, 7);
-    assert.ok(entries.every((row) => row.bulletHidden), "every log entry hides the native dot");
+    assert.ok(entries.every((row) => !row.dot), "every log entry hides the native dot");
     assert.ok(entries.every((row) => row.geometry && row.geometry.stroke === 1.75), "every log entry uses the shared tick family");
-    assert.ok(
-      state.rows.filter((row) => row.role === "link" || row.role === "wire").length >= 7,
-      "link and Gmail wire rows receive role attributes",
-    );
-    assert.ok(
-      state.rows.filter((row) => row.role === "link" || row.role === "wire").every((row) => !row.bulletHidden),
-      "link and wire appearance is unchanged in this phase",
-    );
-    const openHeader = state.rows.find((row) => row.role === "log-header" && row.kind === "schedule" && row.state === "open");
-    const openEntry = entries.find((row) => row.state === "open");
-    assert.ok(openHeader.opacity > openEntry.opacity, "log header ink outranks the faint timeline tick");
+
+    for (const [kind, origin] of Object.entries(KIND_ORIGIN)) {
+      const row = byKey.get("link/" + kind + "/open");
+      assert.ok(row, "missing " + kind + " link row");
+      assert.equal(row.origin, origin, kind + " origin");
+      assertSlotGlyph(row, state.diamond, kind + " link");
+      assert.equal(row.containsSourceEmoji, false, kind + " link emoji is hidden at rest: " + row.visible);
+      if (row.labelEmojiDisplay) assert.equal(row.labelEmojiDisplay, "none", kind + " chip label emoji is hidden");
+    }
+    const wire = state.rows.find((row) => row.role === "wire");
+    assertSlotGlyph(wire, state.diamond, "wire");
+    assert.equal(wire.containsSourceEmoji, false, "wire alias envelope emoji is hidden at rest");
+    assert.match(wire.visible, /Mail thread/, "wire alias text stays readable");
+
+    // Hierarchy = actionability, by computed ink contrast against the pane.
+    const tier = (predicate, label) => {
+      const row = state.rows.find((candidate) => candidate.state === "open" && predicate(candidate));
+      assert.ok(row && row.contrast > 1, label + " tier ink is measurable");
+      return row.contrast;
+    };
+    const ladder = [
+      ["link-authored", tier((row) => row.role === "link" && row.origin === "authored", "link-authored")],
+      ["log-header", tier((row) => row.role === "log-header", "log-header")],
+      ["link-generated", tier((row) => row.role === "link" && row.origin === "generated", "link-generated")],
+      ["link-frozen", tier((row) => row.role === "link" && row.origin === "frozen", "link-frozen")],
+      ["log-entry", tier((row) => row.role === "log-entry", "log-entry")],
+    ];
+    evidence.ladder = ladder;
+    for (let index = 1; index < ladder.length; index += 1) {
+      assert.ok(ladder[index - 1][1] > ladder[index][1], ladder[index - 1][0] + " outranks " + ladder[index][0] + " by ink contrast");
+    }
 
     if (entry.mode === "live") {
       const sourceLine = SOURCE.split("\n")[scheduleLine];
       assert.match(sourceLine, /🗓️ \*\*SCHEDULE LOG\*\*/, "source keeps the log emoji and bold delimiters");
-      await evaluate(client, (line) => {
-        const view = window.app.workspace.activeLeaf.view;
-        view.editor.setCursor({ line, ch: 8 });
-        view.editor.focus();
-      }, scheduleLine);
-      await pause(400);
-      const caret = await evaluate(client, pageRows);
-      const caretHeader = caret.rows.find((row) => row.role === "log-header" && row.kind === "schedule" && row.state === "open");
-      assert.ok(caretHeader && caretHeader.containsSourceEmoji, "caret line restores its leading emoji");
-      assert.equal(caretHeader.bulletHidden, false, "caret line restores the native marker");
-    }
-
-    if (entry.mode === "live") {
+      for (const [line, role, kind] of [[scheduleLine, "log-header", "schedule"], [movedLine, "link", "moved"]]) {
+        await evaluate(client, (target) => {
+          const view = window.app.workspace.activeLeaf.view;
+          view.editor.setCursor({ line: target, ch: 8 });
+          view.editor.focus();
+        }, line);
+        await pause(400);
+        const caret = await evaluate(client, pageRows);
+        const row = caret.rows.find((candidate) => candidate.role === role && candidate.kind === kind && candidate.state === "open");
+        assert.ok(row && row.containsSourceEmoji, kind + " caret line restores its leading emoji");
+        assert.equal(row.dot, true, kind + " caret line restores the native marker");
+      }
       await evaluate(client, (line) => {
         const view = window.app.workspace.activeLeaf.view;
         view.editor.setCursor({ line, ch: 8 });
@@ -375,13 +518,30 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
     const off = await evaluate(client, pageRows);
     assert.equal(off.bodyGate, false, "toggle-off removes the body gate");
     assert.equal(off.rows.length, 0, "toggle-off removes every anatomy row attribute");
-    const restoredEmoji = await evaluate(client, () => {
+    const managed = ["SCHEDULE LOG", "MOVED:", "Sub-projects:", "Mail thread"];
+    for (const needle of managed) {
+      const row = off.lists.find((candidate) => candidate.text.includes(needle));
+      assert.ok(row && row.dot, needle + " row wears the native dot with the toggle off");
+    }
+    const restored = await evaluate(client, () => {
       const root = window.app.workspace.activeLeaf.view.contentEl;
-      const target = [...root.querySelectorAll(".cm-line, .markdown-preview-view li")]
-        .find((row) => (row.textContent || "").includes("SCHEDULE LOG"));
-      return Boolean(target && target.textContent.includes("🗓️"));
+      const rows = [...root.querySelectorAll(".cm-line, .markdown-preview-view li")];
+      const own = (needle) => {
+        const row = rows.find((candidate) => (candidate.textContent || "").includes(needle));
+        return row ? row.innerText || "" : "";
+      };
+      const label = root.querySelector(".bob-link-label-emoji");
+      return {
+        schedule: own("SCHEDULE LOG").includes("🗓"),
+        moved: own("MOVED:").includes("🧱"),
+        wire: own("Mail thread").includes("✉"),
+        label: label ? getComputedStyle(label).display !== "none" : null,
+      };
     });
-    assert.equal(restoredEmoji, true, "toggle-off restores raw header emoji");
+    assert.equal(restored.schedule, true, "toggle-off restores raw header emoji");
+    assert.equal(restored.moved, true, "toggle-off restores raw link-line emoji");
+    assert.equal(restored.wire, true, "toggle-off restores the wire envelope emoji");
+    if (restored.label !== null) assert.equal(restored.label, true, "toggle-off restores the chip label emoji");
     const afterOff = await evaluate(client, async () => {
       const view = window.app.workspace.activeLeaf.view;
       return window.app.vault.read(view.file);
@@ -390,7 +550,7 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
     await evaluate(client, async () => {
       await window.app.plugins.plugins["bob-ledger-tools"].toggleTaskAnatomyMarks();
     });
-    await waitFor(client, "(" + pageRows.toString() + ")().rows.length", (length) => length >= 13, "toggle-on reannotates rows", 8000);
+    await waitFor(client, "(" + pageRows.toString() + ")().rows.length", (length) => length >= 20, "toggle-on reannotates rows", 8000);
     return JSON.stringify(evidence);
   } catch (error) {
     error.message = (error.message || String(error)) + "\nTask anatomy diagnostics: " + JSON.stringify(evidence);
@@ -398,4 +558,143 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
   }
 }
 
-module.exports = { CASES, SOURCE, pageRows, run };
+async function seedScreenshotTargets(client) {
+  await evaluate(client, async ({ targetPath, text }) => {
+    const vault = window.app.vault;
+    if (!vault.getAbstractFileByPath("done")) await vault.createFolder("done");
+    const existing = vault.getAbstractFileByPath(targetPath);
+    if (existing) await vault.modify(existing, text);
+    else await vault.create(targetPath, text);
+  }, { targetPath: SCREENSHOT_TARGETS_PATH, text: SCREENSHOT_TARGETS });
+  await pause(600);
+}
+
+// The screenshot task, gate off (before) and on (after). Returns the
+// evidence for one gate state and captures its screenshot.
+async function screenshotState(client, entry, deps, gate) {
+  const { waitFor, args } = deps;
+  // The caret rests on the trailing blank line so no row reveals source.
+  await prepare(client, entry, deps, SCREENSHOT_SOURCE, gate, [SCREENSHOT_SOURCE.split("\n").length - 1, 0]);
+  await waitFor(client, "(" + pageRows.toString() + ")()", (state) => {
+    if (!state || !state.lists) return false;
+    if (gate) {
+      return state.rows.filter((row) => row.role === "log-entry").length === 6
+        && state.rows.some((row) => row.role === "link" && row.kind === "linked-from");
+    }
+    return state.lists.filter((row) => row.text.includes("SCHEDULE LOG")).length === 1;
+  }, "screenshot task rendered (gate " + (gate ? "on" : "off") + ")", 12000);
+  if (entry.mode === "live") {
+    await waitFor(client, "Boolean(window.app.workspace.activeLeaf.view.contentEl.querySelector('.bob-relation-row'))",
+      Boolean, "LINKED FROM relation chips", 12000);
+  }
+  await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+  await pause(500);
+  const state = await evaluate(client, pageRows);
+  const geometry = entry.mode === "live" ? await evaluate(client, relationLineGeometry) : null;
+  const shot = await captureShot(
+    client, args,
+    "anatomy-screenshot-task-" + entry.theme + "-" + entry.mode + "-" + (gate ? "after" : "before"),
+    true,
+  );
+  return { state, shot, geometry };
+}
+
+// In-page: the relation line's list marker and chip label boxes.
+function relationLineGeometry() {
+  const line = [...window.app.workspace.activeLeaf.view.contentEl.querySelectorAll(".cm-line")]
+    .find((row) => row.querySelector(".bob-relation-row"));
+  if (!line) return null;
+  const marker = line.querySelector(".cm-formatting-list");
+  const label = line.querySelector(".bob-dep-label");
+  if (!marker || !label) return null;
+  const m = marker.getBoundingClientRect();
+  const l = label.getBoundingClientRect();
+  return { markerTop: m.top, markerBottom: m.bottom, labelTop: l.top, labelBottom: l.bottom };
+}
+
+async function runScreenshot(client, entry, deps) {
+  await client.call("Emulation.setDeviceMetricsOverride", {
+    width: 1280, height: 900, deviceScaleFactor: 2, mobile: false,
+  });
+  await seedScreenshotTargets(client);
+  const evidence = { theme: entry.theme, mode: entry.mode };
+  try {
+    const before = await screenshotState(client, entry, deps, false);
+    const after = await screenshotState(client, entry, deps, true);
+    evidence.before = { lists: before.state.lists, shot: before.shot };
+    evidence.after = {
+      lists: after.state.lists,
+      rows: after.state.rows.map((row) => ({
+        role: row.role, kind: row.kind, dot: row.dot, visible: row.visible,
+        marker: row.marker, label: row.label, labelEmojiDisplay: row.labelEmojiDisplay,
+        emojiDisplay: row.emojiDisplay, chipped: row.chipped,
+      })),
+      shot: after.shot,
+    };
+    const findRow = (state, needle) => state.lists.find((row) => row.text.includes(needle));
+
+    // Gate on: only the two notes wear the default dot.
+    const dotted = after.state.lists.filter((row) => row.dot).map((row) => row.text);
+    assert.equal(dotted.length, SCREENSHOT_DOTTED.length, "exactly the notes are dotted: " + JSON.stringify(dotted));
+    for (const needle of SCREENSHOT_DOTTED) {
+      assert.ok(dotted.some((text) => text.includes(needle)), needle + " keeps its dot");
+    }
+    assert.equal(after.state.req, true, "the requirement diamond is unchanged");
+    assert.equal(after.state.drawer, true, "the Notes tray is unchanged");
+    assert.ok(after.state.diamond && after.state.diamond.renderedStrokeEm > 0, "diamond geometry is intact");
+    const linked = after.state.rows.find((row) => row.role === "link" && row.kind === "linked-from");
+    assert.ok(linked, "LINKED FROM is a link row");
+    assert.equal(linked.dot, false, "no default dot on LINKED FROM");
+    assert.ok(linked.mask.includes("M12 4 4 12"), "LINKED FROM wears the incoming ↙ arrow");
+    assert.equal(linked.containsSourceEmoji, false, "no duplicate 🪢 on LINKED FROM: " + linked.visible);
+    for (const kind of ["schedule", "rotten"]) {
+      const header = after.state.rows.find((row) => row.role === "log-header" && row.kind === kind);
+      assert.ok(header && !header.dot, kind + " header has no default dot");
+      assert.equal(header.containsSourceEmoji, false, kind + " header shows its glyph, not its emoji");
+    }
+    assert.equal(after.state.rows.filter((row) => row.role === "log-entry" && !row.dot).length, 6, "no log row is dotted");
+    if (entry.mode === "live") {
+      assert.ok(linked.chipped, "LINKED FROM renders its relation chips");
+      assert.match(linked.visible, /linked from/, "the quiet label reads `linked from`");
+      assert.equal(linked.labelEmojiDisplay, "none", "the chip label emoji yields to the glyph");
+      const markerMid = (linked.marker.top + linked.marker.bottom) / 2;
+      assert.ok(
+        linked.label && linked.label.top <= markerMid && linked.label.bottom >= markerMid,
+        "the ↙ glyph and the `linked from` label share one line",
+      );
+    } else if (linked.chipped) {
+      assert.equal(linked.labelEmojiDisplay, "none", "Reading chip label emoji yields to the glyph");
+    }
+
+    // Gate off: native dots and emoji return, and the orphan dot stays gone.
+    const offLinked = findRow(before.state, "inked from") || findRow(before.state, "LINKED FROM");
+    assert.ok(offLinked && offLinked.dot, "gate off: LINKED FROM wears its native dot");
+    assert.equal(before.state.rows.length, 0, "gate off: no anatomy attributes");
+    if (entry.mode === "live") {
+      const geometry = before.geometry;
+      evidence.gateOffGeometry = geometry;
+      assert.ok(geometry, "gate off: the relation widget renders");
+      const mid = (geometry.markerTop + geometry.markerBottom) / 2;
+      assert.ok(geometry.labelTop <= mid && geometry.labelBottom >= mid, "gate off: the label shares the marker's line (no orphan dot)");
+    }
+    return JSON.stringify(evidence);
+  } catch (error) {
+    error.message = (error.message || String(error)) + "\nScreenshot task diagnostics: " + JSON.stringify(evidence);
+    throw error;
+  } finally {
+    await client.call("Emulation.setDeviceMetricsOverride", {
+      width: 1280, height: 1050, deviceScaleFactor: 1, mobile: false,
+    }).catch(() => null);
+  }
+}
+
+module.exports = {
+  CASES,
+  SCREENSHOT_CASES,
+  SCREENSHOT_SOURCE,
+  SCREENSHOT_TASK,
+  SOURCE,
+  pageRows,
+  run,
+  runScreenshot,
+};

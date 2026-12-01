@@ -169,6 +169,8 @@ class BobLedgerToolsBlocksRenderMixin {
         label.style.display = "none";
         label.setAttribute("data-bob-blocks-hidden", "1");
       }
+      // The same quiet label Live Preview draws (`🧱 blocks`).
+      dependencyReadingInsertLabel(li, doc, String(model.label || "🧱 blocks"), "bob-dep-label bob-blocks-label");
       li.classList.add("bob-dep-row", "bob-blocks-row");
       if (model.moved) li.classList.add("bob-moved-row");
       if (model.frozen) li.classList.add("is-frozen");

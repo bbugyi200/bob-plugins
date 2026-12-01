@@ -27752,7 +27752,7 @@ function buildBlocksChipElement(doc, model, options) {
     const label = doc.createElement("span");
     label.setAttribute("class", "bob-dep-label bob-blocks-label");
     label.setAttribute("aria-hidden", "true");
-    label.appendChild(doc.createTextNode(String(model.label || "🧱 blocks")));
+    dependencyChipLabelFill(doc, label, String(model.label || "🧱 blocks"));
     row.appendChild(label);
     for (const chip of Array.isArray(model.chips) ? model.chips : []) {
       if (chip && chip.isMovedTarget) {
@@ -38497,7 +38497,7 @@ function buildRelationChipElement(doc, model, options) {
     const label = doc.createElement("span");
     label.setAttribute("class", "bob-dep-label bob-relation-label");
     label.setAttribute("aria-hidden", "true");
-    label.appendChild(doc.createTextNode(String(model.label || "🪢 relations")));
+    dependencyChipLabelFill(doc, label, String(model.label || "🪢 relations"));
     row.appendChild(label);
     const buildChipEl = (chip) => {
       const el = doc.createElement("span");
@@ -40317,6 +40317,85 @@ function dependencyChipBoxFill(box, chip, renderFn, doc) {
   }
 }
 
+// Managed link-line chip labels (`⛓ depends on`, `🧱 blocks`, `🪢 linked
+// from`) carry their identity emoji in `.bob-link-label-emoji`, so task
+// anatomy marks can hide it once the row's slot glyph names the kind
+// (docs/task-anatomy.md "One identity per row"). The label's text content
+// is unchanged. Never throws.
+const BOB_LINK_LABEL_EMOJI_RE = /^((?:⛓|🔗|🪢|🧱|🚧|🧩)️?[ \t]+)([\s\S]*)$/u;
+
+function dependencyChipLabelFill(doc, label, text) {
+  const value = String(text == null ? "" : text);
+  try {
+    if (!doc || !label) return label;
+    const match = BOB_LINK_LABEL_EMOJI_RE.exec(value);
+    if (!match) {
+      label.appendChild(doc.createTextNode(value));
+      return label;
+    }
+    const emoji = doc.createElement("span");
+    emoji.setAttribute("class", "bob-link-label-emoji");
+    emoji.appendChild(doc.createTextNode(match[1]));
+    label.appendChild(emoji);
+    label.appendChild(doc.createTextNode(match[2]));
+    return label;
+  } catch (error) {
+    try {
+      label.textContent = value;
+    } catch (inner) {
+      // Best-effort only.
+    }
+    return label;
+  }
+}
+
+// Reading view gives a chip-decorated managed link row the same quiet
+// label Live Preview draws, placed after the native list chrome. A task
+// anatomy emoji wrapper left by an earlier post-processor is unwrapped so
+// the caller's chrome blanking sees the raw emoji text. Idempotent; never
+// throws.
+function dependencyReadingInsertLabel(li, doc, text, className) {
+  try {
+    if (!li || !doc) return null;
+    const children = Array.from(li.childNodes || []);
+    for (const child of children) {
+      try {
+        if (!child || child.nodeType !== 1 || typeof child.getAttribute !== "function") continue;
+        if (child.getAttribute("data-bob-anatomy-source-emoji") === "true") {
+          while (child.firstChild) li.insertBefore(child.firstChild, child);
+          li.removeChild(child);
+          continue;
+        }
+        const classes = String(child.getAttribute("class") || "").split(/\s+/);
+        if (classes.includes("bob-dep-label")) return child;
+      } catch (error) {
+        continue;
+      }
+    }
+    const label = doc.createElement("span");
+    label.setAttribute("class", className || "bob-dep-label");
+    label.setAttribute("aria-hidden", "true");
+    dependencyChipLabelFill(doc, label, text);
+    let anchor = null;
+    for (const child of Array.from(li.childNodes || [])) {
+      if (!child || child.nodeType !== 1) {
+        anchor = child;
+        break;
+      }
+      const tag = String(child.tagName || child.nodeName || "").toUpperCase();
+      const classes = typeof child.getAttribute === "function" ? String(child.getAttribute("class") || "") : "";
+      if (tag === "INPUT" || /(?:^|\s)(?:list-bullet|list-collapse-indicator)(?:\s|$)/.test(classes)) continue;
+      anchor = child;
+      break;
+    }
+    if (anchor && typeof li.insertBefore === "function") li.insertBefore(label, anchor);
+    else li.appendChild(label);
+    return label;
+  } catch (error) {
+    return null;
+  }
+}
+
 // Dependency chips: Live Preview row element. `model` is
 // `dependencyChipModel(...)`; `options` carries `{ sourcePath,
 // interactive, onOpen(linktext, event, chip), onRemove(chip, event),
@@ -40338,7 +40417,7 @@ function buildDependencyChipElement(doc, model, options) {
     const label = doc.createElement("span");
     label.setAttribute("class", "bob-dep-label");
     label.setAttribute("aria-hidden", "true");
-    label.appendChild(doc.createTextNode("⛓ depends on"));
+    dependencyChipLabelFill(doc, label, "⛓ depends on");
     row.appendChild(label);
     for (const chip of chips) {
       try {
@@ -156600,10 +156679,10 @@ try {
   // Test exports are best-effort.
 }
 // ---- src/264-plugin-task-anatomy-marks.js ----
-// --- Task anatomy marks: role attributes and log marks --------------------
-// The taskAnatomyForest is the one row-role authority. This phase paints
-// managed log headers and entries; link and wire rows receive attributes for
-// the next phase but keep their current appearance here.
+// --- Task anatomy marks: role attributes, log, link, and wire marks -------
+// The taskAnatomyForest is the one row-role authority. Managed log headers
+// and entries, managed link lines, and Gmail wires wear a slot glyph; note,
+// checklist, subtask, req, and drawer rows are never painted here.
 
 const TASK_ANATOMY_MARK_ROLES = new Set(["link", "wire", "log-header", "log-entry"]);
 const TASK_ANATOMY_MARK_ATTRS = Object.freeze([
@@ -156621,24 +156700,67 @@ const TASK_ANATOMY_LOG_EMOJI = Object.freeze({
   rotten: "🥀",
   reopen: "📬",
 });
+// One identity per row: the leading emoji each slot glyph translates. The
+// match includes an optional VS16 and the whitespace after it.
+const TASK_ANATOMY_IDENTITY_EMOJI = Object.freeze({
+  "log-header": Object.freeze({
+    cancel: /^❌\uFE0F?[ \t]+/u,
+    schedule: /^🗓\uFE0F?[ \t]+/u,
+    work: /^🛠\uFE0F?[ \t]+/u,
+    rotten: /^🥀\uFE0F?[ \t]+/u,
+    reopen: /^📬\uFE0F?[ \t]+/u,
+  }),
+  link: Object.freeze({
+    "depends-on": /^(?:⛓|🔗)\uFE0F?[ \t]+/u,
+    links: /^(?:🪢|🔗)\uFE0F?[ \t]+/u,
+    "linked-from": /^(?:🪢|🔗)\uFE0F?[ \t]+/u,
+    blocks: /^(?:🧱|🚧)\uFE0F?[ \t]+/u,
+    moved: /^🧱\uFE0F?[ \t]+/u,
+    subprojects: /^🧩\uFE0F?[ \t]+/u,
+  }),
+  wire: /^✉\uFE0F?[ \t]+/u,
+});
 const TASK_ANATOMY_READING_EMOJI_ATTR = "data-bob-anatomy-source-emoji";
 
-function taskAnatomyLogEmojiRange(line, kind) {
+function taskAnatomyIdentityEmojiPattern(role, kind) {
   try {
-    const text = String(line == null ? "" : line);
-    const emoji = TASK_ANATOMY_LOG_EMOJI[kind];
-    if (!emoji) return null;
-    const marker = text.match(/^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)(.*)$/);
-    if (!marker || !marker[2].startsWith(emoji)) return null;
-    const afterEmoji = marker[2].slice(emoji.length);
-    if (!/^[ \t]/.test(afterEmoji)) return null;
-    return {
-      from: marker[1].length,
-      to: marker[1].length + emoji.length + 1,
-    };
+    const entry = TASK_ANATOMY_IDENTITY_EMOJI[role];
+    if (!entry) return null;
+    if (entry instanceof RegExp) return entry;
+    return entry[kind] || null;
   } catch (error) {
     return null;
   }
+}
+
+// Source range (line-relative) of a row's leading identity emoji: after
+// the list marker for log headers and link lines, and at the start of the
+// wikilink alias for a Gmail wire (`[[mail/…|✉️ …]]`).
+function taskAnatomyEmojiRange(line, role, kind) {
+  try {
+    const pattern = taskAnatomyIdentityEmojiPattern(role, kind);
+    if (!pattern) return null;
+    const text = String(line == null ? "" : line);
+    const marker = text.match(/^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)(.*)$/);
+    if (!marker) return null;
+    let offset = marker[1].length;
+    let body = marker[2];
+    if (role === "wire") {
+      const link = /^\[\[[^\[\]|\r\n]*\|/.exec(body);
+      if (!link) return null;
+      offset += link[0].length;
+      body = body.slice(link[0].length);
+    }
+    const match = pattern.exec(body);
+    if (!match) return null;
+    return { from: offset, to: offset + match[0].length };
+  } catch (error) {
+    return null;
+  }
+}
+
+function taskAnatomyLogEmojiRange(line, kind) {
+  return taskAnatomyEmojiRange(line, "log-header", kind);
 }
 
 function taskAnatomyDirectLogCounts(rows) {
@@ -156659,6 +156781,40 @@ function taskAnatomyDirectLogCounts(rows) {
     return counts;
   }
   return counts;
+}
+
+// One mark model per CodeMirror document version. Documents are immutable,
+// so a selection-only update reuses it without re-serialising the note:
+// marked rows sorted by line (binary-searched per visible range) and the
+// direct log-entry counts.
+const TASK_ANATOMY_MARK_DOC_MODELS = new WeakMap();
+
+function taskAnatomyMarkModelForDoc(doc) {
+  try {
+    if (!doc || typeof doc !== "object") return null;
+    const cached = TASK_ANATOMY_MARK_DOC_MODELS.get(doc);
+    if (cached) return cached;
+    const rows = taskAnatomyForestForDoc(doc);
+    const marked = rows
+      .filter((row) => row && TASK_ANATOMY_MARK_ROLES.has(row.role))
+      .sort((a, b) => a.lineIndex - b.lineIndex);
+    const model = { rows, marked, counts: taskAnatomyDirectLogCounts(rows) };
+    TASK_ANATOMY_MARK_DOC_MODELS.set(doc, model);
+    return model;
+  } catch (error) {
+    return null;
+  }
+}
+
+function taskAnatomyFirstMarkedAtOrAfter(marked, lineIndex) {
+  let low = 0;
+  let high = marked.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (marked[mid].lineIndex < lineIndex) low = mid + 1;
+    else high = mid;
+  }
+  return low;
 }
 
 class BobLedgerToolsTaskAnatomyMarksMixin {
@@ -156755,35 +156911,66 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
   createTaskAnatomyMarkExtension() {
     try {
       if (!this.taskAnatomyMarksAvailable() || !ViewPlugin || typeof ViewPlugin.fromClass !== "function"
-        || !Prec || typeof Prec.highest !== "function") return null;
+        || !Prec || typeof Prec.highest !== "function" || typeof Prec.lowest !== "function") return null;
       const plugin = this;
-      const AnatomyMarkPlugin = class {
+      const makeClass = (build) => class {
         constructor(view) {
           this.view = view;
-          this.decorations = plugin.buildTaskAnatomyDecorations(view);
+          this.revealKey = plugin.taskAnatomyRevealKey(view && view.state);
+          this.decorations = build(view);
         }
         update(update) {
           try {
-            if (plugin.taskAnatomyMarkShouldRebuild(update)) {
-              this.decorations = plugin.buildTaskAnatomyDecorations(update.view);
+            const key = plugin.taskAnatomyRevealKey(update && update.state);
+            if (plugin.taskAnatomyMarkShouldRebuild(update, key !== this.revealKey)) {
+              this.decorations = build(update.view);
             }
+            this.revealKey = key;
           } catch (error) {
             // Keep the last valid decoration set if a refresh fails.
           }
         }
       };
-      return Prec.highest(ViewPlugin.fromClass(AnatomyMarkPlugin, {
-        decorations: (value) => value.decorations,
-      }));
+      // Line attributes and log-header emoji win over everything else.
+      const marks = Prec.highest(ViewPlugin.fromClass(
+        makeClass((view) => plugin.buildTaskAnatomyDecorations(view)),
+        { decorations: (value) => value.decorations },
+      ));
+      // Link and wire emoji hiding sits at the lowest precedence: a chip
+      // widget replacing the same line range wins, and the raw-row emoji
+      // hides only where no widget owns the row.
+      const emoji = Prec.lowest(ViewPlugin.fromClass(
+        makeClass((view) => plugin.buildTaskAnatomyEmojiDecorations(view)),
+        { decorations: (value) => value.decorations },
+      ));
+      return [marks, emoji];
     } catch (error) {
       return null;
     }
   }
 
-  taskAnatomyMarkShouldRebuild(update) {
+  // Lines any selection range touches. Replace ranges depend on it, so a
+  // cursor move inside one line never rebuilds them.
+  taskAnatomyRevealKey(state) {
+    try {
+      const doc = state && state.doc;
+      const ranges = state && state.selection && state.selection.ranges;
+      if (!doc || !ranges || typeof doc.lineAt !== "function") return "";
+      const parts = [];
+      for (const range of ranges) {
+        parts.push(doc.lineAt(range.from).number + ":" + doc.lineAt(range.to).number);
+      }
+      return parts.join(",");
+    } catch (error) {
+      return "";
+    }
+  }
+
+  taskAnatomyMarkShouldRebuild(update, revealChanged) {
     try {
       if (!update || typeof update !== "object") return false;
-      if (update.docChanged || update.viewportChanged || update.selectionSet) return true;
+      if (update.docChanged || update.viewportChanged) return true;
+      if (update.selectionSet && revealChanged !== false) return true;
       const refresh = typeof ensureTaskTagMarksRefresh === "function" ? ensureTaskTagMarksRefresh() : null;
       for (const transaction of update.transactions || []) {
         const rawEffects = transaction && transaction.effects;
@@ -156826,7 +157013,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
       const ranges = view && view.state && view.state.selection && view.state.selection.ranges;
       if (!ranges) return false;
       for (const range of ranges) {
-        if (range && range.head >= line.from && range.head <= line.to) return true;
+        if (range && range.from <= line.to && range.to >= line.from) return true;
       }
       return false;
     } catch (error) {
@@ -156834,62 +157021,88 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     }
   }
 
+  // Visible anatomy rows of the active Live Preview file, or null when
+  // marks are off, the view is not Live Preview, or the note is archived.
+  taskAnatomyVisibleRows(view) {
+    if (!this.taskAnatomyMarksActive || !this.taskAnatomyMarksEnabled || !view || !view.state || !view.state.doc
+      || !editorInfoField || !editorLivePreviewField) return null;
+    let live = false;
+    let info = null;
+    try {
+      live = view.state.field(editorLivePreviewField) === true;
+      info = view.state.field(editorInfoField);
+    } catch (error) {
+      return null;
+    }
+    const path = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
+    const archived = path === "done" || path.startsWith("done/");
+    const doc = view.state.doc;
+    if (!live || !path || archived || !doc || typeof doc.lineAt !== "function" || typeof doc.line !== "function") return null;
+    const model = taskAnatomyMarkModelForDoc(doc);
+    if (!model || !model.marked.length) return null;
+    const visible = [];
+    const seen = new Set();
+    const docLength = typeof doc.length === "number" ? doc.length : 0;
+    for (const range of view.visibleRanges || []) {
+      try {
+        if (!range || typeof range.from !== "number") continue;
+        const from = Math.max(0, Math.min(range.from, docLength));
+        const to = Math.max(from, Math.min(typeof range.to === "number" ? range.to : docLength, docLength));
+        const firstLine = doc.lineAt(from).number - 1;
+        const lastLine = doc.lineAt(to).number - 1;
+        for (let index = taskAnatomyFirstMarkedAtOrAfter(model.marked, firstLine);
+          index < model.marked.length && model.marked[index].lineIndex <= lastLine; index += 1) {
+          const row = model.marked[index];
+          if (seen.has(row.lineIndex)) continue;
+          seen.add(row.lineIndex);
+          visible.push({ row, line: doc.line(row.lineIndex + 1) });
+        }
+      } catch (error) {
+        continue;
+      }
+    }
+    return { model, visible };
+  }
+
   buildTaskAnatomyDecorations(view) {
     try {
-      if (!this.taskAnatomyMarksActive || !this.taskAnatomyMarksEnabled || !view || !view.state || !view.state.doc
-        || !Decoration || !RangeSetBuilder || !editorInfoField || !editorLivePreviewField) {
-        return Decoration && Decoration.none ? Decoration.none : null;
-      }
-      let live = false;
-      let info = null;
-      try {
-        live = view.state.field(editorLivePreviewField) === true;
-        info = view.state.field(editorInfoField);
-      } catch (error) {
-        return Decoration.none;
-      }
-      const path = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
-      const archived = path === "done" || path.startsWith("done/");
-      const doc = view.state.doc;
-      if (!live || !path || archived || !doc || typeof doc.lineAt !== "function") return Decoration.none;
-      const rows = taskAnatomyForestForDoc(doc);
-      if (!rows.length) return Decoration.none;
-      const byLine = new Map(rows.map((row) => [row.lineIndex, row]));
-      const counts = this.taskAnatomyBuildCounts(rows);
+      if (!Decoration || !RangeSetBuilder) return null;
+      const model = this.taskAnatomyVisibleRows(view);
+      if (!model) return Decoration.none;
+      const counts = model.model.counts;
       const builder = new RangeSetBuilder();
-      const seen = new Set();
-      const docLength = typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      for (const range of view.visibleRanges || []) {
+      for (const { row, line } of model.visible) {
         try {
-          if (!range || typeof range.from !== "number") continue;
-          let pos = Math.max(0, range.from);
-          const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            const line = doc.lineAt(pos);
-            if (!line || typeof line.text !== "string") break;
-            const lineIndex = line.number - 1;
-            const row = byLine.get(lineIndex);
-            if (row && TASK_ANATOMY_MARK_ROLES.has(row.role) && !seen.has(row.lineIndex)) {
-              seen.add(row.lineIndex);
-              builder.add(line.from, line.from, Decoration.line({
-                attributes: this.taskAnatomyMarkAttributes(row, counts.get(row.lineIndex)),
-              }));
-              if (row.role === "log-header" && !this.taskAnatomyCaretOnLine(view, line)) {
-                const emoji = taskAnatomyLogEmojiRange(line.text, row.kind);
-                if (emoji) {
-                  builder.add(
-                    line.from + emoji.from,
-                    line.from + emoji.to,
-                    Decoration.replace({}),
-                  );
-                }
-              }
-            }
-            if (line.to >= end || line.to < pos) break;
-            pos = line.to + 1;
+          builder.add(line.from, line.from, Decoration.line({
+            attributes: this.taskAnatomyMarkAttributes(row, counts.get(row.lineIndex)),
+          }));
+          if (row.role === "log-header" && !this.taskAnatomyCaretOnLine(view, line)) {
+            const emoji = taskAnatomyEmojiRange(line.text, row.role, row.kind);
+            if (emoji) builder.add(line.from + emoji.from, line.from + emoji.to, Decoration.replace({}));
           }
+        } catch (error) {
+          continue;
+        }
+      }
+      return builder.finish();
+    } catch (error) {
+      try { return Decoration.none; } catch (inner) { return null; }
+    }
+  }
+
+  // Link-line and wire emoji, hidden at rest. Lowest precedence: a chip
+  // widget that replaces the row from the same position wins.
+  buildTaskAnatomyEmojiDecorations(view) {
+    try {
+      if (!Decoration || !RangeSetBuilder) return null;
+      const model = this.taskAnatomyVisibleRows(view);
+      if (!model) return Decoration.none;
+      const builder = new RangeSetBuilder();
+      for (const { row, line } of model.visible) {
+        try {
+          if ((row.role !== "link" && row.role !== "wire") || this.taskAnatomyCaretOnLine(view, line)) continue;
+          const emoji = taskAnatomyEmojiRange(line.text, row.role, row.kind);
+          if (emoji) builder.add(line.from + emoji.from, line.from + emoji.to, Decoration.replace({}));
         } catch (error) {
           continue;
         }
@@ -156976,29 +157189,43 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     }
   }
 
-  taskAnatomyWrapRenderedEmoji(li, kind) {
+  // Reading view: the first own text of the row (direct text children of
+  // the li; for a wire, the text of its first direct link) starts with the
+  // identity emoji. Wrap it in a span the gate hides. Chip-decorated rows
+  // keep their chrome blank, so there is nothing to wrap there.
+  taskAnatomyWrapRenderedEmoji(li, row) {
     try {
-      const emoji = TASK_ANATOMY_LOG_EMOJI[kind];
-      if (!emoji || !li || typeof li.querySelector !== "function") return;
-      if (li.querySelector("span[" + TASK_ANATOMY_READING_EMOJI_ATTR + "=\"true\"]")) return;
+      const pattern = row && taskAnatomyIdentityEmojiPattern(row.role, row.kind);
+      if (!pattern || !li || typeof li.querySelector !== "function") return;
+      if (li.querySelector(":scope > span[" + TASK_ANATOMY_READING_EMOJI_ATTR + "=\"true\"], :scope > a > span["
+        + TASK_ANATOMY_READING_EMOJI_ATTR + "=\"true\"], :scope > p > span[" + TASK_ANATOMY_READING_EMOJI_ATTR + "=\"true\"]")) return;
+      const doc = li.ownerDocument;
+      if (!doc) return;
       const paragraph = li.querySelector(":scope > p");
-      if (!paragraph || !paragraph.ownerDocument) return;
-      const doc = paragraph.ownerDocument;
-      const walker = doc.createTreeWalker(paragraph, 4);
-      let node = walker.nextNode();
-      while (node) {
-        const text = String(node.nodeValue || "");
-        const suffix = text.slice(emoji.length);
-        if (text.startsWith(emoji) && /^[ \t]/.test(suffix)) {
-          const leading = node.splitText(emoji.length + 1);
-          const span = doc.createElement("span");
-          span.setAttribute(TASK_ANATOMY_READING_EMOJI_ATTR, "true");
-          node.parentNode.insertBefore(span, node);
-          span.appendChild(node);
-          if (!leading) return;
+      let host = paragraph || li;
+      if (row.role === "wire") {
+        host = [...host.childNodes].find((node) => node.nodeType === 1
+          && String(node.tagName || "").toUpperCase() === "A") || null;
+        if (!host) return;
+      }
+      for (const node of [...host.childNodes]) {
+        if (node.nodeType === 1) {
+          const tag = String(node.tagName || "").toUpperCase();
+          const classes = String(node.getAttribute && node.getAttribute("class") || "");
+          if (tag === "INPUT" || /(?:^|\s)(?:list-bullet|list-collapse-indicator|collapse-indicator)(?:\s|$)/.test(classes)) continue;
           return;
         }
-        node = walker.nextNode();
+        if (node.nodeType !== 3) continue;
+        const text = String(node.nodeValue || "");
+        if (!text.trim()) continue;
+        const match = pattern.exec(text);
+        if (!match) return;
+        node.splitText(match[0].length);
+        const span = doc.createElement("span");
+        span.setAttribute(TASK_ANATOMY_READING_EMOJI_ATTR, "true");
+        node.parentNode.insertBefore(span, node);
+        span.appendChild(node);
+        return;
       }
     } catch (error) {
       // One unwrappable row never breaks Reading view.
@@ -157008,7 +157235,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
   taskAnatomyApplyRenderedRow(li, row, count) {
     const attrs = this.taskAnatomyMarkAttributes(row, count);
     for (const [name, value] of Object.entries(attrs)) this.taskAnatomySetAttr(li, name, value);
-    if (row.role === "log-header") this.taskAnatomyWrapRenderedEmoji(li, row.kind);
+    if (row.role === "log-header" || row.role === "link" || row.role === "wire") this.taskAnatomyWrapRenderedEmoji(li, row);
   }
 
   renderTaskAnatomyIn(root, ctx) {
@@ -157073,21 +157300,6 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
       // Detached or partially rendered panes are best-effort.
     }
   }
-}
-
-try {
-  if (module.exports && module.exports.helpers) {
-    Object.assign(module.exports.helpers, {
-      TASK_ANATOMY_MARK_ROLES,
-      TASK_ANATOMY_MARK_ATTRS,
-      TASK_ANATOMY_LOG_EMOJI,
-      taskAnatomyLogEmojiRange,
-      taskAnatomyDirectLogCounts,
-      BobLedgerToolsTaskAnatomyMarksMixin,
-    });
-  }
-} catch (error) {
-  // Test exports are best-effort.
 }
 // ---- src/264b-plugin-no-reply-pills.js ----
 // --- No-reply pill: Live Preview and reading view --------------------------
@@ -185691,6 +185903,8 @@ class BobLedgerToolsDependencyRenderMixin {
           } catch (error) {
             // A visible label never breaks the row.
           }
+          // The same quiet label Live Preview draws (`⛓ depends on`).
+          dependencyReadingInsertLabel(li, docNode, "⛓ depends on", "bob-dep-label");
           const readingActions = [];
           for (const anchor of links) {
             try {
@@ -186607,6 +186821,8 @@ class BobLedgerToolsBlocksRenderMixin {
         label.style.display = "none";
         label.setAttribute("data-bob-blocks-hidden", "1");
       }
+      // The same quiet label Live Preview draws (`🧱 blocks`).
+      dependencyReadingInsertLabel(li, doc, String(model.label || "🧱 blocks"), "bob-dep-label bob-blocks-label");
       li.classList.add("bob-dep-row", "bob-blocks-row");
       if (model.moved) li.classList.add("bob-moved-row");
       if (model.frozen) li.classList.add("is-frozen");
@@ -187167,6 +187383,8 @@ class BobLedgerToolsRelationRenderMixin {
           // Best-effort.
         }
       }
+      // The same quiet label Live Preview draws (`🪢 linked from`).
+      dependencyReadingInsertLabel(li, doc, String(model.label || "🪢 relations"), "bob-dep-label bob-relation-label");
       const groups = relationChipGroups(model);
       const rowClasses = ["bob-dep-row", "bob-relation-row"];
       if (model.direction === "from") rowClasses.push("is-incoming");
@@ -227762,7 +227980,7 @@ try {
   // Test exports are best-effort.
 }
 // ---- src/351a-exports-task-anatomy.js ----
-// Task anatomy forest helpers, exported beside the task-req surface.
+// Task anatomy forest and mark helpers, exported beside the task-req surface.
 try {
   if (module.exports && module.exports.helpers) {
     Object.assign(module.exports.helpers, {
@@ -227771,9 +227989,16 @@ try {
       TASK_ANATOMY_MARK_ROLES,
       TASK_ANATOMY_MARK_ATTRS,
       TASK_ANATOMY_LOG_EMOJI,
+      TASK_ANATOMY_IDENTITY_EMOJI,
+      taskAnatomyIdentityEmojiPattern,
+      taskAnatomyEmojiRange,
       taskAnatomyLogEmojiRange,
       taskAnatomyDirectLogCounts,
+      taskAnatomyMarkModelForDoc,
       BobLedgerToolsTaskAnatomyMarksMixin,
+      BOB_LINK_LABEL_EMOJI_RE,
+      dependencyChipLabelFill,
+      dependencyReadingInsertLabel,
     });
   }
 } catch (error) {

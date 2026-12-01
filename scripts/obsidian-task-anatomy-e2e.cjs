@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Real-Obsidian CDP verification of task anatomy log marks in an owned
-// scratch vault/profile. Never opens the live vault.
+// Real-Obsidian CDP verification of task anatomy marks (log, link, and wire
+// glyphs, the relation wrap fix, and the reference screenshot task) in an
+// owned scratch vault/profile. Never opens the live vault.
 "use strict";
 
 const base = require("./obsidian-task-reqs-e2e.cjs");
@@ -8,7 +9,7 @@ const look = require("./obsidian-task-anatomy-look-e2e.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const GROUPS = ["look"];
+const GROUPS = ["look", "screenshot"];
 const HELP = [
   "Usage: node scripts/obsidian-task-anatomy-e2e.cjs [OPTIONS]",
   "",
@@ -26,12 +27,19 @@ function selfTest() {
   const parsed = base.parseArgs(["--self-test", "--only", "look"]);
   if (!parsed.selfTest || parsed.only !== "look") throw new Error("argument parsing failed");
   if (look.CASES.length !== 4) throw new Error("look matrix must cover light/dark and live/reading");
+  if (look.SCREENSHOT_CASES.length !== 4) throw new Error("screenshot matrix must cover light/dark and live/reading");
   if (!look.SOURCE.includes("**REOPEN LOG**") || !look.SOURCE.includes("✉️ Mail thread")) {
     throw new Error("all-roles fixture lacks a managed log or Gmail wire row");
   }
+  for (const label of ["DEPENDS ON:", "LINKS:", "BLOCKS:", "LINKED FROM:", "MOVED:", "Sub-projects:"]) {
+    if (!look.SOURCE.includes("**" + label + "**")) throw new Error("all-roles fixture lacks the " + label + " link row");
+  }
+  if (!look.SCREENSHOT_SOURCE.includes("^ranked-task-links") || look.SCREENSHOT_TASK.length !== 14) {
+    throw new Error("screenshot fixture is not the reference task verbatim");
+  }
   const source = fs.readFileSync(__filename, "utf8");
   const lookSource = fs.readFileSync(path.join(__dirname, "obsidian-task-anatomy-look-e2e.cjs"), "utf8");
-  for (const token of ["Page.captureScreenshot", "toggleTaskAnatomyMarks", "runE2e", "task anatomy"]) {
+  for (const token of ["Page.captureScreenshot", "toggleTaskAnatomyMarks", "runE2e", "task anatomy", "runScreenshot", "before", "after"]) {
     if (!source.includes(token) && !lookSource.includes(token)) throw new Error("e2e is missing " + token);
   }
   console.log("offline self-test complete (not an Obsidian pass)");
@@ -48,6 +56,15 @@ async function main() {
       look: {
         cases: look.CASES,
         run: (client, entry) => look.run(client, entry, {
+          setDoc: base.setDoc,
+          setMode: base.setMode,
+          waitFor: base.waitFor,
+          args,
+        }),
+      },
+      screenshot: {
+        cases: look.SCREENSHOT_CASES,
+        run: (client, entry) => look.runScreenshot(client, entry, {
           setDoc: base.setDoc,
           setMode: base.setMode,
           waitFor: base.waitFor,

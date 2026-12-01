@@ -725,7 +725,7 @@ function buildBlocksChipElement(doc, model, options) {
     const label = doc.createElement("span");
     label.setAttribute("class", "bob-dep-label bob-blocks-label");
     label.setAttribute("aria-hidden", "true");
-    label.appendChild(doc.createTextNode(String(model.label || "🧱 blocks")));
+    dependencyChipLabelFill(doc, label, String(model.label || "🧱 blocks"));
     row.appendChild(label);
     for (const chip of Array.isArray(model.chips) ? model.chips : []) {
       if (chip && chip.isMovedTarget) {

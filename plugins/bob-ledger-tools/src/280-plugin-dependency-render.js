@@ -110,6 +110,8 @@ class BobLedgerToolsDependencyRenderMixin {
           } catch (error) {
             // A visible label never breaks the row.
           }
+          // The same quiet label Live Preview draws (`⛓ depends on`).
+          dependencyReadingInsertLabel(li, docNode, "⛓ depends on", "bob-dep-label");
           const readingActions = [];
           for (const anchor of links) {
             try {

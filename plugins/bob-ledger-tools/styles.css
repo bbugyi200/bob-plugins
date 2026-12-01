@@ -1565,6 +1565,15 @@ body.bob-fresh-marks .markdown-source-view.is-live-preview .dataview.inline-fiel
   flex-basis: 100%;
 }
 
+/* A Live Preview chip row shares its list marker's first line. Its entries
+   take whole flex lines, so an unbounded row grows to the full line width,
+   no longer fits beside the marker, and wraps below a stranded bullet.
+   Bound the row to the width left after the marker; `.cm-line` itself stays
+   `display: block` for CodeMirror's cursor geometry. Always on. */
+.cm-line .bob-dep-row {
+  max-width: calc(100% - 1.5em);
+}
+
 .bob-relation-group {
   display: contents;
 }
@@ -8588,6 +8597,12 @@ body.bob-task-drawer-marks .markdown-preview-view li[data-bob-drawer="true"] {
 body.bob-task-drawer-marks .markdown-preview-view li[data-bob-drawer="true"]::marker {
   color: transparent;
 }
+/* Reading view also draws the native dot as `li > .list-bullet`; the tray
+   owns the slot, so that dot never shows through it. */
+body.bob-task-drawer-marks .markdown-preview-view li[data-bob-drawer="true"] > .list-bullet {
+  color: transparent;
+  opacity: 0;
+}
 body.bob-task-drawer-marks .markdown-preview-view li[data-bob-drawer="true"]::before {
   content: "";
   position: absolute;
@@ -8652,9 +8667,12 @@ body.bob-task-drawer-marks .markdown-preview-view li[data-bob-drawer="true"].is-
   }
 }
 
-/* Task anatomy marks (bob-task-anatomy-render-v1): managed log headers and
-   entries own a quiet mark in the native list-marker slot. Link and wire rows
-   are annotated by the same forest but receive their glyphs in the next phase. */
+/* Task anatomy marks (bob-task-anatomy-render-v1, docs/task-anatomy.md):
+   managed log headers and entries, managed link lines, and Gmail wires own
+   a quiet stroke glyph in the native list-marker slot. Only note bullets keep
+   Obsidian's dot. Identity is shape; ink tiers are defined once below and
+   follow actionability: link-authored > log-header > link-generated >
+   link-frozen > log-entry. Glyphs are monochrome and never owner-hued. */
 body.bob-task-anatomy-marks {
   --bob-anatomy-glyph-cancel: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='5.9'/%3E%3Cpath d='M3.83 3.83l8.34 8.34'/%3E%3C/svg%3E");
   --bob-anatomy-glyph-schedule: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.2h11v9.3h-11zM2.5 7.3h11M5.3 2.2v3M10.7 2.2v3'/%3E%3C/svg%3E");
@@ -8662,12 +8680,28 @@ body.bob-task-anatomy-marks {
   --bob-anatomy-glyph-rotten: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 13.8V7.2 M8 7.2C8 4.2 10.5 2.4 13.5 2.4c0 3.2-2.1 5.6-5.5 5.6 M8 8.8C5.4 8.8 3.2 7.2 2.5 4.8c2.4 0 4.5 1.2 5.5 4'/%3E%3C/svg%3E");
   --bob-anatomy-glyph-reopen: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.2 5.5A5.6 5.6 0 1 1 2.7 9.8 M3.2 2.3v3.4h3.4'/%3E%3C/svg%3E");
   --bob-anatomy-glyph-entry: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 4.6v6.8'/%3E%3C/svg%3E");
+  --bob-anatomy-glyph-depends-on: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 9.5 9.5 6.5 M5.2 7.2 3.4 9a2.8 2.8 0 0 0 4 4l1.8-1.8 M10.8 8.8 12.6 7a2.8 2.8 0 0 0-4-4L6.8 4.8'/%3E%3C/svg%3E");
+  --bob-anatomy-glyph-links: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12 12 4 M6.2 4H12v5.8'/%3E%3C/svg%3E");
+  --bob-anatomy-glyph-linked-from: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4 4 12 M4 6.2V12h5.8'/%3E%3C/svg%3E");
+  --bob-anatomy-glyph-blocks: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4h12v8H2Z M2 8h12 M6 4v4 M10 8v4'/%3E%3C/svg%3E");
+  --bob-anatomy-glyph-moved: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 11.5V8a3 3 0 0 1 3-3h7 M10.2 2.3 13 5l-2.8 2.7'/%3E%3C/svg%3E");
+  --bob-anatomy-glyph-subprojects: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 2.5v9h4.7 M3.5 5.5h4.7 M12.4 5.5a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0 M12.4 11.5a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0'/%3E%3C/svg%3E");
+  --bob-anatomy-glyph-wire: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4h12v8H2Z M2.3 4.3 8 8.7l5.7-4.4'/%3E%3C/svg%3E");
+  --bob-anatomy-ink-link-authored: var(--text-muted);
   --bob-anatomy-ink-log-header: var(--text-muted);
+  --bob-anatomy-ink-link-generated: var(--text-muted);
+  --bob-anatomy-ink-link-frozen: var(--text-faint);
   --bob-anatomy-ink-log-entry: var(--text-faint);
+  --bob-anatomy-opacity-link-authored: 1;
   --bob-anatomy-opacity-log-header: 0.9;
+  --bob-anatomy-opacity-link-generated: 0.76;
+  --bob-anatomy-opacity-link-frozen: 0.9;
   --bob-anatomy-opacity-log-entry: 0.72;
 }
 
+body.bob-task-anatomy-marks [data-bob-anatomy-role] {
+  --bob-anatomy-owner-fade: 1;
+}
 body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"] {
   --bob-anatomy-ink: var(--bob-anatomy-ink-log-header);
   --bob-anatomy-opacity: var(--bob-anatomy-opacity-log-header);
@@ -8692,25 +8726,55 @@ body.bob-task-anatomy-marks [data-bob-anatomy-role="log-entry"] {
   --bob-anatomy-ink: var(--bob-anatomy-ink-log-entry);
   --bob-anatomy-opacity: var(--bob-anatomy-opacity-log-entry);
 }
-body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"][data-bob-anatomy-owner-state="done"],
-body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"][data-bob-anatomy-owner-state="cancelled"],
-body.bob-task-anatomy-marks [data-bob-anatomy-role="log-entry"][data-bob-anatomy-owner-state="done"],
-body.bob-task-anatomy-marks [data-bob-anatomy-role="log-entry"][data-bob-anatomy-owner-state="cancelled"] {
+body.bob-task-anatomy-marks [data-bob-anatomy-role="link"],
+body.bob-task-anatomy-marks [data-bob-anatomy-role="wire"] {
+  --bob-anatomy-ink: var(--bob-anatomy-ink-link-authored);
+  --bob-anatomy-opacity: var(--bob-anatomy-opacity-link-authored);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="link"][data-bob-anatomy-origin="generated"] {
+  --bob-anatomy-ink: var(--bob-anatomy-ink-link-generated);
+  --bob-anatomy-opacity: var(--bob-anatomy-opacity-link-generated);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="link"]:is([data-bob-anatomy-origin="frozen"], [data-bob-anatomy-origin="legacy"]) {
+  --bob-anatomy-ink: var(--bob-anatomy-ink-link-frozen);
+  --bob-anatomy-opacity: var(--bob-anatomy-opacity-link-frozen);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="link"][data-bob-anatomy-kind="depends-on"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-depends-on);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="link"][data-bob-anatomy-kind="links"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-links);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="link"][data-bob-anatomy-kind="linked-from"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-linked-from);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="link"][data-bob-anatomy-kind="blocks"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-blocks);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="link"][data-bob-anatomy-kind="moved"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-moved);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="link"][data-bob-anatomy-kind="subprojects"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-subprojects);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="wire"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-wire);
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role]:is([data-bob-anatomy-owner-state="done"], [data-bob-anatomy-owner-state="cancelled"]) {
   --bob-anatomy-owner-fade: 0.58;
 }
 
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"] .cm-formatting-list,
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"] .cm-formatting-list {
+/* Live Preview: the native marker stays in the slot (caret reveal, folding)
+   but goes transparent; the glyph is the marker's ::before. */
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role] .cm-formatting-list {
   position: relative;
   color: transparent;
 }
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"] .cm-formatting-list .list-bullet,
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"] .cm-formatting-list .list-bullet {
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role] .cm-formatting-list .list-bullet {
   color: transparent;
   opacity: 0;
 }
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"] .cm-formatting-list::before,
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"] .cm-formatting-list::before {
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role] .cm-formatting-list::before {
   content: "";
   position: absolute;
   inset-inline-start: -0.05em;
@@ -8719,20 +8783,16 @@ body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"] .cm-form
   height: 0.95em;
   transform: translateY(-50%);
   background-color: var(--bob-anatomy-ink);
-  opacity: var(--bob-anatomy-opacity);
+  opacity: calc(var(--bob-anatomy-opacity) * var(--bob-anatomy-owner-fade));
   -webkit-mask: var(--bob-anatomy-mask) center / contain no-repeat;
   mask: var(--bob-anatomy-mask) center / contain no-repeat;
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role]:is([data-bob-anatomy-owner-state="done"], [data-bob-anatomy-owner-state="cancelled"]) .cm-formatting-list::before {
+  filter: grayscale(1);
 }
 body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"] .cm-strong {
   color: var(--text-muted);
   font-weight: 600;
-}
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"][data-bob-anatomy-owner-state="done"] .cm-formatting-list::before,
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"][data-bob-anatomy-owner-state="cancelled"] .cm-formatting-list::before,
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"][data-bob-anatomy-owner-state="done"] .cm-formatting-list::before,
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"][data-bob-anatomy-owner-state="cancelled"] .cm-formatting-list::before {
-  filter: grayscale(1);
-  opacity: 0.58;
 }
 body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"]:has(.cm-fold-indicator.is-collapsed)::after,
 body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"].is-collapsed::after {
@@ -8742,35 +8802,36 @@ body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"].is-coll
   font-variant-numeric: tabular-nums;
   font-weight: 400;
 }
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"]:is(.cm-active, .cm-activeLine) .cm-formatting-list,
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"]:is(.cm-active, .cm-activeLine) .cm-formatting-list {
+/* The caret line keeps Obsidian's native source-marker reveal. */
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role]:is(.cm-active, .cm-activeLine) .cm-formatting-list {
   color: var(--text-normal);
 }
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"]:is(.cm-active, .cm-activeLine) .cm-formatting-list .list-bullet,
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"]:is(.cm-active, .cm-activeLine) .cm-formatting-list .list-bullet {
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role]:is(.cm-active, .cm-activeLine) .cm-formatting-list .list-bullet {
   color: var(--text-normal);
   opacity: 1;
 }
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"]:is(.cm-active, .cm-activeLine) .cm-formatting-list::before,
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"]:is(.cm-active, .cm-activeLine) .cm-formatting-list::before {
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role]:is(.cm-active, .cm-activeLine) .cm-formatting-list::before {
+  display: none;
+}
+/* One identity per row: the chip label's emoji yields to the slot glyph
+   (`🪢 linked from` reads `linked from`). */
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="link"] .bob-dep-label .bob-link-label-emoji,
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="link"] > .bob-dep-label .bob-link-label-emoji {
   display: none;
 }
 
-body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"],
-body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"] {
+/* Reading view: hide both native marker forms and paint the li::before. */
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role] {
   position: relative;
 }
-body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"]::marker,
-body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"]::marker {
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role]::marker {
   color: transparent;
 }
-body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"] > .list-bullet,
-body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"] > .list-bullet {
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role] > .list-bullet {
   color: transparent;
   opacity: 0;
 }
-body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"]::before,
-body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"]::before {
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role]::before {
   content: "";
   position: absolute;
   inset-inline-start: -1.05em;
@@ -8778,9 +8839,30 @@ body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log
   width: 0.95em;
   height: 0.95em;
   background-color: var(--bob-anatomy-ink);
-  opacity: var(--bob-anatomy-opacity);
+  opacity: calc(var(--bob-anatomy-opacity) * var(--bob-anatomy-owner-fade));
   -webkit-mask: var(--bob-anatomy-mask) center / contain no-repeat;
   mask: var(--bob-anatomy-mask) center / contain no-repeat;
+}
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role]:is([data-bob-anatomy-owner-state="done"], [data-bob-anatomy-owner-state="cancelled"])::before {
+  filter: grayscale(1);
+}
+/* A chip-decorated Reading row is itself the inline-flex `.bob-dep-row` at
+   0.8em, which shrinks the list indent and the glyph slot. Under the gate it
+   keeps the list's own geometry (its chips stay at 0.8em) so the glyph sits
+   in the same slot as every other row; the native bullet leaves the flex
+   flow. */
+body.bob-task-anatomy-marks .markdown-preview-view li.bob-dep-row[data-bob-anatomy-role="link"] {
+  font-size: inherit;
+  gap: 0.24em;
+}
+body.bob-task-anatomy-marks .markdown-preview-view li.bob-dep-row[data-bob-anatomy-role="link"] > :not(ul):not(ol):not(.list-bullet) {
+  font-size: 0.8em;
+}
+body.bob-task-anatomy-marks .markdown-preview-view li.bob-dep-row[data-bob-anatomy-role="link"] > .list-bullet {
+  display: none;
+}
+body.bob-task-anatomy-marks .markdown-preview-view li.bob-dep-row[data-bob-anatomy-role="link"]::before {
+  top: 0.12em;
 }
 body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"] > p:first-of-type > strong,
 body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"] > strong {
@@ -8797,27 +8879,18 @@ body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log
 body.bob-task-anatomy-marks .markdown-preview-view span[data-bob-anatomy-source-emoji="true"] {
   display: none;
 }
-body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"][data-bob-anatomy-owner-state="done"]::before,
-body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"][data-bob-anatomy-owner-state="cancelled"]::before,
-body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"][data-bob-anatomy-owner-state="done"]::before,
-body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"][data-bob-anatomy-owner-state="cancelled"]::before {
-  filter: grayscale(1);
-  opacity: 0.58;
-}
 
 @media (forced-colors: active) {
-  body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"] {
+  body.bob-task-anatomy-marks [data-bob-anatomy-role]:is([data-bob-anatomy-role="log-header"], [data-bob-anatomy-role="link"], [data-bob-anatomy-role="wire"]) {
     --bob-anatomy-ink: CanvasText !important;
     --bob-anatomy-opacity: 1 !important;
   }
-  body.bob-task-anatomy-marks [data-bob-anatomy-role="log-entry"] {
+  body.bob-task-anatomy-marks [data-bob-anatomy-role]:is([data-bob-anatomy-role="log-entry"], [data-bob-anatomy-origin="frozen"], [data-bob-anatomy-origin="legacy"]) {
     --bob-anatomy-ink: GrayText !important;
     --bob-anatomy-opacity: 1 !important;
   }
-  body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"]::before,
-  body.bob-task-anatomy-marks [data-bob-anatomy-role="log-entry"]::before,
-  body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"] .cm-formatting-list::before,
-  body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"] .cm-formatting-list::before {
+  body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role]::before,
+  body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role] .cm-formatting-list::before {
     forced-color-adjust: none;
   }
 }

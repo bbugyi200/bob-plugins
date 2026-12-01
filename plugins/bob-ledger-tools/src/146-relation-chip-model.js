@@ -626,7 +626,7 @@ function buildRelationChipElement(doc, model, options) {
     const label = doc.createElement("span");
     label.setAttribute("class", "bob-dep-label bob-relation-label");
     label.setAttribute("aria-hidden", "true");
-    label.appendChild(doc.createTextNode(String(model.label || "🪢 relations")));
+    dependencyChipLabelFill(doc, label, String(model.label || "🪢 relations"));
     row.appendChild(label);
     const buildChipEl = (chip) => {
       const el = doc.createElement("span");

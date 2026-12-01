@@ -60,6 +60,85 @@ function dependencyChipBoxFill(box, chip, renderFn, doc) {
   }
 }
 
+// Managed link-line chip labels (`⛓ depends on`, `🧱 blocks`, `🪢 linked
+// from`) carry their identity emoji in `.bob-link-label-emoji`, so task
+// anatomy marks can hide it once the row's slot glyph names the kind
+// (docs/task-anatomy.md "One identity per row"). The label's text content
+// is unchanged. Never throws.
+const BOB_LINK_LABEL_EMOJI_RE = /^((?:⛓|🔗|🪢|🧱|🚧|🧩)️?[ \t]+)([\s\S]*)$/u;
+
+function dependencyChipLabelFill(doc, label, text) {
+  const value = String(text == null ? "" : text);
+  try {
+    if (!doc || !label) return label;
+    const match = BOB_LINK_LABEL_EMOJI_RE.exec(value);
+    if (!match) {
+      label.appendChild(doc.createTextNode(value));
+      return label;
+    }
+    const emoji = doc.createElement("span");
+    emoji.setAttribute("class", "bob-link-label-emoji");
+    emoji.appendChild(doc.createTextNode(match[1]));
+    label.appendChild(emoji);
+    label.appendChild(doc.createTextNode(match[2]));
+    return label;
+  } catch (error) {
+    try {
+      label.textContent = value;
+    } catch (inner) {
+      // Best-effort only.
+    }
+    return label;
+  }
+}
+
+// Reading view gives a chip-decorated managed link row the same quiet
+// label Live Preview draws, placed after the native list chrome. A task
+// anatomy emoji wrapper left by an earlier post-processor is unwrapped so
+// the caller's chrome blanking sees the raw emoji text. Idempotent; never
+// throws.
+function dependencyReadingInsertLabel(li, doc, text, className) {
+  try {
+    if (!li || !doc) return null;
+    const children = Array.from(li.childNodes || []);
+    for (const child of children) {
+      try {
+        if (!child || child.nodeType !== 1 || typeof child.getAttribute !== "function") continue;
+        if (child.getAttribute("data-bob-anatomy-source-emoji") === "true") {
+          while (child.firstChild) li.insertBefore(child.firstChild, child);
+          li.removeChild(child);
+          continue;
+        }
+        const classes = String(child.getAttribute("class") || "").split(/\s+/);
+        if (classes.includes("bob-dep-label")) return child;
+      } catch (error) {
+        continue;
+      }
+    }
+    const label = doc.createElement("span");
+    label.setAttribute("class", className || "bob-dep-label");
+    label.setAttribute("aria-hidden", "true");
+    dependencyChipLabelFill(doc, label, text);
+    let anchor = null;
+    for (const child of Array.from(li.childNodes || [])) {
+      if (!child || child.nodeType !== 1) {
+        anchor = child;
+        break;
+      }
+      const tag = String(child.tagName || child.nodeName || "").toUpperCase();
+      const classes = typeof child.getAttribute === "function" ? String(child.getAttribute("class") || "") : "";
+      if (tag === "INPUT" || /(?:^|\s)(?:list-bullet|list-collapse-indicator)(?:\s|$)/.test(classes)) continue;
+      anchor = child;
+      break;
+    }
+    if (anchor && typeof li.insertBefore === "function") li.insertBefore(label, anchor);
+    else li.appendChild(label);
+    return label;
+  } catch (error) {
+    return null;
+  }
+}
+
 // Dependency chips: Live Preview row element. `model` is
 // `dependencyChipModel(...)`; `options` carries `{ sourcePath,
 // interactive, onOpen(linktext, event, chip), onRemove(chip, event),
@@ -81,7 +160,7 @@ function buildDependencyChipElement(doc, model, options) {
     const label = doc.createElement("span");
     label.setAttribute("class", "bob-dep-label");
     label.setAttribute("aria-hidden", "true");
-    label.appendChild(doc.createTextNode("⛓ depends on"));
+    dependencyChipLabelFill(doc, label, "⛓ depends on");
     row.appendChild(label);
     for (const chip of chips) {
       try {

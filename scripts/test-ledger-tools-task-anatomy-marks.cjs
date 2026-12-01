@@ -1,0 +1,241 @@
+// Task anatomy link and wire marks (bob-cli-sq.6 link-marks): pure helpers
+// behind the one-identity-per-row rule, the quiet chip labels, and the
+// glyph and wrap-fix stylesheet contract (docs/task-anatomy.md).
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const Module = require("node:module");
+const path = require("node:path");
+const test = require("node:test");
+
+const originalLoad = Module._load;
+Module._load = function loadWithObsidianStubs(request, parent, isMain) {
+  if (request === "obsidian") {
+    class EmptyClass {}
+    return {
+      MarkdownRenderChild: EmptyClass,
+      MarkdownView: EmptyClass,
+      Notice: EmptyClass,
+      Plugin: EmptyClass,
+      normalizePath: (value) => value,
+      parseYaml: () => ({}),
+    };
+  }
+  if (request === "@codemirror/state") {
+    return { Prec: { highest: (value) => value } };
+  }
+  if (request === "@codemirror/view") {
+    return {
+      EditorView: class EditorView {},
+      keymap: { of: (value) => value },
+    };
+  }
+  return originalLoad.call(this, request, parent, isMain);
+};
+const LedgerToolsPlugin = require("../plugins/bob-ledger-tools/main.js");
+const { helpers } = LedgerToolsPlugin;
+Module._load = originalLoad;
+
+const STYLES = fs.readFileSync(
+  path.join(__dirname, "..", "plugins", "bob-ledger-tools", "styles.css"),
+  "utf8",
+);
+
+class MiniNode {
+  constructor(tagName, nodeType = 1, nodeValue = "") {
+    this.tagName = String(tagName).toUpperCase();
+    this.nodeName = this.tagName;
+    this.nodeType = nodeType;
+    this.nodeValue = nodeValue;
+    this.attributes = {};
+    this.childNodes = [];
+    this.parentNode = null;
+  }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  getAttribute(name) { return Object.hasOwn(this.attributes, name) ? this.attributes[name] : null; }
+  appendChild(child) { return this.insertBefore(child, null); }
+  insertBefore(child, ref) {
+    if (child.parentNode) child.parentNode.removeChild(child);
+    const at = ref ? this.childNodes.indexOf(ref) : -1;
+    if (at < 0) this.childNodes.push(child);
+    else this.childNodes.splice(at, 0, child);
+    child.parentNode = this;
+    return child;
+  }
+  removeChild(child) {
+    this.childNodes = this.childNodes.filter((node) => node !== child);
+    child.parentNode = null;
+    return child;
+  }
+  get firstChild() { return this.childNodes[0] || null; }
+  get textContent() {
+    return this.nodeType === 3 ? this.nodeValue : this.childNodes.map((node) => node.textContent).join("");
+  }
+  set textContent(value) {
+    this.childNodes = [];
+    this.appendChild(new MiniNode("#text", 3, String(value)));
+  }
+}
+
+class MiniDoc {
+  createElement(tag) { return new MiniNode(tag); }
+  createTextNode(text) { return new MiniNode("#text", 3, String(text)); }
+}
+
+const byClass = (root, name) => {
+  const found = [];
+  const visit = (node) => {
+    for (const child of node.childNodes || []) {
+      if (child.nodeType === 1 && String(child.getAttribute("class") || "").split(/\s+/).includes(name)) found.push(child);
+      visit(child);
+    }
+  };
+  visit(root);
+  return found;
+};
+
+const range = (line, role, kind) => {
+  const found = helpers.taskAnatomyEmojiRange(line, role, kind);
+  return found ? line.slice(found.from, found.to) : null;
+};
+
+test("identity emoji ranges cover log headers, every link kind, and wires", () => {
+  assert.equal(range("\t- 🗓️ **SCHEDULE LOG**", "log-header", "schedule"), "🗓️ ");
+  assert.equal(range("  - ❌ **CANCEL LOG**", "log-header", "cancel"), "❌ ");
+  assert.equal(range("\t- 📬 **REOPEN LOG**", "log-header", "reopen"), "📬 ");
+  assert.equal(range("\t- 🗓 **SCHEDULE LOG**", "log-header", "schedule"), "🗓 ", "VS16 is optional");
+  assert.equal(range("\t- **ROTTEN LOG**", "log-header", "rotten"), null, "an emoji-less legacy header has nothing to hide");
+  assert.equal(range("\t- ⛓️ **DEPENDS ON:** [[#^a]]", "link", "depends-on"), "⛓️ ");
+  assert.equal(range("\t- 🪢 **LINKS:** [[#^a]]", "link", "links"), "🪢 ");
+  assert.equal(range("\t- 🔗 **LINKS TO:** [[#^a]]", "link", "links"), "🔗 ", "legacy LINKS TO glyph");
+  assert.equal(range("\t- 🪢 **LINKED FROM:** [[#^a]]", "link", "linked-from"), "🪢 ");
+  assert.equal(range("\t- 🧱 **BLOCKS:** [[#^a]]", "link", "blocks"), "🧱 ");
+  assert.equal(range("\t- 🧱 **MOVED:** [[#^a]]", "link", "moved"), "🧱 ");
+  assert.equal(range("\t- 🧩 **Sub-projects:** [[#^a]]", "link", "subprojects"), "🧩 ");
+  assert.equal(range("\t- 🧱 **LINKS:** [[#^a]]", "link", "links"), null, "a mismatched emoji is never hidden");
+  assert.equal(range("\t- **DEPENDS ON:** [[#^a]]", "link", "depends-on"), null);
+  const wire = "\t- [[mail/2026/thread|✉️ Mail thread]]";
+  const found = helpers.taskAnatomyEmojiRange(wire, "wire", "");
+  assert.deepEqual(found, { from: wire.indexOf("✉"), to: wire.indexOf("Mail") }, "wire range is the alias's leading emoji");
+  assert.equal(range("\t- [[mail/2026/thread|Mail thread]]", "wire", ""), null);
+  assert.equal(range("\t- [[mail/2026/thread]]", "wire", ""), null, "an alias-less wire has no emoji");
+  assert.equal(range("\t- ✉️ [[mail/2026/thread]]", "wire", ""), null, "only the alias is the wire's identity text");
+  assert.equal(range("plain paragraph", "link", "links"), null);
+  assert.equal(helpers.taskAnatomyEmojiRange(null, "note", null), null);
+  assert.deepEqual(
+    helpers.taskAnatomyLogEmojiRange("\t- 🛠️ **WORK LOG**", "work"),
+    helpers.taskAnatomyEmojiRange("\t- 🛠️ **WORK LOG**", "log-header", "work"),
+    "the log-header shim keeps its contract",
+  );
+});
+
+test("chip labels carry their emoji in a hideable span with unchanged text", () => {
+  const doc = new MiniDoc();
+  for (const text of ["⛓ depends on", "🧱 blocks", "🧱 was blocking", "🧱 moved", "🪢 links to", "🪢 linked from"]) {
+    const label = doc.createElement("span");
+    helpers.dependencyChipLabelFill(doc, label, text);
+    assert.equal(label.textContent, text, text + " keeps its text content");
+    const emoji = byClass(label, "bob-link-label-emoji");
+    assert.equal(emoji.length, 1, text + " wraps one emoji");
+    assert.equal(emoji[0].textContent, text.slice(0, text.indexOf(" ") + 1));
+  }
+  const plain = doc.createElement("span");
+  helpers.dependencyChipLabelFill(doc, plain, "relations");
+  assert.equal(plain.textContent, "relations");
+  assert.equal(byClass(plain, "bob-link-label-emoji").length, 0);
+});
+
+test("Live Preview chip widgets build the quiet label", () => {
+  const doc = new MiniDoc();
+  const rows = [
+    helpers.buildDependencyChipElement(doc, { chips: [], summary: "" }, {}),
+    helpers.buildBlocksChipElement(doc, { label: "🧱 blocks", chips: [] }, {}),
+    helpers.buildRelationChipElement(doc, { label: "🪢 linked from", direction: "from", chips: [], groups: { relations: { chips: [] }, mentions: { chips: [] } } }, {}),
+  ];
+  const expected = ["⛓ depends on", "🧱 blocks", "🪢 linked from"];
+  rows.forEach((row, index) => {
+    assert.ok(row, expected[index] + " row builds");
+    const label = byClass(row, "bob-dep-label")[0];
+    assert.equal(label.textContent, expected[index]);
+    assert.equal(byClass(label, "bob-link-label-emoji").length, 1);
+  });
+});
+
+test("Reading rows receive one quiet label after the native list chrome", () => {
+  const doc = new MiniDoc();
+  const li = doc.createElement("li");
+  const bullet = doc.createElement("span");
+  bullet.setAttribute("class", "list-bullet");
+  li.appendChild(bullet);
+  const wrapped = doc.createElement("span");
+  wrapped.setAttribute("data-bob-anatomy-source-emoji", "true");
+  wrapped.appendChild(doc.createTextNode("🪢 "));
+  li.appendChild(wrapped);
+  const strong = doc.createElement("strong");
+  strong.appendChild(doc.createTextNode("LINKED FROM:"));
+  li.appendChild(strong);
+  const label = helpers.dependencyReadingInsertLabel(li, doc, "🪢 linked from", "bob-dep-label bob-relation-label");
+  assert.ok(label);
+  assert.equal(li.childNodes[0], bullet, "the native bullet stays first");
+  assert.equal(li.childNodes[1], label, "the label follows the native chrome");
+  assert.equal(li.childNodes[2].nodeType, 3, "an anatomy emoji wrapper is unwrapped for chrome blanking");
+  assert.equal(li.childNodes[2].nodeValue, "🪢 ");
+  assert.equal(label.textContent, "🪢 linked from");
+  assert.equal(label.getAttribute("aria-hidden"), "true");
+  assert.equal(helpers.dependencyReadingInsertLabel(li, doc, "🪢 linked from"), label, "a second pass reuses the label");
+  assert.equal(byClass(li, "bob-dep-label").length, 1);
+  assert.equal(helpers.dependencyReadingInsertLabel(null, doc, "x"), null);
+});
+
+test("the mark model is cached per document version and keeps only marked roles", () => {
+  const text = [
+    "- [ ] #task Owner ^owner",
+    "\t- 🪢 **LINKED FROM:** [[#^other]]",
+    "\t- a note",
+    "\t- [[mail/thread|✉️ Thread]]",
+    "\t- 🗓️ **SCHEDULE LOG**",
+    "\t\t- *2026-11-26* — entry",
+  ].join("\n");
+  const doc = { toString: () => text };
+  const model = helpers.taskAnatomyMarkModelForDoc(doc);
+  assert.equal(helpers.taskAnatomyMarkModelForDoc(doc), model, "one model per document object");
+  assert.deepEqual(model.marked.map((row) => row.role), ["link", "wire", "log-header", "log-entry"]);
+  assert.ok(model.marked.every((row, index, all) => index === 0 || all[index - 1].lineIndex < row.lineIndex));
+  assert.equal(model.counts.get(model.marked[2].lineIndex), 1);
+  assert.equal(helpers.taskAnatomyMarkModelForDoc(null), null);
+});
+
+test("every link and wire glyph is in the 16×16 stroke family", () => {
+  for (const kind of ["depends-on", "links", "linked-from", "blocks", "moved", "subprojects", "wire"]) {
+    const match = STYLES.match(new RegExp("--bob-anatomy-glyph-" + kind + ": url\\(\"([^\"]+)\"\\);"));
+    assert.ok(match, kind + " glyph is declared");
+    const svg = decodeURIComponent(match[1].replace(/^data:image\/svg\+xml,/, ""));
+    assert.match(svg, /viewBox='0 0 16 16'/, kind + " viewBox");
+    assert.match(svg, /fill='none'/, kind + " fill");
+    assert.match(svg, /stroke-width='1\.75'/, kind + " stroke width");
+    assert.match(svg, /stroke-linecap='round'/, kind + " caps");
+    assert.match(svg, /stroke-linejoin='round'/, kind + " joins");
+    assert.match(
+      STYLES,
+      kind === "wire"
+        ? /\[data-bob-anatomy-role="wire"\] \{\n {2}--bob-anatomy-mask: var\(--bob-anatomy-glyph-wire\);/
+        : new RegExp("\\[data-bob-anatomy-role=\"link\"\\]\\[data-bob-anatomy-kind=\"" + kind + "\"\\] \\{\\n  --bob-anatomy-mask: var\\(--bob-anatomy-glyph-" + kind + "\\);"),
+      kind + " row wears its glyph",
+    );
+  }
+  for (const tier of ["link-authored", "log-header", "link-generated", "link-frozen", "log-entry"]) {
+    assert.match(STYLES, new RegExp("--bob-anatomy-ink-" + tier + ": var\\(--text-(muted|faint)\\);"), tier + " ink");
+    assert.match(STYLES, new RegExp("--bob-anatomy-opacity-" + tier + ": [0-9.]+;"), tier + " opacity");
+  }
+});
+
+test("the chip-label emoji hides only on anatomy link rows under the gate", () => {
+  assert.match(
+    STYLES,
+    /body\.bob-task-anatomy-marks \.cm-line\[data-bob-anatomy-role="link"\] \.bob-dep-label \.bob-link-label-emoji,\nbody\.bob-task-anatomy-marks \.markdown-preview-view li\[data-bob-anatomy-role="link"\] > \.bob-dep-label \.bob-link-label-emoji \{\n {2}display: none;/,
+  );
+  assert.doesNotMatch(STYLES, /^\.bob-link-label-emoji\s*\{[^}]*display:\s*none/m, "never hidden without the gate");
+});
+
+test("the Live Preview chip row is bounded beside its marker, always on", () => {
+  assert.match(STYLES, /\n\.cm-line \.bob-dep-row \{\n {2}max-width: calc\(100% - 1\.5em\);\n\}/);
+});

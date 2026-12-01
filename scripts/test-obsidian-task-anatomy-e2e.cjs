@@ -16,4 +16,7 @@ test("task anatomy Obsidian e2e has an offline scenario contract", () => {
   assert.ok(look.SOURCE.includes("SCHEDULE LOG"));
   assert.ok(look.SOURCE.includes("REOPEN LOG"));
   assert.ok(look.SOURCE.includes("Ordinary note stays dotted"));
+  assert.ok(look.SOURCE.includes("LINKED FROM"));
+  assert.equal(look.SCREENSHOT_CASES.length, 4);
+  assert.ok(look.SCREENSHOT_SOURCE.includes("Rank each task link with a number starting at 1!"));
 });
