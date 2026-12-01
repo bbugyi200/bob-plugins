@@ -14,13 +14,16 @@ const repoRoot = path.resolve(__dirname, "..");
 const STARTUP_TIMEOUT_MS = 300_000;
 const PLUGIN_TIMEOUT_MS = 180_000;
 const CDP_TIMEOUT_MS = 10_000;
-const GESTURE_INPUT_TIMEOUT_MS = 4_000;
 const SETUP_INPUT_TIMEOUT_MS = 2_000;
+// One budget per profiler step: CDP acknowledges an input event only after the renderer
+// has run its handlers, so the acknowledgement includes whatever main-thread work the
+// key starts (a Quick Switcher index, a 4 s review-walk task). Each step's inputs and
+// its postcondition therefore share this bound instead of a shorter input-only limit
+// that would fail a slow gesture rather than measure it.
 const GESTURE_TIMEOUT_MS = 20_000;
-// Opening/searching the Quick Switcher can synchronously index a large live-vault
-// copy. Keep the real gesture measured, but let its CDP calls use the same bound as
-// the gesture postcondition instead of failing at the generic 4s input limit.
-const QUICK_SWITCHER_INPUT_TIMEOUT_MS = GESTURE_TIMEOUT_MS;
+// After an input acknowledgement times out, wait this long for the renderer to answer
+// so the failure can report the main-thread stall that blocked the dispatch.
+const RENDERER_STALL_PROBE_MS = 30_000;
 // Live-vault sample 2026-11-30: all-enabled plus part of a second scenario took
 // 89 minutes on the 7.6k-note vault before the old 90-minute bound self-fired.
 const OVERALL_TIMEOUT_MS = 180 * 60_000;
@@ -669,20 +672,87 @@ function isCdpTimeout(error) {
   return /timed out/i.test(String(error && error.message || ""));
 }
 
-async function sendKey(client, key, code, modifierBits = 0, text = undefined, timeoutMs = GESTURE_INPUT_TIMEOUT_MS) {
+function keyLabel(key, modifierBits = 0) {
+  const names = [];
+  if (modifierBits & 2) names.push("Ctrl");
+  if (modifierBits & 1) names.push("Alt");
+  if (modifierBits & 4) names.push("Meta");
+  if (modifierBits & 8) names.push("Shift");
+  names.push(key);
+  return names.join("+");
+}
+
+// Labels every failure with the profiler step that was running so a matrix failure
+// names its scenario, operation, phase, sample, and stage instead of a bare CDP error.
+async function inStep(label, fn) {
+  try {
+    return await fn();
+  } catch (error) {
+    if (error && typeof error === "object" && !error.bobPerfStep) {
+      error.bobPerfStep = label;
+      error.message = `${label}: ${error.message}`;
+    }
+    throw error;
+  }
+}
+
+// Only sanitized numbers and profiler window ids leave the renderer here.
+function rendererStallExpression(dispatchEpochMs) {
+  return `(() => {
+    const origin=performance.timeOrigin;
+    const since=${Number(dispatchEpochMs)}-origin-1000;
+    const tasks=window.__bobPerfLongTasks?window.__bobPerfLongTasks():[];
+    const overlapping=tasks.filter((task)=>task.startMs+task.durationMs>=since).sort((a,b)=>b.durationMs-a.durationMs);
+    return {
+      longTasksNearDispatch:overlapping.length,
+      longTaskMsNearDispatch:Math.round(overlapping.reduce((sum,task)=>sum+task.durationMs,0)),
+      longest:overlapping.slice(0,3).map((task)=>({durationMs:Math.round(task.durationMs),window:String(task.window||"unassigned"),startOffsetMs:Math.round(task.startMs+origin-${Number(dispatchEpochMs)})})),
+    };
+  })()`;
+}
+
+async function rendererStallSnapshot(client, dispatchEpochMs, recoveryMs = RENDERER_STALL_PROBE_MS) {
+  const deadline = Date.now() + recoveryMs;
+  while (Date.now() < deadline) {
+    try {
+      const snapshot = await evaluate(client, rendererStallExpression(dispatchEpochMs), Math.max(500, Math.min(5000, deadline - Date.now())));
+      return `renderer answered ${Date.now() - dispatchEpochMs} ms after dispatch; long tasks ${JSON.stringify(snapshot)}`;
+    } catch {}
+    await sleep(100);
+  }
+  return `renderer still unresponsive ${Date.now() - dispatchEpochMs} ms after dispatch`;
+}
+
+async function dispatchKeyEvent(client, params, timeoutMs, diagnose) {
+  const dispatchedAt = Date.now();
+  try {
+    await client.call("Input.dispatchKeyEvent", params, timeoutMs);
+  } catch (error) {
+    if (!isCdpTimeout(error)) throw error;
+    const label = `${params.type} ${keyLabel(params.key, params.modifiers)}`;
+    const stall = diagnose ? `; ${await rendererStallSnapshot(client, dispatchedAt)}` : "";
+    throw new Error(`Input.dispatchKeyEvent ${label} timed out after ${timeoutMs} ms${stall}`);
+  }
+}
+
+function stepDeadline() { return Date.now() + GESTURE_TIMEOUT_MS; }
+
+function remainingMs(deadline) { return Math.max(1, deadline - Date.now()); }
+
+async function sendKey(client, key, code, modifierBits = 0, text = undefined, timeoutMs = GESTURE_TIMEOUT_MS, { diagnose = true } = {}) {
   const virtualKeyCode = key.length === 1
     ? key.toUpperCase().charCodeAt(0)
     : ({ Enter: 13, End: 35 }[key]);
   const params = { key, code, modifiers: modifierBits, windowsVirtualKeyCode: virtualKeyCode, nativeVirtualKeyCode: virtualKeyCode };
   if (text != null) params.text = text;
   const downType = text != null ? "keyDown" : "rawKeyDown";
-  await client.call("Input.dispatchKeyEvent", { type: downType, ...params }, timeoutMs);
-  await client.call("Input.dispatchKeyEvent", { type: "keyUp", ...params }, timeoutMs);
+  await dispatchKeyEvent(client, { type: downType, ...params }, timeoutMs, diagnose);
+  await dispatchKeyEvent(client, { type: "keyUp", ...params }, timeoutMs, diagnose);
 }
 
 async function sendKeyBestEffort(client, key, code, modifierBits = 0, text = undefined) {
   try {
-    await sendKey(client, key, code, modifierBits, text, SETUP_INPUT_TIMEOUT_MS);
+    await sendKey(client, key, code, modifierBits, text, SETUP_INPUT_TIMEOUT_MS, { diagnose: false });
     return true;
   } catch (error) {
     if (!isCdpTimeout(error)) throw error;
@@ -690,11 +760,17 @@ async function sendKeyBestEffort(client, key, code, modifierBits = 0, text = und
   }
 }
 
-async function typeText(client, text, timeoutMs = GESTURE_INPUT_TIMEOUT_MS) {
-  await client.call("Input.insertText", { text }, timeoutMs);
+async function typeText(client, text, timeoutMs = GESTURE_TIMEOUT_MS) {
+  const dispatchedAt = Date.now();
+  try {
+    await client.call("Input.insertText", { text }, timeoutMs);
+  } catch (error) {
+    if (!isCdpTimeout(error)) throw error;
+    throw new Error(`Input.insertText (${text.length} chars) timed out after ${timeoutMs} ms; ${await rendererStallSnapshot(client, dispatchedAt)}`);
+  }
 }
 
-async function chord(client, key, code, mods = { ctrl: true }, timeoutMs = GESTURE_INPUT_TIMEOUT_MS) {
+async function chord(client, key, code, mods = { ctrl: true }, timeoutMs = GESTURE_TIMEOUT_MS) {
   await sendKey(client, key, code, modifiers(mods), undefined, timeoutMs);
 }
 
@@ -1180,19 +1256,22 @@ function quickSwitcherSelectionExpression() {
 async function quickSwitcherGesture(client, notePath) {
   const before = await editorSelection(client);
   if (before.path === notePath) throw new Error("quick switcher setup did not begin on a different note");
-  await chord(client, "o", "KeyO", { ctrl: true }, QUICK_SWITCHER_INPUT_TIMEOUT_MS);
+  const openDeadline = stepDeadline();
+  await chord(client, "o", "KeyO", { ctrl: true }, remainingMs(openDeadline));
   try {
-    await waitFor(client, quickSwitcherInputExpression(), "quick-switcher-input");
+    await waitFor(client, quickSwitcherInputExpression(), "quick-switcher-input", remainingMs(openDeadline));
   } catch (error) {
     const diagnostics = await evaluate(client, quickSwitcherRuntimeDiagnosticsExpression(), 3000).catch(() => null);
     throw new Error(`${error.message}; quick-switcher runtime diagnostics ${JSON.stringify(diagnostics)}`);
   }
   const query = path.basename(notePath).replace(/\.md$/iu, "");
-  await typeText(client, query, QUICK_SWITCHER_INPUT_TIMEOUT_MS);
-  await waitForQuickSwitcherQuery(client, query);
-  await waitForQuickSwitcherSelection(client, notePath);
-  await sendKey(client, "Enter", "Enter", 0, undefined, QUICK_SWITCHER_INPUT_TIMEOUT_MS);
-  await waitFor(client, `(() => { const w=window.app&&window.app.workspace; const f=w&&w.getActiveFile&&w.getActiveFile(); return Boolean(f&&f.path===${JSON.stringify(notePath)}&&${editorFocusedExpression()}); })()`, "quick-switcher-target-and-focus");
+  const queryDeadline = stepDeadline();
+  await typeText(client, query, remainingMs(queryDeadline));
+  await waitForQuickSwitcherQuery(client, query, remainingMs(queryDeadline));
+  await waitForQuickSwitcherSelection(client, notePath, remainingMs(queryDeadline));
+  const enterDeadline = stepDeadline();
+  await sendKey(client, "Enter", "Enter", 0, undefined, remainingMs(enterDeadline));
+  await waitFor(client, `(() => { const w=window.app&&window.app.workspace; const f=w&&w.getActiveFile&&w.getActiveFile(); return Boolean(f&&f.path===${JSON.stringify(notePath)}&&${editorFocusedExpression()}); })()`, "quick-switcher-target-and-focus", remainingMs(enterDeadline));
   const after = await editorSelection(client);
   if (!after || after.path !== notePath || !after.focused) throw new Error("quick switcher did not leave the exact target focused");
   return after;
@@ -1306,22 +1385,16 @@ async function timedGesture(client, scenario, operation, phase, sampleIndex, fn,
 }
 
 async function explicitNormal(client, state) {
-  await sendKey(client, "Escape", "Escape");
+  const deadline = stepDeadline();
+  await sendKey(client, "Escape", "Escape", 0, undefined, remainingMs(deadline));
   await sleep(80);
   if (state && state.vim) {
     try {
-      await waitFor(client, `Boolean(document.querySelector(".cm-editor.cm-vimMode") || document.body.classList.contains("is-vim-mode"))`, "vim-normal-mode");
+      await waitFor(client, `Boolean(document.querySelector(".cm-editor.cm-vimMode") || document.body.classList.contains("is-vim-mode"))`, "vim-normal-mode", remainingMs(deadline));
     } catch {
-      await sendKey(client, "Escape", "Escape");
+      await sendKey(client, "Escape", "Escape", 0, undefined, remainingMs(stepDeadline()));
     }
   }
-}
-
-async function setCursorToEnd(client, state) {
-  await explicitNormal(client, state);
-  if (state && state.vim) await sendKey(client, "i", "KeyI", 0, "i");
-  await chord(client, "End", "End", { ctrl: true });
-  await sendKey(client, "Enter", "Enter");
 }
 
 async function reviewQueueSnapshot(client) {
@@ -1595,9 +1668,10 @@ async function walkGesture(client) {
   for (let index = 0; index < WALK_PRESSES; index += 1) {
     const origin = selectionIdentity(previous);
     const priorEpoch = await evaluate(client, `(() => { const nav=window.app&&window.app.plugins&&window.app.plugins.plugins["bob-navigation-hotkeys"]; return Number(nav&&nav.reviewLandingEpoch)||0; })()`);
-    await sendKey(client, "]", "BracketRight", 0, "]");
-    await sendKey(client, "s", "KeyS", 0, "s");
-    try { await waitFor(client, reviewWalkSettledExpression(origin, priorEpoch), "review-walk-settled", GESTURE_TIMEOUT_MS); }
+    const pressDeadline = stepDeadline();
+    await sendKey(client, "]", "BracketRight", 0, "]", remainingMs(pressDeadline));
+    await sendKey(client, "s", "KeyS", 0, "s", remainingMs(pressDeadline));
+    try { await waitFor(client, reviewWalkSettledExpression(origin, priorEpoch), "review-walk-settled", remainingMs(pressDeadline)); }
     catch (error) { throw new Error(`${error.message} ${await walkFailureSnapshot(client, origin)}`); }
     const settled = await evaluate(client, reviewWalkStateExpression());
     if (!reviewWalkLandingValid(origin, settled, priorEpoch)) throw new Error(`review walk did not reach its settled product landing ${await walkFailureSnapshot(client, origin)}`);
@@ -1671,9 +1745,10 @@ async function closeGesture(client, dailyNote) {
   if (before.path !== dailyNote || !before.focused || !closeTargetIsOpen(before.text)) throw new Error("close target is not an open scratch task in the active target note");
   const closed = closeTargetClosedExpression(dailyNote);
   const keyDiagnostic = await installCloseKeyDiagnostic(client).catch(() => false);
-  await chord(client, "Enter", "Enter");
+  const deadline = stepDeadline();
+  await chord(client, "Enter", "Enter", { ctrl: true }, remainingMs(deadline));
   try {
-    await waitFor(client, closed, "task-closed");
+    await waitFor(client, closed, "task-closed", remainingMs(deadline));
     const selection = await editorSelection(client);
     if (keyDiagnostic) await evaluate(client, "window.__bobPerfCloseKeyDiagnostic&&window.__bobPerfCloseKeyDiagnostic()").catch(() => null);
     return selection;
@@ -1685,8 +1760,9 @@ async function closeGesture(client, dailyNote) {
 }
 
 async function typeGesture(client) {
-  await typeText(client, FIXED_SENTENCE);
-  await waitFor(client, `(() => { const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor; return Boolean(e&&e.getValue&&e.getValue().includes(${JSON.stringify(FIXED_SENTENCE)})); })()`, "fixed-sentence-typed");
+  const deadline = stepDeadline();
+  await typeText(client, FIXED_SENTENCE, remainingMs(deadline));
+  await waitFor(client, `(() => { const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor; return Boolean(e&&e.getValue&&e.getValue().includes(${JSON.stringify(FIXED_SENTENCE)})); })()`, "fixed-sentence-typed", remainingMs(deadline));
 }
 
 function adapterContainsExpression(notePath, text) {
@@ -1715,15 +1791,31 @@ async function prepareSaveGesture(client, dailyNote) {
 async function saveGesture(client, dailyNote, token) {
   const before = await evaluate(client, adapterContainsExpression(dailyNote, token));
   assertFreshSaveBoundary(before, "before the gesture");
-  await typeText(client, token);
-  await waitFor(client, `(() => { const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor; return Boolean(e&&e.getValue&&e.getValue().includes(${JSON.stringify(token)})); })()`, "save-edit-in-editor");
+  const editDeadline = stepDeadline();
+  await typeText(client, token, remainingMs(editDeadline));
+  await waitFor(client, `(() => { const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor; return Boolean(e&&e.getValue&&e.getValue().includes(${JSON.stringify(token)})); })()`, "save-edit-in-editor", remainingMs(editDeadline));
   const beforeSave = await evaluate(client, adapterContainsExpression(dailyNote, token));
   assertFreshSaveBoundary(beforeSave, "before Ctrl+S");
-  await chord(client, "s", "KeyS");
-  await waitFor(client, `(() => ${adapterContainsExpression(dailyNote, token)}.then((value)=>Boolean(value&&value.readable&&value.contains)))()`, "fresh-save-persisted");
+  const saveDeadline = stepDeadline();
+  await chord(client, "s", "KeyS", { ctrl: true }, remainingMs(saveDeadline));
+  await waitFor(client, `(() => ${adapterContainsExpression(dailyNote, token)}.then((value)=>Boolean(value&&value.readable&&value.contains)))()`, "fresh-save-persisted", remainingMs(saveDeadline));
 }
 
 async function runOperationSample(client, scenario, operation, notes, profiles, phase, sampleIndex) {
+  const label = `${scenario}:${operation}:${phase}:${sampleIndex}`;
+  await inStep(`${label} setup`, () => prepareOperationSample(client, operation, notes));
+  return inStep(`${label} gesture`, () => timedGesture(client, scenario, operation, phase, sampleIndex, async () => {
+    if (operation === "open_today") await quickSwitcherGesture(client, notes.dailyNote);
+    else if (operation === "walk") await walkGesture(client);
+    else if (operation === "close_task") await closeGesture(client, notes.dailyNote);
+    else if (operation === "type") await typeGesture(client);
+    else if (operation === "switch_note") await quickSwitcherGesture(client, notes.otherNote);
+    else if (operation === "save") await saveGesture(client, notes.dailyNote, notes.lastSaveToken);
+    else throw new Error("unknown gesture operation");
+  }, profiles));
+}
+
+async function prepareOperationSample(client, operation, notes) {
   if (operation === "open_today") {
     await openNote(client, notes.otherNote);
   } else {
@@ -1747,16 +1839,6 @@ async function runOperationSample(client, scenario, operation, notes, profiles, 
     await prepareSaveGesture(client, notes.dailyNote);
     notes.lastSaveToken = `${SAVE_MARKER_PREFIX}${crypto.randomBytes(8).toString("hex")}`;
   }
-  const value = await timedGesture(client, scenario, operation, phase, sampleIndex, async () => {
-    if (operation === "open_today") await quickSwitcherGesture(client, notes.dailyNote);
-    else if (operation === "walk") await walkGesture(client);
-    else if (operation === "close_task") await closeGesture(client, notes.dailyNote);
-    else if (operation === "type") await typeGesture(client);
-    else if (operation === "switch_note") await quickSwitcherGesture(client, notes.otherNote);
-    else if (operation === "save") await saveGesture(client, notes.dailyNote, notes.lastSaveToken);
-    else throw new Error("unknown gesture operation");
-  }, profiles);
-  return value;
 }
 
 async function resetBetweenSamples(client, operation, notes) {
@@ -1766,16 +1848,18 @@ async function resetBetweenSamples(client, operation, notes) {
   if (operation === "close_task") {
     if (!closeTargetIsOpen(current.text)) {
       await evaluate(client, closeTargetRewriteExpression(" "));
-      await chord(client, "s", "KeyS");
-      await waitFor(client, closeTargetPersistedOpenExpression(notes.dailyNote), "task-reset-persisted");
+      const deadline = stepDeadline();
+      await chord(client, "s", "KeyS", { ctrl: true }, remainingMs(deadline));
+      await waitFor(client, closeTargetPersistedOpenExpression(notes.dailyNote), "task-reset-persisted", remainingMs(deadline));
     }
   }
   current = await editorState(client);
   const toRemove = operation === "save" ? notes.lastSaveToken : (operation === "type" ? FIXED_SENTENCE : null);
   if (toRemove && current.text.includes(toRemove)) {
     await evaluate(client, `(() => { const e=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor; if(!e||!e.getValue||!e.setValue) return false; const text=e.getValue(); const next=text.replace(${JSON.stringify(toRemove)},""); if(next===text) return false; e.setValue(next); return true; })()`);
-    await chord(client, "s", "KeyS");
-    await waitFor(client, `(() => ${adapterContainsExpression(notes.dailyNote, toRemove)}.then((value)=>Boolean(value&&value.readable&&!value.contains)))()`, "scratch-text-reset-persisted");
+    const deadline = stepDeadline();
+    await chord(client, "s", "KeyS", { ctrl: true }, remainingMs(deadline));
+    await waitFor(client, `(() => ${adapterContainsExpression(notes.dailyNote, toRemove)}.then((value)=>Boolean(value&&value.readable&&!value.contains)))()`, "scratch-text-reset-persisted", remainingMs(deadline));
   }
   if (operation === "save") notes.lastSaveToken = null;
   await openNote(client, notes.otherNote);
@@ -1788,15 +1872,16 @@ async function runMeasuredOperations(client, scenario, notes, warmups, runs, pro
   const firstUse = {};
   const samples = Object.fromEntries(operations.map((operation) => [operation, []]));
   for (const operation of operations) {
+    const reset = (phase, index) => inStep(`${scenario.id}:${operation}:${phase}:${index} reset`, () => resetBetweenSamples(client, operation, notes));
     firstUse[operation] = await runOperationSample(client, scenario.id, operation, notes, profiles, "first-use", 0);
-    await resetBetweenSamples(client, operation, notes);
+    await reset("first-use", 0);
     for (let index = 0; index < warmups; index += 1) {
       await runOperationSample(client, scenario.id, operation, notes, profiles, "warmup", index + 1);
-      await resetBetweenSamples(client, operation, notes);
+      await reset("warmup", index + 1);
     }
     for (let index = 0; index < runs; index += 1) {
       samples[operation].push(await runOperationSample(client, scenario.id, operation, notes, profiles, "steady-state", index + 1));
-      await resetBetweenSamples(client, operation, notes);
+      await reset("steady-state", index + 1);
     }
   }
   return { firstUsePhase: "first-use", firstUseMs: firstUse, steadyState: Object.fromEntries(Object.entries(samples).map(([id, values]) => [id, { phase: "steady-state", samplesMs: values, summary: support.percentileSummary(values) }])) };
@@ -2348,6 +2433,7 @@ module.exports = {
   closeTargetIsOpen,
   dateStamp,
   ensureProbeContent,
+  inStep,
   isValidDateStamp,
   makeMarkdown,
   noteIsOpenFromState,
@@ -2362,6 +2448,7 @@ module.exports = {
   waitForQuickSwitcherQuery,
   waitForQuickSwitcherSelection,
   readInstalledObsidianVersion,
+  rendererStallSnapshot,
   rewriteCloseTargetDone,
   rewriteCloseTargetOpen,
   reviewWalkLandingValid,

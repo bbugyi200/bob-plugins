@@ -148,6 +148,13 @@ moves to another note. Save makes a unique fresh edit in the active daily note, 
 Ctrl+S, and confirms the new bytes through the vault adapter; Obsidian autosave remains
 enabled. Setup and reset work stay outside each timed gesture. Failed gestures fail the
 profile rather than using an internal helper or checkbox rewrite as a successful sample.
+Each step's key input and its postcondition share one 20-second budget. CDP
+acknowledges a key only after the renderer runs its handlers, so a key that starts
+several seconds of main-thread work (a live-vault `]s` walk sometimes holds the thread
+for about 4 s) is measured as a slow sample with its Long Task reported, instead of
+failing a separate, shorter input deadline. A failure names its scenario, operation,
+phase, sample, and stage (setup, gesture, or reset); an input timeout also reports how
+long the renderer took to answer and the Long Tasks near the dispatch.
 
 The JSON report is schema v1. It records host/OS/Node/Obsidian/Bob
 versions, Bob executable hash, plugin source SHA and build hashes, tool source hash, a

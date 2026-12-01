@@ -540,7 +540,7 @@ test("note-open treats a markdown leaf with the target file as open and omits pa
   assert.match(source, /getLeaf\("tab"\)/);
   assert.match(source, /note-open diagnostics/);
   assert.match(source, /sendKeyBestEffort/);
-  assert.match(source, /const QUICK_SWITCHER_INPUT_TIMEOUT_MS = GESTURE_TIMEOUT_MS/u);
+  assert.equal(/QUICK_SWITCHER_INPUT_TIMEOUT_MS|GESTURE_INPUT_TIMEOUT_MS/u.test(source), false);
   assert.match(source, /removeOverlayDom/);
   assert.match(source, /tryCreateLeafOpen/);
   const openNote = source.slice(source.indexOf("async function openNote("), source.indexOf("async function quickSwitcherGesture("));
@@ -548,10 +548,11 @@ test("note-open treats a markdown leaf with the target file as open and omits pa
   assert.equal(/await sendKey\(client/.test(openNote), false);
   assert.equal(/await typeText\(client/.test(openNote), false);
   const quickSwitcher = source.slice(source.indexOf("async function quickSwitcherGesture("), source.indexOf("async function clickMarker("));
-  assert.match(quickSwitcher, /chord\(client, "o", "KeyO", \{ ctrl: true \}, QUICK_SWITCHER_INPUT_TIMEOUT_MS\)/);
-  assert.match(quickSwitcher, /await typeText\(client, query, QUICK_SWITCHER_INPUT_TIMEOUT_MS\)/);
-  assert.match(quickSwitcher, /await waitForQuickSwitcherQuery\(client, query\)/);
-  assert.match(quickSwitcher, /await waitForQuickSwitcherSelection\(client, notePath\)/);
+  assert.match(quickSwitcher, /chord\(client, "o", "KeyO", \{ ctrl: true \}, remainingMs\(openDeadline\)\)/);
+  assert.match(quickSwitcher, /"quick-switcher-input", remainingMs\(openDeadline\)/);
+  assert.match(quickSwitcher, /await typeText\(client, query, remainingMs\(queryDeadline\)\)/);
+  assert.match(quickSwitcher, /await waitForQuickSwitcherQuery\(client, query, remainingMs\(queryDeadline\)\)/);
+  assert.match(quickSwitcher, /await waitForQuickSwitcherSelection\(client, notePath, remainingMs\(queryDeadline\)\)/);
   assert.match(quickSwitcher, /quickSwitcherSelectionMatches\(notePath, selected\)/);
   assert.match(quickSwitcher, /quick-switcher-target-and-focus/u);
   assert.match(quickSwitcher, /quickSwitcherRuntimeDiagnosticsExpression\(\)/u);
@@ -584,7 +585,7 @@ test("quick switcher accepts a pathless visible title and verifies the exact not
 
   const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
   const gesture = source.slice(source.indexOf("async function quickSwitcherGesture("), source.indexOf("async function waitForQuickSwitcherQuery("));
-  assert.match(gesture, /await sendKey\(client, "Enter", "Enter", 0, undefined, QUICK_SWITCHER_INPUT_TIMEOUT_MS\)/u);
+  assert.match(gesture, /await sendKey\(client, "Enter", "Enter", 0, undefined, remainingMs\(enterDeadline\)\)/u);
   assert.match(gesture, /quick-switcher-target-and-focus/u);
   assert.match(gesture, /after\.path !== notePath/u);
 });
@@ -675,11 +676,87 @@ test("task-closed postcondition accepts Tasks dataview rewrites without #task", 
 test("close gesture uses Ctrl+Enter and waits for the persisted target in the intended note", () => {
   const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
   const gesture = source.slice(source.indexOf("async function closeGesture("), source.indexOf("async function typeGesture("));
-  assert.match(gesture, /chord\(client, "Enter", "Enter"\)/);
+  assert.match(gesture, /chord\(client, "Enter", "Enter", \{ ctrl: true \}, remainingMs\(deadline\)\)/);
   assert.match(gesture, /closeTargetClosedExpression\(dailyNote\)/);
-  assert.match(gesture, /waitFor\(client, closed, "task-closed"\)/);
+  assert.match(gesture, /waitFor\(client, closed, "task-closed", remainingMs\(deadline\)\)/);
   assert.equal(/setValue|closeTargetRewriteExpression/.test(gesture), false);
   assert.match(source, /adapter\.read\(\$\{JSON\.stringify\(notePath\)\}\)/);
+});
+
+test("each step's input acknowledgement shares the step's postcondition budget", () => {
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  assert.match(source, /function stepDeadline\(\) \{ return Date\.now\(\) \+ GESTURE_TIMEOUT_MS; \}/u);
+  const walk = source.slice(source.indexOf("async function walkGesture("), source.indexOf("async function closeFailureSnapshot("));
+  assert.match(walk, /const pressDeadline = stepDeadline\(\);/u);
+  assert.match(walk, /sendKey\(client, "\]", "BracketRight", 0, "\]", remainingMs\(pressDeadline\)\)/u);
+  assert.match(walk, /sendKey\(client, "s", "KeyS", 0, "s", remainingMs\(pressDeadline\)\)/u);
+  assert.match(walk, /"review-walk-settled", remainingMs\(pressDeadline\)/u);
+  const type = source.slice(source.indexOf("async function typeGesture("), source.indexOf("function adapterContainsExpression("));
+  assert.match(type, /typeText\(client, FIXED_SENTENCE, remainingMs\(deadline\)\)/u);
+  assert.match(type, /"fixed-sentence-typed", remainingMs\(deadline\)/u);
+  const reset = source.slice(source.indexOf("async function resetBetweenSamples("), source.indexOf("function supportedOperationIds("));
+  assert.equal((reset.match(/chord\(client, "s", "KeyS", \{ ctrl: true \}, remainingMs\(deadline\)\)/gu) || []).length, 2);
+  const normal = source.slice(source.indexOf("async function explicitNormal("), source.indexOf("async function reviewQueueSnapshot("));
+  assert.match(normal, /"vim-normal-mode", remainingMs\(deadline\)/u);
+});
+
+test("an input acknowledgement timeout names the key and the renderer stall that blocked it", async () => {
+  const client = {
+    async call(method, params, timeoutMs) {
+      if (params.type === "keyUp") throw new Error(`${method} timed out`);
+      assert.equal(timeoutMs, 1234);
+    },
+    async evaluate(expression) {
+      assert.match(expression, /__bobPerfLongTasks/u);
+      return { longTasksNearDispatch: 1, longTaskMsNearDispatch: 4022, longest: [{ durationMs: 4022, window: "all-enabled:walk:warmup:3", startOffsetMs: 0 }] };
+    },
+  };
+  await assert.rejects(
+    perf.sendKey(client, "s", "KeyS", 0, "s", 1234),
+    (error) => {
+      assert.match(error.message, /Input\.dispatchKeyEvent keyUp s timed out after 1234 ms/u);
+      assert.match(error.message, /renderer answered \d+ ms after dispatch/u);
+      assert.match(error.message, /"durationMs":4022,"window":"all-enabled:walk:warmup:3"/u);
+      return true;
+    },
+  );
+  const unresponsive = {
+    async call() { throw new Error("Input.dispatchKeyEvent timed out"); },
+    async evaluate() { throw new Error("Runtime.evaluate timed out"); },
+  };
+  assert.match(await perf.rendererStallSnapshot(unresponsive, Date.now(), 20), /renderer still unresponsive/u);
+});
+
+test("setup Escape timeouts stay best-effort without waiting on a stall probe", async () => {
+  let evaluated = false;
+  const client = {
+    async call() { throw new Error("Input.dispatchKeyEvent timed out"); },
+    async evaluate() { evaluated = true; return null; },
+  };
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  assert.match(source, /SETUP_INPUT_TIMEOUT_MS, \{ diagnose: false \}/u);
+  await assert.rejects(perf.sendKey(client, "Escape", "Escape", 0, undefined, 5, { diagnose: false }), /^Error: Input\.dispatchKeyEvent rawKeyDown Escape timed out after 5 ms$/u);
+  assert.equal(evaluated, false);
+});
+
+test("profiler failures name the scenario, operation, phase, sample, and stage once", async () => {
+  await assert.rejects(
+    perf.inStep("all-enabled:walk:warmup:3 gesture", () => perf.inStep("inner", async () => { throw new Error("boom"); })),
+    (error) => {
+      assert.equal(error.message, "inner: boom");
+      return true;
+    },
+  );
+  await assert.rejects(
+    perf.inStep("all-enabled:walk:warmup:3 gesture", async () => { throw new Error("Input.dispatchKeyEvent keyUp s timed out after 4000 ms"); }),
+    /^Error: all-enabled:walk:warmup:3 gesture: Input\.dispatchKeyEvent keyUp s timed out/u,
+  );
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  const sample = source.slice(source.indexOf("async function runOperationSample("), source.indexOf("async function prepareOperationSample("));
+  assert.match(sample, /inStep\(`\$\{label\} setup`/u);
+  assert.match(sample, /inStep\(`\$\{label\} gesture`/u);
+  const measured = source.slice(source.indexOf("async function runMeasuredOperations("), source.indexOf("function makeMarkdown("));
+  assert.match(measured, /\$\{phase\}:\$\{index\} reset`/u);
 });
 
 test("CDP sends virtual key codes for named keys used in Obsidian chords", async () => {
@@ -728,8 +805,8 @@ test("save gesture isolates a fresh edit and verifies adapter persistence after 
   assert.match(preparation, /state\.path !== dailyNote/);
   assert.match(preparation, /e\.offsetToPos\(e\.getValue\(\)\.length\)/);
   assert.match(gesture, /adapterContainsExpression\(dailyNote, token\)/);
-  assert.match(gesture, /chord\(client, "s", "KeyS"\)/);
-  assert.match(gesture, /fresh-save-persisted/u);
+  assert.match(gesture, /chord\(client, "s", "KeyS", \{ ctrl: true \}, remainingMs\(saveDeadline\)\)/);
+  assert.match(gesture, /"fresh-save-persisted", remainingMs\(saveDeadline\)/u);
   assert.equal(/setValue/.test(gesture), false);
 });
 
