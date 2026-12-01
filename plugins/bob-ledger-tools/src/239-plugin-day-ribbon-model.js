@@ -211,7 +211,11 @@ function dayRibbonBuild(report, day, context) {
       return { present: false, daySpan: null, isToday: day === localToday, reason: daySpan ? "no-span" : "absent" };
     }
     const isToday = day === localToday && Boolean(localToday);
-    const liveMinute = isToday ? dayRibbonAsOfMinute(daySpan, safeContext.fetchedAt) : "";
+    const liveMinute = isToday
+      ? (typeof safeContext.liveMinuteOverride === "string" && safeContext.liveMinuteOverride
+        ? safeContext.liveMinuteOverride
+        : dayRibbonAsOfMinute(daySpan, safeContext.fetchedAt))
+      : "";
     const legendLeft = (daySpan.span.start || "") + " → " + (daySpan.span.end || "") +
       (daySpan.display.span ? " · span " + daySpan.display.span : "");
     let legendRight = "";

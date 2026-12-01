@@ -77,6 +77,7 @@ function displayShort(minutes) {
 // fixtures predate it, so preview fixtures add chart-shaped sample data here.
 function addPreviewCharts(source) {
   const report = structuredClone(source);
+  const producerWhen = report.charts && report.charts.when;
   const columns = Array.isArray(report.columns) ? report.columns : [];
   const typesByKey = new Map();
   const rawRoots = new Map();
@@ -162,6 +163,7 @@ function addPreviewCharts(source) {
     version: 1,
     roots: { limit: 5, dimension: "root_parent", series: rootSeries },
     types: { policy: "configured", series: typeSeries },
+    ...(producerWhen ? { when: producerWhen } : {}),
   };
   for (const child of Array.isArray(report.children) ? report.children : []) {
     if (!child || child.kind !== "quarter" || child.stacks) continue;
@@ -197,11 +199,14 @@ function addPreviewCharts(source) {
 function loadFixtures() {
   const dir = path.join(pluginRoot, "scripts/fixtures/stats");
   const read = (name) => JSON.parse(fs.readFileSync(path.join(dir, `period-strip-${name}-week.json`), "utf8"));
+  const readPeriod = (name) => JSON.parse(fs.readFileSync(path.join(dir, `period-strip-when-${name}.json`), "utf8"));
   const parts = require(path.join(dir, "period-parts-fixtures.cjs")).periodPartsFixtures(read("closed"));
   return Object.fromEntries(Object.entries({
     current: read("current"), closed: read("closed"), "pre-ledger": read("pre-ledger"), future: read("future"),
     "current-quarter": parts.currentQuarter, "closed-quarter": parts.closedQuarter, year: parts.year, all: parts.all,
-  }).map(([key, report]) => [key, addPreviewCharts(report)]));
+    "when-week": readPeriod("week"), "when-quarter": readPeriod("quarter"),
+    "when-year": readPeriod("year"), "when-all": readPeriod("all"),
+  }).map(([key, report]) => [key, key.startsWith("when-") ? report : addPreviewCharts(report)]));
 }
 
 function makeHtml({ pluginSource, css, fixtures }) {
@@ -221,6 +226,14 @@ async function waitForFile(file, timeoutMs = 15000) {
     if (Date.now() - start > timeoutMs) throw new Error(`Timed out waiting for ${file}`);
     await sleep(100);
   }
+}
+
+async function capturePreview(client, width) {
+  const height = await client.evaluate('Math.max(320, Math.ceil(document.querySelector("#preview-root").getBoundingClientRect().height + 24))');
+  await client.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  await sleep(80);
+  const screenshot = await client.call("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
+  return Buffer.from(screenshot.data, "base64");
 }
 
 class CdpClient {
@@ -309,13 +322,14 @@ async function main() {
     for (const width of [320, 410, 530, 700, 1000]) {
       for (const theme of ["light", "dark"]) {
         await client.call("Emulation.setDeviceMetricsOverride", { width, height: 1500, deviceScaleFactor: 1, mobile: false });
-        for (const view of ["both", "roots", "types"]) {
+        for (const view of ["both", "roots", "types", "when"]) {
           await sleep(100);
           const result = await client.evaluate(`window.periodStripPreview.renderMatrix(${width}, ${JSON.stringify(theme)}, ${JSON.stringify(view)})`);
           for (const item of result.measurements.filter((entry) => entry.kind !== "day" && entry.state !== "future" && entry.state !== "skeleton")) {
             rows.push({ width, theme, view, ...item });
-            const both = view === "both";
-            let budget = both ? PERIOD_STRIP_HEIGHT_BOTH : PERIOD_STRIP_HEIGHT_SINGLE;
+            const effectiveView = item.view || view;
+            const both = effectiveView === "both";
+            let budget = effectiveView === "when" ? 320 : (both ? PERIOD_STRIP_HEIGHT_BOTH : PERIOD_STRIP_HEIGHT_SINGLE);
             if (item.kind === "year" && width <= 410) budget += 80;
             else if (item.kind === "year") budget += 20;
             else if (item.kind === "all" && width <= 410) budget += 50;
@@ -325,7 +339,7 @@ async function main() {
             if (item.overlap) failures.push(`${item.state} ${item.kind} ${view} ${width}px ${theme}: caption/value overlap`);
             if (!item.proportional) failures.push(`${item.state} ${item.kind} ${view} ${width}px ${theme}: chart pieces do not match their minute proportions`);
           }
-          if (width === 320 || width === 410) {
+          if ((width === 320 || width === 410) && view !== "when") {
             const legendFit = await client.evaluate(`(() => {
               let wrapped = 0;
               let hidden = 0;
@@ -350,7 +364,7 @@ async function main() {
             if (legendFit.wrapped > 0) failures.push(`period legends wrap past two lines at ${width}px ${theme} ${view}: ${legendFit.wrapped} legends`);
             if (legendFit.hidden > 0) failures.push(`period legends hide series at ${width}px ${theme} ${view}: ${legendFit.hidden} hidden`);
           }
-          if (width === 320 || width === 1000) {
+          if ((width === 320 || width === 1000) && view !== "when") {
             const fallback = await client.evaluate(`(() => {
               const year = document.querySelector('#case-year .bob-period-strip-charts-year');
               if (!year) return "no-year";
@@ -376,15 +390,47 @@ async function main() {
         if (!item.noOverflow) failures.push(`enlarged ${item.state} ${item.kind}: horizontal overflow`);
         if (item.overlap) failures.push(`enlarged ${item.state} ${item.kind}: caption/value overlap`);
       }
+      const whenResult = await client.evaluate(`window.periodStripPreview.renderMatrix(530, "light", "when", ["when-week", "when-quarter", "when-year", "when-all"])`);
+      for (const item of whenResult.measurements) {
+        rows.push({ width: 530, theme: "enlarged", view: "when", ...item });
+        if (!item.noOverflow) failures.push(`enlarged When ${item.state} ${item.kind}: horizontal overflow`);
+        if (item.overlap) failures.push(`enlarged When ${item.state} ${item.kind}: caption/value overlap`);
+        if (!item.proportional) failures.push(`enlarged When ${item.state} ${item.kind}: geometry mismatch`);
+      }
       await client.evaluate(`document.body.style.fontSize = ""`);
     }
 
-    for (const [width, theme, view] of [[760, "light", "both"], [530, "dark", "types"]]) {
-      await client.evaluate(`window.periodStripPreview.renderMatrix(${width}, ${JSON.stringify(theme)}, ${JSON.stringify(view)}, ["closed", "closed-quarter"])`);
+    for (const [width, theme, view, ids] of [
+      [760, "light", "when", ["when-week"]],
+      [530, "dark", "when", ["when-quarter"]],
+      [700, "light", "when", ["when-year"]],
+      [410, "dark", "when", ["when-all"]],
+      [760, "light", "both", ["closed", "closed-quarter"]],
+      [530, "dark", "types", ["closed", "closed-quarter"]],
+    ]) {
+      await client.evaluate(`window.periodStripPreview.renderMatrix(${width}, ${JSON.stringify(theme)}, ${JSON.stringify(view)}, ${safeJson(ids)})`);
       await sleep(150);
-      const screenshot = await client.call("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
-      const name = `period-strip-${width}-${theme}-${view}.png`;
-      fs.writeFileSync(path.join(args.out, name), Buffer.from(screenshot.data, "base64"));
+      const name = view === "when"
+        ? `period-strip-${ids[0]}-${width}-${theme}.png`
+        : `period-strip-${width}-${theme}-${view}.png`;
+      fs.writeFileSync(path.join(args.out, name), await capturePreview(client, width));
+    }
+    for (const [mode, features] of [
+      ["forced-colors", [{ name: "forced-colors", value: "active" }]],
+      ["reduced-motion", [{ name: "prefers-reduced-motion", value: "reduce" }]],
+    ]) {
+      await client.call("Emulation.setEmulatedMedia", { features });
+      for (const width of [320, 410, 530, 700, 1000]) {
+        await client.call("Emulation.setDeviceMetricsOverride", { width, height: 1500, deviceScaleFactor: 1, mobile: false });
+        const result = await client.evaluate(`window.periodStripPreview.renderMatrix(${width}, "light", "when", ["when-week", "when-quarter", "when-year", "when-all"])`);
+        for (const item of result.measurements) {
+          rows.push({ width, theme: mode, view: "when", ...item });
+          if (!item.noOverflow) failures.push(`${mode} ${item.state} ${item.kind} ${width}px: horizontal overflow`);
+          if (item.overlap) failures.push(`${mode} ${item.state} ${item.kind} ${width}px: caption/value overlap`);
+          if (!item.proportional) failures.push(`${mode} ${item.state} ${item.kind} ${width}px: When geometry mismatch`);
+        }
+      }
+      await client.call("Emulation.setEmulatedMedia", { features: [] });
     }
     for (const [id, width] of [["closed", 700], ["closed-quarter", 700], ["year", 700], ["year", 320], ["all", 700]]) {
       await client.call("Emulation.setDeviceMetricsOverride", { width, height: 1500, deviceScaleFactor: 1, mobile: false });
@@ -392,9 +438,8 @@ async function main() {
       await sleep(150);
       await client.evaluate(`document.querySelectorAll('.preview-table').forEach((el) => { el.style.display = 'none'; })`);
       await sleep(50);
-      const screenshot = await client.call("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
       const name = `period-strip-striponly-${id}-${width}px.png`;
-      fs.writeFileSync(path.join(args.out, name), Buffer.from(screenshot.data, "base64"));
+      fs.writeFileSync(path.join(args.out, name), await capturePreview(client, width));
       await client.evaluate(`document.querySelectorAll('.preview-table').forEach((el) => { el.style.display = ''; })`);
     }
     const report = [

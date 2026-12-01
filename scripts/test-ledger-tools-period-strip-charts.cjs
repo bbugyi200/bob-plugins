@@ -289,6 +289,8 @@ test("period switch cycles, persists separately, and repaints mounted strips onl
   assert.equal(table.paintedKey, "table");
   assert.equal(dayCalls, 0);
   assert.equal(plugin.periodStripCycleCharts(), "types");
+  assert.equal(plugin.periodStripCycleCharts(), "when");
+  assert.equal(storage.get(helpers.PERIOD_STRIP_CHART_VIEW_KEY), "when");
   assert.equal(plugin.periodStripCycleCharts(), "both");
 });
 

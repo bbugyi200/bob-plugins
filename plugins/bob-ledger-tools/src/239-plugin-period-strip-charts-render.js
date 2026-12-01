@@ -349,8 +349,9 @@ function periodStripRenderChartAxis(doc, model, handlers, plotRows, columnsOverr
 function periodStripRenderChartSwitch(doc, model, handlers) {
   const charts = model.charts || {};
   if (!charts.switchable) return null;
-  const next = periodStripNextChartView(charts.view);
-  const labels = { both: "Both", roots: "Roots", types: "Types" };
+  const views = Array.isArray(charts.views) ? charts.views : PERIOD_STRIP_CHART_VIEWS;
+  const next = periodStripNextChartViewIn(charts.view, views);
+  const labels = { both: "Both", roots: "Roots", types: "Types", when: "When" };
   const node = statsEl(doc, "span", {
     class: "bob-day-strip-lanes bob-period-strip-chart-switch",
     role: "button",
@@ -363,12 +364,15 @@ function periodStripRenderChartSwitch(doc, model, handlers) {
   roots.setAttribute("data-on", charts.view === "both" || charts.view === "roots" ? "true" : "false");
   const types = statsEl(doc, "span", { class: "bob-day-strip-lanes-mark bob-day-strip-lanes-mark-themes", "aria-hidden": "true" });
   types.setAttribute("data-on", charts.view === "both" || charts.view === "types" ? "true" : "false");
+  const when = statsEl(doc, "span", { class: "bob-period-strip-chart-mark-when", "aria-hidden": "true" }, "◷");
+  if (when) when.setAttribute("data-on", charts.view === "when" ? "true" : "false");
   node.appendChild(roots);
   node.appendChild(types);
+  if (when) node.appendChild(when);
   const activate = (event) => {
     if (event && event.key && event.key !== "Enter" && event.key !== " ") return;
     if (event && event.preventDefault) event.preventDefault();
-    if (handlers && typeof handlers.cycleCharts === "function") handlers.cycleCharts({ focused: true });
+    if (handlers && typeof handlers.cycleCharts === "function") handlers.cycleCharts({ focused: true, views });
   };
   node.addEventListener("mousedown", (event) => { if (event && event.preventDefault) event.preventDefault(); });
   node.addEventListener("click", activate);
@@ -411,6 +415,7 @@ function periodStripRenderChartFrameInner(doc, model, handlers, columns, tallest
 
 function periodStripRenderChartFrame(doc, model, handlers) {
   const charts = model.charts || {};
+  if (charts.view === "when") return periodStripRenderWhenFrame(doc, model, handlers || {});
   const frame = statsEl(doc, "div", {
     class: "bob-period-strip-charts" + (charts.fallback ? " bob-period-strip-charts-legacy" : "")
       + (model.kind === "year" && Array.isArray(charts.fallbackColumns) && charts.fallbackColumns.length ? " bob-period-strip-charts-year" : "")

@@ -452,7 +452,7 @@ advances only the live edge from `as_of` while a live current-day ribbon is
 visible. `Toggle Day ribbon` and `stats.day_ribbon` (default true) hide the
 ribbon while leaving GAPS available, repainting from cache.
 
-The **period stats strip** (`bob-stats-strip`) paints Roots and Types on period notes. `Cycle period stats charts` changes the per-device view. Arrows move, Enter opens the note, and Alt+Enter opens Stats pinned to the day. Cached and read-only; Retry on failure. See bob-cli `docs/stats.md`.
+Strips add When: aligned week ribbons and clipped period spans. The per-device view is separate from Day Strip visibility; live weeks share its timer. Navigation opens days/ranges; Alt+Enter opens Stats with `gaps` focused. Older Bob falls back to supported charts.
 
 Week `bob-period-parts` Days Summary shows each day's `**Headline:**` instead of mostly shares. Text wraps to two lines; hover shows the full text. Planned future headlines stay faint. Day columns include headlines in their strip tooltips. Older bob keeps mostly shares and omits headline tooltip text.
 

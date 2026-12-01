@@ -80,6 +80,10 @@
       { id: "closed-quarter", title: "Closed quarter", report: "closed-quarter" },
       { id: "year", title: "2026 · 53 weeks", report: "year" },
       { id: "all", title: "All time · quarters by year", report: "all" },
+      { id: "when-week", title: "When · aligned week weave", report: "when-week" },
+      { id: "when-quarter", title: "When · clipped quarter spans", report: "when-quarter" },
+      { id: "when-year", title: "When · ISO-year spans", report: "when-year" },
+      { id: "when-all", title: "When · all-time spans", report: "when-all" },
       { id: "skeleton", title: "First load · skeleton", report: null },
     ];
     function statsDocFor(el) { return (el && el.ownerDocument) || document; }
@@ -120,7 +124,12 @@
           root.appendChild(wrap);
           const report = entry.report ? fixtures[entry.report] : null;
           const periodId = entry.report ? fixtures[entry.report].period.id : "2026-W45";
-          const model = helpers.periodStripModel(report, periodId, { periodView: view, fetchedAt: (report && report.generated_at) || null });
+          const model = helpers.periodStripModel(report, periodId, {
+            periodView: view,
+            fetchedAt: (report && report.generated_at) || null,
+            localToday: (report && report.today) || "",
+            liveMinute: report && report.today ? "17:45" : "",
+          });
           helpers.paintPeriodStrip(host, model, {});
           helpers.paintPeriodPartsTable(tableHost, model);
           const rect = host.getBoundingClientRect();
@@ -133,11 +142,36 @@
             if (!caption || !value || !caption.textContent || !value.textContent) return false;
             return caption.getBoundingClientRect().bottom > value.getBoundingClientRect().top + 0.5;
           });
+          const effectiveView = model.charts && model.charts.view ? model.charts.view : view;
           let proportional = Boolean(chart);
           let checkedPieces = 0;
           let visibleRows = 0;
-          if (chart && report && report.charts) {
-            const plotHeight = view === "both" ? 44 : 62;
+          if (effectiveView === "when") {
+            const when = host.querySelector(".bob-period-strip-when");
+            proportional = Boolean(when);
+            if (when && when.getAttribute("data-when-kind") === "weave") {
+              const rows = Array.from(when.querySelectorAll(".bob-period-strip-when-row"));
+              proportional = rows.length === 7 && Boolean(when.querySelector(".bob-period-strip-when-hour-axis"));
+            } else if (when && when.getAttribute("data-when-kind") === "spans") {
+              const columns = Array.from(when.querySelectorAll(".bob-period-strip-when-column"));
+              const tallest = model.charts.when && Number(model.charts.when.tallestSpan) || 0;
+              proportional = columns.length > 0;
+              for (let index = 0; index < columns.length; index += 1) {
+                const source = model.charts.when.columns[index];
+                const bar = columns[index].querySelector(".bob-period-strip-when-spanbar");
+                if (!source || source.spanValue === null || !source.spanValue || !bar || tallest <= 0) continue;
+                checkedPieces += 1;
+                const expectedHeight = 62 * source.spanValue / tallest;
+                const actualHeight = bar.getBoundingClientRect().height;
+                if (Math.abs(actualHeight - expectedHeight) > 1.1) proportional = false;
+                const tracked = bar.querySelector(".bob-period-strip-when-tracked");
+                const gap = bar.querySelector(".bob-period-strip-when-gap");
+                if (!tracked || !gap || Math.abs(tracked.getBoundingClientRect().height - actualHeight * source.trackedValue / source.spanValue) > 1.1 ||
+                    Math.abs(gap.getBoundingClientRect().height - actualHeight * source.gapsValue / source.spanValue) > 1.1) proportional = false;
+              }
+            }
+          } else if (chart && report && report.charts) {
+            const plotHeight = effectiveView === "both" ? 44 : 62;
             for (const row of chart.querySelectorAll(".bob-period-strip-chart-row")) {
               if (row.offsetParent === null && row.getBoundingClientRect().height === 0) continue;
               visibleRows += 1;
@@ -160,7 +194,8 @@
             state: entry.id,
             kind: model.kind,
             periodId,
-            view,
+            view: effectiveView,
+            requestedView: view,
             stripHeight: Math.ceil(rect.height),
             tableHeight: Math.ceil(tableRect.height),
             noOverflow: host.scrollWidth <= host.clientWidth + 1 && (!chart || chart.scrollWidth <= chart.clientWidth + 1),

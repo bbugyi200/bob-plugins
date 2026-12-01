@@ -57436,7 +57436,11 @@ function dayRibbonBuild(report, day, context) {
       return { present: false, daySpan: null, isToday: day === localToday, reason: daySpan ? "no-span" : "absent" };
     }
     const isToday = day === localToday && Boolean(localToday);
-    const liveMinute = isToday ? dayRibbonAsOfMinute(daySpan, safeContext.fetchedAt) : "";
+    const liveMinute = isToday
+      ? (typeof safeContext.liveMinuteOverride === "string" && safeContext.liveMinuteOverride
+        ? safeContext.liveMinuteOverride
+        : dayRibbonAsOfMinute(daySpan, safeContext.fetchedAt))
+      : "";
     const legendLeft = (daySpan.span.start || "") + " → " + (daySpan.span.end || "") +
       (daySpan.display.span ? " · span " + daySpan.display.span : "");
     let legendRight = "";
@@ -58657,8 +58661,13 @@ function paintDayStrip(el, model, handlers) {
 // Accepted intervals and displays arrive computed; only time-to-pixel
 // projection and supplied segment styling happen here. Never derives gaps,
 // totals, rankings, or coverage. Never throws into Obsidian.
-function dayRibbonTrackDomain(ribbon, liveMinute) {
+function dayRibbonTrackDomain(ribbon, liveMinute, axisOverride) {
   try {
+    if (axisOverride && typeof axisOverride === "object") {
+      const start = periodStripWhenAxisMinute(axisOverride.start);
+      const end = periodStripWhenAxisMinute(axisOverride.end);
+      if (start !== null && end !== null && end > start) return { start, end, startText: "", endText: "" };
+    }
     const daySpan = ribbon && ribbon.daySpan ? ribbon.daySpan : null;
     const span = daySpan && daySpan.span ? daySpan.span : null;
     if (!span || !span.start || !span.end) return null;
@@ -58833,18 +58842,25 @@ function dayRibbonSelectedIndex(record, count) {
 // tooltip; Enter performs the supported action. Never one tab stop per
 // bead. Selection is perceivable without color (outline + visible
 // tooltip text). Never throws.
-function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
-  const node = statsEl(doc, "div", { class: "bob-day-strip-ribbon" });
+function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, options) {
+  const settings = options && typeof options === "object" ? options : {};
+  const compact = settings.compact === true;
+  const interactive = settings.interactive !== false;
+  const node = statsEl(doc, "div", { class: "bob-day-strip-ribbon" + (compact ? " bob-day-strip-ribbon-compact" : "") });
   if (!node) return null;
   try {
     const summary = ribbon && typeof ribbon.summary === "string" && ribbon.summary ? ribbon.summary : "Day span";
     if (node.setAttribute) {
-      node.setAttribute("role", "img");
-      node.setAttribute("tabindex", "0");
-      node.setAttribute("aria-label", summary);
+      if (interactive) {
+        node.setAttribute("role", "img");
+        node.setAttribute("tabindex", "0");
+        node.setAttribute("aria-label", summary);
+      } else {
+        node.setAttribute("aria-hidden", "true");
+      }
       node.setAttribute("data-day-strip-ribbon", "true");
     }
-    const legend = statsEl(doc, "div", { class: "bob-day-strip-ribbon-legend", "aria-hidden": "true" });
+    const legend = compact ? null : statsEl(doc, "div", { class: "bob-day-strip-ribbon-legend", "aria-hidden": "true" });
     const coverage = ribbon && ribbon.quality === "partial"
       ? statsEl(doc, "span", { class: "bob-day-strip-ribbon-coverage bob-day-strip-ribbon-warning", title: "Doubtful day" }, "◆")
       : null;
@@ -58865,19 +58881,21 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
     }
     dayStripAppend(legend, right);
     dayStripAppend(node, legend);
-    const track = statsEl(doc, "div", { class: "bob-day-strip-ribbon-track", "aria-hidden": "true" });
-    const domain = dayRibbonTrackDomain(ribbon, liveMinute);
+    const track = statsEl(doc, "div", { class: "bob-day-strip-ribbon-track" + (compact ? " bob-day-strip-ribbon-track-compact" : ""), "aria-hidden": "true" });
+    const domain = dayRibbonTrackDomain(ribbon, liveMinute, settings.axis);
     if (!domain) {
       dayStripAppend(node, track);
       return node;
     }
     const domainMinutes = domain.end - domain.start;
     const hourTicks = [];
-    try {
-      const firstHour = Math.ceil(domain.start / 60) * 60;
-      for (let tick = firstHour; tick < domain.end; tick += 60) hourTicks.push(tick);
-    } catch (error) {
-      // Ticks are cosmetic.
+    if (!compact) {
+      try {
+        const firstHour = Math.ceil(domain.start / 60) * 60;
+        for (let tick = firstHour; tick < domain.end; tick += 60) hourTicks.push(tick);
+      } catch (error) {
+        // Ticks are cosmetic.
+      }
     }
     for (const tick of hourTicks) {
       const tickNode = statsEl(doc, "span", { class: "bob-day-strip-ribbon-tick", "aria-hidden": "true" });
@@ -58972,11 +58990,11 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
       if (!isGap) {
         const label = segment.labelled === true && isGap ? "" : "";
         void label;
-      } else {
+      } else if (!compact) {
         const labelText = dayRibbonGapLabel(segment, domainMinutes);
         if (labelText) dayStripAppend(part, statsEl(doc, "span", { class: "bob-day-strip-ribbon-label" }, labelText));
       }
-      if (part && typeof part.addEventListener === "function") {
+      if (interactive && part && typeof part.addEventListener === "function") {
         part.addEventListener("mouseenter", () => showTip(segment.tooltip || ""));
         part.addEventListener("mouseleave", () => {
           const current = dayRibbonSelectedIndex(record, segments.length + (ribbon.live ? 1 : 0));
@@ -59012,7 +59030,7 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
           thread.style.left = String((Math.max(sinceMin, domain.start) - domain.start) / domainMinutes * 100) + "%";
           thread.style.width = String((Math.min(nowMin, domain.end) - Math.max(sinceMin, domain.start)) / domainMinutes * 100) + "%";
         }
-        if (thread && typeof thread.addEventListener === "function") {
+        if (interactive && thread && typeof thread.addEventListener === "function") {
           thread.addEventListener("mouseenter", () => showTip(ribbon.live.tooltip || ""));
           thread.addEventListener("mouseleave", () => showTip(""));
           thread.addEventListener("click", (event) => {
@@ -59032,7 +59050,7 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
         dayStripAppend(track, tickNode);
       }
     }
-    if (track && typeof track.addEventListener === "function") {
+    if (interactive && track && typeof track.addEventListener === "function") {
       // Blank track opens Stats pinned to D with gaps focused. Segment
       // events stop propagation so they never also open Stats.
       track.addEventListener("click", () => {
@@ -59046,9 +59064,9 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
       });
     }
     dayStripAppend(node, track);
-    dayStripAppend(node, tooltip);
+    if (interactive) dayStripAppend(node, tooltip);
     const warnings = ribbon.daySpan && Array.isArray(ribbon.daySpan.warnings) ? ribbon.daySpan.warnings : [];
-    if (ribbon.quality === "partial" && warnings.length) {
+    if (!compact && ribbon.quality === "partial" && warnings.length) {
       const first = warnings[0] || {};
       const message = typeof first.message === "string" && first.message ? first.message : "Doubtful day";
       const line = typeof first.line === "number" && Number.isFinite(first.line) ? first.line : null;
@@ -59063,7 +59081,7 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
         dayStripAppend(node, statsEl(doc, "span", { class: "bob-day-strip-ribbon-warning", title: message }, "◆ " + message));
       }
     }
-    if (node && typeof node.addEventListener === "function") {
+    if (interactive && node && typeof node.addEventListener === "function") {
       node.addEventListener("keydown", (event) => {
         try {
           if (!event || (event.key !== "ArrowLeft" && event.key !== "ArrowRight" &&
@@ -59462,6 +59480,81 @@ class BobLedgerToolsDayRibbonMixin {
     }
   }
 }
+// ---- src/239-plugin-period-strip-when-runtime.js ----
+// Extend the Day ribbon's one shared timer for visible current-week When
+// views. Period records reuse the cached Bob response and only move today's
+// live edge; they never spawn a process on a minute tick.
+function periodStripWhenRecordIsLive(record, plugin) {
+  try {
+    if (!record || record.surface === "table" || record.visible === false || record.whenViewActive !== true) return false;
+    if (plugin && typeof plugin.periodStripRecordIsShown === "function" && !plugin.periodStripRecordIsShown(record)) return false;
+    const when = record.lastWhenModel;
+    if (!when || when.available !== true || when.kind !== "weave") return false;
+    const today = plugin && typeof plugin.dayRibbonLocalToday === "function" ? plugin.dayRibbonLocalToday() : "";
+    return when.rows.some((row) => row && row.date === today && row.ribbon && row.ribbon.present &&
+      row.ribbon.isToday && row.ribbon.live && (row.ribbon.live.kind === "running" || row.ribbon.live.kind === "open_gap"));
+  } catch (error) {
+    return false;
+  }
+}
+
+BobLedgerToolsDayRibbonMixin.prototype.periodStripWhenHasLiveRecord = function () {
+  try {
+    const records = typeof this.periodStripViewsStore === "function" ? this.periodStripViewsStore() : null;
+    if (!records || typeof records[Symbol.iterator] !== "function") return false;
+    return Array.from(records).some((record) => periodStripWhenRecordIsLive(record, this));
+  } catch (error) {
+    return false;
+  }
+};
+
+const dayRibbonHasLiveRecordBeforeWhen = BobLedgerToolsDayRibbonMixin.prototype.dayRibbonHasLiveRecord;
+BobLedgerToolsDayRibbonMixin.prototype.dayRibbonHasLiveRecord = function () {
+  try {
+    if (dayRibbonHasLiveRecordBeforeWhen.call(this)) return true;
+  } catch (error) {
+    // Period records may still keep the shared timer alive.
+  }
+  return this.periodStripWhenHasLiveRecord();
+};
+
+BobLedgerToolsDayRibbonMixin.prototype.periodStripWhenTickOnce = function () {
+  try {
+    const today = this.dayRibbonLocalToday();
+    if (this.periodStripWhenLastToday && today && this.periodStripWhenLastToday !== today) {
+      const previous = this.periodStripWhenLastToday;
+      this.periodStripWhenLastToday = today;
+      for (const record of Array.from(this.periodStripViewsStore())) {
+        if (!record || record.whenViewActive !== true) continue;
+        const when = record.lastWhenModel;
+        const hadLivePrevious = when && Array.isArray(when.rows) && when.rows.some((row) => row && row.date === previous &&
+          row.ribbon && row.ribbon.present && row.ribbon.live);
+        if (!hadLivePrevious) continue;
+        record.whenLiveMinute = "";
+        record.paintedKey = null;
+        this.periodStripCheck(record, { force: true });
+      }
+      return;
+    }
+    if (today) this.periodStripWhenLastToday = today;
+    if (!this.periodStripWhenHasLiveRecord()) return;
+    const minute = this.dayRibbonNowMinute();
+    if (!minute) return;
+    for (const record of Array.from(this.periodStripViewsStore())) {
+      if (!periodStripWhenRecordIsLive(record, this)) continue;
+      record.whenLiveMinute = minute;
+      try { this.periodStripPaint(record); } catch (error) {}
+    }
+  } catch (error) {
+    // A period tick never interrupts the Day ribbon scheduler.
+  }
+};
+
+const dayRibbonTickOnceBeforeWhen = BobLedgerToolsDayRibbonMixin.prototype.dayRibbonTickOnce;
+BobLedgerToolsDayRibbonMixin.prototype.dayRibbonTickOnce = function () {
+  dayRibbonTickOnceBeforeWhen.call(this);
+  this.periodStripWhenTickOnce();
+};
 // ---- src/239-plugin-day-strip-fit.js ----
 // Measure-and-fit for the Day strip legend. The model returns every root
 // in bar order with a static overflowDefault; this fragment decides how
@@ -62977,13 +63070,14 @@ class BobLedgerToolsDayStripPlanHostMixin {
 // Bob owns every value; this model only selects the requested week's points and
 // arranges their supplied labels, lanes, and columns for the painter. Built on the
 // Day strip's shared lane builders so hues, ordering, and legends stay one family.
-const PERIOD_STRIP_METRIC_IDS = ["worked", "reviewed", "done", "created", "review_closed"];
+const PERIOD_STRIP_METRIC_IDS = ["worked", "reviewed", "done", "created", "review_closed", "gaps"];
 const PERIOD_STRIP_LABELS = {
   worked: "Worked",
   reviewed: "Reviewed",
   done: "Done",
   created: "Created",
   review_closed: "Review closed",
+  gaps: "Gaps",
 };
 const PERIOD_STRIP_SKELETON_DISPLAYS = {
   worked: "0h 00m",
@@ -62991,6 +63085,7 @@ const PERIOD_STRIP_SKELETON_DISPLAYS = {
   done: "00",
   created: "00",
   review_closed: "not yet",
+  gaps: "0h 00m",
 };
 
 // Parse a period id from a fence body (`period: 2026-W45`), a note path
@@ -63186,6 +63281,12 @@ function periodStripBuildFact(fact) {
     ariaLabel,
     value: typeof fact.value === "number" ? fact.value : null,
     offClock: fact && typeof fact.offclock === "object" ? fact.offclock : null,
+    coverage: fact && fact.coverage && typeof fact.coverage === "object"
+      ? {
+        valueBp: typeof fact.coverage.value_bp === "number" && Number.isFinite(fact.coverage.value_bp) ? fact.coverage.value_bp : null,
+        display: typeof fact.coverage.display === "string" ? fact.coverage.display : "–",
+      }
+      : null,
     unit: typeof fact.unit === "string" ? fact.unit : "",
   };
 }
@@ -64135,15 +64236,36 @@ function periodStripRenderFact(doc, fact, model, handlers) {
       handlers.openStats({ metric: fact.id, panel: undefined, newLeaf });
     }
   });
-  const hint = periodStripRenderOffClock(doc, fact, model, handlers);
-  if (hint) {
+  const hints = [periodStripRenderOffClock(doc, fact, model, handlers), periodStripRenderCoverageHint(doc, fact, model, handlers)].filter(Boolean);
+  if (hints.length) {
     const wrap = statsEl(doc, "div", { class: "bob-period-strip-fact-wrap" });
     if (!wrap) return node;
     wrap.appendChild(node);
-    wrap.appendChild(hint);
+    for (const hint of hints) wrap.appendChild(hint);
     return wrap;
   }
   return node;
+}
+
+function periodStripRenderCoverageHint(doc, fact, model, handlers) {
+  try {
+    if (!fact || fact.id !== "gaps" || model.state === "skeleton" || !fact.coverage) return null;
+    const display = typeof fact.coverage.display === "string" ? fact.coverage.display : "–";
+    const label = "Pooled coverage " + display + " in " + (model.periodId || "this period") + ", open Stats";
+    const node = periodStripLink(doc, "bob-period-strip-hint bob-period-strip-coverage-hint", label,
+      "Open Stats on " + (model.periodId || "this period") + " coverage");
+    if (!node) return null;
+    if (node.setAttribute) node.setAttribute("data-period-strip-hint", "coverage");
+    node.appendChild(statsEl(doc, "span", { class: "bob-period-strip-hint-text" }, display));
+    periodStripActivate(node, (newLeaf) => {
+      if (handlers && typeof handlers.openStats === "function") {
+        handlers.openStats({ metric: "coverage", newLeaf });
+      }
+    });
+    return node;
+  } catch (error) {
+    return null;
+  }
 }
 
 function periodStripRenderOffClock(doc, fact, model, handlers) {
@@ -64467,6 +64589,7 @@ class BobLedgerToolsPeriodStripMixin {
         const found = dayStripFitFindByClass(from, "bob-period-strip-chart-switch");
         if (found && found[0] && typeof found[0].focus === "function") found[0].focus();
       }
+      try { if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick(); } catch (error) {}
       return next;
     } catch (error) {
       return "both";
@@ -64474,7 +64597,8 @@ class BobLedgerToolsPeriodStripMixin {
   }
 
   periodStripCycleCharts(opts) {
-    return this.periodStripSetChartView(periodStripNextChartView(this.periodStripChartViewCurrent()), opts);
+    const views = opts && Array.isArray(opts.views) ? opts.views : null;
+    return this.periodStripSetChartView(periodStripNextChartViewIn(this.periodStripChartViewCurrent(), views), opts);
   }
 
   periodStripCanSpawn() {
@@ -64772,7 +64896,7 @@ class BobLedgerToolsPeriodStripMixin {
         openStatsForColumn: (column, newLeaf) => {
           try {
             if (column && column.kind === "day" && typeof this.openStatsForDay === "function") {
-              void this.openStatsForDay({ day: column.id, newLeaf, sourcePath: record.path });
+              void this.openStatsForDay({ day: column.id, metric: column.metric, newLeaf, sourcePath: record.path });
               return;
             }
             void this.openStatsForPeriod({
@@ -64780,6 +64904,7 @@ class BobLedgerToolsPeriodStripMixin {
               start: column && typeof column.start === "string" ? column.start : "",
               end: column && typeof column.end === "string" ? column.end : "",
               kind: record.kind || "",
+              metric: column && column.metric,
               newLeaf,
               sourcePath: record.path,
             });
@@ -64790,7 +64915,7 @@ class BobLedgerToolsPeriodStripMixin {
         cycleCharts: (opts) => {
           try {
             const safe = opts && typeof opts === "object" ? opts : {};
-            this.periodStripCycleCharts({ focusFrom: safe.focused ? record.el : null });
+            this.periodStripCycleCharts({ focusFrom: safe.focused ? record.el : null, views: safe.views });
           } catch (error) {
             // Cycling is best-effort.
           }
@@ -64828,6 +64953,8 @@ class BobLedgerToolsPeriodStripMixin {
         stale,
         error,
         periodView: this.periodStripChartViewCurrent(),
+        localToday: this.dayRibbonLocalToday(),
+        liveMinute: record.whenLiveMinute || this.dayRibbonNowMinute(),
         themeHueFor: (key, name) => {
           try {
             return typeof this.pomodoroThemeHueFor === "function" ? this.pomodoroThemeHueFor(key, name) : "gray";
@@ -64844,6 +64971,7 @@ class BobLedgerToolsPeriodStripMixin {
 
   periodStripFinishPaint(record, model, handlers, stamp) {
     try {
+      const focusedWhenId = typeof periodStripWhenFocusedId === "function" ? periodStripWhenFocusedId(record.el) : "";
       if (model && model.charts && Array.isArray(model.charts.shown)) {
         const prev = Array.isArray(record.__lastChartShown) ? record.__lastChartShown : null;
         const curr = model.charts.shown.slice();
@@ -64855,6 +64983,10 @@ class BobLedgerToolsPeriodStripMixin {
         }
         record.__lastChartShown = curr.slice();
       }
+      record.lastWhenModel = model && model.charts ? model.charts.when : null;
+      record.whenViewActive = Boolean(record.surface !== "table" && model && model.state === "ready" && model.charts &&
+        model.charts.view === "when" && model.charts.when && model.charts.when.available === true && model.charts.when.kind === "weave");
+      if (!record.whenViewActive) record.whenLiveMinute = "";
       const key = [
         record.surface || "strip",
         model.state,
@@ -64863,9 +64995,10 @@ class BobLedgerToolsPeriodStripMixin {
         model.stale,
         model.charts ? model.charts.view : "",
         model.charts ? model.charts.digest : "",
+        model.charts && model.charts.when ? model.charts.when.liveMinute || "" : "",
         model.charts ? model.charts.version : 0,
         model.error ? model.error.code : "",
-        (model.facts || []).map((fact) => [fact.display, (fact.ref && fact.ref.mark) || "", (fact.ref && fact.ref.display) || ""].join(":")).join(","),
+        (model.facts || []).map((fact) => [fact.display, (fact.ref && fact.ref.mark) || "", (fact.ref && fact.ref.display) || "", fact.coverage ? fact.coverage.display + ":" + fact.coverage.valueBp : ""].join(":")).join(","),
         (model.columns || []).map((column) => [column.id, column.state, (column.worked && column.worked.display) || "", column.mark || "", column.headline || ""].join(":")).join(","),
         (model.children || []).map((child) => [child.id, child.state, (child.worked && child.worked.display) || "", child.headline || "", child.mostly || ""].join(":")).join(","),
       ].join("|");
@@ -64873,6 +65006,10 @@ class BobLedgerToolsPeriodStripMixin {
       record.paintedKey = key;
       if (record.surface === "table") paintPeriodPartsTable(record.el, model);
       else paintPeriodStrip(record.el, model, handlers);
+      if (focusedWhenId && model && model.charts && model.charts.view === "when" && typeof periodStripWhenRestoreFocus === "function") {
+        periodStripWhenRestoreFocus(record.el, focusedWhenId);
+      }
+      if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick();
     } catch (error) {
       // Painting is best-effort.
     }
@@ -65271,6 +65408,7 @@ class BobLedgerToolsPeriodStripMixin {
         }
       }
       this.periodStripViewsStore().delete(record);
+      try { if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick(); } catch (error) {}
     } catch (error) {
       // Release is best-effort.
     }
@@ -65302,6 +65440,7 @@ class BobLedgerToolsPeriodStripMixin {
           for (const entry of list) {
             if (entry && typeof entry.isIntersecting === "boolean") record.visible = entry.isIntersecting;
           }
+          try { if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick(); } catch (error) {}
           if (record.visible !== false) {
             record.visible = true;
             this.periodStripCheck(record);
@@ -65328,7 +65467,7 @@ class BobLedgerToolsPeriodStripMixin {
 // Pure model for the period strip's Roots and Types charts. Bob supplies the
 // period totals and every child stack; this layer only attaches identity
 // colors, readable labels, and the selected device view.
-const PERIOD_STRIP_CHART_VIEWS = ["both", "roots", "types"];
+const PERIOD_STRIP_CHART_VIEWS = ["both", "roots", "types", "when"];
 const PERIOD_STRIP_CHART_VIEW_KEY = "bob-ledger-tools-period-stats-charts";
 
 function periodStripChartViewOf(value) {
@@ -65340,6 +65479,13 @@ function periodStripNextChartView(value) {
   return PERIOD_STRIP_CHART_VIEWS[(PERIOD_STRIP_CHART_VIEWS.indexOf(current) + 1) % PERIOD_STRIP_CHART_VIEWS.length];
 }
 
+function periodStripNextChartViewIn(value, views) {
+  const allowed = Array.isArray(views) && views.length ? views.filter((view) => PERIOD_STRIP_CHART_VIEWS.includes(view)) : PERIOD_STRIP_CHART_VIEWS;
+  const current = periodStripChartViewOf(value);
+  const index = allowed.indexOf(current);
+  return allowed[(index < 0 ? 0 : index + 1) % allowed.length] || "both";
+}
+
 function periodStripChartsDigest(report) {
   try {
     const columns = Array.isArray(report && report.columns) ? report.columns : [];
@@ -65349,6 +65495,7 @@ function periodStripChartsDigest(report) {
       version: charts && charts.version,
       roots: charts && charts.roots,
       types: charts && charts.types,
+      when: charts && charts.when,
       columns: columns.map((row) => row && ({ stacks: row.stacks, legacy: row.stack })),
       children: children.map((row) => row && ({ stacks: row.stacks, legacy: row.stack })),
     });
@@ -65625,10 +65772,17 @@ function periodStripChartsModel(report, kind, requestedView, context) {
     }
     const roots = periodStripChartSeries(report, rootsRaw, "roots", context && context.themeHueFor);
     const types = periodStripChartSeries(report, typesRaw, "types", context && context.themeHueFor);
+    const when = typeof periodStripWhenModel === "function" ? periodStripWhenModel(report, kind, context) : { available: false, kind: "", rows: [], columns: [] };
+    const requested = periodStripChartViewOf(requestedView);
+    const view = fallback && requested !== "when" ? "roots"
+      : requested === "when" ? (when.available ? "when" : (fallback ? "roots" : "both"))
+        : requested;
+    const views = fallback
+      ? (when.available ? ["roots", "when"] : ["roots"])
+      : ["both", "roots", "types", ...(when.available ? ["when"] : [])];
     const zeroWorked = Boolean(hasCharts && roots.length === 0 && types.length === 0);
-    const view = fallback ? "roots" : periodStripChartViewOf(requestedView);
-    const switchable = Boolean(hasCharts && !zeroWorked && roots.length > 0 && types.length > 0);
-    const shown = fallback ? ["roots"] : zeroWorked
+    const switchable = views.length > 1 && (when.available || (!fallback && !zeroWorked && roots.length > 0 && types.length > 0));
+    const shown = view === "when" ? ["when"] : fallback ? ["roots"] : zeroWorked
       ? (view === "both" ? ["roots", "types"] : [view])
       : view === "both"
         ? [ ...(roots.length ? ["roots"] : []), ...(types.length ? ["types"] : []) ]
@@ -65661,6 +65815,9 @@ function periodStripChartsModel(report, kind, requestedView, context) {
     return {
       version: hasCharts ? rawCharts.version : 0,
       view,
+      requestedView: requested,
+      views,
+      when,
       shown,
       switchable,
       fallback,
@@ -65683,6 +65840,136 @@ function periodStripChartsModel(report, kind, requestedView, context) {
   } catch (error) {
     return { version: 0, view: "roots", shown: [], switchable: false, fallback: true, zeroWorked: false, roots: [], types: [], columns: [], groups: [], fallbackColumns: [], fallbackTallest: 0, collapsed: null, tallest: 0, digest: "0:error", policy: "", limit: null };
   }
+}
+// ---- src/239-plugin-period-strip-when-model.js ----
+// Gap Time's period-only When model. Bob owns every value and spoken
+// display; this layer validates capability and adapts producer rows to the
+// shared day-ribbon painter without rebuilding ledger facts.
+function periodStripWhenAxisMinute(value) {
+  return Number.isInteger(value) && value >= 0 && value <= 1440 ? value : null;
+}
+
+function periodStripWhenRootHues(report, context) {
+  try {
+    const series = report && report.charts && report.charts.roots && Array.isArray(report.charts.roots.series)
+      ? report.charts.roots.series : [];
+    const roots = typeof periodStripChartSeries === "function"
+      ? periodStripChartSeries(report, series, "roots", context && context.themeHueFor)
+      : [];
+    const hues = new Map();
+    for (const root of roots) {
+      if (!root || root.kind !== "root" || !root.hue) continue;
+      hues.set(String(root.key), root.hue);
+      if (root.label) hues.set(String(root.label), root.hue);
+    }
+    return hues;
+  } catch (error) {
+    return new Map();
+  }
+}
+
+function periodStripWhenAdaptDaySpan(daySpan, rootHues) {
+  if (!daySpan || typeof daySpan !== "object") return null;
+  const source = Array.isArray(daySpan.segments) ? daySpan.segments : [];
+  const segments = source.map((segment) => {
+    if (!segment || typeof segment !== "object") return segment;
+    if (typeof segment.hue === "string" && segment.hue) return segment;
+    const root = typeof segment.root === "string" ? segment.root : "";
+    const hue = rootHues && (rootHues.get(root) || rootHues.get(root.replace(/\\/g, "/")));
+    return hue ? { ...segment, hue } : segment;
+  });
+  return { ...daySpan, segments };
+}
+
+function periodStripWhenLiveAxisEnd(axis, rows, today, liveMinute) {
+  let end = axis.end;
+  if (!today || !liveMinute || typeof dayRibbonMinutes !== "function") return end;
+  const now = dayRibbonMinutes(liveMinute);
+  if (now === null || now <= end) return end;
+  const hasTodayLive = rows.some((row) => row && row.date === today && row.ribbon && row.ribbon.present &&
+    row.ribbon.isToday && row.ribbon.live);
+  if (!hasTodayLive) return end;
+  return Math.min(1440, Math.ceil(now / 60) * 60);
+}
+
+function periodStripWhenModel(report, kind, context) {
+  const safe = context && typeof context === "object" ? context : {};
+  const when = report && report.charts && report.charts.when && typeof report.charts.when === "object"
+    ? report.charts.when : null;
+  if (!when) return { available: false, kind: "", rows: [], columns: [] };
+  if (kind === "week" && when.kind === "weave" && Array.isArray(when.rows) && when.rows.length === 7) {
+    const rawStart = periodStripWhenAxisMinute(when.axis && when.axis.start);
+    const rawEnd = periodStripWhenAxisMinute(when.axis && when.axis.end);
+    if (rawStart === null || rawEnd === null || rawEnd <= rawStart || rawStart % 60 !== 0 || rawEnd % 60 !== 0 || rawEnd - rawStart < 360) {
+      return { available: false, kind: "", rows: [], columns: [] };
+    }
+    if (when.rows.some((row) => !row || typeof row !== "object" || !/^\d{4}-\d{2}-\d{2}$/.test(String(row.date || "")) || typeof row.path !== "string")) {
+      return { available: false, kind: "", rows: [], columns: [] };
+    }
+    const rootHues = periodStripWhenRootHues(report, safe);
+    const today = typeof safe.localToday === "string" ? safe.localToday : "";
+    const rows = when.rows.map((row) => {
+      const daySpan = periodStripWhenAdaptDaySpan(row.day_span, rootHues);
+      const ribbon = daySpan && typeof dayRibbonBuild === "function"
+        ? dayRibbonBuild({ day_spans: [daySpan] }, row.date, {
+          localToday: today,
+          fetchedAt: safe.fetchedAt,
+          liveMinuteOverride: row.date === today ? safe.liveMinute : "",
+        })
+        : { present: false, daySpan: null, isToday: row.date === today, reason: "absent" };
+      const display = row.display && typeof row.display === "object" ? row.display : {};
+      return {
+        ...row,
+        id: row.date,
+        kind: "day",
+        label: typeof row.label === "string" && row.label ? row.label : row.date,
+        state: typeof row.state === "string" ? row.state : "none",
+        quality: typeof row.quality === "string" ? row.quality : (daySpan && daySpan.quality) || "ok",
+        coverageDisplay: typeof display.coverage === "string" ? display.coverage : "–",
+        summary: daySpan && daySpan.display && daySpan.display.summary || "",
+        ribbon,
+        metric: "gaps",
+      };
+    });
+    const axis = { start: rawStart, end: periodStripWhenLiveAxisEnd({ start: rawStart, end: rawEnd }, rows, today, safe.liveMinute) };
+    const hours = [];
+    for (let minute = axis.start; minute <= axis.end; minute += 60) hours.push(minute);
+    return { available: true, kind: "weave", axis, rows, columns: [], hours, today, liveMinute: safe.liveMinute || "" };
+  }
+  if (["quarter", "year", "all"].includes(kind) && when.kind === "spans" && Array.isArray(when.columns)) {
+    const columns = when.columns.filter((column) => column && typeof column === "object" &&
+      typeof column.id === "string" && typeof column.path === "string").map((column) => {
+      const display = column.display && typeof column.display === "object" ? column.display : {};
+      const span = typeof column.span === "number" && Number.isFinite(column.span) && column.span >= 0 ? column.span : null;
+      const tracked = typeof column.tracked === "number" && Number.isFinite(column.tracked) && column.tracked >= 0 ? column.tracked : null;
+      const gaps = typeof column.gaps === "number" && Number.isFinite(column.gaps) && column.gaps >= 0 ? column.gaps : null;
+      const valid = column.state !== "future" && span !== null && tracked !== null && gaps !== null;
+      const current = column.so_far === true || column.state === "current";
+      const quality = typeof column.quality === "string" ? column.quality : "";
+      const label = typeof column.label === "string" && column.label ? column.label : column.id;
+      const parts = [label, "span " + (display.span || "–"), "tracked " + (display.tracked || "–"),
+        "gaps " + (display.gaps || "–"), "coverage " + (display.coverage || "–")];
+      if (current) parts.push("so far");
+      if (quality && quality !== "ok") parts.push(quality);
+      return {
+        ...column,
+        kind: typeof column.kind === "string" ? column.kind : (kind === "all" ? "quarter" : "week"),
+        label,
+        display: { tracked: typeof display.tracked === "string" ? display.tracked : "–", gaps: typeof display.gaps === "string" ? display.gaps : "–", span: typeof display.span === "string" ? display.span : "–", coverage: typeof display.coverage === "string" ? display.coverage : "–" },
+        spanValue: valid ? span : null,
+        trackedValue: valid ? tracked : null,
+        gapsValue: valid ? gaps : null,
+        current,
+        missing: column.state !== "future" && !valid,
+        ariaLabel: parts.join(" · "),
+        tooltip: parts.join("\n"),
+        metric: "gaps",
+      };
+    });
+    const tallestSpan = columns.reduce((max, column) => Math.max(max, column.spanValue || 0), 0);
+    return { available: true, kind: "spans", rows: [], columns, tallestSpan, groups: Array.isArray(when.groups) ? when.groups : [] };
+  }
+  return { available: false, kind: "", rows: [], columns: [] };
 }
 // ---- src/239-plugin-period-strip-charts-render.js ----
 // Render the two period charts and their shared child-period axis. Each
@@ -66036,8 +66323,9 @@ function periodStripRenderChartAxis(doc, model, handlers, plotRows, columnsOverr
 function periodStripRenderChartSwitch(doc, model, handlers) {
   const charts = model.charts || {};
   if (!charts.switchable) return null;
-  const next = periodStripNextChartView(charts.view);
-  const labels = { both: "Both", roots: "Roots", types: "Types" };
+  const views = Array.isArray(charts.views) ? charts.views : PERIOD_STRIP_CHART_VIEWS;
+  const next = periodStripNextChartViewIn(charts.view, views);
+  const labels = { both: "Both", roots: "Roots", types: "Types", when: "When" };
   const node = statsEl(doc, "span", {
     class: "bob-day-strip-lanes bob-period-strip-chart-switch",
     role: "button",
@@ -66050,12 +66338,15 @@ function periodStripRenderChartSwitch(doc, model, handlers) {
   roots.setAttribute("data-on", charts.view === "both" || charts.view === "roots" ? "true" : "false");
   const types = statsEl(doc, "span", { class: "bob-day-strip-lanes-mark bob-day-strip-lanes-mark-themes", "aria-hidden": "true" });
   types.setAttribute("data-on", charts.view === "both" || charts.view === "types" ? "true" : "false");
+  const when = statsEl(doc, "span", { class: "bob-period-strip-chart-mark-when", "aria-hidden": "true" }, "◷");
+  if (when) when.setAttribute("data-on", charts.view === "when" ? "true" : "false");
   node.appendChild(roots);
   node.appendChild(types);
+  if (when) node.appendChild(when);
   const activate = (event) => {
     if (event && event.key && event.key !== "Enter" && event.key !== " ") return;
     if (event && event.preventDefault) event.preventDefault();
-    if (handlers && typeof handlers.cycleCharts === "function") handlers.cycleCharts({ focused: true });
+    if (handlers && typeof handlers.cycleCharts === "function") handlers.cycleCharts({ focused: true, views });
   };
   node.addEventListener("mousedown", (event) => { if (event && event.preventDefault) event.preventDefault(); });
   node.addEventListener("click", activate);
@@ -66098,6 +66389,7 @@ function periodStripRenderChartFrameInner(doc, model, handlers, columns, tallest
 
 function periodStripRenderChartFrame(doc, model, handlers) {
   const charts = model.charts || {};
+  if (charts.view === "when") return periodStripRenderWhenFrame(doc, model, handlers || {});
   const frame = statsEl(doc, "div", {
     class: "bob-period-strip-charts" + (charts.fallback ? " bob-period-strip-charts-legacy" : "")
       + (model.kind === "year" && Array.isArray(charts.fallbackColumns) && charts.fallbackColumns.length ? " bob-period-strip-charts-year" : "")
@@ -66340,6 +66632,227 @@ function paintPeriodStrip(host, model, handlers) {
   } catch (error) {
     return null;
   }
+}
+// ---- src/239-plugin-period-strip-when-render.js ----
+// When view painters. Weekly rows hand their compact track to the shared
+// day-ribbon renderer; larger periods paint the producer's pooled span as
+// height and tracked time as the solid lower section.
+function periodStripWhenClockLabel(minute) {
+  const hour = Math.floor(minute / 60);
+  return String(hour).padStart(2, "0") + ":00";
+}
+
+function periodStripWhenFocusedId(root) {
+  try {
+    const doc = root && root.ownerDocument;
+    let node = doc && doc.activeElement;
+    let focused = "";
+    while (node) {
+      const id = node.getAttribute && node.getAttribute("data-when-id");
+      if (id && !focused) focused = id;
+      if (node === root) return focused;
+      node = node.parentNode;
+    }
+  } catch (error) {}
+  return "";
+}
+
+function periodStripWhenRestoreFocus(root, id) {
+  try {
+    const visit = (node) => {
+      if (!node) return null;
+      if (node.getAttribute && node.getAttribute("data-when-id") === id) return node;
+      for (const child of Array.from(node.children || [])) {
+        const found = visit(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    const target = visit(root);
+    if (target && typeof target.focus === "function") target.focus();
+  } catch (error) {}
+}
+
+function periodStripWhenAxis(doc, model) {
+  const axis = statsEl(doc, "div", { class: "bob-period-strip-when-hour-axis", "aria-hidden": "true" });
+  if (!axis) return null;
+  const range = model.axis.end - model.axis.start;
+  for (const minute of model.hours || []) {
+    const label = statsEl(doc, "span", { class: "bob-period-strip-when-hour" }, periodStripWhenClockLabel(minute));
+    if (label && label.style) label.style.left = String(((minute - model.axis.start) / range) * 100) + "%";
+    if (label && minute === model.axis.start) label.setAttribute("data-edge", "start");
+    if (label && minute === model.axis.end) label.setAttribute("data-edge", "end");
+    if (label) axis.appendChild(label);
+  }
+  return axis;
+}
+
+function periodStripWhenRowLabel(row) {
+  const quality = row.quality === "partial" ? " · doubtful data" : "";
+  const coverage = row.coverageDisplay && row.coverageDisplay !== "–" ? " · " + row.coverageDisplay + " tracked" : " · coverage " + (row.coverageDisplay || "–");
+  return (row.label || row.date) + coverage + quality + (row.summary ? " · " + row.summary : "");
+}
+
+function periodStripRenderWhenWeave(doc, model, handlers) {
+  const when = model.charts && model.charts.when;
+  const frame = statsEl(doc, "div", { class: "bob-period-strip-when bob-period-strip-when-weave", "data-when-kind": "weave" });
+  const rows = Array.isArray(when && when.rows) ? when.rows : [];
+  const rendered = [];
+  const record = handlers && handlers.__record;
+  rows.forEach((row, index) => {
+    const label = periodStripWhenRowLabel(row);
+    const selected = record && record.whenSelectedId === row.id;
+    const node = statsEl(doc, "span", {
+      class: "bob-period-strip-when-row" + (row.quality === "partial" ? " bob-period-strip-when-row-partial" : ""),
+      role: "link",
+      tabindex: selected || (!record?.whenSelectedId && index === 0) ? "0" : "-1",
+      title: label,
+      "aria-label": label,
+      "data-when-id": row.id,
+      "data-row-state": row.state,
+    });
+    if (!node) return;
+    const dayLabel = statsEl(doc, "span", { class: "bob-period-strip-when-day" }, row.label || row.date);
+    const ribbon = row.ribbon || { present: false, isToday: false, segments: [], live: null, quality: row.quality };
+    const track = dayRibbonRenderNode(doc, ribbon, "roots", {}, record, when.liveMinute,
+      { compact: true, interactive: false, axis: when.axis });
+    const coverageText = row.quality === "partial" ? "◆" : (row.coverageDisplay || "–");
+    const coverage = statsEl(doc, "span", {
+      class: "bob-period-strip-when-coverage" + (row.quality === "partial" ? " bob-period-strip-when-warning" : ""),
+      title: label,
+    }, coverageText);
+    node.appendChild(dayLabel);
+    if (track) node.appendChild(track);
+    node.appendChild(coverage);
+    periodStripPartsActivate(node, (newLeaf, alt) => {
+      if (record) record.whenSelectedId = row.id;
+      if (alt) {
+        if (handlers && typeof handlers.openStatsForColumn === "function") handlers.openStatsForColumn(row, newLeaf);
+      } else if (handlers && typeof handlers.openColumn === "function") handlers.openColumn(row, newLeaf);
+    });
+    if (node.addEventListener) {
+      node.addEventListener("focus", () => { if (record) record.whenSelectedId = row.id; });
+    }
+    frame.appendChild(node);
+    rendered.push(node);
+  });
+  if (frame && frame.addEventListener) frame.addEventListener("keydown", (event) => {
+    if (!event || !event.target) return;
+    const index = rendered.indexOf(event.target);
+    if (index < 0) return;
+    let next = -1;
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") next = Math.min(rendered.length - 1, index + 1);
+    else if (event.key === "ArrowUp" || event.key === "ArrowLeft") next = Math.max(0, index - 1);
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = rendered.length - 1;
+    else return;
+    if (event.preventDefault) event.preventDefault();
+    if (record) record.whenSelectedId = when.rows[next].id;
+    rendered.forEach((node, offset) => node.setAttribute("tabindex", offset === next ? "0" : "-1"));
+    if (rendered[next] && typeof rendered[next].focus === "function") rendered[next].focus();
+  });
+  const axis = periodStripWhenAxis(doc, when);
+  const axisRow = statsEl(doc, "div", { class: "bob-period-strip-when-axis-row", "aria-hidden": "true" });
+  axisRow.appendChild(statsEl(doc, "span", { class: "bob-period-strip-when-axis-spacer" }));
+  axisRow.appendChild(axis);
+  axisRow.appendChild(statsEl(doc, "span", { class: "bob-period-strip-when-axis-spacer" }));
+  frame.appendChild(axisRow);
+  return frame;
+}
+
+function periodStripWhenSpanBar(doc, column, tallest) {
+  const plot = statsEl(doc, "span", { class: "bob-period-strip-when-plot", "aria-hidden": "true" });
+  if (!plot || !column || column.spanValue === null || tallest <= 0) return plot;
+  const span = column.spanValue;
+  if (!(span > 0)) return plot;
+  const bar = statsEl(doc, "span", { class: "bob-period-strip-when-spanbar" });
+  const gap = statsEl(doc, "span", { class: "bob-period-strip-when-gap" });
+  const tracked = statsEl(doc, "span", { class: "bob-period-strip-when-tracked" });
+  if (bar && bar.style) bar.style.height = String((span / tallest) * 100) + "%";
+  if (gap && gap.style) gap.style.height = String((column.gapsValue / span) * 100) + "%";
+  if (tracked && tracked.style) tracked.style.height = String((column.trackedValue / span) * 100) + "%";
+  if (bar) {
+    bar.appendChild(gap);
+    bar.appendChild(tracked);
+    plot.appendChild(bar);
+  }
+  return plot;
+}
+
+function periodStripWhenSpanCaption(column, index, columns) {
+  const group = column.group === undefined || column.group === null ? "" : String(column.group);
+  const prior = index > 0 ? String(columns[index - 1].group || "") : "";
+  const last = index === columns.length - 1;
+  const stride = columns.length > 30 ? 8 : columns.length > 16 ? 4 : 1;
+  const sparse = index === 0 || last || index % stride === 0 || (group && group !== prior);
+  return { label: sparse ? (column.label || column.id) : "", group: group && group !== prior ? group : "" };
+}
+
+function periodStripRenderWhenSpans(doc, model, handlers) {
+  const when = model.charts && model.charts.when;
+  const frame = statsEl(doc, "div", { class: "bob-period-strip-when bob-period-strip-when-spans", "data-when-kind": "spans" });
+  const columns = Array.isArray(when && when.columns) ? when.columns : [];
+  const record = handlers && handlers.__record;
+  const rendered = [];
+  const axis = statsEl(doc, "div", { class: "bob-period-strip-when-columns", role: "group", "aria-label": "Tracked time and span by child period" });
+  columns.forEach((column, index) => {
+    const caption = periodStripWhenSpanCaption(column, index, columns);
+    const state = column.state || "closed";
+    const selectedId = record && record.whenSelectedId;
+    const node = statsEl(doc, "span", {
+      class: "bob-period-strip-when-column" + (column.missing ? " bob-period-strip-when-missing" : "") +
+        (state === "future" ? " bob-period-strip-when-future" : "") + (column.current ? " bob-period-strip-when-current" : ""),
+      role: "link",
+      tabindex: selectedId ? (selectedId === column.id ? "0" : "-1") : (index === 0 ? "0" : "-1"),
+      title: column.tooltip,
+      "aria-label": column.ariaLabel,
+      "data-when-id": column.id,
+      "data-column-state": state,
+    });
+    const groupCaption = statsEl(doc, "span", { class: "bob-period-strip-when-group-caption" }, caption.group);
+    const bar = periodStripWhenSpanBar(doc, column, when.tallestSpan);
+    const label = statsEl(doc, "span", { class: "bob-period-strip-when-caption" }, caption.label);
+    node.appendChild(groupCaption);
+    node.appendChild(bar);
+    node.appendChild(label);
+    periodStripPartsActivate(node, (newLeaf, alt) => {
+      if (record) record.whenSelectedId = column.id;
+      if (alt) {
+        if (handlers && typeof handlers.openStatsForColumn === "function") handlers.openStatsForColumn(column, newLeaf);
+      } else if (handlers && typeof handlers.openColumn === "function") handlers.openColumn(column, newLeaf);
+    });
+    node.addEventListener("focus", () => { if (record) record.whenSelectedId = column.id; });
+    axis.appendChild(node);
+    rendered.push(node);
+  });
+  axis.addEventListener("keydown", (event) => {
+    if (!event || !event.target) return;
+    const index = rendered.indexOf(event.target);
+    if (index < 0) return;
+    let next = -1;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") next = Math.min(rendered.length - 1, index + 1);
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = Math.max(0, index - 1);
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = rendered.length - 1;
+    else return;
+    if (event.preventDefault) event.preventDefault();
+    if (record) record.whenSelectedId = columns[next].id;
+    rendered.forEach((node, offset) => node.setAttribute("tabindex", offset === next ? "0" : "-1"));
+    if (rendered[next] && typeof rendered[next].focus === "function") rendered[next].focus();
+  });
+  frame.appendChild(axis);
+  return frame;
+}
+
+function periodStripRenderWhenFrame(doc, model, handlers) {
+  const when = model.charts && model.charts.when;
+  if (!when || when.available !== true) return null;
+  const frame = statsEl(doc, "div", { class: "bob-period-strip-charts bob-period-strip-when-frame", "data-view": "when", "data-when-kind": when.kind });
+  const content = when.kind === "weave"
+    ? periodStripRenderWhenWeave(doc, model, handlers)
+    : periodStripRenderWhenSpans(doc, model, handlers);
+  if (content) frame.appendChild(content);
+  return frame;
 }
 // ---- src/240-plugin-freshness-status.js ----
 class BobLedgerToolsFreshnessStatusMixin {
@@ -224496,6 +225009,32 @@ try {
       dayStripRibbonLedgerHandlers,
       dayStripRenderRibbon,
       BobLedgerToolsDayRibbonMixin,
+    });
+  }
+} catch (_) {}
+// ---- src/351-exports-period-strip-when.js ----
+// Test and preview entry points for period Gap Time's When view.
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      periodStripWhenAxisMinute,
+      periodStripChartViewOf,
+      periodStripNextChartViewIn,
+      periodStripRenderFact,
+      periodStripWhenRootHues,
+      periodStripWhenAdaptDaySpan,
+      periodStripWhenLiveAxisEnd,
+      periodStripWhenModel,
+      periodStripWhenClockLabel,
+      periodStripWhenFocusedId,
+      periodStripWhenRestoreFocus,
+      periodStripWhenAxis,
+      periodStripRenderWhenWeave,
+      periodStripWhenSpanBar,
+      periodStripWhenSpanCaption,
+      periodStripRenderWhenSpans,
+      periodStripRenderWhenFrame,
+      periodStripWhenRecordIsLive,
     });
   }
 } catch (_) {}

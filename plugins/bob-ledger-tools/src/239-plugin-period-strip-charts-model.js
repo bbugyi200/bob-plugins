@@ -1,7 +1,7 @@
 // Pure model for the period strip's Roots and Types charts. Bob supplies the
 // period totals and every child stack; this layer only attaches identity
 // colors, readable labels, and the selected device view.
-const PERIOD_STRIP_CHART_VIEWS = ["both", "roots", "types"];
+const PERIOD_STRIP_CHART_VIEWS = ["both", "roots", "types", "when"];
 const PERIOD_STRIP_CHART_VIEW_KEY = "bob-ledger-tools-period-stats-charts";
 
 function periodStripChartViewOf(value) {
@@ -13,6 +13,13 @@ function periodStripNextChartView(value) {
   return PERIOD_STRIP_CHART_VIEWS[(PERIOD_STRIP_CHART_VIEWS.indexOf(current) + 1) % PERIOD_STRIP_CHART_VIEWS.length];
 }
 
+function periodStripNextChartViewIn(value, views) {
+  const allowed = Array.isArray(views) && views.length ? views.filter((view) => PERIOD_STRIP_CHART_VIEWS.includes(view)) : PERIOD_STRIP_CHART_VIEWS;
+  const current = periodStripChartViewOf(value);
+  const index = allowed.indexOf(current);
+  return allowed[(index < 0 ? 0 : index + 1) % allowed.length] || "both";
+}
+
 function periodStripChartsDigest(report) {
   try {
     const columns = Array.isArray(report && report.columns) ? report.columns : [];
@@ -22,6 +29,7 @@ function periodStripChartsDigest(report) {
       version: charts && charts.version,
       roots: charts && charts.roots,
       types: charts && charts.types,
+      when: charts && charts.when,
       columns: columns.map((row) => row && ({ stacks: row.stacks, legacy: row.stack })),
       children: children.map((row) => row && ({ stacks: row.stacks, legacy: row.stack })),
     });
@@ -298,10 +306,17 @@ function periodStripChartsModel(report, kind, requestedView, context) {
     }
     const roots = periodStripChartSeries(report, rootsRaw, "roots", context && context.themeHueFor);
     const types = periodStripChartSeries(report, typesRaw, "types", context && context.themeHueFor);
+    const when = typeof periodStripWhenModel === "function" ? periodStripWhenModel(report, kind, context) : { available: false, kind: "", rows: [], columns: [] };
+    const requested = periodStripChartViewOf(requestedView);
+    const view = fallback && requested !== "when" ? "roots"
+      : requested === "when" ? (when.available ? "when" : (fallback ? "roots" : "both"))
+        : requested;
+    const views = fallback
+      ? (when.available ? ["roots", "when"] : ["roots"])
+      : ["both", "roots", "types", ...(when.available ? ["when"] : [])];
     const zeroWorked = Boolean(hasCharts && roots.length === 0 && types.length === 0);
-    const view = fallback ? "roots" : periodStripChartViewOf(requestedView);
-    const switchable = Boolean(hasCharts && !zeroWorked && roots.length > 0 && types.length > 0);
-    const shown = fallback ? ["roots"] : zeroWorked
+    const switchable = views.length > 1 && (when.available || (!fallback && !zeroWorked && roots.length > 0 && types.length > 0));
+    const shown = view === "when" ? ["when"] : fallback ? ["roots"] : zeroWorked
       ? (view === "both" ? ["roots", "types"] : [view])
       : view === "both"
         ? [ ...(roots.length ? ["roots"] : []), ...(types.length ? ["types"] : []) ]
@@ -334,6 +349,9 @@ function periodStripChartsModel(report, kind, requestedView, context) {
     return {
       version: hasCharts ? rawCharts.version : 0,
       view,
+      requestedView: requested,
+      views,
+      when,
       shown,
       switchable,
       fallback,

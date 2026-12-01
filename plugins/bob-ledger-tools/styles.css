@@ -8094,6 +8094,8 @@ span.bob-day-strip-ribbon-warning[role="link"] {
   border-radius: 2px;
   background: var(--bob-day-strip-hue, var(--text-faint));
 }
+.bob-day-strip-ribbon-session { box-sizing: border-box; }
+.bob-day-strip-ribbon-labelled { outline: 1px solid color-mix(in srgb, var(--text-faint) 65%, transparent); outline-offset: 1px; }
 
 /* Session beads reuse the established `bob-day-strip-hue-*` lane
    classes for their `--bob-day-strip-hue`, so no new palette entries. */
@@ -9211,6 +9213,57 @@ body.bob-task-drawer-marks .markdown-preview-view li[data-bob-drawer="true"].is-
 /* Legend hover dimming: non-matching segments fade to 35% over 120ms. */
 .bob-period-strip-chart-plot .bob-period-strip-column-piece { transition: opacity 120ms ease; }
 .bob-period-strip-chart-legend-item { cursor: pointer; }
+
+/* Stats Strip When view: the week keeps one shared minute axis; child-period
+   columns scale to their supplied span so equal coverage cannot hide unequal days. */
+.bob-period-strip-chart-mark-when {
+  display: inline-flex; align-items: center; justify-content: center; width: 1em; height: 0.8em;
+  border: 1px solid var(--text-muted); border-radius: 50%; color: var(--text-muted); font-size: 0.68em; line-height: 1;
+}
+.bob-period-strip-chart-mark-when[data-on="true"] { color: var(--interactive-accent); border-color: var(--interactive-accent); }
+.bob-period-strip-when-frame { min-width: 0; margin-top: 0.1em; }
+.bob-period-strip-when { min-width: 0; }
+.bob-period-strip-when-weave { display: grid; gap: 1px; }
+.bob-period-strip-when-row,
+.bob-period-strip-when-axis-row { display: grid; grid-template-columns: 6.5em minmax(0, 1fr) 5.6em; align-items: center; min-width: 0; gap: 0.35em; }
+.bob-period-strip-when-row { min-height: 1.25em; border-radius: var(--radius-s); cursor: pointer; color: var(--text-muted); font-size: 0.74em; font-variant-numeric: tabular-nums; }
+.bob-period-strip-when-row:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.bob-period-strip-when-row-partial { color: var(--text-warning, var(--text-muted)); }
+.bob-period-strip-when-row:focus-visible,
+.bob-period-strip-when-column:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+.bob-period-strip-when-day { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bob-period-strip-when-coverage { min-width: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.bob-period-strip-when-warning { color: var(--text-warning, var(--text-muted)); }
+.bob-day-strip-ribbon-compact { min-width: 0; margin: 0; }
+.bob-day-strip-ribbon-track-compact { height: 4px; margin: 0; }
+.bob-day-strip-ribbon-track-compact .bob-day-strip-ribbon-segment { top: 0; height: 4px; border-radius: 1px; }
+.bob-day-strip-ribbon-track-compact .bob-day-strip-ribbon-gap,
+.bob-day-strip-ribbon-track-compact .bob-day-strip-ribbon-open { top: 2px; height: 1px; }
+.bob-day-strip-ribbon-track-compact .bob-day-strip-ribbon-now { top: -2px; height: 8px; }
+.bob-period-strip-when-hour-axis { position: relative; height: 1.1em; min-width: 0; margin-top: 0.1em; color: var(--text-muted); font-size: 0.62em; font-variant-numeric: tabular-nums; }
+.bob-period-strip-when-hour { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+.bob-period-strip-when-hour[data-edge="start"] { transform: none; }
+.bob-period-strip-when-hour[data-edge="end"] { transform: translateX(-100%); }
+.bob-period-strip-when-axis-spacer { min-width: 0; }
+.bob-period-strip-when-spans { min-width: 0; overflow: hidden; }
+.bob-period-strip-when-columns { display: flex; align-items: stretch; min-width: 0; width: 100%; gap: 1px; }
+.bob-period-strip-when-column { position: relative; display: grid; grid-template-rows: 0.9em 62px 0.95em; flex: 1 1 0; min-width: 2px; overflow: visible; text-align: center; border-radius: 2px; color: var(--text-muted); }
+.bob-period-strip-when-column:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.bob-period-strip-when-current { outline: 1px dashed var(--interactive-accent); outline-offset: -1px; }
+.bob-period-strip-when-group-caption,
+.bob-period-strip-when-caption { display: block; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 0.58em; line-height: 1.1; }
+.bob-period-strip-when-group-caption { color: var(--text-faint); }
+.bob-period-strip-when-caption { text-overflow: clip; }
+.bob-period-strip-when-plot { position: relative; display: flex; align-items: flex-end; justify-content: center; min-width: 0; height: 62px; }
+.bob-period-strip-when-spanbar { position: relative; display: block; width: min(24px, calc(100% - 2px)); min-height: 1px; max-height: 100%; box-sizing: border-box; border: 1px solid var(--background-modifier-border); border-bottom: 0; }
+.bob-period-strip-when-gap { position: absolute; top: 0; left: 0; width: 100%; box-sizing: border-box; border-bottom: 1px dashed var(--text-muted); }
+.bob-period-strip-when-tracked { position: absolute; bottom: 0; left: 0; width: 100%; background: color-mix(in srgb, var(--interactive-accent) 72%, var(--background-primary)); }
+.bob-period-strip-when-missing .bob-period-strip-when-plot::after { content: ""; position: absolute; bottom: 1px; width: min(24px, calc(100% - 2px)); height: 7px; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text-muted) 48%, transparent) 0 1px, transparent 1px 4px); }
+.bob-period-strip-when-future .bob-period-strip-when-plot::after { content: ""; position: absolute; bottom: 1px; width: min(24px, calc(100% - 2px)); border-top: 2px dashed var(--background-modifier-border); }
+@media (prefers-reduced-motion: reduce) {
+  .bob-period-strip-when-row,
+  .bob-period-strip-when-column { scroll-behavior: auto; }
+}
 @media (prefers-reduced-motion: reduce) {
   .bob-period-strip-chart-plot .bob-period-strip-column-piece { transition: none; }
 }
@@ -9223,6 +9276,12 @@ body.bob-task-drawer-marks .markdown-preview-view li[data-bob-drawer="true"].is-
   }
   .bob-period-strip-chart-ghost-bar { border-top-color: CanvasText; }
   .bob-period-strip-legend-dot, .bob-period-strip-legend-swatch { forced-color-adjust: none; }
+  .bob-period-strip-when-spanbar { border-color: CanvasText; }
+  .bob-period-strip-when-gap { border-bottom-color: CanvasText; }
+  .bob-period-strip-when-tracked { background: CanvasText; forced-color-adjust: none; }
+  .bob-period-strip-when-missing .bob-period-strip-when-plot::after { background: repeating-linear-gradient(135deg, CanvasText 0 1px, transparent 1px 4px); }
+  .bob-period-strip-when-future .bob-period-strip-when-plot::after { border-top-color: CanvasText; }
+  .bob-period-strip-when-current { outline-color: Highlight; }
 }
 
 /* Mail link marks (mail-link-marks): display-only reply badge after a

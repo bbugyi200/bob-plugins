@@ -3,8 +3,13 @@
 // Accepted intervals and displays arrive computed; only time-to-pixel
 // projection and supplied segment styling happen here. Never derives gaps,
 // totals, rankings, or coverage. Never throws into Obsidian.
-function dayRibbonTrackDomain(ribbon, liveMinute) {
+function dayRibbonTrackDomain(ribbon, liveMinute, axisOverride) {
   try {
+    if (axisOverride && typeof axisOverride === "object") {
+      const start = periodStripWhenAxisMinute(axisOverride.start);
+      const end = periodStripWhenAxisMinute(axisOverride.end);
+      if (start !== null && end !== null && end > start) return { start, end, startText: "", endText: "" };
+    }
     const daySpan = ribbon && ribbon.daySpan ? ribbon.daySpan : null;
     const span = daySpan && daySpan.span ? daySpan.span : null;
     if (!span || !span.start || !span.end) return null;
@@ -179,18 +184,25 @@ function dayRibbonSelectedIndex(record, count) {
 // tooltip; Enter performs the supported action. Never one tab stop per
 // bead. Selection is perceivable without color (outline + visible
 // tooltip text). Never throws.
-function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
-  const node = statsEl(doc, "div", { class: "bob-day-strip-ribbon" });
+function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, options) {
+  const settings = options && typeof options === "object" ? options : {};
+  const compact = settings.compact === true;
+  const interactive = settings.interactive !== false;
+  const node = statsEl(doc, "div", { class: "bob-day-strip-ribbon" + (compact ? " bob-day-strip-ribbon-compact" : "") });
   if (!node) return null;
   try {
     const summary = ribbon && typeof ribbon.summary === "string" && ribbon.summary ? ribbon.summary : "Day span";
     if (node.setAttribute) {
-      node.setAttribute("role", "img");
-      node.setAttribute("tabindex", "0");
-      node.setAttribute("aria-label", summary);
+      if (interactive) {
+        node.setAttribute("role", "img");
+        node.setAttribute("tabindex", "0");
+        node.setAttribute("aria-label", summary);
+      } else {
+        node.setAttribute("aria-hidden", "true");
+      }
       node.setAttribute("data-day-strip-ribbon", "true");
     }
-    const legend = statsEl(doc, "div", { class: "bob-day-strip-ribbon-legend", "aria-hidden": "true" });
+    const legend = compact ? null : statsEl(doc, "div", { class: "bob-day-strip-ribbon-legend", "aria-hidden": "true" });
     const coverage = ribbon && ribbon.quality === "partial"
       ? statsEl(doc, "span", { class: "bob-day-strip-ribbon-coverage bob-day-strip-ribbon-warning", title: "Doubtful day" }, "◆")
       : null;
@@ -211,19 +223,21 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
     }
     dayStripAppend(legend, right);
     dayStripAppend(node, legend);
-    const track = statsEl(doc, "div", { class: "bob-day-strip-ribbon-track", "aria-hidden": "true" });
-    const domain = dayRibbonTrackDomain(ribbon, liveMinute);
+    const track = statsEl(doc, "div", { class: "bob-day-strip-ribbon-track" + (compact ? " bob-day-strip-ribbon-track-compact" : ""), "aria-hidden": "true" });
+    const domain = dayRibbonTrackDomain(ribbon, liveMinute, settings.axis);
     if (!domain) {
       dayStripAppend(node, track);
       return node;
     }
     const domainMinutes = domain.end - domain.start;
     const hourTicks = [];
-    try {
-      const firstHour = Math.ceil(domain.start / 60) * 60;
-      for (let tick = firstHour; tick < domain.end; tick += 60) hourTicks.push(tick);
-    } catch (error) {
-      // Ticks are cosmetic.
+    if (!compact) {
+      try {
+        const firstHour = Math.ceil(domain.start / 60) * 60;
+        for (let tick = firstHour; tick < domain.end; tick += 60) hourTicks.push(tick);
+      } catch (error) {
+        // Ticks are cosmetic.
+      }
     }
     for (const tick of hourTicks) {
       const tickNode = statsEl(doc, "span", { class: "bob-day-strip-ribbon-tick", "aria-hidden": "true" });
@@ -318,11 +332,11 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
       if (!isGap) {
         const label = segment.labelled === true && isGap ? "" : "";
         void label;
-      } else {
+      } else if (!compact) {
         const labelText = dayRibbonGapLabel(segment, domainMinutes);
         if (labelText) dayStripAppend(part, statsEl(doc, "span", { class: "bob-day-strip-ribbon-label" }, labelText));
       }
-      if (part && typeof part.addEventListener === "function") {
+      if (interactive && part && typeof part.addEventListener === "function") {
         part.addEventListener("mouseenter", () => showTip(segment.tooltip || ""));
         part.addEventListener("mouseleave", () => {
           const current = dayRibbonSelectedIndex(record, segments.length + (ribbon.live ? 1 : 0));
@@ -358,7 +372,7 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
           thread.style.left = String((Math.max(sinceMin, domain.start) - domain.start) / domainMinutes * 100) + "%";
           thread.style.width = String((Math.min(nowMin, domain.end) - Math.max(sinceMin, domain.start)) / domainMinutes * 100) + "%";
         }
-        if (thread && typeof thread.addEventListener === "function") {
+        if (interactive && thread && typeof thread.addEventListener === "function") {
           thread.addEventListener("mouseenter", () => showTip(ribbon.live.tooltip || ""));
           thread.addEventListener("mouseleave", () => showTip(""));
           thread.addEventListener("click", (event) => {
@@ -378,7 +392,7 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
         dayStripAppend(track, tickNode);
       }
     }
-    if (track && typeof track.addEventListener === "function") {
+    if (interactive && track && typeof track.addEventListener === "function") {
       // Blank track opens Stats pinned to D with gaps focused. Segment
       // events stop propagation so they never also open Stats.
       track.addEventListener("click", () => {
@@ -392,9 +406,9 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
       });
     }
     dayStripAppend(node, track);
-    dayStripAppend(node, tooltip);
+    if (interactive) dayStripAppend(node, tooltip);
     const warnings = ribbon.daySpan && Array.isArray(ribbon.daySpan.warnings) ? ribbon.daySpan.warnings : [];
-    if (ribbon.quality === "partial" && warnings.length) {
+    if (!compact && ribbon.quality === "partial" && warnings.length) {
       const first = warnings[0] || {};
       const message = typeof first.message === "string" && first.message ? first.message : "Doubtful day";
       const line = typeof first.line === "number" && Number.isFinite(first.line) ? first.line : null;
@@ -409,7 +423,7 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
         dayStripAppend(node, statsEl(doc, "span", { class: "bob-day-strip-ribbon-warning", title: message }, "◆ " + message));
       }
     }
-    if (node && typeof node.addEventListener === "function") {
+    if (interactive && node && typeof node.addEventListener === "function") {
       node.addEventListener("keydown", (event) => {
         try {
           if (!event || (event.key !== "ArrowLeft" && event.key !== "ArrowRight" &&

@@ -99,6 +99,7 @@ class BobLedgerToolsPeriodStripMixin {
         const found = dayStripFitFindByClass(from, "bob-period-strip-chart-switch");
         if (found && found[0] && typeof found[0].focus === "function") found[0].focus();
       }
+      try { if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick(); } catch (error) {}
       return next;
     } catch (error) {
       return "both";
@@ -106,7 +107,8 @@ class BobLedgerToolsPeriodStripMixin {
   }
 
   periodStripCycleCharts(opts) {
-    return this.periodStripSetChartView(periodStripNextChartView(this.periodStripChartViewCurrent()), opts);
+    const views = opts && Array.isArray(opts.views) ? opts.views : null;
+    return this.periodStripSetChartView(periodStripNextChartViewIn(this.periodStripChartViewCurrent(), views), opts);
   }
 
   periodStripCanSpawn() {
@@ -404,7 +406,7 @@ class BobLedgerToolsPeriodStripMixin {
         openStatsForColumn: (column, newLeaf) => {
           try {
             if (column && column.kind === "day" && typeof this.openStatsForDay === "function") {
-              void this.openStatsForDay({ day: column.id, newLeaf, sourcePath: record.path });
+              void this.openStatsForDay({ day: column.id, metric: column.metric, newLeaf, sourcePath: record.path });
               return;
             }
             void this.openStatsForPeriod({
@@ -412,6 +414,7 @@ class BobLedgerToolsPeriodStripMixin {
               start: column && typeof column.start === "string" ? column.start : "",
               end: column && typeof column.end === "string" ? column.end : "",
               kind: record.kind || "",
+              metric: column && column.metric,
               newLeaf,
               sourcePath: record.path,
             });
@@ -422,7 +425,7 @@ class BobLedgerToolsPeriodStripMixin {
         cycleCharts: (opts) => {
           try {
             const safe = opts && typeof opts === "object" ? opts : {};
-            this.periodStripCycleCharts({ focusFrom: safe.focused ? record.el : null });
+            this.periodStripCycleCharts({ focusFrom: safe.focused ? record.el : null, views: safe.views });
           } catch (error) {
             // Cycling is best-effort.
           }
@@ -460,6 +463,8 @@ class BobLedgerToolsPeriodStripMixin {
         stale,
         error,
         periodView: this.periodStripChartViewCurrent(),
+        localToday: this.dayRibbonLocalToday(),
+        liveMinute: record.whenLiveMinute || this.dayRibbonNowMinute(),
         themeHueFor: (key, name) => {
           try {
             return typeof this.pomodoroThemeHueFor === "function" ? this.pomodoroThemeHueFor(key, name) : "gray";
@@ -476,6 +481,7 @@ class BobLedgerToolsPeriodStripMixin {
 
   periodStripFinishPaint(record, model, handlers, stamp) {
     try {
+      const focusedWhenId = typeof periodStripWhenFocusedId === "function" ? periodStripWhenFocusedId(record.el) : "";
       if (model && model.charts && Array.isArray(model.charts.shown)) {
         const prev = Array.isArray(record.__lastChartShown) ? record.__lastChartShown : null;
         const curr = model.charts.shown.slice();
@@ -487,6 +493,10 @@ class BobLedgerToolsPeriodStripMixin {
         }
         record.__lastChartShown = curr.slice();
       }
+      record.lastWhenModel = model && model.charts ? model.charts.when : null;
+      record.whenViewActive = Boolean(record.surface !== "table" && model && model.state === "ready" && model.charts &&
+        model.charts.view === "when" && model.charts.when && model.charts.when.available === true && model.charts.when.kind === "weave");
+      if (!record.whenViewActive) record.whenLiveMinute = "";
       const key = [
         record.surface || "strip",
         model.state,
@@ -495,9 +505,10 @@ class BobLedgerToolsPeriodStripMixin {
         model.stale,
         model.charts ? model.charts.view : "",
         model.charts ? model.charts.digest : "",
+        model.charts && model.charts.when ? model.charts.when.liveMinute || "" : "",
         model.charts ? model.charts.version : 0,
         model.error ? model.error.code : "",
-        (model.facts || []).map((fact) => [fact.display, (fact.ref && fact.ref.mark) || "", (fact.ref && fact.ref.display) || ""].join(":")).join(","),
+        (model.facts || []).map((fact) => [fact.display, (fact.ref && fact.ref.mark) || "", (fact.ref && fact.ref.display) || "", fact.coverage ? fact.coverage.display + ":" + fact.coverage.valueBp : ""].join(":")).join(","),
         (model.columns || []).map((column) => [column.id, column.state, (column.worked && column.worked.display) || "", column.mark || "", column.headline || ""].join(":")).join(","),
         (model.children || []).map((child) => [child.id, child.state, (child.worked && child.worked.display) || "", child.headline || "", child.mostly || ""].join(":")).join(","),
       ].join("|");
@@ -505,6 +516,10 @@ class BobLedgerToolsPeriodStripMixin {
       record.paintedKey = key;
       if (record.surface === "table") paintPeriodPartsTable(record.el, model);
       else paintPeriodStrip(record.el, model, handlers);
+      if (focusedWhenId && model && model.charts && model.charts.view === "when" && typeof periodStripWhenRestoreFocus === "function") {
+        periodStripWhenRestoreFocus(record.el, focusedWhenId);
+      }
+      if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick();
     } catch (error) {
       // Painting is best-effort.
     }
@@ -903,6 +918,7 @@ class BobLedgerToolsPeriodStripMixin {
         }
       }
       this.periodStripViewsStore().delete(record);
+      try { if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick(); } catch (error) {}
     } catch (error) {
       // Release is best-effort.
     }
@@ -934,6 +950,7 @@ class BobLedgerToolsPeriodStripMixin {
           for (const entry of list) {
             if (entry && typeof entry.isIntersecting === "boolean") record.visible = entry.isIntersecting;
           }
+          try { if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick(); } catch (error) {}
           if (record.visible !== false) {
             record.visible = true;
             this.periodStripCheck(record);

@@ -125,15 +125,36 @@ function periodStripRenderFact(doc, fact, model, handlers) {
       handlers.openStats({ metric: fact.id, panel: undefined, newLeaf });
     }
   });
-  const hint = periodStripRenderOffClock(doc, fact, model, handlers);
-  if (hint) {
+  const hints = [periodStripRenderOffClock(doc, fact, model, handlers), periodStripRenderCoverageHint(doc, fact, model, handlers)].filter(Boolean);
+  if (hints.length) {
     const wrap = statsEl(doc, "div", { class: "bob-period-strip-fact-wrap" });
     if (!wrap) return node;
     wrap.appendChild(node);
-    wrap.appendChild(hint);
+    for (const hint of hints) wrap.appendChild(hint);
     return wrap;
   }
   return node;
+}
+
+function periodStripRenderCoverageHint(doc, fact, model, handlers) {
+  try {
+    if (!fact || fact.id !== "gaps" || model.state === "skeleton" || !fact.coverage) return null;
+    const display = typeof fact.coverage.display === "string" ? fact.coverage.display : "–";
+    const label = "Pooled coverage " + display + " in " + (model.periodId || "this period") + ", open Stats";
+    const node = periodStripLink(doc, "bob-period-strip-hint bob-period-strip-coverage-hint", label,
+      "Open Stats on " + (model.periodId || "this period") + " coverage");
+    if (!node) return null;
+    if (node.setAttribute) node.setAttribute("data-period-strip-hint", "coverage");
+    node.appendChild(statsEl(doc, "span", { class: "bob-period-strip-hint-text" }, display));
+    periodStripActivate(node, (newLeaf) => {
+      if (handlers && typeof handlers.openStats === "function") {
+        handlers.openStats({ metric: "coverage", newLeaf });
+      }
+    });
+    return node;
+  } catch (error) {
+    return null;
+  }
 }
 
 function periodStripRenderOffClock(doc, fact, model, handlers) {

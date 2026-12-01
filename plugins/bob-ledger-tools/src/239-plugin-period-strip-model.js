@@ -2,13 +2,14 @@
 // Bob owns every value; this model only selects the requested week's points and
 // arranges their supplied labels, lanes, and columns for the painter. Built on the
 // Day strip's shared lane builders so hues, ordering, and legends stay one family.
-const PERIOD_STRIP_METRIC_IDS = ["worked", "reviewed", "done", "created", "review_closed"];
+const PERIOD_STRIP_METRIC_IDS = ["worked", "reviewed", "done", "created", "review_closed", "gaps"];
 const PERIOD_STRIP_LABELS = {
   worked: "Worked",
   reviewed: "Reviewed",
   done: "Done",
   created: "Created",
   review_closed: "Review closed",
+  gaps: "Gaps",
 };
 const PERIOD_STRIP_SKELETON_DISPLAYS = {
   worked: "0h 00m",
@@ -16,6 +17,7 @@ const PERIOD_STRIP_SKELETON_DISPLAYS = {
   done: "00",
   created: "00",
   review_closed: "not yet",
+  gaps: "0h 00m",
 };
 
 // Parse a period id from a fence body (`period: 2026-W45`), a note path
@@ -211,6 +213,12 @@ function periodStripBuildFact(fact) {
     ariaLabel,
     value: typeof fact.value === "number" ? fact.value : null,
     offClock: fact && typeof fact.offclock === "object" ? fact.offclock : null,
+    coverage: fact && fact.coverage && typeof fact.coverage === "object"
+      ? {
+        valueBp: typeof fact.coverage.value_bp === "number" && Number.isFinite(fact.coverage.value_bp) ? fact.coverage.value_bp : null,
+        display: typeof fact.coverage.display === "string" ? fact.coverage.display : "–",
+      }
+      : null,
     unit: typeof fact.unit === "string" ? fact.unit : "",
   };
 }
