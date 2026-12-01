@@ -26,6 +26,7 @@ class BobLedgerToolsStatsPanelsMixin {
       answers: this.statsPanelAnswers,
       keep: this.statsPanelKeep,
       checklist: this.statsPanelChecklist,
+      span: this.statsPanelSpan,
     };
     const build = builders[family];
     if (typeof build !== "function") {

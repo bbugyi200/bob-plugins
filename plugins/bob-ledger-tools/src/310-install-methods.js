@@ -94,6 +94,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsStatsChartMixin,
   BobLedgerToolsStatsHomesMixin,
   BobLedgerToolsStatsPanelsMixin,
+  BobLedgerToolsStatsSpanMixin,
   BobLedgerToolsStatsLanesMixin,
   BobLedgerToolsDayStripMixin,
   BobLedgerToolsDayStripLanesMixin,

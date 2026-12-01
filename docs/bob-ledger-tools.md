@@ -478,7 +478,9 @@ Off-clock time renders as dashed outlines in the item's hue across tiles, focus
 charts, window lanes, and time breakdowns; under Total, a solid worked span ends
 in a dashed off-clock tail and off-clock sessions get a dashed edge. Total sums
 session minutes, so overlapping sessions count twice; neither occupied nor free
-time. Values: [Bob Stats page](https://bobs-org.github.io/stats/). The `★` type
+time. Focusing **Gaps** or **Coverage** draws clock-blind span bars (day-span
+height, tracked solid below, gap bare above) and a Gap time family with ranked
+day gaps, today's copy fill, size buckets, and a 24-hour heatmap. Values: [Bob Stats page](https://bobs-org.github.io/stats/). The `★` type
 line of the plan block renders the same pills. The read-only
 `bob-reading-board` shows Reading / Next / Ready / Snoozed lanes from
 `bob ref list` JSON. `bob` supplies wake dates and waiting-on reasons. Cards offer the

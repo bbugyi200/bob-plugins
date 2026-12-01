@@ -301,6 +301,7 @@ function statsTileModel(metric, report) {
     label,
     color,
     unit,
+    direction: safe.direction === "down" ? "down" : safe.direction === "up" ? "up" : "",
     clock,
     headline: headlineDisplay,
     suffix,

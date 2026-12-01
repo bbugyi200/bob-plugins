@@ -282,6 +282,9 @@ function statsChartClockSpeech(metric, point, report) {
 }
 
 function statsChartValueMarkSpecs(slot, point, metric, report, baseline, domain, margin, plotHeight, color) {
+  if (typeof statsSpanIsFocus === "function" && statsSpanIsFocus(metric)) {
+    return statsSpanValueMarkSpecs(slot, point, metric, report, baseline, domain, margin, plotHeight, color);
+  }
   const specs = [];
   const hue = "bob-stats-svg-hue-" + color;
   const safe = point && typeof point === "object" ? point : {};
@@ -356,6 +359,9 @@ function statsChartValueMarkSpecs(slot, point, metric, report, baseline, domain,
 }
 
 function statsChartTooltip(metric, point, report) {
+  if (typeof statsSpanIsFocus === "function" && statsSpanIsFocus(metric)) {
+    return statsSpanTooltip(metric, point, report);
+  }
   const safeMetric = metric && typeof metric === "object" ? metric : {};
   const safe = point && typeof point === "object" ? point : {};
   const spoken = statsChartClockSpeech(safeMetric, safe, report);

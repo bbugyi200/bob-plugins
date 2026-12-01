@@ -199,6 +199,9 @@
         ["week", fixtureReports.week, "worked", { title: "Synthetic week buckets · daily-point drill-down" }],
         ["all-null", fixtureReports.allNull, "worked", { title: "Synthetic all-null report" }],
         ["empty", fixtureReports.empty, null, { title: "Synthetic empty report" }],
+        ["coverage", canonical, "coverage", { title: "Gap time · coverage span bars, selected day, size buckets, hour heatmap" }],
+        ["gaps", canonical, "gaps", { title: "Gap time · gaps focus, clock-blind span geometry" }],
+        ["span-goodhart", fixtureReports.span, "coverage", { title: "Synthetic Gap Time · 30m 100% vs 3h 67% span heights" }],
       ];
       for (const [name, report, focus, settings] of cases) makeView(report, focus, `${name}-${width}-${theme}`, settings);
       return {

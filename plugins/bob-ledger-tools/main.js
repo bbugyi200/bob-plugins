@@ -51446,6 +51446,7 @@ function statsTileModel(metric, report) {
     label,
     color,
     unit,
+    direction: safe.direction === "down" ? "down" : safe.direction === "up" ? "up" : "",
     clock,
     headline: headlineDisplay,
     suffix,
@@ -52948,6 +52949,9 @@ function statsChartClockSpeech(metric, point, report) {
 }
 
 function statsChartValueMarkSpecs(slot, point, metric, report, baseline, domain, margin, plotHeight, color) {
+  if (typeof statsSpanIsFocus === "function" && statsSpanIsFocus(metric)) {
+    return statsSpanValueMarkSpecs(slot, point, metric, report, baseline, domain, margin, plotHeight, color);
+  }
   const specs = [];
   const hue = "bob-stats-svg-hue-" + color;
   const safe = point && typeof point === "object" ? point : {};
@@ -53022,6 +53026,9 @@ function statsChartValueMarkSpecs(slot, point, metric, report, baseline, domain,
 }
 
 function statsChartTooltip(metric, point, report) {
+  if (typeof statsSpanIsFocus === "function" && statsSpanIsFocus(metric)) {
+    return statsSpanTooltip(metric, point, report);
+  }
   const safeMetric = metric && typeof metric === "object" ? metric : {};
   const safe = point && typeof point === "object" ? point : {};
   const spoken = statsChartClockSpeech(safeMetric, safe, report);
@@ -53453,7 +53460,8 @@ class BobLedgerToolsStatsChartMixin {
   }
 
   statsChartDrawMetric(doc, view, report, metric) {
-    const clock = statsMetricEffectiveClock(metric, report);
+    const spanFocus = typeof statsSpanIsFocus === "function" && statsSpanIsFocus(metric);
+    const clock = spanFocus ? null : statsMetricEffectiveClock(metric, report);
     const section = statsEl(doc, "section", {
       class: "bob-stats-chart-section bob-stats-hue-" + statsChartMetricColor(metric) +
         (clock === "off-clock" ? " bob-stats-chart-clock-off" : clock === "total" ? " bob-stats-chart-clock-total" : ""),
@@ -53524,23 +53532,26 @@ class BobLedgerToolsStatsChartMixin {
     const plotWidth = Math.max(1, width - margin.left - margin.right);
     const plotHeight = Math.max(1, height - margin.top - margin.bottom);
     const values = [];
-    for (const point of points) {
-      if (point && statsFinite(point.value)) values.push(point.value);
-      if (point && statsFinite(point.rolling_median)) values.push(point.rolling_median);
+    if (!spanFocus) {
+      for (const point of points) {
+        if (point && statsFinite(point.value)) values.push(point.value);
+        if (point && statsFinite(point.rolling_median)) values.push(point.rolling_median);
+      }
     }
     const band = metric.chart && typeof metric.chart === "object" ? metric.chart : {};
     const chartGroup = band.group || (report.range && report.range.group) || "day";
-    const bandP25 = statsFinite(band.p25) ? band.p25 : (chartGroup === "day" && statsFinite(metric.summary && metric.summary.p25) ? metric.summary.p25 : null);
-    const bandP75 = statsFinite(band.p75) ? band.p75 : (chartGroup === "day" && statsFinite(metric.summary && metric.summary.p75) ? metric.summary.p75 : null);
+    const bandP25 = spanFocus ? null : (statsFinite(band.p25) ? band.p25 : (chartGroup === "day" && statsFinite(metric.summary && metric.summary.p25) ? metric.summary.p25 : null));
+    const bandP75 = spanFocus ? null : (statsFinite(band.p75) ? band.p75 : (chartGroup === "day" && statsFinite(metric.summary && metric.summary.p75) ? metric.summary.p75 : null));
     if (statsFinite(bandP25)) values.push(bandP25);
     if (statsFinite(bandP75)) values.push(bandP75);
-    const priorPoints = Array.isArray(metric.prior_points) ? metric.prior_points : [];
+    const priorPoints = spanFocus ? [] : (Array.isArray(metric.prior_points) ? metric.prior_points : []);
     for (const point of priorPoints) {
       if (point && statsFinite(point.value)) values.push(point.value);
     }
-    const domain = statsChartDomain(values, metric.unit);
+    const axisUnit = spanFocus ? "minutes" : metric.unit;
+    const domain = spanFocus ? statsSpanChartDomain(metric, report, points) : statsChartDomain(values, metric.unit);
     const zeroY = statsChartY(0, domain, margin.top, plotHeight);
-    const ticks = statsChartTicks(domain, metric.unit, width < 420 ? 3 : 5);
+    const ticks = statsChartTicks(domain, axisUnit, width < 420 ? 3 : 5);
     const density = statsResponsiveLabelDensity(width, points.length);
     const slots = statsChartPointSlots(points.length, margin.left, plotWidth);
     const currentDaily = statsChartDailyPoints(metric, report);
@@ -53564,7 +53575,9 @@ class BobLedgerToolsStatsChartMixin {
       focusable: "false",
     });
     svg.appendChild(statsSvgEl(doc, "title", { id: titleId }, metric.label + " over time"));
-    svg.appendChild(statsSvgEl(doc, "desc", { id: descId }, "Bars show " + metric.label + " by " + chartGroup + ". Use the chart columns or keyboard controls to inspect dates."));
+    svg.appendChild(statsSvgEl(doc, "desc", { id: descId }, spanFocus
+      ? "Bars show each day's span in minutes with tracked time solid below and gap time bare above. Short full-coverage days stay short."
+      : "Bars show " + metric.label + " by " + chartGroup + ". Use the chart columns or keyboard controls to inspect dates."));
     const defs = statsSvgEl(doc, "defs", {});
     const patternId = view.chartId + "-missing";
     const pattern = statsSvgEl(doc, "pattern", { id: patternId, width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
@@ -53582,7 +53595,7 @@ class BobLedgerToolsStatsChartMixin {
       }));
       svg.appendChild(statsSvgEl(doc, "text", {
         x: margin.left - 7, y: y + 4, "text-anchor": "end", class: "bob-stats-chart-axis",
-      }, statsChartFormatTick(tick, metric.unit, ticks.step)));
+      }, statsChartFormatTick(tick, axisUnit, ticks.step)));
     }
     if (density.compact && !ticksToDraw.includes(0) && domain[0] <= 0 && domain[1] >= 0) {
       svg.appendChild(statsSvgEl(doc, "line", {
@@ -53613,9 +53626,19 @@ class BobLedgerToolsStatsChartMixin {
       const date = typeof point.date === "string" ? point.date : "";
       const end = typeof point.end === "string" ? point.end : date;
       const key = "chart:" + statsChartPointKey(point);
-      const valueY = statsFinite(point.value) ? statsChartY(point.value, domain, margin.top, plotHeight) : baseline;
-      if (!statsFinite(point.value)) {
-        if (point.quality === "missing") {
+      const spanMinutes = spanFocus
+        ? statsSpanMinutes(statsSpanCoveragePointFor(metric, report, point))
+        : null;
+      const spanMissing = Boolean(spanFocus && (!spanMinutes || spanMinutes.missing));
+      const valueY = spanFocus && spanMinutes && statsFinite(spanMinutes.span)
+        ? statsChartY(spanMinutes.span, domain, margin.top, plotHeight)
+        : (statsFinite(point.value) ? statsChartY(point.value, domain, margin.top, plotHeight) : baseline);
+      if (spanFocus && !spanMissing) {
+        for (const spec of statsChartValueMarkSpecs(slot, point, metric, report, baseline, domain, margin, plotHeight, color)) {
+          svg.appendChild(statsSvgEl(doc, spec.tag, spec.attrs));
+        }
+      } else if (spanMissing || !statsFinite(point.value)) {
+        if (spanMissing || point.quality === "missing") {
           svg.appendChild(statsSvgEl(doc, "rect", {
             x: slot.slotStart + 1,
             y: margin.top,
@@ -53623,6 +53646,7 @@ class BobLedgerToolsStatsChartMixin {
             height: plotHeight,
             fill: "url(#" + patternId + ")",
             class: "bob-stats-chart-missing",
+            "data-span-missing": "true",
           }));
         }
         if (point.provisional === true) {
@@ -53715,7 +53739,7 @@ class BobLedgerToolsStatsChartMixin {
       }
     }
 
-    const medians = points.map((point) => point && point.provisional ? { rolling_median: null } : point);
+    const medians = spanFocus ? [] : points.map((point) => point && point.provisional ? { rolling_median: null } : point);
     const medianPath = statsLinePath(medians, slots.map((slot) => slot.center), (value) => statsChartY(value, domain, margin.top, plotHeight));
     if (medianPath) {
       svg.appendChild(statsSvgEl(doc, "path", { d: medianPath, class: "bob-stats-chart-median", fill: "none" }));
@@ -53741,14 +53765,16 @@ class BobLedgerToolsStatsChartMixin {
     this.statsRegisterChartResize(view, wrap);
 
     const legend = statsEl(doc, "div", { class: "bob-stats-chart-legend", "aria-label": "Chart legend" });
-    legend.appendChild(statsEl(doc, "span", { class: "bob-stats-legend-item" }, "Bars · " + chartGroup + " buckets"));
+    legend.appendChild(statsEl(doc, "span", { class: "bob-stats-legend-item" }, spanFocus
+      ? "Bars · span minutes · tracked solid, gap bare"
+      : "Bars · " + chartGroup + " buckets"));
     if (statsFinite(bandP25) && statsFinite(bandP75)) {
       legend.appendChild(statsEl(doc, "span", { class: "bob-stats-legend-item bob-stats-legend-band" },
         "Typical " + (chartGroup === "day" ? "daily" : chartGroup) + " range (25th–75th percentile)"));
-    } else if (chartGroup !== "day") {
+    } else if (!spanFocus && chartGroup !== "day") {
       legend.appendChild(statsEl(doc, "span", { class: "bob-stats-legend-item" }, "Grouped range band unavailable in this schema"));
     }
-    if (points.some((point) => point && statsFinite(point.rolling_median))) {
+    if (!spanFocus && points.some((point) => point && statsFinite(point.rolling_median))) {
       legend.appendChild(statsEl(doc, "span", { class: "bob-stats-legend-item bob-stats-legend-median" }, "Rolling median"));
     }
     if (priorPoints.length) {
@@ -54005,6 +54031,9 @@ function statsPanelFamily(metric) {
   }
   if (kind === "checklist") {
     return "checklist";
+  }
+  if (kind === "span") {
+    return "span";
   }
   return null;
 }
@@ -54775,6 +54804,7 @@ class BobLedgerToolsStatsPanelsMixin {
       answers: this.statsPanelAnswers,
       keep: this.statsPanelKeep,
       checklist: this.statsPanelChecklist,
+      span: this.statsPanelSpan,
     };
     const build = builders[family];
     if (typeof build !== "function") {
@@ -57545,6 +57575,543 @@ function dayRibbonDedupKey(ribbon, view, ribbonEnabled, liveMinuteOverride) {
     return "error";
   }
 }
+// ---- src/239-plugin-stats-span-models.js ----
+// Pure Stats Gap Time helpers. Bob owns every total; this layer matches
+// coverage num/den by date and bucket end, arranges span-bar geometry on a
+// minutes axis, and shapes the Gap time family from supplied day_spans and
+// gap_time. Never averages daily percentages, never treats a missing
+// denominator as zero, and never invents a span.
+function statsSpanIsFocus(metric) {
+  try {
+    return Boolean(metric && metric.kind === "span");
+  } catch (error) {
+    return false;
+  }
+}
+
+function statsSpanCoverageMetric(report) {
+  try {
+    const metrics = report && Array.isArray(report.metrics) ? report.metrics : [];
+    return metrics.find((metric) => metric && metric.id === "coverage" && metric.kind === "span") ||
+      metrics.find((metric) => metric && metric.kind === "span" && metric.unit === "ratio") ||
+      null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function statsSpanPointEnd(point) {
+  const safe = point && typeof point === "object" ? point : {};
+  const date = typeof safe.date === "string" ? safe.date : "";
+  return typeof safe.end === "string" && safe.end ? safe.end : date;
+}
+
+function statsSpanMatchPoint(points, point) {
+  try {
+    const date = point && typeof point.date === "string" ? point.date : "";
+    if (!date) return null;
+    const end = statsSpanPointEnd(point);
+    const list = Array.isArray(points) ? points : [];
+    return list.find((candidate) => candidate && candidate.date === date && statsSpanPointEnd(candidate) === end) || null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function statsSpanCoveragePointFor(metric, report, point) {
+  try {
+    if (metric && metric.id === "coverage" && metric.kind === "span") {
+      return point && typeof point === "object" ? point : null;
+    }
+    const coverage = statsSpanCoverageMetric(report);
+    if (!coverage) return null;
+    const group = (metric && metric.chart && metric.chart.group) || (report && report.range && report.range.group) || "day";
+    const series = group === "day" || !group
+      ? (Array.isArray(coverage.points) ? coverage.points : [])
+      : (Array.isArray(coverage.points) ? coverage.points : []);
+    return statsSpanMatchPoint(series, point);
+  } catch (error) {
+    return null;
+  }
+}
+
+function statsSpanMinutes(coveragePoint) {
+  try {
+    const safe = coveragePoint && typeof coveragePoint === "object" ? coveragePoint : null;
+    if (!safe) return { tracked: null, span: null, gaps: null, missing: true };
+    const span = statsFinite(safe.den) && safe.den > 0 ? safe.den : null;
+    const tracked = statsFinite(safe.num) && safe.num >= 0 ? safe.num : null;
+    if (span === null) {
+      return { tracked, span: null, gaps: null, missing: true };
+    }
+    const gaps = tracked === null ? null : Math.max(0, span - tracked);
+    return { tracked, span, gaps, missing: false };
+  } catch (error) {
+    return { tracked: null, span: null, gaps: null, missing: true };
+  }
+}
+
+function statsSpanChartValues(metric, report, points) {
+  const values = [];
+  try {
+    const list = Array.isArray(points) ? points : [];
+    for (const point of list) {
+      const minutes = statsSpanMinutes(statsSpanCoveragePointFor(metric, report, point));
+      if (statsFinite(minutes.span)) values.push(minutes.span);
+      if (statsFinite(minutes.tracked)) values.push(minutes.tracked);
+    }
+  } catch (error) {
+    // Domain collection is best-effort.
+  }
+  return values;
+}
+
+function statsSpanChartDomain(metric, report, points) {
+  return statsChartDomain(statsSpanChartValues(metric, report, points), "minutes");
+}
+
+function statsSpanValueMarkSpecs(slot, point, metric, report, baseline, domain, margin, plotHeight, color) {
+  const specs = [];
+  try {
+    const minutes = statsSpanMinutes(statsSpanCoveragePointFor(metric, report, point));
+    if (!slot || minutes.missing || !statsFinite(minutes.span)) return specs;
+    const hue = "bob-stats-svg-hue-" + color;
+    const width = Math.max(1, slot.width);
+    const provisional = point && point.provisional === true;
+    const spanY = statsChartY(minutes.span, domain, margin.top, plotHeight);
+    const tracked = statsFinite(minutes.tracked) ? Math.max(0, Math.min(minutes.span, minutes.tracked)) : 0;
+    const trackedY = statsChartY(tracked, domain, margin.top, plotHeight);
+    if (minutes.span === 0) {
+      specs.push({
+        tag: "line",
+        attrs: {
+          x1: slot.center - Math.max(1, width / 2),
+          x2: slot.center + Math.max(1, width / 2),
+          y1: baseline,
+          y2: baseline,
+          class: "bob-stats-chart-zero " + hue + (provisional ? " bob-stats-chart-today" : ""),
+          "stroke-width": 2,
+        },
+      });
+      return specs;
+    }
+    const gapPath = statsRoundedTerminalBarPath(slot.x, baseline, spanY, width, 4);
+    if (gapPath) {
+      specs.push({
+        tag: "path",
+        attrs: {
+          d: gapPath,
+          class: "bob-stats-chart-bar bob-stats-chart-bar-gap " + hue,
+          "data-span": String(minutes.span),
+          "data-tracked": statsFinite(minutes.tracked) ? String(minutes.tracked) : "",
+        },
+      });
+    }
+    if (tracked > 0) {
+      const trackedPath = statsRoundedTerminalBarPath(slot.x, baseline, trackedY, width, tracked >= minutes.span ? 4 : 0);
+      if (trackedPath) {
+        specs.push({
+          tag: "path",
+          attrs: {
+            d: trackedPath,
+            class: "bob-stats-chart-bar bob-stats-chart-bar-tracked " + hue + (provisional ? " bob-stats-chart-today" : ""),
+            "data-span": String(minutes.span),
+            "data-tracked": String(tracked),
+          },
+        });
+      }
+    }
+    if (provisional) {
+      specs.push({
+        tag: "rect",
+        attrs: {
+          x: slot.x,
+          y: Math.min(baseline, spanY),
+          width,
+          height: Math.max(1, Math.abs(baseline - spanY)),
+          class: "bob-stats-chart-today " + hue,
+          fill: "none",
+        },
+      });
+    }
+  } catch (error) {
+    return specs;
+  }
+  return specs;
+}
+
+function statsSpanTooltip(metric, point, report) {
+  try {
+    const safeMetric = metric && typeof metric === "object" ? metric : {};
+    const safe = point && typeof point === "object" ? point : {};
+    const date = statsChartSpokenDate(safe);
+    const coveragePoint = statsSpanCoveragePointFor(safeMetric, report, safe);
+    const minutes = statsSpanMinutes(coveragePoint);
+    const coverageDisplay = coveragePoint && typeof coveragePoint.display === "string" && coveragePoint.display
+      ? coveragePoint.display
+      : "–";
+    const gapsMetric = statsPanelMetricById(report, "gaps");
+    const gapsPoint = statsSpanMatchPoint(gapsMetric && gapsMetric.points, safe);
+    const gapsDisplay = gapsPoint && typeof gapsPoint.display === "string" && gapsPoint.display
+      ? gapsPoint.display
+      : (safeMetric.id === "gaps" && typeof safe.display === "string" ? safe.display : "–");
+    const spanDisplay = coveragePoint && statsFinite(coveragePoint.den)
+      ? (typeof statsPanelFormatMinutes === "function" ? statsPanelFormatMinutes(coveragePoint.den) : String(coveragePoint.den) + "m")
+      : "–";
+    const trackedDisplay = coveragePoint && statsFinite(coveragePoint.num)
+      ? (typeof statsPanelFormatMinutes === "function" ? statsPanelFormatMinutes(coveragePoint.num) : String(coveragePoint.num) + "m")
+      : "–";
+    const lines = [
+      date,
+      "span " + spanDisplay,
+      "tracked " + trackedDisplay,
+      "gaps " + gapsDisplay,
+      "coverage " + coverageDisplay,
+    ];
+    if (safe.provisional === true) lines.push("Provisional today");
+    if (safe.partial === true) lines.push("Partial bucket");
+    if (safe.quality && safe.quality !== "ok") {
+      lines.push(String(safe.quality) + (safe.reason ? ": " + safe.reason : ""));
+    } else if (safe.reason) {
+      lines.push(String(safe.reason));
+    }
+    if (minutes.missing) lines.push("No recorded span");
+    return lines.join("\n");
+  } catch (error) {
+    return "Gap time";
+  }
+}
+
+function statsSpanHasExtension(report) {
+  try {
+    if (!report || typeof report !== "object") return false;
+    if (report.gap_time && typeof report.gap_time === "object") return true;
+    if (Object.prototype.hasOwnProperty.call(report, "day_spans")) return true;
+    return false;
+  } catch (error) {
+    return false;
+  }
+}
+
+function statsSpanRawDayBlock(report, date) {
+  try {
+    if (!date || typeof date !== "string") return null;
+    const blocks = report && Array.isArray(report.day_spans) ? report.day_spans : [];
+    return blocks.find((block) => block && typeof block === "object" && block.date === date) || null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function statsSpanDayBlock(report, date) {
+  try {
+    if (typeof dayRibbonSelectDaySpan === "function") {
+      const selected = dayRibbonSelectDaySpan(report, date);
+      if (selected) return selected;
+    }
+    const raw = statsSpanRawDayBlock(report, date);
+    if (!raw || raw.version !== 1) return null;
+    return raw;
+  } catch (error) {
+    return null;
+  }
+}
+
+function statsSpanWorkingReport(report, extraBlock) {
+  try {
+    if (!extraBlock || typeof extraBlock !== "object") return report;
+    const date = typeof extraBlock.date === "string" ? extraBlock.date : "";
+    if (!date) return report;
+    const parent = report && typeof report === "object" ? report : {};
+    const blocks = Array.isArray(parent.day_spans) ? parent.day_spans.slice() : [];
+    const index = blocks.findIndex((block) => block && block.date === date);
+    if (index >= 0) blocks[index] = extraBlock;
+    else blocks.push(extraBlock);
+    return { ...parent, day_spans: blocks };
+  } catch (error) {
+    return report;
+  }
+}
+
+function statsSpanLiveOpenGap(daySpan, nowMinute) {
+  try {
+    const open = statsSpanOpenGap(daySpan);
+    if (!open) return null;
+    const since = typeof dayRibbonMinutes === "function" ? dayRibbonMinutes(open.since) : null;
+    const now = typeof dayRibbonMinutes === "function" ? dayRibbonMinutes(nowMinute) : null;
+    if (since === null || now === null) return open;
+    const minutes = Math.max(0, now - since);
+    return { ...open, minutes, display: statsSpanFormatMinutes(minutes) };
+  } catch (error) {
+    return statsSpanOpenGap(daySpan);
+  }
+}
+
+function statsSpanNeedsDayFetch(report, date) {
+  try {
+    if (!statsSpanHasExtension(report)) return false;
+    if (typeof statsChartValidDay === "function" && !statsChartValidDay(date)) return false;
+    if (statsSpanRawDayBlock(report, date)) return false;
+    const group = (report.range && report.range.group) || "day";
+    if (group !== "day") return true;
+    return report.day_spans_truncated === true;
+  } catch (error) {
+    return false;
+  }
+}
+
+function statsSpanDayFetchOptions(date) {
+  return {
+    range: date + ".." + date,
+    group: "day",
+    offset: 0,
+    compare: false,
+    clock: "worked",
+  };
+}
+
+function statsSpanFormatMinutes(minutes) {
+  try {
+    if (typeof statsPanelFormatMinutes === "function") return statsPanelFormatMinutes(minutes);
+    if (!statsFinite(minutes) || minutes < 0) return "–";
+    const value = Math.round(minutes);
+    if (value < 60) return value + "m";
+    const hours = Math.floor(value / 60);
+    const rest = value % 60;
+    return rest ? hours + "h " + String(rest).padStart(2, "0") + "m" : hours + "h";
+  } catch (error) {
+    return "–";
+  }
+}
+
+function statsSpanRankedGaps(daySpan) {
+  try {
+    const segments = daySpan && Array.isArray(daySpan.segments) ? daySpan.segments : [];
+    return segments
+      .filter((segment) => segment && segment.kind === "gap" && statsFinite(segment.rank))
+      .slice()
+      .sort((a, b) => a.rank - b.rank || String(a.start || "").localeCompare(String(b.start || "")))
+      .map((segment) => ({
+        rank: segment.rank,
+        start: typeof segment.start === "string" ? segment.start : "",
+        end: typeof segment.end === "string" ? segment.end : "",
+        minutes: statsFinite(segment.minutes) ? segment.minutes : null,
+        display: statsSpanFormatMinutes(segment.minutes),
+        fill: typeof segment.fill === "string" ? segment.fill : "",
+        labelled: segment.labelled === true,
+      }));
+  } catch (error) {
+    return [];
+  }
+}
+
+function statsSpanOpenGap(daySpan) {
+  try {
+    const live = daySpan && daySpan.live && typeof daySpan.live === "object" ? daySpan.live : null;
+    if (!live || (live.kind !== "open_gap" && live.kind !== "open")) return null;
+    return {
+      kind: "open_gap",
+      since: typeof live.since === "string" ? live.since : "",
+      minutes: statsFinite(live.minutes) ? live.minutes : null,
+      display: daySpan.display && typeof daySpan.display.open === "string" ? daySpan.display.open : statsSpanFormatMinutes(live.minutes),
+      fill: typeof live.fill === "string" ? live.fill : "",
+      hint: daySpan.display && typeof daySpan.display.openHint === "string"
+        ? daySpan.display.openHint
+        : (daySpan.display && typeof daySpan.display.open_hint === "string" ? daySpan.display.open_hint : ""),
+    };
+  } catch (error) {
+    return null;
+  }
+}
+
+function statsSpanWarnings(daySpan, report, date) {
+  const rows = [];
+  const seen = new Set();
+  const push = (row) => {
+    if (!row) return;
+    const key = String(row.path || "") + ":" + String(row.line == null ? "" : row.line) + ":" + String(row.message || "");
+    if (seen.has(key)) return;
+    seen.add(key);
+    rows.push(row);
+  };
+  try {
+    const warnings = daySpan && Array.isArray(daySpan.warnings) ? daySpan.warnings : [];
+    for (const warning of warnings) {
+      if (!warning || typeof warning !== "object") continue;
+      push({
+        code: typeof warning.code === "string" ? warning.code : "",
+        message: typeof warning.message === "string" && warning.message ? warning.message : "Doubtful row",
+        line: statsFinite(warning.line) ? warning.line : null,
+        path: typeof warning.path === "string" ? warning.path : "",
+      });
+    }
+    const health = report && report.health && report.health.homes && typeof report.health.homes === "object"
+      ? report.health.homes
+      : {};
+    const openRows = Array.isArray(health.open_past_pomodoro_rows) ? health.open_past_pomodoro_rows : [];
+    for (const row of openRows) {
+      if (!row || row.date !== date) continue;
+      push({
+        code: "open_past_pomodoro",
+        message: typeof row.time_range === "string" && row.time_range
+          ? "Open past Pomodoro " + row.time_range
+          : "Open past Pomodoro",
+        line: statsFinite(row.line) ? row.line : null,
+        path: typeof row.path === "string" ? row.path : "",
+      });
+    }
+  } catch (error) {
+    return rows;
+  }
+  return rows;
+}
+
+function statsSpanOverlap(daySpan, report, date) {
+  try {
+    const tracked = daySpan && daySpan.tracked && typeof daySpan.tracked === "object" ? daySpan.tracked : null;
+    const minutes = tracked && statsFinite(tracked.overlap) ? tracked.overlap : null;
+    const health = report && report.health && report.health.homes && typeof report.health.homes === "object"
+      ? report.health.homes
+      : {};
+    const rows = (Array.isArray(health.overlaps) ? health.overlaps : []).filter((row) => row && row.date === date);
+    return {
+      minutes,
+      display: minutes === null ? "" : statsSpanFormatMinutes(minutes),
+      rows,
+    };
+  } catch (error) {
+    return { minutes: null, display: "", rows: [] };
+  }
+}
+
+function statsSpanDetailModel(report, date, localToday) {
+  try {
+    const block = statsSpanDayBlock(report, date);
+    const raw = statsSpanRawDayBlock(report, date);
+    if (raw && !block) {
+      return { date, status: "unsupported", isToday: date === localToday, daySpan: null, ribbon: null, gaps: [], openGap: null, warnings: statsSpanWarnings(null, report, date), overlap: statsSpanOverlap(null, report, date) };
+    }
+    if (!block) {
+      const warnings = statsSpanWarnings(null, report, date);
+      return {
+        date,
+        status: warnings.length ? "warnings" : "empty",
+        isToday: date === localToday,
+        daySpan: null,
+        ribbon: null,
+        gaps: [],
+        openGap: null,
+        warnings,
+        overlap: statsSpanOverlap(null, report, date),
+      };
+    }
+    const daySpan = block;
+    const hasSpan = Boolean(daySpan.span);
+    return {
+      date,
+      status: hasSpan ? "ready" : (statsSpanWarnings(daySpan, report, date).length ? "warnings" : "empty"),
+      isToday: date === localToday,
+      daySpan,
+      gaps: statsSpanRankedGaps(daySpan),
+      openGap: statsSpanOpenGap(daySpan),
+      warnings: statsSpanWarnings(daySpan, report, date),
+      overlap: statsSpanOverlap(daySpan, report, date),
+    };
+  } catch (error) {
+    return { date, status: "empty", isToday: false, daySpan: null, gaps: [], openGap: null, warnings: [], overlap: { minutes: null, display: "", rows: [] } };
+  }
+}
+
+function statsSpanSizeRows(report) {
+  try {
+    const source = report && report.gap_time && Array.isArray(report.gap_time.by_size) ? report.gap_time.by_size : [];
+    const defaults = [
+      { key: "under_15m", label: "Under 15m" },
+      { key: "15m_to_1h", label: "15m–1h" },
+      { key: "1h_to_3h", label: "1–3h" },
+      { key: "3h_plus", label: "3h+" },
+    ];
+    const byKey = new Map();
+    for (const row of source) {
+      if (row && typeof row.key === "string") byKey.set(row.key, row);
+    }
+    const rows = defaults.map((spec) => {
+      const row = byKey.get(spec.key) || {};
+      return {
+        key: spec.key,
+        label: typeof row.label === "string" && row.label ? row.label : spec.label,
+        minutes: statsFinite(row.minutes) ? row.minutes : 0,
+        count: statsFinite(row.count) ? row.count : 0,
+        display: typeof row.display === "string" && row.display ? row.display : statsSpanFormatMinutes(row.minutes || 0),
+      };
+    });
+    const max = rows.reduce((high, row) => Math.max(high, row.minutes), 0);
+    return rows.map((row) => ({ ...row, share: max > 0 ? row.minutes / max : 0 }));
+  } catch (error) {
+    return [];
+  }
+}
+
+function statsSpanHourCells(report) {
+  try {
+    const source = report && report.gap_time && Array.isArray(report.gap_time.by_hour) ? report.gap_time.by_hour : [];
+    const byHour = new Map();
+    for (const row of source) {
+      if (row && statsFinite(row.hour)) byHour.set(Number(row.hour), row);
+    }
+    const cells = [];
+    for (let hour = 0; hour < 24; hour += 1) {
+      const row = byHour.get(hour) || null;
+      const coverageBp = row && statsFinite(row.coverage_bp) ? row.coverage_bp : null;
+      const display = row && row.display && typeof row.display === "object" ? row.display : {};
+      const observed = Boolean(row) && coverageBp !== null;
+      cells.push({
+        hour,
+        label: String(hour).padStart(2, "0"),
+        tracked: row && statsFinite(row.tracked) ? row.tracked : 0,
+        gaps: row && statsFinite(row.gaps) ? row.gaps : 0,
+        coverageBp,
+        observed,
+        display: {
+          tracked: typeof display.tracked === "string" ? display.tracked : "0m",
+          gaps: typeof display.gaps === "string" ? display.gaps : "0m",
+          coverage: typeof display.coverage === "string" ? display.coverage : "–",
+        },
+        tint: observed ? Math.max(0, Math.min(1, coverageBp / 10000)) : null,
+      });
+    }
+    return cells;
+  } catch (error) {
+    return [];
+  }
+}
+
+function statsSpanHourLabel(cell) {
+  try {
+    const hour = cell && statsFinite(cell.hour) ? cell.hour : 0;
+    const next = String((hour + 1) % 24).padStart(2, "0");
+    const start = String(hour).padStart(2, "0");
+    const coverage = cell && cell.display ? cell.display.coverage : "–";
+    const tracked = cell && cell.display ? cell.display.tracked : "–";
+    const gaps = cell && cell.display ? cell.display.gaps : "–";
+    if (!cell || cell.observed !== true) {
+      return start + "–" + next + " · unobserved · coverage " + coverage;
+    }
+    return start + "–" + next + " · tracked " + tracked + " · gaps " + gaps + " · coverage " + coverage;
+  } catch (error) {
+    return "Hour";
+  }
+}
+
+function statsSpanDailyPath(date, hint) {
+  try {
+    if (hint && typeof hint.path === "string" && hint.path.trim()) return hint.path.trim();
+    if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return "";
+    return date.slice(0, 4) + "/" + date.replace(/-/g, "") + ".md";
+  } catch (error) {
+    return "";
+  }
+}
 // ---- src/239-plugin-day-strip-theme-model.js ----
 // Pure theme-lane model for the daily-note Day strip. Splits the same
 // worked minutes as the roots lane, by Pomodoro theme. Bob owns every
@@ -59554,6 +60121,574 @@ const dayRibbonTickOnceBeforeWhen = BobLedgerToolsDayRibbonMixin.prototype.dayRi
 BobLedgerToolsDayRibbonMixin.prototype.dayRibbonTickOnce = function () {
   dayRibbonTickOnceBeforeWhen.call(this);
   this.periodStripWhenTickOnce();
+};
+// ---- src/239-plugin-stats-span-panels.js ----
+// Gap time family for Stats: selected-day detail, copy fills, size
+// buckets, and the hour heatmap. Window panels always read the parent
+// report's gap_time; day detail uses the supplied (or drill-fetched)
+// day_spans block. Copy chips fire only for today's nonempty fill.
+// Never invents a span, never averages daily percentages.
+function statsSpanCopyVia(plugin, text) {
+  try {
+    const payload = typeof text === "string" ? text : "";
+    if (!payload) return Promise.resolve({ ok: false, reason: "empty" });
+    const api = plugin && plugin.api;
+    const copier = api && api.copyChips && typeof api.copyChips.copy === "function" ? api.copyChips : null;
+    if (copier) {
+      try {
+        const result = copier.copy(payload);
+        if (result && typeof result.then === "function") return result;
+        return Promise.resolve(result && result.ok === false ? result : { ok: true });
+      } catch (error) {
+        // Fall through to the clipboard below.
+      }
+    }
+    const nav = typeof navigator !== "undefined" ? navigator : null;
+    const clipboard = nav && nav.clipboard && typeof nav.clipboard.writeText === "function" ? nav.clipboard : null;
+    if (clipboard) {
+      return clipboard.writeText(payload).then(() => ({ ok: true }), () => ({ ok: false, reason: "unavailable" }));
+    }
+    return Promise.resolve({ ok: false, reason: "unavailable" });
+  } catch (error) {
+    return Promise.resolve({ ok: false, reason: "copy failed" });
+  }
+}
+
+function statsSpanFlashCopied(anchor, label) {
+  try {
+    if (!anchor || !anchor.setAttribute) return;
+    const previous = anchor.getAttribute("data-stats-span-copied") || "";
+    anchor.setAttribute("data-stats-span-copied", "true");
+    const original = anchor.textContent;
+    if (label) anchor.textContent = label;
+    const later = typeof window !== "undefined" && typeof window.setTimeout === "function"
+      ? window.setTimeout.bind(window)
+      : (typeof setTimeout === "function" ? setTimeout : null);
+    if (!later) return;
+    later(() => {
+      try {
+        if (label && anchor.textContent === label) anchor.textContent = original;
+        if (previous) anchor.setAttribute("data-stats-span-copied", previous);
+        else if (anchor.removeAttribute) anchor.removeAttribute("data-stats-span-copied");
+      } catch (error) {
+        // Flash cleanup is best-effort.
+      }
+    }, 1200);
+  } catch (error) {
+    // Flash is best-effort.
+  }
+}
+
+class BobLedgerToolsStatsSpanMixin {
+  statsPanelSpan(doc, view, report, metric, section) {
+    try {
+      if (!doc || !section) return false;
+      section.appendChild(this.statsPanelTitle(doc, "Gap time"));
+      const working = this.statsSpanReportForView(view, report);
+      if (!statsSpanHasExtension(working)) {
+        section.appendChild(this.statsPanelNote(doc, "Update bob for Gap Time."));
+        return true;
+      }
+      this.statsPanelSpanDay(doc, view, working, metric, section);
+      this.statsPanelSpanSizes(doc, working, section);
+      this.statsPanelSpanHours(doc, working, section);
+      this.statsPanelSpanTopGaps(doc, view, working, section);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  statsSpanReportForView(view, report) {
+    try {
+      const extra = view && view.spanDayBlocks && typeof view.spanDayBlocks === "object"
+        ? view.spanDayBlocks[this.statsPanelCursorDay(view)]
+        : null;
+      if (!extra || extra.missing === true) return report;
+      return statsSpanWorkingReport(report, extra);
+    } catch (error) {
+      return report;
+    }
+  }
+
+  statsPanelSpanSelectedDate(view, report, metric) {
+    try {
+      const state = this.statsViewStateFor(view && view.sourcePath);
+      const cursor = this.statsPanelCursorDay(view);
+      if (cursor) return cursor;
+      const points = typeof statsChartDailyPoints === "function"
+        ? statsChartDailyPoints(metric, report)
+        : (metric && Array.isArray(metric.points) ? metric.points : []);
+      if (state && state.pinnedDay) return state.pinnedDay;
+      return points.length && points[points.length - 1] && points[points.length - 1].date
+        ? points[points.length - 1].date
+        : (report && report.today) || "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  statsPanelSpanDay(doc, view, report, metric, section) {
+    const wrap = statsEl(doc, "div", { class: "bob-stats-panel-group bob-stats-span-day" });
+    wrap.appendChild(statsEl(doc, "div", { class: "bob-stats-panel-heading" }, "Selected day"));
+    const date = this.statsPanelSpanSelectedDate(view, report, metric);
+    const today = report && typeof report.today === "string" ? report.today : (typeof this.dayRibbonLocalToday === "function" ? this.dayRibbonLocalToday() : "");
+    const fetching = view && view.spanFetch && view.spanFetch.date === date && view.spanFetch.status === "loading";
+    if (fetching) {
+      wrap.appendChild(this.statsPanelNote(doc, "Loading day span…"));
+      section.appendChild(wrap);
+      return wrap;
+    }
+    const missingCached = view && view.spanDayBlocks && view.spanDayBlocks[date] && view.spanDayBlocks[date].missing === true;
+    const detail = statsSpanDetailModel(report, date, today);
+    if (detail.status === "unsupported") {
+      wrap.appendChild(this.statsPanelNote(doc, "This Bob version does not include a usable day span."));
+      section.appendChild(wrap);
+      return wrap;
+    }
+    if (!date) {
+      wrap.appendChild(this.statsPanelNote(doc, "No day is selected."));
+      section.appendChild(wrap);
+      return wrap;
+    }
+    const heading = statsEl(doc, "div", { class: "bob-stats-span-day-title" }, date + (detail.isToday ? " · today" : ""));
+    wrap.appendChild(heading);
+    if (detail.status === "empty" || !detail.daySpan) {
+      wrap.appendChild(this.statsPanelNote(doc, missingCached
+        ? "No recorded span on this day."
+        : "No recorded span on this day."));
+      this.statsPanelSpanWarnings(doc, view, detail, wrap);
+      section.appendChild(wrap);
+      return wrap;
+    }
+    const daySpan = detail.daySpan;
+    const display = daySpan.display && typeof daySpan.display === "object" ? daySpan.display : {};
+    const summary = typeof display.summary === "string" && display.summary
+      ? display.summary
+      : [
+        display.span ? "span " + display.span : "",
+        display.tracked ? "tracked " + display.tracked : "",
+        display.gaps ? "gaps " + display.gaps : "",
+        display.coverage ? "coverage " + display.coverage : "",
+      ].filter(Boolean).join(" · ");
+    if (summary) wrap.appendChild(statsEl(doc, "div", { class: "bob-stats-span-summary" }, summary));
+    const nowMinute = typeof this.dayRibbonNowMinute === "function" ? this.dayRibbonNowMinute() : "";
+    const openGap = detail.isToday ? statsSpanLiveOpenGap(daySpan, nowMinute) : statsSpanOpenGap(daySpan);
+    this.statsPanelSpanGaps(doc, view, detail, openGap, wrap);
+    if (openGap) this.statsPanelSpanOpenGap(doc, view, detail, openGap, wrap);
+    this.statsPanelSpanWarnings(doc, view, detail, wrap);
+    const overlap = detail.overlap;
+    if (overlap && statsFinite(overlap.minutes) && overlap.minutes > 0) {
+      wrap.appendChild(statsEl(doc, "div", { class: "bob-stats-span-overlap" },
+        "Overlap " + (overlap.display || statsSpanFormatMinutes(overlap.minutes)) + " (diagnostic)"));
+    }
+    const open = statsEl(doc, "button", {
+      class: "bob-stats-chip",
+      type: "button",
+      "data-stats-focus-key": "open-daily-note",
+    }, "Open daily note");
+    open.addEventListener("click", (event) => {
+      if (typeof this.statsOpenDailyNote === "function") this.statsOpenDailyNote(view, date, event);
+    });
+    wrap.appendChild(open);
+    section.appendChild(wrap);
+    return wrap;
+  }
+
+  statsPanelSpanCopyButton(doc, view, fill, label, focusKey) {
+    const button = statsEl(doc, "button", {
+      class: "bob-stats-chip bob-stats-span-copy",
+      type: "button",
+      "data-stats-focus-key": focusKey,
+      "data-stats-span-fill": fill,
+      title: fill,
+    }, label);
+    button.addEventListener("click", (event) => {
+      if (event && event.preventDefault) event.preventDefault();
+      if (event && event.stopPropagation) event.stopPropagation();
+      statsSpanCopyVia(this, fill).then((result) => {
+        if (result && result.ok === true) statsSpanFlashCopied(button, "Copied ✓");
+      });
+    });
+    return button;
+  }
+
+  statsPanelSpanGaps(doc, view, detail, openGap, wrap) {
+    const gaps = Array.isArray(detail.gaps) ? detail.gaps : [];
+    if (!gaps.length && !openGap) {
+      wrap.appendChild(this.statsPanelNote(doc, "No numbered gaps on this day."));
+      return;
+    }
+    const list = statsEl(doc, "ul", { class: "bob-stats-span-gaps", "aria-label": "Ranked gaps" });
+    for (const gap of gaps) {
+      const item = statsEl(doc, "li", { class: "bob-stats-span-gap" });
+      const rank = statsFinite(gap.rank) ? "~" + gap.rank + " " : "";
+      const range = (gap.start || "") + (gap.end ? "–" + gap.end : "");
+      item.appendChild(statsEl(doc, "span", { class: "bob-stats-span-gap-text" },
+        rank + range + (gap.display ? " · " + gap.display : "")));
+      if (detail.isToday && gap.fill) {
+        item.appendChild(this.statsPanelSpanCopyButton(doc, view, gap.fill, "Copy fill", "span-copy-" + gap.rank));
+      }
+      list.appendChild(item);
+    }
+    wrap.appendChild(list);
+  }
+
+  statsPanelSpanOpenGap(doc, view, detail, openGap, wrap) {
+    const row = statsEl(doc, "div", {
+      class: "bob-stats-span-open",
+      "data-stats-span-open-gap": "true",
+    });
+    const minutes = statsEl(doc, "span", {
+      class: "bob-stats-span-open-minutes",
+      "data-stats-span-open-minutes": "true",
+    }, openGap.display || statsSpanFormatMinutes(openGap.minutes));
+    row.appendChild(statsEl(doc, "span", { class: "bob-stats-span-open-label" },
+      "Open gap since " + (openGap.since || "now") + " · "));
+    row.appendChild(minutes);
+    if (openGap.hint) row.appendChild(statsEl(doc, "span", { class: "bob-stats-span-open-hint" }, " · " + openGap.hint));
+    if (detail.isToday && openGap.fill) {
+      row.appendChild(this.statsPanelSpanCopyButton(doc, view, openGap.fill, "Copy fill", "span-copy-open"));
+    }
+    wrap.appendChild(row);
+  }
+
+  statsPanelSpanWarnings(doc, view, detail, wrap) {
+    const warnings = Array.isArray(detail.warnings) ? detail.warnings : [];
+    if (!warnings.length) return;
+    const list = statsEl(doc, "ul", { class: "bob-stats-span-warnings", "aria-label": "Span warnings" });
+    for (const warning of warnings) {
+      const item = statsEl(doc, "li", { class: "bob-stats-span-warning" }, warning.message || "Doubtful row");
+      if (warning.path || statsFinite(warning.line)) {
+        item.setAttribute("title", [warning.path, warning.line ? "line " + warning.line : ""].filter(Boolean).join(" · "));
+      }
+      list.appendChild(item);
+    }
+    wrap.appendChild(list);
+  }
+
+  statsPanelSpanSizes(doc, report, section) {
+    const rows = statsSpanSizeRows(report);
+    const wrap = statsEl(doc, "div", { class: "bob-stats-panel-group bob-stats-span-sizes" });
+    wrap.appendChild(statsEl(doc, "div", { class: "bob-stats-panel-heading" }, "Gaps by size"));
+    if (!rows.length) {
+      wrap.appendChild(this.statsPanelNote(doc, "No size breakdown is in this report."));
+      section.appendChild(wrap);
+      return wrap;
+    }
+    const list = statsEl(doc, "ul", { class: "bob-stats-panel-bars", "aria-label": "Gaps by size" });
+    for (const row of rows) {
+      const item = statsEl(doc, "li", { class: "bob-stats-panel-bar-row" });
+      const track = statsEl(doc, "span", { class: "bob-stats-panel-bar-track", "aria-hidden": "true" });
+      const fill = statsEl(doc, "span", { class: "bob-stats-panel-bar-fill bob-stats-svg-hue-gray", "aria-hidden": "true" });
+      const width = row.share > 0 ? Math.max(4, Math.round(row.share * 100)) : 0;
+      try { fill.setAttribute("style", "width: " + width + "%"); } catch (error) {}
+      track.appendChild(fill);
+      item.appendChild(track);
+      item.appendChild(statsEl(doc, "span", { class: "bob-stats-panel-bar-text" },
+        row.label + " — " + row.display + (row.count ? " · " + row.count : "")));
+      list.appendChild(item);
+    }
+    wrap.appendChild(list);
+    section.appendChild(wrap);
+    return wrap;
+  }
+
+  statsPanelSpanHours(doc, report, section) {
+    const cells = statsSpanHourCells(report);
+    const wrap = statsEl(doc, "div", { class: "bob-stats-panel-group bob-stats-span-hours" });
+    wrap.appendChild(statsEl(doc, "div", { class: "bob-stats-panel-heading" }, "Coverage by hour"));
+    if (!cells.length) {
+      wrap.appendChild(this.statsPanelNote(doc, "No hour breakdown is in this report."));
+      section.appendChild(wrap);
+      return wrap;
+    }
+    const grid = statsEl(doc, "div", { class: "bob-stats-span-hour-grid", role: "list", "aria-label": "Coverage by hour of day" });
+    for (const cell of cells) {
+      const node = statsEl(doc, "div", {
+        class: "bob-stats-span-hour" + (cell.observed ? " bob-stats-span-hour-observed" : " bob-stats-span-hour-unobserved"),
+        role: "listitem",
+        title: statsSpanHourLabel(cell),
+        "aria-label": statsSpanHourLabel(cell),
+        "data-hour": String(cell.hour),
+        "data-observed": cell.observed ? "true" : "false",
+      }, cell.label);
+      if (cell.observed && statsFinite(cell.tint)) {
+        try {
+          node.setAttribute("style", "--bob-stats-span-hour-tint: " + Math.round(cell.tint * 100) + "%");
+        } catch (error) {
+          // Tint is best-effort.
+        }
+      }
+      grid.appendChild(node);
+    }
+    wrap.appendChild(grid);
+    section.appendChild(wrap);
+    return wrap;
+  }
+
+  statsPanelSpanTopGaps(doc, view, report, section) {
+    const source = report && report.gap_time && Array.isArray(report.gap_time.top_gaps) ? report.gap_time.top_gaps : [];
+    const wrap = statsEl(doc, "div", { class: "bob-stats-panel-group bob-stats-span-top" });
+    wrap.appendChild(statsEl(doc, "div", { class: "bob-stats-panel-heading" }, "Largest gaps"));
+    if (!source.length) {
+      wrap.appendChild(this.statsPanelNote(doc, "No ranked window gaps are in this report."));
+      section.appendChild(wrap);
+      return wrap;
+    }
+    const list = statsEl(doc, "ul", { class: "bob-stats-span-top-list", "aria-label": "Largest gaps in this window" });
+    for (const row of source.slice(0, 8)) {
+      if (!row || typeof row !== "object") continue;
+      const date = typeof row.date === "string" ? row.date : "";
+      const range = (row.start || "") + (row.end ? "–" + row.end : "");
+      const display = typeof row.display === "string" && row.display ? row.display : statsSpanFormatMinutes(row.minutes);
+      const item = this.statsPanelDayCell(doc, view, report, {
+        date,
+        className: "bob-stats-span-top-row",
+        focusKey: "span-top:" + date + ":" + (row.start || ""),
+        label: date + " " + range + " " + display,
+        text: date + " · " + range + " · " + display,
+        innerClass: "bob-stats-span-top-text",
+      });
+      list.appendChild(item);
+    }
+    wrap.appendChild(list);
+    section.appendChild(wrap);
+    return wrap;
+  }
+}
+// ---- src/239-plugin-stats-span-host.js ----
+// Stats Gap Time host: drill-down D..D fetch, cache, live open-gap tick,
+// and disposal. Mixins cannot override host methods, so this fragment
+// patches prototypes the same way period-strip-when-runtime.js does.
+// Fetch never loops: a view-local cache records the selected day before
+// the follow-up paint. Ticks move only the open-gap copy from as_of.
+function statsSpanViewIsShown(view) {
+  try {
+    if (!view || !view.el) return false;
+    if (typeof statsBlockViewIsShown === "function") return statsBlockViewIsShown(view);
+    return true;
+  } catch (error) {
+    return Boolean(view && view.el);
+  }
+}
+
+function statsSpanFocusMetric(plugin, view, report) {
+  try {
+    const state = plugin.statsViewStateFor(view && view.sourcePath);
+    const metrics = (report && report.metrics) || [];
+    return metrics.find((metric) => metric && metric.id === state.focus) || null;
+  } catch (error) {
+    return null;
+  }
+}
+
+BobLedgerToolsStatsSpanMixin.prototype.statsSpanSelectedDate = function (view, report) {
+  try {
+    const metric = statsSpanFocusMetric(this, view, report);
+    if (typeof this.statsPanelSpanSelectedDate === "function") {
+      return this.statsPanelSpanSelectedDate(view, report, metric);
+    }
+    return this.statsPanelCursorDay(view) || (report && report.today) || "";
+  } catch (error) {
+    return "";
+  }
+};
+
+BobLedgerToolsStatsSpanMixin.prototype.statsSpanRepaint = function (view, focusKey) {
+  try {
+    if (!view || view.spanRepainting) return;
+    view.spanRepainting = true;
+    try {
+      if (typeof this.statsRenderLocally === "function") this.statsRenderLocally(view, focusKey || "span-day");
+    } finally {
+      view.spanRepainting = false;
+    }
+  } catch (error) {
+    try { view.spanRepainting = false; } catch (inner) {}
+  }
+};
+
+BobLedgerToolsStatsSpanMixin.prototype.statsSpanAfterPaint = function (view, report) {
+  try {
+    if (!view || !report || view.spanRepainting) return;
+    const metric = statsSpanFocusMetric(this, view, report);
+    if (!statsSpanIsFocus(metric)) return;
+    const date = this.statsSpanSelectedDate(view, report);
+    if (!date) return;
+    if (view.spanDayBlocks && view.spanDayBlocks[date]) return;
+    if (!statsSpanNeedsDayFetch(report, date)) return;
+    if (view.spanFetch && view.spanFetch.date === date && (view.spanFetch.status === "loading" || view.spanFetch.status === "done")) {
+      return;
+    }
+    const options = statsSpanDayFetchOptions(date);
+    const request = typeof statsRequestFor === "function" ? statsRequestFor(options) : null;
+    if (request && typeof this.statsCacheGet === "function") {
+      const cached = this.statsCacheGet(request.key);
+      if (cached && cached.report) {
+        this.statsSpanRememberDay(view, date, cached.report);
+        this.statsSpanRepaint(view, "span-day");
+        return;
+      }
+    }
+    if (typeof this.apiStatsFetch !== "function") return;
+    view.spanFetch = { date, status: "loading" };
+    const flight = this.apiStatsFetch(options);
+    Promise.resolve(flight).then((result) => {
+      try {
+        if (!view.spanFetch || view.spanFetch.date !== date) return;
+        this.statsSpanRememberDay(view, date, result && result.report);
+        view.spanFetch.status = "done";
+        this.statsSpanRepaint(view, "span-day");
+      } catch (error) {
+        try { view.spanFetch = { date, status: "done" }; } catch (inner) {}
+      }
+    }, () => {
+      try {
+        if (!view.spanDayBlocks) view.spanDayBlocks = {};
+        view.spanDayBlocks[date] = { date, missing: true };
+        view.spanFetch = { date, status: "done" };
+      } catch (error) {
+        // Negative cache is best-effort.
+      }
+    });
+  } catch (error) {
+    // After-paint fetch is best-effort.
+  }
+};
+
+BobLedgerToolsStatsSpanMixin.prototype.statsSpanRememberDay = function (view, date, dayReport) {
+  try {
+    if (!view.spanDayBlocks) view.spanDayBlocks = {};
+    const raw = statsSpanRawDayBlock(dayReport, date);
+    if (raw && raw.version !== 1) {
+      view.spanDayBlocks[date] = raw;
+      return;
+    }
+    if (raw) {
+      view.spanDayBlocks[date] = raw;
+      return;
+    }
+    view.spanDayBlocks[date] = { date, missing: true };
+  } catch (error) {
+    try { view.spanDayBlocks[date] = { date, missing: true }; } catch (inner) {}
+  }
+};
+
+BobLedgerToolsStatsSpanMixin.prototype.statsSpanHasLiveOpenGap = function (view) {
+  try {
+    if (!statsSpanViewIsShown(view)) return false;
+    const report = view && view.report;
+    const metric = statsSpanFocusMetric(this, view, report);
+    if (!statsSpanIsFocus(metric)) return false;
+    const today = typeof this.dayRibbonLocalToday === "function" ? this.dayRibbonLocalToday() : "";
+    if (!today || (report && report.today && report.today !== today)) return false;
+    const working = typeof this.statsSpanReportForView === "function" ? this.statsSpanReportForView(view, report) : report;
+    const detail = statsSpanDetailModel(working, today, today);
+    return Boolean(detail && detail.openGap);
+  } catch (error) {
+    return false;
+  }
+};
+
+// Live-record and tick live on DayRibbonMixin so isolated ribbon tests
+// keep the shared timer patch, matching period-strip-when-runtime.js.
+BobLedgerToolsDayRibbonMixin.prototype.statsSpanHasLiveRecord = function () {
+  try {
+    const views = this.statsBlockViews;
+    if (!views || typeof views[Symbol.iterator] !== "function") return false;
+    return Array.from(views).some((view) => this.statsSpanHasLiveOpenGap(view));
+  } catch (error) {
+    return false;
+  }
+};
+
+BobLedgerToolsDayRibbonMixin.prototype.statsSpanTickOnce = function () {
+  try {
+    const today = typeof this.dayRibbonLocalToday === "function" ? this.dayRibbonLocalToday() : "";
+    if (this.statsSpanLastToday && today && this.statsSpanLastToday !== today) {
+      this.statsSpanLastToday = today;
+      return;
+    }
+    if (today) this.statsSpanLastToday = today;
+    if (!this.statsSpanHasLiveRecord()) return;
+    const minute = typeof this.dayRibbonNowMinute === "function" ? this.dayRibbonNowMinute() : "";
+    if (!minute) return;
+    const views = this.statsBlockViews;
+    if (!views || typeof views[Symbol.iterator] !== "function") return;
+    for (const view of Array.from(views)) {
+      try {
+        if (!this.statsSpanHasLiveOpenGap(view)) continue;
+        view.spanLiveMinute = minute;
+        const working = this.statsSpanReportForView(view, view.report);
+        const detail = statsSpanDetailModel(working, today, today);
+        const live = statsSpanLiveOpenGap(detail && detail.daySpan, minute);
+        const root = view.el;
+        const node = root && typeof root.querySelector === "function"
+          ? root.querySelector("[data-stats-span-open-minutes]")
+          : null;
+        if (node && live) node.textContent = live.display || statsSpanFormatMinutes(live.minutes);
+      } catch (error) {
+        // One stale Stats view never breaks the others.
+      }
+    }
+  } catch (error) {
+    // A Stats tick never interrupts the Day ribbon scheduler.
+  }
+};
+
+BobLedgerToolsStatsSpanMixin.prototype.statsSpanReleaseView = function (view) {
+  try {
+    if (!view) return;
+    view.spanDayBlocks = null;
+    view.spanFetch = null;
+    view.spanLiveMinute = null;
+  } catch (error) {
+    // Release is best-effort.
+  }
+};
+
+const statsRenderResultBeforeSpan = BobLedgerToolsStatsBlockMixin.prototype.renderStatsResult;
+BobLedgerToolsStatsBlockMixin.prototype.renderStatsResult = function (view, result) {
+  statsRenderResultBeforeSpan.call(this, view, result);
+  try {
+    this.statsSpanAfterPaint(view, result && result.report);
+  } catch (error) {
+    // After-paint fetch is best-effort.
+  }
+  try {
+    if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick();
+  } catch (error) {
+    // Tick scheduling is best-effort.
+  }
+};
+
+const teardownStatsBlockBeforeSpan = BobLedgerToolsStatsBlockMixin.prototype.teardownStatsBlock;
+BobLedgerToolsStatsBlockMixin.prototype.teardownStatsBlock = function () {
+  try {
+    if (this.statsBlockViews instanceof Set) {
+      for (const view of this.statsBlockViews) this.statsSpanReleaseView(view);
+    }
+  } catch (error) {
+    // Span cache cleanup is best-effort.
+  }
+  return teardownStatsBlockBeforeSpan.call(this);
+};
+
+const dayRibbonHasLiveRecordBeforeSpan = BobLedgerToolsDayRibbonMixin.prototype.dayRibbonHasLiveRecord;
+BobLedgerToolsDayRibbonMixin.prototype.dayRibbonHasLiveRecord = function () {
+  try {
+    if (dayRibbonHasLiveRecordBeforeSpan.call(this)) return true;
+  } catch (error) {
+    // Stats views may still keep the shared timer alive.
+  }
+  return this.statsSpanHasLiveRecord();
+};
+
+const dayRibbonTickOnceBeforeSpan = BobLedgerToolsDayRibbonMixin.prototype.dayRibbonTickOnce;
+BobLedgerToolsDayRibbonMixin.prototype.dayRibbonTickOnce = function () {
+  dayRibbonTickOnceBeforeSpan.call(this);
+  this.statsSpanTickOnce();
 };
 // ---- src/239-plugin-day-strip-fit.js ----
 // Measure-and-fit for the Day strip legend. The model returns every root
@@ -221820,6 +222955,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsStatsChartMixin,
   BobLedgerToolsStatsHomesMixin,
   BobLedgerToolsStatsPanelsMixin,
+  BobLedgerToolsStatsSpanMixin,
   BobLedgerToolsStatsLanesMixin,
   BobLedgerToolsDayStripMixin,
   BobLedgerToolsDayStripLanesMixin,
@@ -225009,6 +226145,43 @@ try {
       dayStripRibbonLedgerHandlers,
       dayStripRenderRibbon,
       BobLedgerToolsDayRibbonMixin,
+    });
+  }
+} catch (_) {}
+// ---- src/351-exports-stats-span.js ----
+// Test and preview entry points for Stats Gap Time. Kept in its own
+// fragment so the generated 350-exports registry stays within its
+// 1000-line budget.
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      statsSpanIsFocus,
+      statsSpanCoverageMetric,
+      statsSpanMatchPoint,
+      statsSpanCoveragePointFor,
+      statsSpanMinutes,
+      statsSpanChartValues,
+      statsSpanChartDomain,
+      statsSpanValueMarkSpecs,
+      statsSpanTooltip,
+      statsSpanHasExtension,
+      statsSpanRawDayBlock,
+      statsSpanDayBlock,
+      statsSpanNeedsDayFetch,
+      statsSpanDayFetchOptions,
+      statsSpanFormatMinutes,
+      statsSpanRankedGaps,
+      statsSpanOpenGap,
+      statsSpanLiveOpenGap,
+      statsSpanWarnings,
+      statsSpanOverlap,
+      statsSpanDetailModel,
+      statsSpanWorkingReport,
+      statsSpanSizeRows,
+      statsSpanHourCells,
+      statsSpanHourLabel,
+      statsSpanDailyPath,
+      BobLedgerToolsStatsSpanMixin,
     });
   }
 } catch (_) {}

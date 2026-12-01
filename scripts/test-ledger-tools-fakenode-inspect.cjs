@@ -181,6 +181,10 @@ test("every ledger-tools FakeNode-style fake has a descriptor and hides its cycl
       descriptors: 1,
       hidden: [["ownerDocument", "parentNode"]],
     },
+    "test-ledger-tools-stats-span.cjs": {
+      descriptors: 1,
+      hidden: [["ownerDocument", "parentNode"]],
+    },
     "test-ledger-tools-blocks-chips.cjs": {
       descriptors: 1,
       hidden: [["parentNode", "ownerDocument"]],

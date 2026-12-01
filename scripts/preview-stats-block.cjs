@@ -225,6 +225,7 @@ async function main() {
     lanes: readJson(path.join(fixturesDir, "synthetic-lanes.json")),
     empty: readJson(path.join(fixturesDir, "synthetic-empty.json")),
     allNull: readJson(path.join(fixturesDir, "synthetic-all-null.json")),
+    span: readJson(path.join(fixturesDir, "synthetic-span.json")),
     clocks: {
       worked: clockReports.worked,
       "off-clock": clockReports["off-clock"],
@@ -457,6 +458,21 @@ async function main() {
       restored: document.activeElement && document.activeElement.getAttribute('data-stats-focus-key') === 'definition-toggle'
     }))()`);
     check("Escape closes definition and restores trigger focus", definitionClosed.closed && definitionClosed.restored, JSON.stringify(definitionClosed));
+
+    await client.evaluate("window.statsPreview.renderSingle('span', 'coverage', 1000, 'light')");
+    const spanMarks = await client.evaluate(`(() => ({
+      tracked: Boolean(document.querySelector('.bob-stats-chart-bar-tracked')),
+      gap: Boolean(document.querySelector('.bob-stats-chart-bar-gap')),
+      missing: Boolean(document.querySelector('[data-span-missing]')),
+      hours: document.querySelectorAll('.bob-stats-span-hour').length,
+      family: document.querySelector('.bob-stats-panel') && document.querySelector('.bob-stats-panel').getAttribute('aria-label'),
+      median: Boolean(document.querySelector('.bob-stats-chart-median')),
+      spans: Array.from(document.querySelectorAll('[data-span]')).map((node) => node.getAttribute('data-span')),
+    }))()`);
+    check("span chart draws tracked/gap bars, hatches missing dens, and paints 24 hour cells",
+      spanMarks.tracked && spanMarks.gap && spanMarks.missing && spanMarks.hours === 24 && /Coverage/.test(spanMarks.family || "") && !spanMarks.median && spanMarks.spans.includes("30") && spanMarks.spans.includes("180"),
+      JSON.stringify(spanMarks));
+    await capture(client, path.join(args.out, "stats-span-coverage.png"));
 
     await client.evaluate("window.statsPreview.renderSingle('week', 'worked', 1000, 'light')");
     const weekHit = await client.evaluate(`(() => {

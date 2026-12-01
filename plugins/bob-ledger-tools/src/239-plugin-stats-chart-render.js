@@ -385,7 +385,8 @@ class BobLedgerToolsStatsChartMixin {
   }
 
   statsChartDrawMetric(doc, view, report, metric) {
-    const clock = statsMetricEffectiveClock(metric, report);
+    const spanFocus = typeof statsSpanIsFocus === "function" && statsSpanIsFocus(metric);
+    const clock = spanFocus ? null : statsMetricEffectiveClock(metric, report);
     const section = statsEl(doc, "section", {
       class: "bob-stats-chart-section bob-stats-hue-" + statsChartMetricColor(metric) +
         (clock === "off-clock" ? " bob-stats-chart-clock-off" : clock === "total" ? " bob-stats-chart-clock-total" : ""),
@@ -456,23 +457,26 @@ class BobLedgerToolsStatsChartMixin {
     const plotWidth = Math.max(1, width - margin.left - margin.right);
     const plotHeight = Math.max(1, height - margin.top - margin.bottom);
     const values = [];
-    for (const point of points) {
-      if (point && statsFinite(point.value)) values.push(point.value);
-      if (point && statsFinite(point.rolling_median)) values.push(point.rolling_median);
+    if (!spanFocus) {
+      for (const point of points) {
+        if (point && statsFinite(point.value)) values.push(point.value);
+        if (point && statsFinite(point.rolling_median)) values.push(point.rolling_median);
+      }
     }
     const band = metric.chart && typeof metric.chart === "object" ? metric.chart : {};
     const chartGroup = band.group || (report.range && report.range.group) || "day";
-    const bandP25 = statsFinite(band.p25) ? band.p25 : (chartGroup === "day" && statsFinite(metric.summary && metric.summary.p25) ? metric.summary.p25 : null);
-    const bandP75 = statsFinite(band.p75) ? band.p75 : (chartGroup === "day" && statsFinite(metric.summary && metric.summary.p75) ? metric.summary.p75 : null);
+    const bandP25 = spanFocus ? null : (statsFinite(band.p25) ? band.p25 : (chartGroup === "day" && statsFinite(metric.summary && metric.summary.p25) ? metric.summary.p25 : null));
+    const bandP75 = spanFocus ? null : (statsFinite(band.p75) ? band.p75 : (chartGroup === "day" && statsFinite(metric.summary && metric.summary.p75) ? metric.summary.p75 : null));
     if (statsFinite(bandP25)) values.push(bandP25);
     if (statsFinite(bandP75)) values.push(bandP75);
-    const priorPoints = Array.isArray(metric.prior_points) ? metric.prior_points : [];
+    const priorPoints = spanFocus ? [] : (Array.isArray(metric.prior_points) ? metric.prior_points : []);
     for (const point of priorPoints) {
       if (point && statsFinite(point.value)) values.push(point.value);
     }
-    const domain = statsChartDomain(values, metric.unit);
+    const axisUnit = spanFocus ? "minutes" : metric.unit;
+    const domain = spanFocus ? statsSpanChartDomain(metric, report, points) : statsChartDomain(values, metric.unit);
     const zeroY = statsChartY(0, domain, margin.top, plotHeight);
-    const ticks = statsChartTicks(domain, metric.unit, width < 420 ? 3 : 5);
+    const ticks = statsChartTicks(domain, axisUnit, width < 420 ? 3 : 5);
     const density = statsResponsiveLabelDensity(width, points.length);
     const slots = statsChartPointSlots(points.length, margin.left, plotWidth);
     const currentDaily = statsChartDailyPoints(metric, report);
@@ -496,7 +500,9 @@ class BobLedgerToolsStatsChartMixin {
       focusable: "false",
     });
     svg.appendChild(statsSvgEl(doc, "title", { id: titleId }, metric.label + " over time"));
-    svg.appendChild(statsSvgEl(doc, "desc", { id: descId }, "Bars show " + metric.label + " by " + chartGroup + ". Use the chart columns or keyboard controls to inspect dates."));
+    svg.appendChild(statsSvgEl(doc, "desc", { id: descId }, spanFocus
+      ? "Bars show each day's span in minutes with tracked time solid below and gap time bare above. Short full-coverage days stay short."
+      : "Bars show " + metric.label + " by " + chartGroup + ". Use the chart columns or keyboard controls to inspect dates."));
     const defs = statsSvgEl(doc, "defs", {});
     const patternId = view.chartId + "-missing";
     const pattern = statsSvgEl(doc, "pattern", { id: patternId, width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
@@ -514,7 +520,7 @@ class BobLedgerToolsStatsChartMixin {
       }));
       svg.appendChild(statsSvgEl(doc, "text", {
         x: margin.left - 7, y: y + 4, "text-anchor": "end", class: "bob-stats-chart-axis",
-      }, statsChartFormatTick(tick, metric.unit, ticks.step)));
+      }, statsChartFormatTick(tick, axisUnit, ticks.step)));
     }
     if (density.compact && !ticksToDraw.includes(0) && domain[0] <= 0 && domain[1] >= 0) {
       svg.appendChild(statsSvgEl(doc, "line", {
@@ -545,9 +551,19 @@ class BobLedgerToolsStatsChartMixin {
       const date = typeof point.date === "string" ? point.date : "";
       const end = typeof point.end === "string" ? point.end : date;
       const key = "chart:" + statsChartPointKey(point);
-      const valueY = statsFinite(point.value) ? statsChartY(point.value, domain, margin.top, plotHeight) : baseline;
-      if (!statsFinite(point.value)) {
-        if (point.quality === "missing") {
+      const spanMinutes = spanFocus
+        ? statsSpanMinutes(statsSpanCoveragePointFor(metric, report, point))
+        : null;
+      const spanMissing = Boolean(spanFocus && (!spanMinutes || spanMinutes.missing));
+      const valueY = spanFocus && spanMinutes && statsFinite(spanMinutes.span)
+        ? statsChartY(spanMinutes.span, domain, margin.top, plotHeight)
+        : (statsFinite(point.value) ? statsChartY(point.value, domain, margin.top, plotHeight) : baseline);
+      if (spanFocus && !spanMissing) {
+        for (const spec of statsChartValueMarkSpecs(slot, point, metric, report, baseline, domain, margin, plotHeight, color)) {
+          svg.appendChild(statsSvgEl(doc, spec.tag, spec.attrs));
+        }
+      } else if (spanMissing || !statsFinite(point.value)) {
+        if (spanMissing || point.quality === "missing") {
           svg.appendChild(statsSvgEl(doc, "rect", {
             x: slot.slotStart + 1,
             y: margin.top,
@@ -555,6 +571,7 @@ class BobLedgerToolsStatsChartMixin {
             height: plotHeight,
             fill: "url(#" + patternId + ")",
             class: "bob-stats-chart-missing",
+            "data-span-missing": "true",
           }));
         }
         if (point.provisional === true) {
@@ -647,7 +664,7 @@ class BobLedgerToolsStatsChartMixin {
       }
     }
 
-    const medians = points.map((point) => point && point.provisional ? { rolling_median: null } : point);
+    const medians = spanFocus ? [] : points.map((point) => point && point.provisional ? { rolling_median: null } : point);
     const medianPath = statsLinePath(medians, slots.map((slot) => slot.center), (value) => statsChartY(value, domain, margin.top, plotHeight));
     if (medianPath) {
       svg.appendChild(statsSvgEl(doc, "path", { d: medianPath, class: "bob-stats-chart-median", fill: "none" }));
@@ -673,14 +690,16 @@ class BobLedgerToolsStatsChartMixin {
     this.statsRegisterChartResize(view, wrap);
 
     const legend = statsEl(doc, "div", { class: "bob-stats-chart-legend", "aria-label": "Chart legend" });
-    legend.appendChild(statsEl(doc, "span", { class: "bob-stats-legend-item" }, "Bars · " + chartGroup + " buckets"));
+    legend.appendChild(statsEl(doc, "span", { class: "bob-stats-legend-item" }, spanFocus
+      ? "Bars · span minutes · tracked solid, gap bare"
+      : "Bars · " + chartGroup + " buckets"));
     if (statsFinite(bandP25) && statsFinite(bandP75)) {
       legend.appendChild(statsEl(doc, "span", { class: "bob-stats-legend-item bob-stats-legend-band" },
         "Typical " + (chartGroup === "day" ? "daily" : chartGroup) + " range (25th–75th percentile)"));
-    } else if (chartGroup !== "day") {
+    } else if (!spanFocus && chartGroup !== "day") {
       legend.appendChild(statsEl(doc, "span", { class: "bob-stats-legend-item" }, "Grouped range band unavailable in this schema"));
     }
-    if (points.some((point) => point && statsFinite(point.rolling_median))) {
+    if (!spanFocus && points.some((point) => point && statsFinite(point.rolling_median))) {
       legend.appendChild(statsEl(doc, "span", { class: "bob-stats-legend-item bob-stats-legend-median" }, "Rolling median"));
     }
     if (priorPoints.length) {

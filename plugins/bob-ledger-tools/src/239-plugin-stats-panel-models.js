@@ -28,6 +28,9 @@ function statsPanelFamily(metric) {
   if (kind === "checklist") {
     return "checklist";
   }
+  if (kind === "span") {
+    return "span";
+  }
   return null;
 }
 

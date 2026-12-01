@@ -1,0 +1,183 @@
+{
+  "ok": true,
+  "schema_version": 1,
+  "today": "2026-12-01",
+  "range": {
+    "preset": "7d",
+    "offset": 0,
+    "start": "2026-11-25",
+    "end": "2026-12-01",
+    "days": 7,
+    "includes_today": true,
+    "group": "day",
+    "label": "Nov 25 – Dec 1"
+  },
+  "clock": {
+    "value": "worked",
+    "label": "Worked",
+    "options": [
+      { "value": "worked", "label": "Worked", "minutes": 150, "display": "2h 30m" },
+      { "value": "off-clock", "label": "Off-clock", "minutes": 0, "display": "0m" },
+      { "value": "total", "label": "Total", "minutes": 150, "display": "2h 30m" }
+    ]
+  },
+  "metrics": [
+    {
+      "id": "gaps",
+      "label": "Gaps",
+      "kind": "span",
+      "unit": "minutes",
+      "direction": "down",
+      "color": "gray",
+      "source": "derived",
+      "origin": "builtin",
+      "since": "2026-11-28",
+      "definition": "Unrecorded minutes inside each day's span.",
+      "summary": {
+        "headline": { "value": 30, "display": "30m", "suffix": "/day", "stat": "median" },
+        "total": { "value": 60, "display": "1h" }
+      },
+      "chart": { "group": "day" },
+      "points": [
+        { "date": "2026-11-28", "end": "2026-11-28", "value": 0, "display": "0m", "quality": "ok", "provisional": false },
+        { "date": "2026-11-29", "end": "2026-11-29", "value": 60, "display": "1h", "quality": "ok", "provisional": false },
+        { "date": "2026-11-30", "end": "2026-11-30", "value": null, "display": "–", "quality": "missing", "provisional": false },
+        { "date": "2026-12-01", "end": "2026-12-01", "value": 0, "display": "0m", "quality": "ok", "provisional": true }
+      ]
+    },
+    {
+      "id": "coverage",
+      "label": "Coverage",
+      "kind": "span",
+      "unit": "ratio",
+      "direction": "up",
+      "color": "green",
+      "source": "derived",
+      "origin": "builtin",
+      "since": "2026-11-28",
+      "definition": "Pooled tracked minutes over span minutes.",
+      "summary": {
+        "headline": { "value": 7143, "display": "71%", "stat": "pooled" },
+        "total": { "num": 150, "den": 210, "display": "71%" }
+      },
+      "chart": { "group": "day" },
+      "points": [
+        { "date": "2026-11-28", "end": "2026-11-28", "value": 10000, "display": "100%", "num": 30, "den": 30, "quality": "ok", "provisional": false },
+        { "date": "2026-11-29", "end": "2026-11-29", "value": 6667, "display": "67%", "num": 120, "den": 180, "quality": "ok", "provisional": false },
+        { "date": "2026-11-30", "end": "2026-11-30", "value": null, "display": "–", "quality": "missing", "provisional": false },
+        { "date": "2026-12-01", "end": "2026-12-01", "value": 10000, "display": "100%", "num": 15, "den": 15, "quality": "ok", "provisional": true }
+      ]
+    }
+  ],
+  "gap_time": {
+    "by_size": [
+      { "key": "under_15m", "label": "Under 15m", "minutes": 0, "count": 0, "display": "0m" },
+      { "key": "15m_to_1h", "label": "15m–1h", "minutes": 60, "count": 1, "display": "1h" },
+      { "key": "1h_to_3h", "label": "1–3h", "minutes": 0, "count": 0, "display": "0m" },
+      { "key": "3h_plus", "label": "3h+", "minutes": 0, "count": 0, "display": "0m" }
+    ],
+    "by_hour": [
+      { "hour": 0, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 1, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 2, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 3, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 4, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 5, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 6, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 7, "tracked": 0, "gaps": 0, "coverage_bp": 0, "display": { "tracked": "0m", "gaps": "0m", "coverage": "0%" } },
+      { "hour": 8, "tracked": 90, "gaps": 30, "coverage_bp": 7500, "display": { "tracked": "1h 30m", "gaps": "30m", "coverage": "75%" } },
+      { "hour": 9, "tracked": 60, "gaps": 0, "coverage_bp": 10000, "display": { "tracked": "1h", "gaps": "0m", "coverage": "100%" } },
+      { "hour": 10, "tracked": 0, "gaps": 30, "coverage_bp": 0, "display": { "tracked": "0m", "gaps": "30m", "coverage": "0%" } },
+      { "hour": 11, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 12, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 13, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 14, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 15, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 16, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 17, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 18, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 19, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 20, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 21, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 22, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } },
+      { "hour": 23, "tracked": 0, "gaps": 0, "coverage_bp": null, "display": { "tracked": "0m", "gaps": "0m", "coverage": "–" } }
+    ],
+    "top_gaps": [
+      { "date": "2026-11-29", "start": "09:00", "end": "10:00", "minutes": 60, "display": "1h" }
+    ]
+  },
+  "day_spans": [
+    {
+      "version": 1,
+      "date": "2026-11-28",
+      "state": "closed",
+      "quality": "ok",
+      "coverage_bp": 10000,
+      "span": { "start": "08:00", "end": "08:30", "minutes": 30 },
+      "tracked": { "minutes": 30, "worked": 30, "off_clock": 0, "overlap": 0 },
+      "gaps": { "count": 0, "minutes": 0, "numbered": 0 },
+      "segments": [
+        { "kind": "session", "start": "08:00", "end": "08:30", "minutes": 30 }
+      ],
+      "display": {
+        "span": "30m",
+        "tracked": "30m",
+        "gaps": "0m",
+        "coverage": "100%",
+        "open": "–",
+        "summary": "Day span 08:00 to 08:30, 30 minutes: 30 minutes tracked, 100 percent; 0 minutes in 0 gaps."
+      },
+      "warnings": []
+    },
+    {
+      "version": 1,
+      "date": "2026-11-29",
+      "state": "closed",
+      "quality": "ok",
+      "coverage_bp": 6667,
+      "span": { "start": "08:00", "end": "11:00", "minutes": 180 },
+      "tracked": { "minutes": 120, "worked": 120, "off_clock": 0, "overlap": 0 },
+      "gaps": { "count": 1, "minutes": 60, "numbered": 1 },
+      "segments": [
+        { "kind": "session", "start": "08:00", "end": "09:00", "minutes": 60 },
+        { "kind": "gap", "start": "09:00", "end": "10:00", "minutes": 60, "rank": 1, "labelled": true },
+        { "kind": "session", "start": "10:00", "end": "11:00", "minutes": 60 }
+      ],
+      "display": {
+        "span": "3h",
+        "tracked": "2h",
+        "gaps": "1h",
+        "coverage": "67%",
+        "open": "–",
+        "summary": "Day span 08:00 to 11:00, 3 hours: 2 hours tracked, 67 percent; 1 hour in 1 gaps; largest 09:00 to 10:00, 1 hour."
+      },
+      "warnings": []
+    },
+    {
+      "version": 1,
+      "date": "2026-12-01",
+      "state": "open_gap",
+      "quality": "ok",
+      "as_of": "2026-12-01T12:00:00+00:00",
+      "coverage_bp": 10000,
+      "span": { "start": "08:00", "end": "08:15", "minutes": 15 },
+      "tracked": { "minutes": 15, "worked": 15, "off_clock": 0, "overlap": 0 },
+      "gaps": { "count": 0, "minutes": 0, "numbered": 0 },
+      "live": { "kind": "open_gap", "since": "08:15", "minutes": 225, "fill": "x=~0815" },
+      "segments": [
+        { "kind": "session", "start": "08:00", "end": "08:15", "minutes": 15 }
+      ],
+      "display": {
+        "span": "15m",
+        "tracked": "15m",
+        "gaps": "0m",
+        "coverage": "100%",
+        "open": "3h 45m",
+        "open_hint": "x=~0815 fills it",
+        "summary": "Day span 08:00 to 08:15, 15 minutes: 15 minutes tracked, 100 percent; 0 minutes in 0 gaps; open gap 3 hours 45 minutes since 08:15."
+      },
+      "warnings": []
+    }
+  ],
+  "presentation_fixture": "Synthetic Gap Time: 30m 100% vs 3h 67% Goodhart pair, missing den hatch, today open gap."
+}

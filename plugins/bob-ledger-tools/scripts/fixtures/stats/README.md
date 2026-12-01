@@ -36,6 +36,12 @@ presentation-only 4W-shaped report for the Stats window bars: about 13 roots
 including `@unlinked` and `@unfiled`, and about 22 themes with
 config, pin, exempt, unconfigured, and `(unnamed)` hues plus long hour
 displays. These synthetic fixtures must never be treated as vault results.
+`synthetic-span.json` is a presentation fixture for Stats Gap Time: a 30-minute
+100% day beside a 3-hour 67% day (bar heights follow span minutes, not daily
+percentages), a missing-denominator hatch, four size buckets including zeros, 24
+hour cells with unobserved / 0% / measured coverage, and today's open-gap fill.
+Window `gap_time` stays on the parent report when a day is pinned.
+
 `synthetic-clocks.json` is the internally consistent exception: its Worked,
 Off-clock, and Total reports keep every point and part split aligned, and their
 summary totals exclude the provisional day. Extra keys (`emptyOffClock`,
