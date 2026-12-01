@@ -1,6 +1,10 @@
 "use strict";
 
 const test = require("node:test");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const assert = require("node:assert/strict");
 const repeat = require("./run-obsidian-perf-repeat.cjs");
 
@@ -50,11 +54,47 @@ function makeReport() {
   };
 }
 
+function makeBackgroundReport(runNumber) {
+  const report = makeReport();
+  const scenario = makeScenario("all-enabled");
+  report.profileMode = "background-only";
+  report.gestureCoverage = { requested: false, status: "not-requested" };
+  report.configuration.measurementRuns = null;
+  report.configuration.warmups = null;
+  report.input.sourceUnchanged = true;
+  report.input.sourceChangedDuringProfile = false;
+  scenario.operations = { requested: false, status: "not-requested", supported: [], unsupported: [], samplesPerOperation: null, warmupsPerOperation: null };
+  scenario.measurements = { status: "not-requested", steadyState: {} };
+  scenario.startup = {
+    coldProcessLaunchMs: 100 + runNumber,
+    rendererReloadToPluginsReadyMs: 200 + runNumber,
+    idleWindowRequestedMs: 70_000,
+    idleWindowActualMs: 70_010 + runNumber,
+    startupCpuAttribution: [{ selfTimeMs: 10 + runNumber }],
+    censusReloadCpuAttribution: [{ selfTimeMs: 20 + runNumber }],
+    idleCpuAttribution: [{ selfTimeMs: 30 + runNumber }],
+  };
+  scenario.longTasks = { supported: true, overall: { count: runNumber, totalMs: runNumber * 12, maxMs: runNumber * 4 } };
+  scenario.instrumentation = { incomplete: ["viewPluginFactory"] };
+  report.scenarios = [scenario];
+  return report;
+}
+
 test("repeat CLI requires explicit vault, Bob, Obsidian, and output directory", () => {
   assert.throws(() => repeat.parseArgs([]), /--bob-binary is required/);
   const args = repeat.parseArgs(["-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out", "-f", "2026-12-01"]);
   assert.equal(args.fixtureDate, "2026-12-01");
   assert.throws(() => repeat.parseArgs(["-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out", "--fixture-date", "2026-02-30"]), /real date/);
+});
+
+test("background repeat CLI selects five focused samples and a full idle minute", () => {
+  const args = repeat.parseArgs(["-g", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out", "-f", "2026-12-01"]);
+  assert.equal(args.backgroundOnly, true);
+  assert.equal(args.fixtureDate, "2026-12-01");
+  assert.equal(repeat.BACKGROUND_RUNS, 5);
+  assert.equal(repeat.BACKGROUND_IDLE_MS, 70000);
+  assert.match(repeat.HELP, /five focused samples/u);
+  assert.match(repeat.HELP, /--background-only/u);
 });
 
 test("repeat identity requires matching source, config, executable, tool, and managed build hashes", () => {
@@ -82,6 +122,55 @@ test("stable-load gate requires consecutive under-limit checks", async () => {
   const result = await repeat.waitForStableLoad({ readLoad: () => readings.shift(), sleep: async () => {}, intervalMs: 0, requiredChecks: 3, maxWaitMs: 500 });
   assert.equal(result.checks, 3);
   await assert.rejects(() => repeat.waitForStableLoad({ readLoad: () => 6, sleep: async () => {}, intervalMs: 1, requiredChecks: 3, maxWaitMs: 0 }), /did not remain/);
+});
+
+test("background aggregate records medians, maximum p95, raw samples, identity, and privacy", () => {
+  const reports = Array.from({ length: 5 }, (_, index) => makeBackgroundReport(index + 1));
+  const frozenInput = { sha256: "frozen-sha", fileCount: 4, bytes: 1000 };
+  reports[0].provenance.host = "athena";
+  const aggregate = repeat.aggregateBackgroundReports(reports, frozenInput);
+  assert.equal(aggregate.sampleCount, 5);
+  assert.equal(aggregate.sharedIdentity["provenance.toolSourceSha256"], "tool-sha");
+  assert.deepEqual(aggregate.frozenInput, frozenInput);
+  assert.deepEqual(aggregate.measurements.coldStartupMs.rawSamples, [101, 102, 103, 104, 105]);
+  assert.equal(aggregate.measurements.coldStartupMs.median, 103);
+  assert.equal(aggregate.measurements.coldStartupMs.p95, 105);
+  assert.match(aggregate.measurements.coldStartupMs.p95Definition, /maximum/u);
+  assert.deepEqual(aggregate.measurements.idleCpuSelfTimeMs.rawSamples, [31, 32, 33, 34, 35]);
+  assert.deepEqual(aggregate.measurements.longTaskCount.rawSamples, [1, 2, 3, 4, 5]);
+  assert.equal(aggregate.measurements.idleCpuMsPerActualSecond.sampleCount, 5);
+  assert.equal(Object.values(aggregate.privacy).every((value) => value === false), true);
+  const markdown = repeat.backgroundMarkdown(aggregate);
+  assert.match(markdown, /P95 uses nearest rank; with five samples it is the maximum/u);
+  assert.match(markdown, /Gesture measurements were not requested/u);
+  assert.match(markdown, /101, 102, 103, 104, 105/u);
+  assert.match(markdown, /main\.js SHA-256/u);
+  assert.doesNotThrow(() => repeat.assertNoPrivateData(JSON.stringify(aggregate) + markdown, ["/private/vault", "SENTINEL_PRIVATE_NOTE_TEXT"]));
+});
+
+test("background comparison rejects incomplete, mismatched, or gesture-bearing samples", () => {
+  const reports = Array.from({ length: 5 }, (_, index) => makeBackgroundReport(index + 1));
+  assert.throws(() => repeat.assertComparableBackgroundReports(reports.slice(0, 4)), /exactly 5 samples/u);
+  const mismatch = reports.map((report) => structuredClone(report));
+  mismatch[2].provenance.toolSourceSha256 = "different-tool";
+  assert.throws(() => repeat.assertComparableBackgroundReports(mismatch), /do not share provenance/u);
+  const gestures = reports.map((report) => structuredClone(report));
+  gestures[0].scenarios[0].operations.status = "completed";
+  assert.throws(() => repeat.assertComparableBackgroundReports(gestures), /contains gesture coverage/u);
+});
+
+test("repeat cleanup reaps child processes and removes its marked private root", async (t) => {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+  await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
+  assert.equal(await repeat.stopChild(child), null);
+  assert.ok(child.exitCode !== null || child.signalCode !== null);
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "bob-obsidian-perf-repeat-"));
+  fs.chmodSync(root, 0o700);
+  fs.writeFileSync(path.join(root, ".bob-obsidian-perf-repeat-owned"), "1\n", { mode: 0o600 });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  assert.equal(repeat.cleanupPrivateRoot(root), null);
+  assert.equal(fs.existsSync(root), false);
 });
 
 test("comparison summary records median changes and sanitized scans reject private markers", () => {

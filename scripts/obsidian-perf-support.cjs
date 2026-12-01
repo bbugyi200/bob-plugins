@@ -216,14 +216,15 @@ function copyObsidianConfig(sourceVault, targetVault, options = {}) {
   const corePlugins = readJson(path.join(sourceConfig, "core-plugins.json"), []);
   const suppressedCore = (Array.isArray(corePlugins) ? corePlugins : []).filter((id) => id === "sync");
   const safeCore = (Array.isArray(corePlugins) ? corePlugins : []).filter((id) => id !== "sync");
-  const switcherAdded = !safeCore.includes("switcher");
+  const gestureFixtures = options.gestureFixtures !== false;
+  const switcherAdded = gestureFixtures && !safeCore.includes("switcher");
   if (switcherAdded) safeCore.push("switcher");
   const suppressions = {
     corePlugins: suppressedCore,
     communityPlugins: sourceEnabled.filter((id) => AUTO_SYNC_PLUGIN_IDS.includes(id)),
     environment: ["external-network", "external-launches"],
   };
-  const fixtureOverrides = {
+  const fixtureOverrides = gestureFixtures ? {
     corePlugins: {
       switcher: { enabled: true, added: switcherAdded },
     },
@@ -232,7 +233,7 @@ function copyObsidianConfig(sourceVault, targetVault, options = {}) {
       "task-status-cycler:toggle-task-open-done": [{ modifiers: ["Ctrl"], key: "Enter" }],
       "bob-navigation-hotkeys:edit-task-dependencies": [{ modifiers: ["Ctrl", "Shift"], key: "D" }],
     },
-  };
+  } : { corePlugins: {}, hotkeys: {} };
   for (const name of CORE_CONFIG_FILES) {
     const sourceFile = path.join(sourceConfig, name);
     if (!isRegularFileNoFollow(sourceFile) && name !== "hotkeys.json" && name !== "core-plugins.json") continue;
@@ -241,7 +242,7 @@ function copyObsidianConfig(sourceVault, targetVault, options = {}) {
     if (name === "community-plugins.json") value = sourceEnabled.filter((id) => !AUTO_SYNC_PLUGIN_IDS.includes(id));
     if (name === "hotkeys.json") {
       value = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-      Object.assign(value, fixtureOverrides.hotkeys);
+      if (gestureFixtures) Object.assign(value, fixtureOverrides.hotkeys);
     }
     if (value == null) continue;
     value = rewritePathValues(value, source, target);

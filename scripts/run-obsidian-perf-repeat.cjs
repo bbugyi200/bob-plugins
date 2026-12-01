@@ -11,12 +11,15 @@ const support = require("./obsidian-perf-support.cjs");
 const repoRoot = path.resolve(__dirname, "..");
 const RUNS = 10;
 const WARMUPS = 3;
+const BACKGROUND_RUNS = 5;
+const BACKGROUND_IDLE_MS = 70_000;
 const MAX_LOAD = 5;
 const LOAD_CHECK_INTERVAL_MS = 60_000;
 const REQUIRED_LOW_LOAD_CHECKS = 3;
 const MAX_LOAD_WAIT_MS = 120 * 60_000;
 const PROCESS_STOP_BOUND_MS = 10_000;
 const OUTPUT_STEM = "obsidian-perf-repeat";
+const BACKGROUND_OUTPUT_STEM = "obsidian-perf-background-repeat";
 const IDENTITY_FIELDS = Object.freeze([
   "input.effectiveDay",
   "input.fingerprint",
@@ -38,11 +41,12 @@ const IDENTITY_FIELDS = Object.freeze([
 const HELP = [
   "Usage: node scripts/run-obsidian-perf-repeat.cjs OPTIONS",
   "",
-  "Run two comparable, full three-scenario Obsidian profiler matrices.",
-  "The driver freezes one private vault snapshot and fixture date for both runs.",
-  "It publishes nothing unless both matrices pass and their provenance matches.",
+  "Run comparable Obsidian profiler samples from one private vault snapshot.",
+  "Default mode runs two full three-scenario matrices; background-only runs five focused samples.",
+  "It publishes nothing unless every run passes and its provenance matches.",
   "",
   "Options:",
+  "  -g, --background-only     Run five all-enabled background samples with a 70000 ms idle window",
   "  -b, --bob-binary PATH     Bob executable (required)",
   "  -e, --executable PATH     Obsidian Electron executable (required)",
   "  -f, --fixture-date DATE   Freeze the daily-note date (default: today)",
@@ -50,12 +54,13 @@ const HELP = [
   "  -o, --output-dir PATH     Destination for sanitized reports (required)",
   "  -v, --vault PATH          Source Obsidian vault (required; copied read-only)",
   "",
-  `Each run uses ${RUNS} measured samples and ${WARMUPS} warmups per supported operation.`,
+  `Full mode uses ${RUNS} measured samples and ${WARMUPS} warmups per supported operation.`,
+  `Background-only mode records ${BACKGROUND_RUNS} samples and skips gesture preparation and execution.`,
   `Before each matrix, the 1-minute host load average must remain below ${MAX_LOAD} for ${REQUIRED_LOW_LOAD_CHECKS} checks; waiting is bounded to 120 minutes.`,
 ].join("\n");
 
 function parseArgs(argv) {
-  const args = { bobBinary: null, executable: null, fixtureDate: null, help: false, outputDir: null, vault: null };
+  const args = { backgroundOnly: false, bobBinary: null, executable: null, fixtureDate: null, help: false, outputDir: null, vault: null };
   const list = Array.isArray(argv) ? argv : [];
   for (let i = 0; i < list.length; i += 1) {
     const token = list[i];
@@ -64,7 +69,8 @@ function parseArgs(argv) {
       if (!result || result.startsWith("-")) throw new Error(`${name} requires a value`);
       return result;
     };
-    if (token === "-b" || token === "--bob-binary") args.bobBinary = value("--bob-binary");
+    if (token === "-g" || token === "--background-only") args.backgroundOnly = true;
+    else if (token === "-b" || token === "--bob-binary") args.bobBinary = value("--bob-binary");
     else if (token === "-e" || token === "--executable") args.executable = value("--executable");
     else if (token === "-f" || token === "--fixture-date") args.fixtureDate = value("--fixture-date");
     else if (token === "-h" || token === "--help") args.help = true;
@@ -112,6 +118,131 @@ function assertComparableReports(first, second) {
     if (Object.values(privacy).some((value) => value !== false)) throw new Error(`matrix ${index + 1} did not affirm all report privacy checks`);
   }
   return left;
+}
+
+function selfTimeTotal(rows) {
+  if (!Array.isArray(rows) || rows.some((row) => !Number.isFinite(Number(row.selfTimeMs)))) throw new Error("background report is missing CPU self-time attribution");
+  return Number(rows.reduce((sum, row) => sum + Number(row.selfTimeMs), 0).toFixed(3));
+}
+
+function backgroundSample(report, runNumber) {
+  const scenario = report.scenarios[0];
+  const startup = scenario.startup;
+  const idleCpuSelfTimeMs = selfTimeTotal(startup.idleCpuAttribution);
+  const actualIdleWindowMs = Number(startup.idleWindowActualMs);
+  if (!Number.isFinite(actualIdleWindowMs) || actualIdleWindowMs <= 0) throw new Error(`background sample ${runNumber} has an invalid actual idle duration`);
+  return {
+    run: runNumber,
+    coldStartupMs: Number(startup.coldProcessLaunchMs),
+    startupCpuSelfTimeMs: selfTimeTotal(startup.startupCpuAttribution),
+    censusReloadMs: Number(startup.rendererReloadToPluginsReadyMs),
+    censusReloadCpuSelfTimeMs: selfTimeTotal(startup.censusReloadCpuAttribution),
+    idleWindowRequestedMs: Number(startup.idleWindowRequestedMs),
+    idleWindowActualMs: actualIdleWindowMs,
+    idleCpuSelfTimeMs,
+    idleCpuMsPerActualSecond: Number((idleCpuSelfTimeMs / (actualIdleWindowMs / 1000)).toFixed(3)),
+    longTaskCount: Number(scenario.longTasks.overall.count),
+    longTaskTotalMs: Number(scenario.longTasks.overall.totalMs),
+    longTaskMaxMs: Number(scenario.longTasks.overall.maxMs),
+  };
+}
+
+function assertComparableBackgroundReports(reports) {
+  if (!Array.isArray(reports) || reports.length !== BACKGROUND_RUNS) throw new Error(`background baseline requires exactly ${BACKGROUND_RUNS} samples`);
+  const first = reports[0];
+  if (first.schemaVersion !== 1) throw new Error("background samples must use report schema v1");
+  const identity = identityFor(first);
+  const required = ["input.effectiveDay", "input.fingerprint", "input.configurationFingerprint", "provenance.obsidianVersion", "provenance.bobExecutableSha256", "provenance.pluginSourceSha", "provenance.toolSourceSha256", "provenance.managedBuildHashes"];
+  if (required.some((key) => identity[key] == null || identity[key] === "")) throw new Error("background samples are missing required provenance fields");
+  for (const [index, report] of reports.entries()) {
+    if (report.schemaVersion !== 1 || report.profileMode !== "background-only" || report.gestureCoverage?.requested !== false || report.gestureCoverage?.status !== "not-requested") {
+      throw new Error(`background sample ${index + 1} does not declare focused background-only coverage`);
+    }
+    const mismatch = IDENTITY_FIELDS.find((field) => JSON.stringify(identity[field]) !== JSON.stringify(identityFor(report)[field]));
+    if (mismatch) throw new Error(`background samples do not share provenance: ${mismatch}`);
+    if (report.input.sourceUnchanged !== true || report.input.sourceChangedDuringProfile !== false) throw new Error(`background sample ${index + 1} did not preserve its read-only source`);
+    if (!Array.isArray(report.scenarios) || report.scenarios.length !== 1 || report.scenarios[0].id !== "all-enabled") throw new Error(`background sample ${index + 1} is not one all-enabled scenario`);
+    const scenario = report.scenarios[0];
+    if (scenario.operations.status !== "not-requested" || scenario.operations.requested !== false || Object.keys(scenario.measurements.steadyState || {}).length !== 0) {
+      throw new Error(`background sample ${index + 1} contains gesture coverage`);
+    }
+    if (scenario.startup.idleWindowRequestedMs !== BACKGROUND_IDLE_MS) throw new Error(`background sample ${index + 1} did not request a ${BACKGROUND_IDLE_MS} ms idle window`);
+    backgroundSample(report, index + 1);
+    const privacy = report.privacy || {};
+    if (Object.values(privacy).some((value) => value !== false)) throw new Error(`background sample ${index + 1} did not affirm all report privacy checks`);
+  }
+  return identity;
+}
+
+function numericSummary(values) {
+  if (!values.length || values.some((value) => !Number.isFinite(value))) throw new Error("background aggregate contains a missing numeric sample");
+  const sorted = values.slice().sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  return {
+    sampleCount: sorted.length,
+    median: Number(median.toFixed(3)),
+    p95: sorted[Math.ceil(0.95 * sorted.length) - 1],
+    p95Definition: sorted.length === 5 ? "nearest-rank; maximum with five samples" : "nearest-rank",
+    rawSamples: values,
+  };
+}
+
+function aggregateBackgroundReports(reports, frozenInput) {
+  const identity = assertComparableBackgroundReports(reports);
+  const samples = reports.map((report, index) => backgroundSample(report, index + 1));
+  const metricNames = Object.keys(samples[0]).filter((name) => name !== "run");
+  const measurements = Object.fromEntries(metricNames.map((name) => [name, numericSummary(samples.map((sample) => sample[name]))]));
+  const first = reports[0];
+  return {
+    schemaVersion: 1,
+    tool: "obsidian-perf-background-repeat",
+    mode: "background-only",
+    generatedAt: new Date().toISOString(),
+    sampleCount: reports.length,
+    sharedIdentity: identity,
+    inputIdentity: {
+      effectiveDay: first.input.effectiveDay,
+      fingerprint: first.input.fingerprint,
+      sourceConfigurationFingerprint: first.input.sourceConfigurationFingerprint,
+      configurationFingerprint: first.input.configurationFingerprint,
+      profileFixtureFingerprint: first.input.profileFixtureFingerprint,
+    },
+    frozenInput,
+    provenance: first.provenance,
+    loadGate: { threshold: MAX_LOAD, consecutiveChecks: REQUIRED_LOW_LOAD_CHECKS, intervalMs: LOAD_CHECK_INTERVAL_MS },
+    runs: reports.map((report, index) => ({ run: index + 1, generatedAt: report.generatedAt, elapsedMs: report.elapsedMs })),
+    samples,
+    measurements,
+    instrumentation: { incomplete: first.scenarios[0].instrumentation.incomplete, longTasksSupported: first.scenarios[0].longTasks.supported },
+    privacy: { noteTextIncluded: false, noteNamesIncluded: false, absolutePrivatePathsIncluded: false, rawProfilesIncluded: false, errorsIncluded: false },
+  };
+}
+
+function backgroundMarkdown(report) {
+  const fmt = (value) => Number.isInteger(value) ? String(value) : Number(value).toFixed(3);
+  const lines = [
+    "# Obsidian startup and background baseline",
+    "",
+    `Host: ${report.provenance.host}; fixture date: ${report.inputIdentity.effectiveDay}; samples: ${report.sampleCount}.`,
+    `Input SHA-256: ${report.inputIdentity.fingerprint}; config SHA-256: ${report.inputIdentity.configurationFingerprint}.`,
+    `Plugin source SHA: ${report.provenance.pluginSourceSha}; tool SHA-256: ${report.provenance.toolSourceSha256}; Bob SHA-256: ${report.provenance.bobExecutableSha256}.`,
+    `Obsidian: ${report.provenance.obsidianVersion}; Bob: ${report.provenance.bobVersion}; idle requested: ${BACKGROUND_IDLE_MS} ms.`,
+    "Gesture measurements were not requested. This is a five-sample all-enabled startup and background baseline.",
+    "P95 uses nearest rank; with five samples it is the maximum. CPU values are leaf-frame self time and Long Tasks are strictly over 50 ms.",
+    "",
+    "| Metric | Median | p95 | Raw samples in run order |",
+    "| --- | ---: | ---: | --- |",
+  ];
+  for (const [metric, summary] of Object.entries(report.measurements)) {
+    lines.push(`| ${metric} | ${fmt(summary.median)} | ${fmt(summary.p95)} | ${summary.rawSamples.map(fmt).join(", ")} |`);
+  }
+  lines.push("", "## Plugin build hashes", "", "| Plugin | Manifest SHA-256 | main.js SHA-256 | Styles SHA-256 |", "| --- | --- | --- | --- |");
+  for (const [id, hashes] of Object.entries(report.provenance.managedBuildHashes || {})) {
+    lines.push(`| ${id} | ${hashes.manifest || "unavailable"} | ${hashes.main || "unavailable"} | ${hashes.styles || "unavailable"} |`);
+  }
+  lines.push("", `Load gate: 1-minute average below ${MAX_LOAD} for ${REQUIRED_LOW_LOAD_CHECKS} consecutive readings ${LOAD_CHECK_INTERVAL_MS / 1000} seconds apart.`, `Incomplete instrumentation: ${(report.instrumentation.incomplete || []).join(", ") || "none"}.`, "");
+  return `${lines.join("\n")}\n`;
 }
 
 function comparisonSummary(first, second) {
@@ -181,13 +312,16 @@ function assertNoPrivateData(serialized, forbiddenValues) {
   if (leaks.length) throw new Error("sanitized reports contain a private path or fixture marker; no files were published");
 }
 
-function assertOutputFilesAvailable(outputDir) {
+function assertOutputFilesAvailable(outputDir, backgroundOnly = false) {
   fs.mkdirSync(outputDir, { recursive: true, mode: 0o700 });
-  const files = [
+  const names = backgroundOnly
+    ? [`${BACKGROUND_OUTPUT_STEM}.json`, `${BACKGROUND_OUTPUT_STEM}.md`]
+    : [
     `${OUTPUT_STEM}-1.json`, `${OUTPUT_STEM}-1.md`,
     `${OUTPUT_STEM}-2.json`, `${OUTPUT_STEM}-2.md`,
     `${OUTPUT_STEM}-comparison.json`, `${OUTPUT_STEM}-comparison.md`,
-  ].map((name) => path.join(outputDir, name));
+  ];
+  const files = names.map((name) => path.join(outputDir, name));
   const existing = files.filter((file) => fs.existsSync(file));
   if (existing.length) throw new Error("output directory already contains one or more repeat report files; choose a new directory");
   return files;
@@ -260,9 +394,13 @@ function launchMatrix(args, snapshot, reportPath, runNumber) {
   const argv = [
     "-a", process.execPath, "--experimental-websocket", profilerPath,
     "--vault", snapshot, "--bob-binary", args.bobBinary, "--executable", args.executable,
-    "--output", reportPath, "--runs", String(RUNS), "--warmups", String(WARMUPS), "--fixture-date", fixtureDate,
+    "--output", reportPath,
+    ...(args.backgroundOnly ? ["--background-only", "--idle-ms", String(BACKGROUND_IDLE_MS)] : ["--runs", String(RUNS), "--warmups", String(WARMUPS)]),
+    "--fixture-date", fixtureDate,
   ];
-  console.log(`Starting full profiler matrix ${runNumber} of 2 (${RUNS} measured samples, ${WARMUPS} warmups).`);
+  console.log(args.backgroundOnly
+    ? `Starting background profile sample ${runNumber} of ${BACKGROUND_RUNS} (${BACKGROUND_IDLE_MS} ms requested idle).`
+    : `Starting full profiler matrix ${runNumber} of 2 (${RUNS} measured samples, ${WARMUPS} warmups).`);
   return new Promise((resolve, reject) => {
     let child;
     try { child = spawn("xvfb-run", argv, { cwd: repoRoot, stdio: "inherit", detached: true }); }
@@ -315,28 +453,40 @@ async function run(args) {
   args.bobBinary = fs.realpathSync(args.bobBinary);
   args.executable = fs.realpathSync(args.executable);
   const outputDir = path.resolve(args.outputDir);
-  const outputFiles = assertOutputFilesAvailable(outputDir);
+  const outputFiles = assertOutputFilesAvailable(outputDir, args.backgroundOnly);
   validatePrerequisites(args);
   args.fixtureDate ||= profiler.dateStamp(new Date());
   const root = safePrivateRoot();
   let error = null;
   try {
     const snapshot = path.join(root, "input");
-    const frozen = profiler.prepareFrozenInput(sourceVault, root, args.fixtureDate);
+    const frozen = profiler.prepareFrozenInput(sourceVault, root, args.fixtureDate, !args.backgroundOnly);
     if (frozen.vault !== snapshot) throw new Error("profiler frozen input path did not match the private repeat root");
     const frozenBefore = support.hashFiles(snapshot, () => true);
     const runs = [];
-    for (let index = 0; index < 2; index += 1) {
+    const runCount = args.backgroundOnly ? BACKGROUND_RUNS : 2;
+    for (let index = 0; index < runCount; index += 1) {
       await waitForStableLoad();
-      const reportPath = path.join(root, `matrix-${index + 1}.json`);
+      const reportPath = path.join(root, `${args.backgroundOnly ? "background" : "matrix"}-${index + 1}.json`);
       await launchMatrix(args, snapshot, reportPath, index + 1);
       const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
       const markdownPath = path.join(root, `matrix-${index + 1}.md`);
       const markdown = fs.readFileSync(markdownPath, "utf8");
       runs.push({ runLabel: `Run ${index + 1}`, report, markdown });
       const frozenAfter = support.hashFiles(snapshot, () => true);
-      if (frozenBefore.sha256 !== frozenAfter.sha256 || frozenBefore.fileCount !== frozenAfter.fileCount) throw new Error(`frozen vault input changed during matrix ${index + 1}`);
-      if (index === 0) console.log("First matrix passed; its sanitized report remains private until the repeat comparison passes.");
+      if (frozenBefore.sha256 !== frozenAfter.sha256 || frozenBefore.fileCount !== frozenAfter.fileCount) throw new Error(`frozen vault input changed during run ${index + 1}`);
+      if (index === 0) console.log("First sanitized report remains private until the repeat aggregate passes.");
+    }
+    if (args.backgroundOnly) {
+      const reports = runs.map((item) => item.report);
+      const aggregate = aggregateBackgroundReports(reports, frozenBefore);
+      const markdown = backgroundMarkdown(aggregate);
+      const forbidden = [sourceVault, root, os.homedir(), os.tmpdir(), "PRIVATE_SYNTHETIC_OBSIDIAN_PERF_SENTINEL", "Bob profiler fixed sentence."];
+      const outputs = [JSON.stringify(aggregate, null, 2), markdown];
+      for (const content of outputs) assertNoPrivateData(content, forbidden);
+      writePublishedFiles(outputFiles, outputs);
+      console.log(`Published five comparable background samples and their aggregate to ${outputDir}.`);
+      return { files: outputFiles, identity: aggregate.sharedIdentity, measurements: aggregate.measurements };
     }
     const identity = assertComparableReports(runs[0].report, runs[1].report);
     const comparison = comparisonSummary(runs[0].report, runs[1].report);
@@ -387,16 +537,23 @@ if (require.main === module) {
 }
 
 module.exports = {
+  BACKGROUND_IDLE_MS,
+  BACKGROUND_RUNS,
   HELP,
   IDENTITY_FIELDS,
   MAX_LOAD,
   RUNS,
   WARMUPS,
   assertComparableReports,
+  assertComparableBackgroundReports,
   assertNoPrivateData,
+  aggregateBackgroundReports,
+  backgroundMarkdown,
+  cleanupPrivateRoot,
   comparisonMarkdown,
   comparisonSummary,
   identityFor,
   parseArgs,
+  stopChild,
   waitForStableLoad,
 };

@@ -108,8 +108,9 @@ npm run profile:obsidian -- \
 ```
 
 Public options (`-h` for the full list, alphabetical with short aliases):
-`-b/--bob-binary`, `-e/--executable`, `-f/--fixture-date`, `-h/--help`,
-`-o/--output`, `-r/--runs`
+`-g/--background-only`, `-b/--bob-binary`, `-e/--executable`,
+`-f/--fixture-date`, `-h/--help`, `-i/--idle-ms` (default 1000 ms, finite positive
+values up to 120000 ms), `-o/--output`, `-r/--runs`
 (default 10, minimum 1), `-s/--scenario`, `-v/--vault` (required),
 `-w/--warmups` (default 3). The default matrix is three independent
 copies of one snapshot:
@@ -132,6 +133,14 @@ the remaining source hotkeys. The source vault is mounted read-only inside the s
 and the run refuses to start if it is writable. Concurrent edits to the live vault, such
 as git sync commits during a long run, never reach the frozen copy; the report records
 them as `input.sourceChangedDuringProfile`. Drift in the frozen input fails the profile.
+
+`--background-only` runs only the `all-enabled` scenario. It measures cold startup,
+the separately labelled census reload, and idle, then exits before gesture fixtures,
+gesture setup, or gesture execution. Reports set `profileMode` to `background-only`,
+state that gesture coverage was not requested, and contain no three-scenario gesture
+matrix. For both profile modes, `startup.idleWindowRequestedMs` records the requested
+duration and `startup.idleWindowActualMs` records the elapsed sampling window;
+`startup.idleWindowMs` remains the requested duration for existing consumers.
 
 Each supported operation records one first-use sample, then the warmup
 count, then the measured repetitions. Shared operations across all three
@@ -224,6 +233,32 @@ instrumented reload, idle CPU, Long Tasks, the actual plugin-set difference, top
 steady-state CPU buckets, and the unknown fraction. It does not infer a speedup from
 the ablation. A full pair can take several hours; keep the command under the SASE monitor
 so owned processes and private input are cleaned up when it ends.
+
+For a five-sample all-enabled startup/background baseline, use the same driver with
+`--background-only`. It freezes one private input snapshot and fixture date for all five
+independent Obsidian launches, requests a 70000 ms idle window in each, and rechecks the
+below-5 load gate before every run. It rejects mismatched input, plugin build, Bob,
+Obsidian, source, or profiler-tool hashes. The sanitized aggregate reports raw samples,
+median, and nearest-rank p95 for cold startup and census reload duration and CPU self
+time, idle CPU self time, actual idle duration, CPU milliseconds per actual idle second,
+and Long Task count and duration. With five startup samples, nearest-rank p95 is the
+maximum and is labelled as such. The repeat driver's load gate is bounded to 120 minutes
+per sample; run the whole command under `/sase_monitor`.
+
+```bash
+node scripts/run-obsidian-perf-repeat.cjs \
+  --background-only \
+  --vault ~/bob \
+  --executable /snap/obsidian/current/app/obsidian \
+  --bob-binary <bob-binary> \
+  --output-dir /tmp/obsidian-perf-background \
+  --fixture-date YYYY-MM-DD
+```
+
+This mode writes `obsidian-perf-background-repeat.json` and `.md` only after all five
+runs pass, the private snapshot stays unchanged, and the aggregate passes the path and
+fixture privacy scan. Use `sase artifact create` to publish the sanitized reports; never
+publish the private snapshot or raw CPU profiles.
 
 ## Plugin bundle and editor CPU budgets
 

@@ -96,6 +96,25 @@ test("Obsidian config copies only enabled plugins and rewrites source vault path
   assert.equal(fs.existsSync(path.join(target, ".obsidian", "plugins", "third-party", "unused.lock")), false);
 });
 
+test("background snapshots preserve core plugin and hotkey settings without gesture fixtures", (t) => {
+  const root = temporaryDirectory();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  const target = path.join(root, "target");
+  fs.mkdirSync(path.join(source, ".obsidian"), { recursive: true });
+  const corePlugins = ["daily-notes"];
+  const hotkeys = { "switcher:open": [{ modifiers: ["Alt"], key: "O" }] };
+  fs.writeFileSync(path.join(source, ".obsidian", "core-plugins.json"), JSON.stringify(corePlugins));
+  fs.writeFileSync(path.join(source, ".obsidian", "hotkeys.json"), JSON.stringify(hotkeys));
+
+  const copied = support.copyObsidianConfig(source, target, { gestureFixtures: false });
+
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "core-plugins.json"), "utf8")), corePlugins);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "hotkeys.json"), "utf8")), hotkeys);
+  assert.deepEqual(copied.fixtureOverrides, { corePlugins: {}, hotkeys: {} });
+  assert.deepEqual(copied.suppressions.corePlugins, []);
+});
+
 test("Obsidian config enables the required Switcher core plugin when its config is absent", (t) => {
   const root = temporaryDirectory();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -172,6 +191,26 @@ test("frozen input pins its date and Dataview settings across scenario copies", 
   assert.deepEqual(scenarios, [frozen.fixture.fingerprint, frozen.fixture.fingerprint]);
   assert.equal(perf.assertEffectiveDay("2026-11-30", new Date(2026, 10, 30, 23, 59)), "2026-11-30");
   assert.throws(() => perf.assertEffectiveDay("2026-11-30", new Date(2026, 11, 1, 0, 1)), /effective day changed/u);
+});
+
+test("background frozen input does not synthesize gesture notes or hotkeys", (t) => {
+  const root = temporaryDirectory();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  fs.mkdirSync(path.join(source, ".obsidian"), { recursive: true });
+  fs.writeFileSync(path.join(source, "existing.md"), "existing note\n");
+  fs.writeFileSync(path.join(source, ".obsidian", "core-plugins.json"), JSON.stringify(["daily-notes"]));
+  fs.writeFileSync(path.join(source, ".obsidian", "hotkeys.json"), JSON.stringify({ "switcher:open": [{ modifiers: ["Alt"], key: "O" }] }));
+
+  const frozen = perf.prepareFrozenInput(source, path.join(root, "private"), "2026-12-01", false);
+
+  assert.equal(frozen.notes.gestureFixturePrepared, false);
+  assert.equal(frozen.notes.rowsAdded, 0);
+  assert.equal(frozen.notes.otherNoteAdded, false);
+  assert.equal(fs.existsSync(path.join(frozen.vault, "2026", "20261201.md")), false);
+  assert.equal(fs.existsSync(path.join(frozen.vault, "profiler-other.md")), false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(frozen.vault, ".obsidian", "core-plugins.json"), "utf8")), ["daily-notes"]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(frozen.vault, ".obsidian", "hotkeys.json"), "utf8")), { "switcher:open": [{ modifiers: ["Alt"], key: "O" }] });
 });
 
 test("three scenario memberships preserve the enabled baseline and explain absent plugins", (t) => {
@@ -856,17 +895,65 @@ test("save gesture isolates a fresh edit and verifies adapter persistence after 
 test("CLI options have aliases, sorted help, and the full scenario matrix is default", () => {
   const parsed = perf.parseArgs(["-v", "/vault", "-r", "10", "-w", "3", "--fixture-date", "2026-11-30"]);
   assert.equal(parsed.scenario, null);
+  assert.equal(parsed.idleMs, 1000);
+  assert.equal(parsed.backgroundOnly, false);
   assert.equal(parsed.runs, 10);
   assert.equal(parsed.warmups, 3);
   assert.equal(parsed.fixtureDate, "2026-11-30");
   assert.equal(perf.parseArgs(["--help"]).help, true);
   assert.throws(() => perf.parseArgs(["-v", "/vault", "-s", "bad"]), /scenario/u);
   assert.throws(() => perf.parseArgs(["-v", "/vault", "--fixture-date", "2026-02-30"]), /real date/u);
+  assert.equal(perf.parseArgs(["-v", "/vault", "-g", "-i", "70000"]).backgroundOnly, true);
+  assert.equal(perf.parseArgs(["-v", "/vault", "-g", "-i", "70000"]).idleMs, 70000);
+  assert.equal(perf.parseArgs(["-v", "/vault", "-i", ".5"]).idleMs, 0.5);
+  for (const value of ["0", "-1", "120001", "Infinity", "NaN", "1e3"]) {
+    assert.throws(() => perf.parseArgs(["-v", "/vault", "-i", value]), /finite positive duration/u);
+  }
+  assert.throws(() => perf.parseArgs(["-v", "/vault", "-g", "-s", "third-party-only"]), /all-enabled scenario/u);
   const optionNames = [...perf.HELP_TEXT.matchAll(/^  -[a-z], --([a-z-]+)/gmu)].map((match) => match[1]);
   assert.deepEqual(optionNames, optionNames.slice().sort());
   assert.match(perf.HELP_TEXT, /--fixture-date DATE/u);
+  assert.match(perf.HELP_TEXT, /--background-only/u);
+  assert.match(perf.HELP_TEXT, /--idle-ms MS/u);
   const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
   assert.match(packageJson.scripts["profile:obsidian"], /--experimental-websocket/u);
+});
+
+test("background-only control flow skips the gesture callback and renders explicit coverage", async () => {
+  let gesturesCalled = false;
+  const focused = await perf.runGesturePhase(true, async () => { gesturesCalled = true; return { steadyState: { walk: {} } }; });
+  assert.deepEqual(focused, { requested: false, status: "not-requested", measurements: { status: "not-requested", steadyState: {} } });
+  assert.equal(gesturesCalled, false);
+
+  const full = await perf.runGesturePhase(false, async () => { gesturesCalled = true; return { steadyState: { walk: {} } }; });
+  assert.equal(full.requested, true);
+  assert.equal(full.status, "completed");
+  assert.equal(gesturesCalled, true);
+
+  const markdown = perf.makeMarkdown({
+    schemaVersion: 1,
+    profileMode: "background-only",
+    provenance: { host: "athena", pluginSourceSha: "source-sha" },
+    scenarios: [{
+      id: "all-enabled",
+      enablement: { enabledPluginIds: ["ledger-tools"], loadedPluginIds: ["ledger-tools"] },
+      operations: { requested: false, status: "not-requested", unsupported: [] },
+      measurements: focused.measurements,
+      startup: { coldProcessLaunchMs: 100, rendererReloadToPluginsReadyMs: 200, idleWindowRequestedMs: 70000, idleWindowActualMs: 70012 },
+      instrumentation: { incomplete: ["viewPluginFactory"] },
+    }],
+  });
+  assert.match(markdown, /background profile/u);
+  assert.match(markdown, /Gesture coverage: not requested/u);
+  assert.match(markdown, /not a gesture matrix/u);
+  assert.match(markdown, /Gesture measurements were not requested/u);
+  assert.match(markdown, /70000\.00 ms requested, 70012\.00 ms actual/u);
+  assert.doesNotMatch(markdown, /\| Operation \|/u);
+});
+
+test("maximum focused idle window stays within the bounded profiler timeout", () => {
+  assert.equal(perf.MAX_IDLE_WINDOW_MS, 120_000);
+  assert.ok(perf.MAX_IDLE_WINDOW_MS < perf.OVERALL_TIMEOUT_MS);
 });
 
 test("overall timeout covers the default three-scenario 10-run live-vault matrix", () => {

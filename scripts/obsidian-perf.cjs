@@ -28,6 +28,7 @@ const RENDERER_STALL_PROBE_MS = 30_000;
 // 89 minutes on the 7.6k-note vault before the old 90-minute bound self-fired.
 const OVERALL_TIMEOUT_MS = 180 * 60_000;
 const IDLE_WINDOW_MS = 1_000;
+const MAX_IDLE_WINDOW_MS = 120_000;
 const WALK_PRESSES = 3;
 const FIXED_SENTENCE = "Bob profiler fixed sentence.";
 const SAVE_MARKER_PREFIX = "Bob profiler save boundary ";
@@ -50,10 +51,12 @@ const HELP_TEXT = [
   "The source vault is copied read-only; private copies, profiles, and CPU data are deleted.",
   "",
   "Options (alphabetical):",
+  "  -g, --background-only       Measure startup, census reload, and idle; skip gestures",
   "  -b, --bob-binary PATH       Bob executable (default: bob from PATH)",
   "  -e, --executable PATH       Obsidian Electron executable (default: /snap/bin/obsidian)",
   "  -f, --fixture-date DATE     Freeze the daily-note date (YYYY-MM-DD; default: today)",
   "  -h, --help                  Print this help and exit",
+  "  -i, --idle-ms MS            Requested idle window in milliseconds (default: 1000; max: 120000)",
   "  -o, --output PATH           Sanitized JSON report (Markdown summary uses the same stem)",
   "  -r, --runs N                Measured repetitions per supported operation (default: 10; minimum: 1)",
   "  -s, --scenario NAME         Run one scenario; default runs the full three-scenario matrix",
@@ -68,7 +71,7 @@ const HELP_TEXT = [
 ].join("\n");
 
 function parseArgs(argv) {
-  const args = { bobBinary: null, executable: null, fixtureDate: null, help: false, output: null, runs: 10, scenario: null, vault: null, warmups: 3 };
+  const args = { backgroundOnly: false, bobBinary: null, executable: null, fixtureDate: null, help: false, idleMs: IDLE_WINDOW_MS, output: null, runs: 10, scenario: null, vault: null, warmups: 3 };
   const list = Array.isArray(argv) ? argv : [];
   for (let index = 0; index < list.length; index += 1) {
     const token = list[index];
@@ -77,10 +80,16 @@ function parseArgs(argv) {
       if (!value || value.startsWith("-")) throw new Error(`${name} requires a value`);
       return value;
     };
-    if (token === "-b" || token === "--bob-binary") args.bobBinary = readValue("--bob-binary");
+    if (token === "-g" || token === "--background-only") args.backgroundOnly = true;
+    else if (token === "-b" || token === "--bob-binary") args.bobBinary = readValue("--bob-binary");
     else if (token === "-e" || token === "--executable") args.executable = readValue("--executable");
     else if (token === "-f" || token === "--fixture-date") args.fixtureDate = readValue("--fixture-date");
     else if (token === "-h" || token === "--help") args.help = true;
+    else if (token === "-i" || token === "--idle-ms") {
+      const value = list[++index];
+      if (value == null) throw new Error("--idle-ms requires a value");
+      args.idleMs = parseIdleDuration(value);
+    }
     else if (token === "-o" || token === "--output") args.output = readValue("--output");
     else if (token === "-r" || token === "--runs") args.runs = parsePositiveInteger(readValue("--runs"), "--runs");
     else if (token === "-s" || token === "--scenario") args.scenario = readValue("--scenario");
@@ -89,9 +98,17 @@ function parseArgs(argv) {
     else throw new Error(`unknown option ${token}`);
   }
   if (args.scenario && !support.SCENARIO_NAMES.includes(args.scenario)) throw new Error("--scenario must be one of the listed scenario names");
+  if (args.backgroundOnly && args.scenario && args.scenario !== "all-enabled") throw new Error("--background-only only supports the all-enabled scenario");
   if (args.fixtureDate && !isValidDateStamp(args.fixtureDate)) throw new Error("--fixture-date must be a real date in YYYY-MM-DD format");
   if (!args.help && !args.vault) throw new Error("--vault is required");
   return args;
+}
+
+function parseIdleDuration(text) {
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/u.test(text)) throw new Error("--idle-ms must be a finite positive duration no greater than 120000");
+  const value = Number(text);
+  if (!Number.isFinite(value) || value <= 0 || value > MAX_IDLE_WINDOW_MS) throw new Error("--idle-ms must be a finite positive duration no greater than 120000");
+  return value;
 }
 
 function parsePositiveInteger(text, name) {
@@ -229,11 +246,11 @@ function sha256File(filePath) {
   catch { return null; }
 }
 
-function prepareFrozenInput(sourceVault, root, effectiveDay) {
+function prepareFrozenInput(sourceVault, root, effectiveDay, includeGestureFixtures = true) {
   const vault = path.join(root, "input");
   fs.mkdirSync(vault, { recursive: true, mode: 0o700 });
   support.copyMarkdownTree(sourceVault, vault);
-  const config = support.copyObsidianConfig(sourceVault, vault);
+  const config = support.copyObsidianConfig(sourceVault, vault, { gestureFixtures: includeGestureFixtures });
   const appConfigPath = path.join(vault, ".obsidian", "app.json");
   let appConfig = {};
   try { appConfig = JSON.parse(fs.readFileSync(appConfigPath, "utf8")); } catch {}
@@ -241,7 +258,9 @@ function prepareFrozenInput(sourceVault, root, effectiveDay) {
   appConfig.vimMode = true;
   appConfig.prettyRenderInlineFieldsInLivePreview = true;
   fs.writeFileSync(appConfigPath, JSON.stringify(appConfig, null, 2), { mode: 0o600 });
-  const notes = ensureProbeContent(vault, new Date(`${effectiveDay}T12:00:00`));
+  const notes = includeGestureFixtures
+    ? { ...ensureProbeContent(vault, new Date(`${effectiveDay}T12:00:00`)), gestureFixturePrepared: true }
+    : { dailyNote: null, otherNote: null, rowsAdded: 0, sourceDailyNoteFound: false, effectiveDay, otherNoteAdded: false, gestureFixturePrepared: false };
   const fixture = support.fixtureSummary(vault);
   return { vault, config, notes, fixture, configurationFingerprint: configurationFingerprint(vault) };
 }
@@ -1985,24 +2004,34 @@ async function runMeasuredOperations(client, scenario, notes, warmups, runs, pro
   return { firstUsePhase: "first-use", firstUseMs: firstUse, steadyState: Object.fromEntries(Object.entries(samples).map(([id, values]) => [id, { phase: "steady-state", samplesMs: values, summary: support.percentileSummary(values) }])) };
 }
 
+async function runGesturePhase(backgroundOnly, runGestures) {
+  if (backgroundOnly) return { requested: false, status: "not-requested", measurements: { status: "not-requested", steadyState: {} } };
+  return { requested: true, status: "completed", measurements: await runGestures() };
+}
+
 function makeMarkdown(report) {
   const lines = [
-    "# Real Obsidian gesture profile",
+    report.profileMode === "background-only" ? "# Real Obsidian background profile" : "# Real Obsidian gesture profile",
     "",
     `Schema: v${report.schemaVersion}; host: ${report.provenance.host}; source SHA: ${report.provenance.pluginSourceSha}.`,
     "",
     "Measurements use the instrumented renderer and include CDP input and profiler overhead. CPU samples are leaf-frame self time; Long Tasks are separate, strictly over 50 ms. No raw profiles or private note content are included.",
     "",
   ];
+  if (report.profileMode === "background-only") lines.push("Gesture coverage: not requested; this report contains one all-enabled background sample, not a gesture matrix.", "");
   for (const scenario of report.scenarios) {
     lines.push(`## ${scenario.id}`, "", `Enabled plugins: ${scenario.enablement.enabledPluginIds.length}; loaded versions verified: ${scenario.enablement.loadedPluginIds.length}.`);
     if (scenario.operations.unsupported.length) lines.push(`Unsupported: ${scenario.operations.unsupported.map((item) => `${item.id} (${item.reason})`).join(", ")}.`);
-    lines.push("", "| Operation | Samples | Min ms | Median ms | p95 ms |", "| --- | ---: | ---: | ---: | ---: |");
-    for (const [id, row] of Object.entries(scenario.measurements.steadyState)) {
-      const value = row.summary;
-      lines.push(`| ${id} | ${value.count} | ${fmt(value.minMs)} | ${fmt(value.medianMs)} | ${fmt(value.p95Ms)} |`);
+    if (scenario.operations.status === "not-requested") {
+      lines.push("", "Gesture measurements were not requested.");
+    } else {
+      lines.push("", "| Operation | Samples | Min ms | Median ms | p95 ms |", "| --- | ---: | ---: | ---: | ---: |", "");
+      for (const [id, row] of Object.entries(scenario.measurements.steadyState)) {
+        const value = row.summary;
+        lines.push(`| ${id} | ${value.count} | ${fmt(value.minMs)} | ${fmt(value.medianMs)} | ${fmt(value.p95Ms)} |`);
+      }
     }
-    lines.push("", `Startup: ${fmt(scenario.startup.coldProcessLaunchMs)} ms cold process; ${fmt(scenario.startup.rendererReloadToPluginsReadyMs)} ms renderer reload. Idle window: ${scenario.startup.idleWindowMs} ms.`, "", `Instrumentation incomplete: ${scenario.instrumentation.incomplete.join(", ") || "none"}.`, "");
+    lines.push("", `Startup: ${fmt(scenario.startup.coldProcessLaunchMs)} ms cold process; ${fmt(scenario.startup.rendererReloadToPluginsReadyMs)} ms census reload. Idle window: ${fmt(scenario.startup.idleWindowRequestedMs)} ms requested, ${fmt(scenario.startup.idleWindowActualMs)} ms actual.`, "", `Instrumentation incomplete: ${scenario.instrumentation.incomplete.join(", ") || "none"}.`, "");
   }
   return `${lines.join("\n")}\n`;
 }
@@ -2124,7 +2153,7 @@ function requestStop(signal) {
   }
 }
 
-async function launchScenario(scenarioId, sourceVault, root, managedPlugins, notes, effectiveDay, explicitFixtureDate = false) {
+async function launchScenario(scenarioId, sourceVault, root, managedPlugins, notes, effectiveDay, explicitFixtureDate = false, backgroundOnly = false, idleMs = IDLE_WINDOW_MS) {
   assertEffectiveDay(effectiveDay, explicitFixtureDate ? new Date(`${effectiveDay}T12:00:00`) : new Date());
   const scenarioRoot = path.join(root, "scenarios", scenarioDirName(scenarioId));
   const vault = path.join(scenarioRoot, "vault");
@@ -2134,7 +2163,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
   fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
   fs.mkdirSync(path.join(vault, ".obsidian", "plugins"), { recursive: true, mode: 0o700 });
   const copiedNotes = support.copyMarkdownTree(sourceVault, vault);
-  const config = support.copyObsidianConfig(sourceVault, vault);
+  const config = support.copyObsidianConfig(sourceVault, vault, { gestureFixtures: !backgroundOnly });
   const { scenario, managed, managedIds } = readPluginScenario(vault, config, scenarioId);
   const fixture = support.fixtureSummary(vault);
   const installed = scenario.installedPlugins;
@@ -2200,7 +2229,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
     const reloadedPluginIds = plugins.filter((plugin) => plugin.loaded).map((plugin) => plugin.id).sort();
     if (JSON.stringify(reloadedPluginIds) !== JSON.stringify(loadedPluginIds)) throw new Error("loaded plugin set changed between clean startup and instrumentation pass");
     await waitFor(client, `(() => { const plugin=window.app&&window.app.plugins&&window.app.plugins.plugins&&window.app.plugins.plugins["bob-ledger-tools"]; if(!plugin) return true; const api=typeof plugin.relationIndexApi==="function"?plugin.relationIndexApi():null; return Boolean(api&&api.ready&&api.ready()); })()`, "relation-index", PLUGIN_TIMEOUT_MS);
-    if (scenario.supportedOperations.includes("walk")) {
+    if (!backgroundOnly && scenario.supportedOperations.includes("walk")) {
       const tasksInstalled = fs.existsSync(path.join(vault, ".obsidian", "plugins", support.TASKS_PLUGIN_ID, "main.js"));
       if (!tasksInstalled) throw new Error("obsidian-tasks-plugin is required for the review-walk fixture");
       await waitForReviewQueue(client);
@@ -2223,7 +2252,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
     const appVersion = runtimeAppVersion || readInstalledObsidianVersion(process.env.BOB_OBSIDIAN_PERF_EXECUTABLE);
     if (!appVersion) throw new Error("Obsidian version could not be read from the running application");
     await waitFor(client, `Boolean(window.app&&window.app.plugins&&window.app.plugins.plugins)`, "plugins-ready-after-census", PLUGIN_TIMEOUT_MS);
-    if (scenario.supportedOperations.includes("walk")) await waitForReviewQueue(client);
+    if (!backgroundOnly && scenario.supportedOperations.includes("walk")) await waitForReviewQueue(client);
     census.incomplete = support.incompleteInstrumentation(census.hookCoverage);
     census.sourceCodeCounts = managedSourceCounts(managed);
     census.censusPass = {
@@ -2235,12 +2264,18 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
       cpuAttribution: reloadProfile.attribution,
     };
     await cpuProfileStart(client);
+    const idleWindowStartedAt = Date.now();
     await markWindow(client, `${scenarioId}:idle:idle:0`);
-    await sleep(IDLE_WINDOW_MS);
+    await sleep(idleMs);
+    const idleWindowActualMs = Date.now() - idleWindowStartedAt;
     profiles.push(await cpuProfileStop(client, scenarioId, "idle", { phase: "idle", sampleIndex: 0, knownPluginIds: loadedPluginIds, scriptOwners: instrumentationScriptOwners }));
-    await markWindow(client, "between-gestures");
-    const measurements = await runMeasuredOperations(client, scenario, notes, process.env.BOB_OBSIDIAN_PERF_WARMUPS, process.env.BOB_OBSIDIAN_PERF_RUNS, profiles);
-    await markWindow(client, "finished");
+    const gesturePhase = await runGesturePhase(backgroundOnly, async () => {
+      await markWindow(client, "between-gestures");
+      const measured = await runMeasuredOperations(client, scenario, notes, process.env.BOB_OBSIDIAN_PERF_WARMUPS, process.env.BOB_OBSIDIAN_PERF_RUNS, profiles);
+      await markWindow(client, "finished");
+      return measured;
+    });
+    const measurements = gesturePhase.measurements;
     const stateLongTasks = await evaluate(client, `window.__bobPerfLongTasks ? window.__bobPerfLongTasks() : []`);
     const profileByWindow = {};
     for (const profile of profiles) {
@@ -2269,18 +2304,22 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
         retiredInstalledIds: scenario.retiredInstalledIds,
       },
       operations: {
-        supported: scenario.supportedOperations,
-        unsupported: scenario.unsupportedOperations,
-        samplesPerOperation: process.env.BOB_OBSIDIAN_PERF_RUNS,
-        warmupsPerOperation: process.env.BOB_OBSIDIAN_PERF_WARMUPS,
-        percentileDefinition: "nearest-rank: sorted[ceil(p*n)-1]",
+        requested: gesturePhase.requested,
+        status: gesturePhase.status,
+        supported: gesturePhase.requested ? scenario.supportedOperations : [],
+        unsupported: gesturePhase.requested ? scenario.unsupportedOperations : [],
+        samplesPerOperation: gesturePhase.requested ? process.env.BOB_OBSIDIAN_PERF_RUNS : null,
+        warmupsPerOperation: gesturePhase.requested ? process.env.BOB_OBSIDIAN_PERF_WARMUPS : null,
+        percentileDefinition: gesturePhase.requested ? "nearest-rank: sorted[ceil(p*n)-1]" : null,
       },
       startup: {
         coldProcessLaunchMs: coldProcessMs,
         rendererReloadToPluginsReadyMs: reloadMs,
         coldReadinessMilestone: "workspace layout ready",
         obsidianVersion: appVersion,
-        idleWindowMs: IDLE_WINDOW_MS,
+        idleWindowMs: idleMs,
+        idleWindowRequestedMs: idleMs,
+        idleWindowActualMs,
         startupCpuAttribution: startupProfile.attribution,
         censusReloadCpuAttribution: reloadProfile.attribution,
         idleCpuAttribution: profiles.find((profile) => profile.window === "idle")?.attribution || [],
@@ -2358,8 +2397,8 @@ async function runProfile(args, root) {
   if (!dirtyProbe.ok) throw new Error("plugin source dirtiness could not be verified; refusing to start an unproven comparison");
   const started = Date.now();
   const scenarios = [];
-  const selected = args.scenario ? [args.scenario] : support.SCENARIO_NAMES;
-  const frozen = prepareFrozenInput(sourceVault, root, effectiveDay);
+  const selected = args.backgroundOnly ? ["all-enabled"] : (args.scenario ? [args.scenario] : support.SCENARIO_NAMES);
+  const frozen = prepareFrozenInput(sourceVault, root, effectiveDay, !args.backgroundOnly);
   const profileInputBefore = inputFingerprint(frozen.vault);
   process.env.BOB_OBSIDIAN_PERF_EXECUTABLE = executableFor(args.executable);
   process.env.BOB_OBSIDIAN_PERF_RUNS = String(args.runs);
@@ -2367,7 +2406,7 @@ async function runProfile(args, root) {
   for (const scenarioId of selected) {
     assertProfileDay();
     console.log(`Profiling scenario ${scenarioId}`);
-    const scenario = await launchScenario(scenarioId, frozen.vault, root, managed, frozen.notes, effectiveDay, explicitFixtureDate);
+    const scenario = await launchScenario(scenarioId, frozen.vault, root, managed, frozen.notes, effectiveDay, explicitFixtureDate, args.backgroundOnly, args.idleMs);
     scenarios.push(scenario);
   }
   assertProfileDay();
@@ -2384,6 +2423,8 @@ async function runProfile(args, root) {
   const report = support.sanitizeReport({
     schemaVersion: 1,
     tool: "obsidian-perf",
+    profileMode: args.backgroundOnly ? "background-only" : "full",
+    gestureCoverage: { requested: !args.backgroundOnly, status: args.backgroundOnly ? "not-requested" : "completed" },
     generatedAt: new Date().toISOString(),
     provenance: {
       host: os.hostname(),
@@ -2395,7 +2436,7 @@ async function runProfile(args, root) {
       pluginSourceSha: pluginSha,
       pluginSourceDirty: dirtyProbe.dirty,
       pluginSourceStatusProbe: "git status --porcelain with GIT_OPTIONAL_LOCKS=0 and the caller's git configuration, before sandbox entry",
-      toolSourceSha256: support.hashFiles(repoRoot, (relative) => ["scripts/obsidian-perf.cjs", "scripts/obsidian-perf-support.cjs", "scripts/obsidian-perf-instrumentation.cjs"].includes(relative)).sha256,
+      toolSourceSha256: support.hashFiles(repoRoot, (relative) => ["scripts/obsidian-perf.cjs", "scripts/obsidian-perf-support.cjs", "scripts/obsidian-perf-instrumentation.cjs", "scripts/obsidian-startup-smoke.cjs", "scripts/run-obsidian-perf-repeat.cjs"].includes(relative)).sha256,
       managedBuildHashes: Object.fromEntries(managed.map((plugin) => [plugin.id, plugin.sourceHashes])),
     },
     input: {
@@ -2413,6 +2454,7 @@ async function runProfile(args, root) {
         dailyNoteAlreadyPresent: frozen.notes.sourceDailyNoteFound,
         probeRowsAdded: frozen.notes.rowsAdded,
         otherNoteAdded: frozen.notes.otherNoteAdded,
+        gestureFixturePrepared: frozen.notes.gestureFixturePrepared,
       },
       privateCopy: true,
       sourceAccess: "read-only bind mount inside the profiler sandbox",
@@ -2420,9 +2462,10 @@ async function runProfile(args, root) {
       sourceChangedDuringProfile: sourceIntegrity.sourceChangedDuringProfile,
     },
     configuration: {
-      measurementRuns: args.runs,
-      warmups: args.warmups,
-      idleWindowMs: IDLE_WINDOW_MS,
+      measurementRuns: args.backgroundOnly ? null : args.runs,
+      warmups: args.backgroundOnly ? null : args.warmups,
+      idleWindowMs: args.idleMs,
+      idleWindowRequestedMs: args.idleMs,
       networkIsolation: "bubblewrap private network namespace",
       profileAndVaultDirectories: "private temporary root; deleted after aggregation",
       rawProfiles: "held only in memory and deleted after aggregation",
@@ -2517,6 +2560,7 @@ if (require.main === module) {
 
 module.exports = {
   HELP_TEXT,
+  MAX_IDLE_WINDOW_MS,
   OVERALL_TIMEOUT_MS,
   PLUGIN_TIMEOUT_MS,
   SETUP_INPUT_TIMEOUT_MS,
@@ -2537,8 +2581,10 @@ module.exports = {
   makeMarkdown,
   noteIsOpenFromState,
   parseArgs,
+  parseIdleDuration,
   prepareFrozenInput,
   pickEditorClickPoint,
+  runGesturePhase,
   pickMarkdownLeaf,
   publicNoteOpenSnapshot,
   publicSelectionIdentity,
