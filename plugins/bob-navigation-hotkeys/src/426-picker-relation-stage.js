@@ -700,6 +700,9 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     this.relationCloseExpected = null;
     this.relationCancelConfirmNonce = null;
     this.resetRelationMergeCommit();
+    if (typeof this.beginRelationMovePreviewStage === "function") {
+      this.beginRelationMovePreviewStage();
+    }
     const suggestions = this.readRelationLabelSuggestions("", { hidden: "exclude" });
     const hiddenCount = this.readRelationLabelHiddenCount();
     this.relationLabelTitleBase = this.relationLabelMode === "relabel"
@@ -784,7 +787,9 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     if (item.configuredCancel) {
       textEl.createDiv({
         cls: "bob-cnp-row-meta bob-cnp-relation-cancel-meta",
-        text: "⊘ cancels",
+        text: item.configuredMovesDependents === true
+          ? relationMoveLabelRowMeta("cancel")
+          : "⊘ cancels",
       });
     }
     if (item.configuredComplete) {
@@ -793,7 +798,11 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
         : "✓ completes";
       textEl.createDiv({
         cls: "bob-cnp-row-meta bob-cnp-relation-complete-meta",
-        text: used,
+        text: item.configuredMovesDependents === true
+          ? relationMoveLabelRowMeta("complete", !item.plain && Number.isInteger(item.count) && item.count > 0
+              ? `used ${item.count}×`
+              : "")
+          : used,
       });
     }
     if (item.configuredSuccessor) {
@@ -905,6 +914,13 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
       movingClose = false;
     }
     if (movingClose) {
+      const moveState = typeof this.relationMoveStateForLabel === "function"
+        ? this.relationMoveStateForLabel(label)
+        : null;
+      if (moveState && moveState.refusal) {
+        new Notice(moveState.refusal);
+        return false;
+      }
       if (typeof this.commitRelationMoveLabel === "function") {
         return this.commitRelationMoveLabel(item, label, withLabel);
       }

@@ -131,6 +131,9 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     const nonce = this.relationLabelCloseNonce(preview);
     const confirming = counts.closeCount >= 2 && nonce &&
       this.relationCancelConfirmNonce === nonce;
+    const moveState = item && item.configuredMovesDependents === true
+      ? item.movePreview || this.relationMoveStateForLabel(item.label, preview)
+      : null;
     const noSelection = !item || item.typed === true || item.plain === true || this.selectedIndex === 0;
     let tabLabel = "accept top match";
     if (!noSelection) tabLabel = "accept selected";
@@ -149,11 +152,12 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         keys: ["↵"],
         label: item && item.configuredMerge === true
           ? "link & merge"
-          : relationCloseFooterEnterLabel({
+          : relationMoveFooterEnterLabel({
             disabled: Boolean(item && item.disabled),
             confirming,
             cancelCount: counts.cancelCount,
             completeCount: counts.completeCount,
+            movesDependents: Boolean(moveState && moveState.configured),
             relabel: this.relationLabelMode === "relabel",
           }),
       },
@@ -172,6 +176,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
           this.relationCancelConfirmNonce = null;
           this.relationCancelExpected = null;
           this.relationCloseExpected = null;
+          if (typeof this.clearRelationMoveConfirmation === "function") this.clearRelationMoveConfirmation();
           this.resetRelationMergeCommit();
         }
         this.selectedIndex = index;
@@ -189,6 +194,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       this.relationCancelConfirmNonce = null;
       this.relationCancelExpected = null;
       this.relationCloseExpected = null;
+      if (typeof this.clearRelationMoveConfirmation === "function") this.clearRelationMoveConfirmation();
       this.resetRelationMergeCommit();
     }
     this.selectedIndex = index >= 0 ? index : 0;
@@ -622,6 +628,25 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         : "bob-cnp-relation-cancel-sentence-tail",
       text: ` — ${context.label} → ${context.targetText}`,
     });
+    const moveState = item && item.configuredMovesDependents === true
+      ? item.movePreview || this.relationMoveStateForLabel(item.label, preview)
+      : null;
+    if (moveState && moveState.configured) {
+      const moveText = moveState.authoritative
+        ? relationMoveAuthoritativeText(moveState.authoritative)
+        : moveState.refusal || relationMoveEstimateClause(
+            moveState.estimate,
+            (moveState.target && (moveState.target.displayText || moveState.target.text)) || context.targetText,
+          );
+      if (moveText) {
+        element.createSpan({
+          cls: moveState.refusal
+            ? "bob-cnp-relation-move-disabled-meta"
+            : "bob-cnp-relation-move-meta",
+          text: ` · ${moveText}`,
+        });
+      }
+    }
     return true;
   }
 
@@ -636,6 +661,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       this.relationCancelConfirmNonce = null;
       this.relationCancelExpected = null;
       this.relationCloseExpected = null;
+      if (typeof this.clearRelationMoveConfirmation === "function") this.clearRelationMoveConfirmation();
       this.resetRelationMergeCommit();
       this.selectedIndex = 0;
     }
@@ -686,6 +712,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         configuredSuccessorKeys.has(relationCancelLabelKey(item.label));
       const mergeRowLabel = item.configuredMerge === true ||
         configuredMergeKeys.has(relationCancelLabelKey(item.label));
+      const movesDependents = relationCloseMovesDependents(item.label, closeConfig);
       const inverse = relationCancelInverseLabel(item.label, config) ||
         relationCompleteInverseLabel(item.label, completeConfig) ||
         relationSuccessorInverseLabel(item.label, successorConfig) ||
@@ -693,19 +720,26 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       const preview = configuredCancel || completeLabel || successorLabel || mergeRowLabel || inverse
         ? this.relationCancelPreviewForLabel(item.label)
         : null;
+      const movePreview = movesDependents && typeof this.relationMoveStateForLabel === "function"
+        ? this.relationMoveStateForLabel(item.label, preview)
+        : null;
       const disabledReason = configuredCancel && preview && preview.refusal
         ? preview.refusal
         : completeLabel && preview && preview.completeRefusal
           ? preview.completeRefusal
-          : "";
+          : movePreview && movePreview.refusal
+            ? movePreview.refusal
+            : "";
       return Object.freeze({
         ...item,
         configuredCancel,
         configuredComplete: completeLabel,
         configuredSuccessor: successorLabel,
         configuredMerge: mergeRowLabel,
+        configuredMovesDependents: movesDependents,
         cancelPreview: preview,
         closePreview: preview,
+        movePreview,
         disabled: item.disabled === true || Boolean(disabledReason),
         disabledReason: disabledReason || item.disabledReason || "",
       });

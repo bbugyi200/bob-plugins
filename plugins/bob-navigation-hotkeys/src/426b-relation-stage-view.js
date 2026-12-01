@@ -155,12 +155,23 @@ class BulletPropertyPickerRelationStageViewMixin {
           : null;
       const counts = this.relationLabelCloseCounts(preview);
       const nonce = this.relationLabelCloseNonce(preview);
+      const moveState = item && item.configuredMovesDependents === true
+        ? item.movePreview || this.relationMoveStateForLabel(item.label, preview)
+        : null;
+      const moveCount = moveState && moveState.estimate && moveState.estimate.available === true
+        ? moveState.estimate.count
+        : null;
       const confirmBanner = nonce && this.relationCancelConfirmNonce === nonce
-        ? relationCloseConfirmBanner(counts.cancelCount, counts.completeCount)
+        ? relationCloseConfirmBanner(
+            counts.cancelCount,
+            counts.completeCount,
+            moveState && moveState.configured ? moveCount : null,
+          )
         : "";
       const text = relationLabelCancelConsequenceStrip(item, {
         preview,
         confirmBanner,
+        moveState,
       });
       const completeCue = counts.completeCount > 0 && counts.cancelCount === 0;
       const cancelCue = counts.cancelCount > 0 && counts.completeCount === 0;
@@ -175,11 +186,20 @@ class BulletPropertyPickerRelationStageViewMixin {
           ? "bob-cnp-consequence-strip-text bob-cnp-relation-complete-effects"
           : cancelCue
             ? "bob-cnp-consequence-strip-text bob-cnp-relation-cancel-effects"
+            : moveState && moveState.configured
+              ? "bob-cnp-consequence-strip-text bob-cnp-relation-move-effects"
             : successorCaveat
               ? "bob-cnp-consequence-strip-text bob-cnp-relation-successor-caveat"
               : "bob-cnp-consequence-strip-text",
         text,
       });
+      const moveCaveat = relationMoveTargetCaveatForState(moveState);
+      if (moveCaveat) {
+        el.createSpan({
+          cls: "bob-cnp-relation-complete-caveat",
+          text: ` · ${moveCaveat}`,
+        });
+      }
       if (!confirmBanner && preview && preview.targetCancelledCaveat) {
         el.createSpan({
           cls: "bob-cnp-relation-complete-caveat",

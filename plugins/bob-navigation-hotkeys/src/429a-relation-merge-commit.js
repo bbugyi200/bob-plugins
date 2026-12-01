@@ -679,6 +679,7 @@ class BulletPropertyPickerRelationMergeMixin extends FilteredPickerModal {
 
   restoreRelationList() {
     this.clearRelationLabelSubscriptions();
+    if (typeof this.resetRelationMovePreviewState === "function") this.resetRelationMovePreviewState();
     this.relationLabelTargets = null;
     this.relationLabelMode = null;
     this.relationLabelShowHidden = false;

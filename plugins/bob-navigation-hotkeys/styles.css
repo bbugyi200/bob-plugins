@@ -2163,6 +2163,22 @@
   color: var(--text-warning, var(--text-muted));
 }
 
+/* Moving-close cues stay distinct from the cancel/complete result until bob
+   returns its named outcomes; an unavailable target is shown in amber. */
+.bob-cnp-relation-move-meta,
+.bob-cnp-relation-move-effects {
+  color: var(--text-accent);
+}
+
+.bob-cnp-relation-move-meta {
+  font-weight: 600;
+}
+
+.bob-cnp-relation-move-disabled-meta {
+  color: var(--text-warning, var(--text-muted));
+  font-size: var(--font-ui-smaller);
+}
+
 .bob-cnp-task-value-row.is-relation-complete-disabled {
   cursor: not-allowed;
 }

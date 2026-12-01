@@ -32,6 +32,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerRelationStageMixin,
   BulletPropertyPickerRelationStageViewMixin,
   BulletPropertyPickerRelationLabelVocabularyMixin,
+  BulletPropertyPickerRelationMovePreviewMixin,
   BulletPropertyPickerRelationClosePreviewMixin,
   BulletPropertyPickerRelationSuccessorPreviewMixin,
   BulletPropertyPickerRelationLabelManagementMixin,

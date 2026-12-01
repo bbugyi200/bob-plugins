@@ -283,9 +283,12 @@ function relationCompleteHandEditHint(label) {
     : null;
 }
 
-function relationCloseConfirmBanner(cancelCount, completeCount) {
+function relationCloseConfirmBanner(cancelCount, completeCount, moveCount = null) {
   const cancels = Math.max(0, Math.floor(numericOrDefault(cancelCount, 0)));
   const completes = Math.max(0, Math.floor(numericOrDefault(completeCount, 0)));
+  if (Number.isInteger(moveCount) && moveCount >= 0) {
+    return relationMoveConfirmBanner(cancelCount, completeCount, moveCount);
+  }
   const closes = cancels + completes;
   if (closes < 2) return "";
   if (cancels > 0 && completes > 0) {
@@ -394,6 +397,9 @@ function relationLabelCancelConsequenceStrip(item, context = {}) {
     return "⊘ Stays Cancelled · reopen with Alt+]";
   }
   if (completed.length > 0) {
+    if (context.moveState && context.moveState.configured) {
+      return relationMoveCloseConsequenceText(preview, context.moveState, "complete");
+    }
     return relationLabelCompleteConsequenceText(preview);
   }
   if (preview && Array.isArray(preview.completeSources) && preview.completeSources.length > 0 && completed.length === 0) {
@@ -412,6 +418,9 @@ function relationLabelCancelConsequenceStrip(item, context = {}) {
       return "Links only · never blocks, schedules, or changes status";
     }
     const source = cancelled[0];
+    if (context.moveState && context.moveState.configured && cancelled.length > 0) {
+      return relationMoveCloseConsequenceText(preview, context.moveState, "cancel");
+    }
     const more = cancelled.length > 1 ? ` +${cancelled.length - 1} ${cancelled.length === 2 ? "task" : "tasks"}` : "";
     const parts = [`⊘ Cancels “${source.text || "task"}”${more}`];
     if (source.blockId) parts.push("removes its links from today's open Pomodoros");
