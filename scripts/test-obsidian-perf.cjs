@@ -522,6 +522,7 @@ test("note-open treats a markdown leaf with the target file as open and omits pa
   assert.match(quickSwitcher, /await waitForQuickSwitcherSelection\(client, notePath\)/);
   assert.match(quickSwitcher, /quickSwitcherSelectionMatches\(notePath, selected\)/);
   assert.match(quickSwitcher, /quick-switcher-target-and-focus/u);
+  assert.match(quickSwitcher, /quickSwitcherRuntimeDiagnosticsExpression\(\)/u);
   assert.equal(/executeCommandById/.test(quickSwitcher), false);
 });
 

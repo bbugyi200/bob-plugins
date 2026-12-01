@@ -1068,6 +1068,38 @@ function quickSwitcherInputExpression() {
   })()`;
 }
 
+function quickSwitcherRuntimeDiagnosticsExpression() {
+  return `(() => {
+    const app=window.app;
+    const dialog=document.querySelector(".prompt");
+    const input=dialog&&dialog.querySelector("input.prompt-input, input[type=search], input");
+    const active=document.activeElement;
+    let commandRegistered=null;
+    let bindings=null;
+    try { commandRegistered=Boolean(app&&app.commands&&app.commands.findCommand&&app.commands.findCommand("switcher:open")); } catch {}
+    try {
+      const values=app&&app.hotkeyManager&&app.hotkeyManager.getHotkeys&&app.hotkeyManager.getHotkeys("switcher:open");
+      if(Array.isArray(values)) bindings=values.slice(0,6).map((item)=>({
+        key:/^[A-Za-z0-9]+$/u.test(String(item&&item.key||""))?String(item.key):null,
+        modifiers:Array.isArray(item&&item.modifiers)?item.modifiers.filter((value)=>["Ctrl","Meta","Mod","Alt","Shift"].includes(value)):null
+      }));
+    } catch {}
+    const hasCtrlO=Array.isArray(bindings)&&bindings.some((item)=>String(item.key||"").toLowerCase()==="o"&&Array.isArray(item.modifiers)&&(item.modifiers.includes("Ctrl")||item.modifiers.includes("Mod")));
+    return {
+      commandRegistered,
+      hasCtrlO,
+      bindings,
+      promptPresent:Boolean(dialog),
+      inputPresent:Boolean(input),
+      inputFocused:Boolean(input&&document.activeElement===input),
+      activeTag:active&&active.tagName||null,
+      activeClass:String(active&&active.className||"").slice(0,100),
+      documentHasFocus:Boolean(document.hasFocus&&document.hasFocus()),
+      editorFocused:Boolean(document.querySelector(".cm-editor.cm-focused")||(active&&active.closest&&active.closest(".cm-editor")))
+    };
+  })()`;
+}
+
 function quickSwitcherQueryMatchesExpression(query) {
   return `(() => {
     const dialog=document.querySelector(".prompt");
@@ -1116,7 +1148,12 @@ async function quickSwitcherGesture(client, notePath) {
   const before = await editorSelection(client);
   if (before.path === notePath) throw new Error("quick switcher setup did not begin on a different note");
   await chord(client, "o", "KeyO", { ctrl: true });
-  await waitFor(client, quickSwitcherInputExpression(), "quick-switcher-input");
+  try {
+    await waitFor(client, quickSwitcherInputExpression(), "quick-switcher-input");
+  } catch (error) {
+    const diagnostics = await evaluate(client, quickSwitcherRuntimeDiagnosticsExpression(), 3000).catch(() => null);
+    throw new Error(`${error.message}; quick-switcher runtime diagnostics ${JSON.stringify(diagnostics)}`);
+  }
   const query = path.basename(notePath).replace(/\.md$/iu, "");
   await typeText(client, query);
   await waitForQuickSwitcherQuery(client, query);
