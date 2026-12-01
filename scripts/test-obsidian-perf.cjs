@@ -667,6 +667,33 @@ test("close gesture uses Ctrl+Enter and waits for the persisted target in the in
   assert.match(source, /adapter\.read\(\$\{JSON\.stringify\(notePath\)\}\)/);
 });
 
+test("CDP sends virtual key codes for named keys used in Obsidian chords", async () => {
+  const events = [];
+  const client = {
+    async call(method, params) {
+      events.push({ method, params });
+    },
+  };
+
+  await perf.sendKey(client, "Enter", "Enter", 2);
+  await perf.sendKey(client, "End", "End", 2);
+
+  assert.deepEqual(events.map(({ method, params }) => [
+    method,
+    params.type,
+    params.key,
+    params.code,
+    params.modifiers,
+    params.windowsVirtualKeyCode,
+    params.nativeVirtualKeyCode,
+  ]), [
+    ["Input.dispatchKeyEvent", "rawKeyDown", "Enter", "Enter", 2, 13, 13],
+    ["Input.dispatchKeyEvent", "keyUp", "Enter", "Enter", 2, 13, 13],
+    ["Input.dispatchKeyEvent", "rawKeyDown", "End", "End", 2, 35, 35],
+    ["Input.dispatchKeyEvent", "keyUp", "End", "End", 2, 35, 35],
+  ]);
+});
+
 test("save gesture isolates a fresh edit and verifies adapter persistence after Ctrl+S", () => {
   assert.throws(() => perf.assertFreshSaveBoundary({ readable: false, contains: false }, "before the gesture"), /could not read/u);
   assert.throws(() => perf.assertFreshSaveBoundary({ readable: true, contains: true }, "before Ctrl+S"), /autosaved/u);

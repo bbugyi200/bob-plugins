@@ -650,7 +650,10 @@ function isCdpTimeout(error) {
 }
 
 async function sendKey(client, key, code, modifierBits = 0, text = undefined, timeoutMs = GESTURE_INPUT_TIMEOUT_MS) {
-  const params = { key, code, modifiers: modifierBits, windowsVirtualKeyCode: key.length === 1 ? key.toUpperCase().charCodeAt(0) : undefined, nativeVirtualKeyCode: key.length === 1 ? key.toUpperCase().charCodeAt(0) : undefined };
+  const virtualKeyCode = key.length === 1
+    ? key.toUpperCase().charCodeAt(0)
+    : ({ Enter: 13, End: 35 }[key]);
+  const params = { key, code, modifiers: modifierBits, windowsVirtualKeyCode: virtualKeyCode, nativeVirtualKeyCode: virtualKeyCode };
   if (text != null) params.text = text;
   const downType = text != null ? "keyDown" : "rawKeyDown";
   await client.call("Input.dispatchKeyEvent", { type: downType, ...params }, timeoutMs);
@@ -1610,7 +1613,7 @@ async function installCloseKeyDiagnostic(client) {
   if (process.env.BOB_OBSIDIAN_PERF_KEY_DIAG !== "1") return false;
   return evaluate(client, `(() => {
     const events=[];
-    const capture=(event)=>events.push({key:String(event.key||""),code:String(event.code||""),ctrl:Boolean(event.ctrlKey),shift:Boolean(event.shiftKey),targetEditor:Boolean(event.target&&event.target.closest&&event.target.closest(".cm-editor"))});
+    const capture=(event)=>events.push({key:String(event.key||""),code:String(event.code||""),keyCode:Number(event.keyCode||0),which:Number(event.which||0),ctrl:Boolean(event.ctrlKey),shift:Boolean(event.shiftKey),targetEditor:Boolean(event.target&&event.target.closest&&event.target.closest(".cm-editor"))});
     document.addEventListener("keydown",capture,true);
     document.addEventListener("keyup",capture,true);
     window.__bobPerfCloseKeyDiagnostic=()=>{
@@ -1618,7 +1621,13 @@ async function installCloseKeyDiagnostic(client) {
       document.removeEventListener("keyup",capture,true);
       const plugins=window.app&&window.app.plugins&&window.app.plugins.plugins||{};
       const cycler=plugins["task-status-cycler"];
-      return {events,cyclerLoaded:Boolean(cycler),vimMappingsRegistered:Boolean(cycler&&cycler.vimMappingsRegistered),hasVimToggle:Boolean(cycler&&typeof cycler.handleVimTaskToggleOpenDone==="function"),vim:Boolean(document.querySelector(".cm-editor.cm-vimMode")||document.body.classList.contains("is-vim-mode"))};
+      const app=window.app;
+      const commandId="task-status-cycler:toggle-task-open-done";
+      let commandRegistered=false;
+      let hotkeys=null;
+      try { commandRegistered=Boolean(app&&app.commands&&app.commands.findCommand&&app.commands.findCommand(commandId)); } catch {}
+      try { hotkeys=app&&app.hotkeyManager&&app.hotkeyManager.getHotkeys&&app.hotkeyManager.getHotkeys(commandId); } catch {}
+      return {events,cyclerLoaded:Boolean(cycler),commandRegistered,hotkeys, vimMappingsRegistered:Boolean(cycler&&cycler.vimMappingsRegistered),hasVimToggle:Boolean(cycler&&typeof cycler.handleVimTaskToggleOpenDone==="function"),vim:Boolean(document.querySelector(".cm-editor.cm-vimMode")||document.body.classList.contains("is-vim-mode"))};
     };
     return true;
   })()`);
@@ -2325,6 +2334,7 @@ module.exports = {
   selectionMoved,
   privateTempParent,
   readManagedPlugins,
+  sendKey,
   sourceDirty,
   sandboxArguments,
   startObsidian,
