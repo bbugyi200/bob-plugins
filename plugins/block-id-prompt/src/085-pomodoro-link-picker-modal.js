@@ -581,7 +581,9 @@ class PomodoroLinkPickerModal extends Modal {
     }
 
     if (this.shiftHintEl) {
-      const intent = resolvePomodoroLinkCreateIntent(this.model, this.query);
+      const intent = resolvePomodoroLinkCreateIntent(this.model, this.query, {
+        themesApi: this.themesApi,
+      });
       this.shiftHintEl.style.display = intent.kind === "none" ? "none" : "";
     }
 
@@ -903,6 +905,15 @@ class PomodoroLinkPickerModal extends Modal {
     if (!row || !row.selectable) {
       return;
     }
+    // Closure: a stale create row for a non-vocabulary name refuses with a
+    // Notice instead of settling a mint the vault would refuse.
+    if (
+      (row.kind === "new" || row.kind === "recent") &&
+      !blockPomodoroMintableName(this.themesApi, row.name)
+    ) {
+      blockPomodoroVocabularyRefusal(this.themesApi, row.name);
+      return;
+    }
     // The standalone deliberate helper keeps commitRow usable on partial
     // doubles that only stub rows/settleChoice.
     const deliberate = pomodoroPickerRowDeliberate(this.initialKey, this.query, row);
@@ -920,9 +931,16 @@ class PomodoroLinkPickerModal extends Modal {
 
   // ⇧↵ creates from the typed text even when other rows match; an exact
   // open name links there instead (never a duplicate open name). Committing
-  // a named intent is always deliberate.
+  // a named intent is always deliberate. With a configured vocabulary a
+  // non-vocabulary name refuses with a Notice instead of settling.
   commitCreateIntent() {
-    const intent = resolvePomodoroLinkCreateIntent(this.model, this.query);
+    const intent = resolvePomodoroLinkCreateIntent(this.model, this.query, {
+      themesApi: this.themesApi,
+    });
+    if (intent.kind === "none" && intent.reason === "not-vocabulary") {
+      blockPomodoroVocabularyRefusal(this.themesApi, intent.name);
+      return;
+    }
     if (intent.kind === "new") {
       const canonicalKey = asciiLowercasePomodoroText(
         intent.name.replace(/\s+/g, " "),

@@ -613,6 +613,15 @@ class PomodoroBulletMovePickerModal extends FilteredPickerModal {
         if (!row || row.kind === "invalid") {
           return false;
         }
+        // Closure: a stale Recent row for a non-vocabulary name refuses
+        // with a Notice instead of minting through Recent-to-new.
+        if (
+          row.kind === "recent" &&
+          !navigationPomodoroMintableName(themesApi, row.name)
+        ) {
+          navigationPomodoroVocabularyRefusal(themesApi, row.name);
+          return false;
+        }
         const destination = row.kind === "recent"
           ? {
               ...row,
@@ -738,6 +747,15 @@ class PomodoroEntryMovePickerModal extends FilteredPickerModal {
       closeBeforeOpenItem: true,
       openItem: (row) => {
         if (!row || row.kind === "invalid") {
+          return false;
+        }
+        // Closure: a stale Recent row for a non-vocabulary name refuses
+        // with a Notice instead of renaming through Recent-to-rename.
+        if (
+          row.kind === "recent" &&
+          !navigationPomodoroMintableName(themesApi, row.name)
+        ) {
+          navigationPomodoroVocabularyRefusal(themesApi, row.name);
           return false;
         }
         return plugin.commitPomodoroEntryMoveSession(

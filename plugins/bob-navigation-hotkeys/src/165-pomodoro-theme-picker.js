@@ -145,6 +145,38 @@ function navigationPomodoroThemeUnconfigured(api, name) {
   return navigationPomodoroThemeUnconfiguredNames(api, name).length > 0;
 }
 
+// Closure gate: with a configured vocabulary, only vocabulary names stay
+// offerable. An api without the predicate (or a failing one) keeps the
+// legacy permissive behavior. Twin of `blockPomodoroMintableName`.
+function navigationPomodoroMintableName(api, name) {
+  try {
+    if (api && typeof api.isVocabularyName === "function") {
+      return api.isVocabularyName(name) !== false;
+    }
+  } catch (_error) {
+    // A misbehaving themes namespace never blocks the picker.
+  }
+  return true;
+}
+
+// Refusal copy for a blocked mint: name the name, suggest up to two similar
+// configured types, and point at `types:`. Twin of
+// `blockPomodoroVocabularyRefusal`.
+function navigationPomodoroVocabularyRefusal(api, name) {
+  let similar = [];
+  try {
+    if (api && typeof api.similarTo === "function") {
+      similar = (api.similarTo(name) || [])
+        .filter((item) => typeof item === "string" && item)
+        .slice(0, 2);
+    }
+  } catch (_error) {
+    similar = [];
+  }
+  const suggestion = similar.length > 0 ? `; did you mean ${similar.join(" or ")}?` : "";
+  new Notice(`${name} isn't one of your types${suggestion}; add it under \`types:\` to use it`);
+}
+
 function navigationPomodoroThemeSlug(value) {
   return String(value || "")
     .trim()
@@ -311,7 +343,13 @@ function withNavigationPomodoroThemeRows(entries, query, baseRows, options = {})
   );
   const todayRows = baseRows.filter((row) => row.kind === "existing");
   const candidateSource = baseRows.find((row) => row.kind === "new" || row.kind === "rename") || null;
-  const candidate = candidateSource ? { ...candidateSource } : null;
+  // Closure: a typed new/rename row for a non-vocabulary name disappears
+  // (160 gates it too when it sees the api; this covers builders that did
+  // not). Dropping here also keeps `otherRows` below free of the candidate.
+  const candidate = candidateSource &&
+    navigationPomodoroMintableName(api, candidateSource.name)
+    ? { ...candidateSource }
+    : null;
   const otherRows = baseRows.filter((row) => row.kind !== "existing" && row !== candidateSource);
   const candidateKey = candidate
     ? candidate.name.trim().replace(/\s+/g, " ").toLowerCase()
@@ -333,17 +371,21 @@ function withNavigationPomodoroThemeRows(entries, query, baseRows, options = {})
     }
   }
   const operation = options && options.mode === "entry" ? "rename" : "new";
-  const recentRows = history.map((theme) => ({
-    kind: "recent",
-    key: `recent-${theme.key}`,
-    name: theme.name,
-    theme,
-    operation,
-    hidden: theme.hidden === true,
-    title: operation === "rename" ? `Rename to ${theme.name}` : `New Pomodoro ${theme.name}`,
-    meta: formatNavigationPomodoroThemeRecentMeta(theme),
-    badge: "Recent",
-  }));
+  // Closure: Recent rows whose names are not vocabulary names disappear
+  // rather than offering a Recent-to-new/rename mint the vault would refuse.
+  const recentRows = history
+    .filter((theme) => navigationPomodoroMintableName(api, theme.name))
+    .map((theme) => ({
+      kind: "recent",
+      key: `recent-${theme.key}`,
+      name: theme.name,
+      theme,
+      operation,
+      hidden: theme.hidden === true,
+      title: operation === "rename" ? `Rename to ${theme.name}` : `New Pomodoro ${theme.name}`,
+      meta: formatNavigationPomodoroThemeRecentMeta(theme),
+      badge: "Recent",
+    }));
   const prefixRows = recentRows.filter((row) => navigationPomodoroThemeTier(row.theme, query) < 2);
   const substringRows = recentRows.filter((row) => navigationPomodoroThemeTier(row.theme, query) === 2);
   const ordered = [

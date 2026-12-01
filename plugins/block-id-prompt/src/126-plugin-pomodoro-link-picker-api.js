@@ -50,6 +50,31 @@ function normalizePomodoroLinkPickerChoice(choice) {
   }
 }
 
+// Closure: a `{kind: "new"}` choice whose name is not a vocabulary name
+// refuses with a Notice instead of flowing to the caller (this also covers
+// the successor picker's Ctrl+Shift+Enter retarget, which picks through
+// this api). Existing and null choices pass through untouched.
+function pomodoroLinkPickerRefuseUnmintableChoice(app, choice) {
+  let api = null;
+  try {
+    api = getBlockPomodoroThemesApi(app);
+  } catch (_error) {
+    api = null;
+  }
+  try {
+    if (!choice || choice.kind !== "new") {
+      return choice;
+    }
+    if (blockPomodoroMintableName(api, choice.name)) {
+      return choice;
+    }
+  } catch (_error) {
+    return choice;
+  }
+  blockPomodoroVocabularyRefusal(api, choice.name);
+  return null;
+}
+
 function createPomodoroLinkPickerApi(plugin) {
   return Object.freeze({
     version: 1,
@@ -65,7 +90,11 @@ function createPomodoroLinkPickerApi(plugin) {
           .then(() => plugin.pickPomodoroLinkDestination(request || {}))
           .then((choice) => {
             try {
-              return normalizePomodoroLinkPickerChoice(choice);
+              const normalized = normalizePomodoroLinkPickerChoice(choice);
+              return pomodoroLinkPickerRefuseUnmintableChoice(
+                plugin && plugin.app,
+                normalized,
+              );
             } catch (_error) {
               return null;
             }

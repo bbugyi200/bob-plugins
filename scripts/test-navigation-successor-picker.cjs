@@ -646,6 +646,19 @@ test("Ctrl+Shift+Enter keypress retargets the highlighted row when nothing is ma
   assert.deepEqual(result.picks[0].destination, { kind: "existing", entryLine: 5, entryText: "- [ ] () — DEEP", title: "DEEP" });
 });
 
+test("a refused non-vocabulary retarget leaves rows untouched and Enter still submits", async () => {
+  // Block-id-prompt's api resolves null (with a Notice) when the retargeted
+  // name is not a vocabulary name; the successor picker keeps its picks.
+  const refused = makePluginWithDestination(async () => null);
+  const { pending, modal } = await openPicker(refused, modelFor(1));
+  assert.equal(await modal.retargetRowsForDestination(), false);
+  assert.equal(modal.destinationOverrides.size, 0);
+  await finishWithEnter(refused, modal);
+  const result = await pending;
+  assert.equal(result.picks.length, 1);
+  assert.equal(result.picks[0].destination, undefined);
+});
+
 test("a cancelled destination pick and a missing picker leave rows untouched", async () => {
   const cancelled = makePluginWithDestination(async () => null);
   const first = await openPicker(cancelled, modelFor(1));

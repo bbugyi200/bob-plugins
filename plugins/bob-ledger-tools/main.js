@@ -177511,6 +177511,7 @@ class BobLedgerToolsTaskThemeApiMixin {
       fetch: () => this.apiThemesFetch(),
       snapshot: () => this.apiThemesSnapshot(),
       isConfigured: (key) => this.pomodoroThemeIsConfigured(key),
+      isVocabularyName: (name) => this.apiThemesIsVocabularyName(name),
       hueFor: (key, name) => this.pomodoroThemeHueFor(key, name),
       componentsOf: (name) => pomodoroThemeComponentsOf(name),
       historyRows: (options) => this.pomodoroThemeHistoryRows(options),
@@ -178167,6 +178168,13 @@ class BobLedgerToolsTaskThemeApiMixin {
     }
   }
 
+  // Closure gate for the Obsidian pickers: with a configured vocabulary,
+  // only names whose every `+` component is a configured type stay
+  // offerable. Delegates to the 279b vocabulary helper; never throws.
+  apiThemesIsVocabularyName(name) {
+    return apiThemesIsVocabularyName(this, name);
+  }
+
   pomodoroThemeCatalogSpelling(key) {
     try {
       const normalized = pomodoroThemeNormalizeKey(key);
@@ -178476,6 +178484,34 @@ function taskTypeThemeNameOf(value) {
     return theme.key;
   }
   return null;
+}
+// ---- src/279b-plugin-task-theme-vocabulary.js ----
+// --- Vocabulary-name predicate for Pomodoro closure ------------------------
+// Mirror of bob-cli `Catalog::mintable_name`: with a configured `types:`
+// vocabulary, a user-authored write may only mint (or rename to) names whose
+// every `+` component is a configured type. Inventory labels fail; composites
+// of types pass. With no (or an invalid) vocabulary everything stays
+// mintable, and an empty name has no components to fail. Never throws: any
+// failure degrades to mintable so the pickers stay usable.
+function apiThemesIsVocabularyName(host, name) {
+  try {
+    const rows = host && typeof host.pomodoroThemesConfiguredRows === "function"
+      ? host.pomodoroThemesConfiguredRows()
+      : null;
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return true;
+    }
+    const sources = host && typeof host.taskTypeSources === "function"
+      ? host.taskTypeSources()
+      : { vocab: null, exempt: [], inventory: [] };
+    const components = typeComponents(name, sources);
+    if (components.length === 0) {
+      return true;
+    }
+    return components.every((component) => component && component.isType === true);
+  } catch (_error) {
+    return true;
+  }
 }
 // ---- src/279-plugin-pomodoro-theme-chips.js ----
 // --- Pomodoro theme pills: Live Preview --------------------------------

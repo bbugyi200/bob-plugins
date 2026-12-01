@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { helpers } = require("./block-id-prompt-harness.cjs");
+const { helpers, resetNotices, lastNotice } = require("./block-id-prompt-harness.cjs");
 
 function linkBase(overrides = {}) {
   return {
@@ -327,6 +327,64 @@ test("resolvePomodoroLinkCreateIntent prefers exact opens and refuses blocked cr
     kind: "none",
     reason: "multiple-open-timed",
   });
+});
+
+test("vocabulary closure drops non-type create rows and refuses shift-enter with a Notice", () => {
+  const mintable = new Set(["build", "read"]);
+  const themesApi = {
+    version: 1,
+    isVocabularyName: (name) => String(name || "").split("+")
+      .map((raw) => raw.trim().toLowerCase().replace(/\s+/g, " "))
+      .filter(Boolean)
+      .every((key) => mintable.has(key)),
+    similarTo: (name) => String(name || "").toLowerCase() === "snack" ? ["BUILD"] : [],
+  };
+  const content = ["## Pomodoros", "- [ ] () — BUILD"].join("\n");
+  const model = helpers.buildPomodoroLinkPickerModel(content, {});
+  // Selecting an already-open legacy name is unchanged by closure.
+  const legacy = helpers.buildPomodoroLinkPickerModel(
+    ["## Pomodoros", "- [ ] () — SNACK"].join("\n"),
+    {},
+  );
+  assert.equal(
+    helpers.resolvePomodoroLinkCreateIntent(legacy, "snack", { themesApi }).kind,
+    "existing",
+  );
+  // A typed non-type name resolves to not-vocabulary instead of new.
+  assert.deepEqual(
+    helpers.resolvePomodoroLinkCreateIntent(model, "snack", { themesApi }),
+    { kind: "none", reason: "not-vocabulary", name: "SNACK" },
+  );
+  // Without the predicate the legacy permissive shape stays.
+  assert.deepEqual(
+    helpers.resolvePomodoroLinkCreateIntent(model, "snack"),
+    { kind: "new", name: "SNACK" },
+  );
+  // Vocabulary names still mint.
+  assert.deepEqual(
+    helpers.resolvePomodoroLinkCreateIntent(model, "read", { themesApi }),
+    { kind: "new", name: "READ" },
+  );
+  // The typed create row disappears from the rows too.
+  const blocked = helpers.buildPomodoroLinkPickerRows(model, "snack", { themesApi });
+  assert.ok(!blocked.rows.some((row) => row.kind === "new"));
+  const allowed = helpers.buildPomodoroLinkPickerRows(model, "read", { themesApi });
+  assert.ok(allowed.rows.some((row) => row.kind === "new" && row.name === "READ"));
+  // Shift-enter on a non-type name refuses with a Notice and settles nothing.
+  resetNotices();
+  let choiceValue = "unset";
+  const commitDouble = Object.create(helpers.PomodoroLinkPickerModal.prototype);
+  Object.assign(commitDouble, {
+    model,
+    query: "snack",
+    themesApi,
+    taskAware: false,
+    shownSuggestion: null,
+    settleChoice(value) { choiceValue = value; },
+  });
+  commitDouble.commitCreateIntent();
+  assert.equal(choiceValue, "unset");
+  assert.match(lastNotice(), /SNACK isn't one of your types/);
 });
 
 test("defaultPomodoroLinkChoice returns the default entry or null", () => {

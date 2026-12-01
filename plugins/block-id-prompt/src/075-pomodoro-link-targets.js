@@ -581,21 +581,26 @@ function buildPomodoroLinkPickerRows(model, rawQuery, options = {}) {
     );
     if (!exactOpen) {
       if (model.creation && model.creation.allowed) {
-        const againEntry = (model.allEntries || []).find(
-          (entry) => !entry.open && canonicalPomodoroEntryName(entry.name) === canonical.name,
-        );
-        rows.push({
-          kind: "new",
-          key: `new-${pomodoroLinkSelectorSlug(canonical.name)}`,
-          selectable: true,
-          name: canonical.name,
-          againOf: againEntry ? againEntry.title : null,
-          anchorTitle:
-            model.creation && model.creation.anchor
-              ? model.creation.anchor.title
-              : null,
-          becomesNextUp: Boolean(model.creation && model.creation.becomesNextUp),
-        });
+        // Closure: with a configured vocabulary the typed create row for
+        // a non-vocabulary name disappears (076 drops it again when the
+        // builder did not see the api).
+        if (blockPomodoroMintableName(options && options.themesApi, canonical.name)) {
+          const againEntry = (model.allEntries || []).find(
+            (entry) => !entry.open && canonicalPomodoroEntryName(entry.name) === canonical.name,
+          );
+          rows.push({
+            kind: "new",
+            key: `new-${pomodoroLinkSelectorSlug(canonical.name)}`,
+            selectable: true,
+            name: canonical.name,
+            againOf: againEntry ? againEntry.title : null,
+            anchorTitle:
+              model.creation && model.creation.anchor
+                ? model.creation.anchor.title
+                : null,
+            becomesNextUp: Boolean(model.creation && model.creation.becomesNextUp),
+          });
+        }
       } else {
         const runningCount = model.entries.filter((entry) => entry.timed).length;
         rows.push({
@@ -626,7 +631,9 @@ function buildPomodoroLinkPickerRows(model, rawQuery, options = {}) {
 
 // The ⇧↵ behavior: create from the typed text even when other rows match;
 // an exact open name links there instead (never a duplicate open name).
-function resolvePomodoroLinkCreateIntent(model, rawQuery) {
+// With a configured vocabulary a non-vocabulary name resolves to
+// `not-vocabulary` so the modal can refuse it with a Notice instead.
+function resolvePomodoroLinkCreateIntent(model, rawQuery, options = {}) {
   if (!model || model.ok !== true) {
     return { kind: "none", reason: "no-model" };
   }
@@ -649,6 +656,9 @@ function resolvePomodoroLinkCreateIntent(model, rawQuery) {
   }
 
   if (model.creation && model.creation.allowed) {
+    if (!blockPomodoroMintableName(options && options.themesApi, canonical.name)) {
+      return { kind: "none", reason: "not-vocabulary", name: canonical.name };
+    }
     return { kind: "new", name: canonical.name };
   }
 

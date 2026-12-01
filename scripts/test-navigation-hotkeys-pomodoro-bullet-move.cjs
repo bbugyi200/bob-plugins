@@ -153,7 +153,7 @@ test("configured theme menu vectors scope Recent, preserve config order, and fla
       "utf8",
     ),
   ).menu.filter((item) => Array.isArray(item.configured));
-  assert.equal(vectors.length, 3);
+  assert.equal(vectors.length, 5);
   for (const item of vectors) {
     const configured = item.configured.map((theme) => ({
       key: theme.name.toLowerCase(),
@@ -192,6 +192,10 @@ test("configured theme menu vectors scope Recent, preserve config order, and fla
       available: () => ({ available: true }),
       snapshot: () => ({ themes: rows, configured_themes: configured }),
       isConfigured: (key) => configured.some((theme) => theme.key === key),
+      isVocabularyName: (name) => String(name || "").split("+")
+        .map((raw) => raw.trim().toLowerCase().replace(/\s+/g, " "))
+        .filter(Boolean)
+        .every((key) => configured.some((theme) => theme.key === key)),
       componentsOf: (name) => String(name || "").split("+").map((raw) => raw.trim()).filter(Boolean).map((raw) => ({ raw, key: raw.toLowerCase().replace(/\s+/g, " ") })),
       historyRows: ({ exclusions = new Set() } = {}) => rows
         .filter((theme) => !theme.hidden && !exclusions.has(theme.key)),
@@ -213,10 +217,19 @@ test("configured theme menu vectors scope Recent, preserve config order, and fla
       ? { name: row.name, replacement: row.theme.key, origin: "history" }
       : { name: row.name, replacement: row.name.toLowerCase(), creates_pomodoro: true });
     assert.deepEqual(actual, item.expected, item.name);
-    if (item.name === "configured-unconfigured-create-row") {
+    if (
+      item.name === "configured-unconfigured-create-row" ||
+      item.name === "configured-inventory-label-create-row"
+    ) {
+      assert.equal(
+        result.find((row) => row.kind === "new"),
+        undefined,
+        `${item.name} offers no create row under closure`,
+      );
+    }
+    if (item.name === "configured-composite-create-row") {
       const create = result.find((row) => row.kind === "new");
-      assert.equal(create.unconfigured, true);
-      assert.deepEqual(create.similarTo, ["BUILD"]);
+      assert.equal(create && create.name, "BUILD+READ");
     }
   }
 });

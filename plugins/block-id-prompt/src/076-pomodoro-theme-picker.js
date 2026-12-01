@@ -135,6 +135,38 @@ function blockPomodoroThemeUnconfigured(api, name) {
   return blockPomodoroThemeUnconfiguredNames(api, name).length > 0;
 }
 
+// Closure gate: with a configured vocabulary, only vocabulary names stay
+// offerable. An api without the predicate (or a failing one) keeps the
+// legacy permissive behavior.
+function blockPomodoroMintableName(api, name) {
+  try {
+    if (api && typeof api.isVocabularyName === "function") {
+      return api.isVocabularyName(name) !== false;
+    }
+  } catch (_error) {
+    // A misbehaving themes namespace never blocks the picker.
+  }
+  return true;
+}
+
+// Refusal copy for a blocked mint: name the name, suggest up to two similar
+// configured types, and point at `types:`. Mirrors bob-cli's
+// `pomodoro_name_not_configured` message.
+function blockPomodoroVocabularyRefusal(api, name) {
+  let similar = [];
+  try {
+    if (api && typeof api.similarTo === "function") {
+      similar = (api.similarTo(name) || [])
+        .filter((item) => typeof item === "string" && item)
+        .slice(0, 2);
+    }
+  } catch (_error) {
+    similar = [];
+  }
+  const suggestion = similar.length > 0 ? `; did you mean ${similar.join(" or ")}?` : "";
+  new Notice(`${name} isn't one of your types${suggestion}; add it under \`types:\` to use it`);
+}
+
 function blockPomodoroThemeCompareRecent(left, right) {
   const leftDate = String(left && left.last_used || "");
   const rightDate = String(right && right.last_used || "");
@@ -611,6 +643,12 @@ function withPomodoroThemeHistoryRows(model, query, baseRows, selectedIndex, opt
   const snapshot = (model && model.themeSnapshot) || (options && options.themeSnapshot) || null;
   let rows = baseRows.slice();
   let nextSelectedIndex = selectedIndex;
+  // Closure: drop a typed create row for a non-vocabulary name (075 gates
+  // it too when it sees the api; this covers builders that did not).
+  rows = rows.filter((row) =>
+    row.kind !== "new" || row.suggestedCreate === true ||
+    blockPomodoroMintableName(api, row.name),
+  );
   const trimmedQuery = String(query || "").trim();
   const suggestion = snapshot && snapshot.suggestion;
   const suggestionKey = normalizeBlockPomodoroThemeKey(suggestion && suggestion.theme && suggestion.theme.key);
@@ -632,20 +670,24 @@ function withPomodoroThemeHistoryRows(model, query, baseRows, selectedIndex, opt
 
     if (!trimmedQuery && snapshot.choice && snapshot.choice.kind === "create") {
       const name = suggestion.theme.name;
-      const createRow = {
-        kind: "new",
-        key: `new-${pomodoroLinkSelectorSlug(name)}`,
-        selectable: true,
-        name,
-        againOf: null,
-        anchorTitle: model.creation && model.creation.anchor ? model.creation.anchor.title : null,
-        becomesNextUp: Boolean(model.creation && model.creation.becomesNextUp),
-        preserveSpelling: true,
-        suggestedCreate: true,
-      };
-      rows = [createRow, ...rows];
-      nextSelectedIndex = 0;
-      preferredSuggestionKey = createRow.key;
+      // Closure: a suggested create for a non-vocabulary name disappears
+      // rather than offering a mint the vault would refuse.
+      if (blockPomodoroMintableName(api, name)) {
+        const createRow = {
+          kind: "new",
+          key: `new-${pomodoroLinkSelectorSlug(name)}`,
+          selectable: true,
+          name,
+          againOf: null,
+          anchorTitle: model.creation && model.creation.anchor ? model.creation.anchor.title : null,
+          becomesNextUp: Boolean(model.creation && model.creation.becomesNextUp),
+          preserveSpelling: true,
+          suggestedCreate: true,
+        };
+        rows = [createRow, ...rows];
+        nextSelectedIndex = 0;
+        preferredSuggestionKey = createRow.key;
+      }
     }
   }
 
@@ -710,14 +752,18 @@ function withPomodoroThemeHistoryRows(model, query, baseRows, selectedIndex, opt
     }
   }
 
-  const recentRows = history.map((theme) => ({
-    kind: "recent",
-    key: `recent-${theme.key}`,
-    selectable: true,
-    name: theme.name,
-    theme,
-    hidden: theme.hidden === true,
-  }));
+  // Closure: Recent rows whose names are not vocabulary names disappear
+  // rather than offering a Recent-to-new mint the vault would refuse.
+  const recentRows = history
+    .filter((theme) => blockPomodoroMintableName(api, theme.name))
+    .map((theme) => ({
+      kind: "recent",
+      key: `recent-${theme.key}`,
+      selectable: true,
+      name: theme.name,
+      theme,
+      hidden: theme.hidden === true,
+    }));
   const prefixRows = recentRows.filter((row) => blockPomodoroThemeHistoryTier(row.theme, query) < 2);
   const substringRows = recentRows.filter((row) => blockPomodoroThemeHistoryTier(row.theme, query) === 2);
   const appendCandidate = candidate && !exactRecent ? [candidate] : [];

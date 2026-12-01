@@ -316,6 +316,11 @@ function createPomodoroBulletMovePickerRows(
           }),
         ]);
       }
+      // Closure: `=` on a non-vocabulary source name offers nothing (a new
+      // entry under that name is a mint the vault would refuse).
+      if (!navigationPomodoroMintableName(options && options.themesApi, normalized.name)) {
+        return Object.freeze([]);
+      }
       return Object.freeze([
         Object.freeze({
           kind: "new",
@@ -345,6 +350,11 @@ function createPomodoroBulletMovePickerRows(
       ]);
     }
     const remainingLabel = decomposition.remainingName || "unnamed";
+    // Closure: an `=NAME` split whose split name is not a vocabulary name
+    // offers nothing (the new entry is a mint the vault would refuse).
+    if (!navigationPomodoroMintableName(options && options.themesApi, decomposition.splitName)) {
+      return Object.freeze([]);
+    }
     return Object.freeze([
       Object.freeze({
         kind: "split",
@@ -366,24 +376,29 @@ function createPomodoroBulletMovePickerRows(
           statusText: normalized.error,
         }),
       );
-    } else if (!existingNames.has(normalized.name) && mode === "entry") {
+    } else if (
+      !existingNames.has(normalized.name) &&
+      // Closure: typed new/rename rows for non-vocabulary names disappear
+      // (165 drops them again when the builder did not see the api).
+      navigationPomodoroMintableName(options && options.themesApi, normalized.name)
+    ) {
       rows.push(
-        Object.freeze({
-          kind: "rename",
-          name: normalized.name,
-          title: `Rename to ${normalized.name}`,
-          meta: "Renames the current Pomodoro",
-          badge: "Rename",
-        }),
-      );
-    } else if (!existingNames.has(normalized.name)) {
-      rows.push(
-        Object.freeze({
-          kind: "new",
-          name: normalized.name,
-          title: `New Pomodoro ${normalized.name}`,
-          meta: "Created below the current Pomodoro",
-        }),
+        Object.freeze(
+          mode === "entry"
+            ? {
+              kind: "rename",
+              name: normalized.name,
+              title: `Rename to ${normalized.name}`,
+              meta: "Renames the current Pomodoro",
+              badge: "Rename",
+            }
+            : {
+              kind: "new",
+              name: normalized.name,
+              title: `New Pomodoro ${normalized.name}`,
+              meta: "Created below the current Pomodoro",
+            },
+        ),
       );
     }
   }

@@ -266,6 +266,61 @@ function textOf(element) {
     ((element && element.children) || []).map(textOf).join("");
 }
 
+test("vocabulary closure drops non-type new, split, and rename rows", () => {
+  const vocabulary = ["BUILD", "READ"];
+  const themesApi = {
+    version: 1,
+    available: () => ({ available: true }),
+    snapshot: () => ({
+      themes: [],
+      configured_themes: vocabulary.map((name) => ({ key: name.toLowerCase(), name, color: null })),
+    }),
+    isConfigured: (key) => vocabulary.some((name) => name.toLowerCase() === String(key).toLowerCase()),
+    isVocabularyName: (name) => String(name || "").split("+")
+      .map((raw) => raw.trim().toLowerCase().replace(/\s+/g, " "))
+      .filter(Boolean)
+      .every((key) => vocabulary.some((name) => name.toLowerCase() === key)),
+    componentsOf: (name) => String(name || "").split("+").map((raw) => raw.trim()).filter(Boolean)
+      .map((raw) => ({ raw, key: raw.toLowerCase().replace(/\s+/g, " ") })),
+    historyRows: () => [],
+    similarTo: () => [],
+    hueFor: () => ({ hue: "blue" }),
+    onChange: () => () => {},
+  };
+  const content = [
+    "## Pomodoros",
+    "- [ ] () — SOURCE",
+    "- [ ] () — BUILD",
+    "- [ ] () — BUILD + REVIEW",
+  ].join("\n");
+  const entries = movePickerEntries(content);
+  const sourceLine = entries.find((entry) => entry.name === "SOURCE").entryLine;
+  const reviewLine = entries.find((entry) => entry.name === "BUILD + REVIEW").entryLine;
+  // Typed new rows: vocabulary names stay, other names disappear.
+  const typed = helpers.createPomodoroBulletMovePickerRows(entries, sourceLine, "snack", { themesApi });
+  assert.ok(!typed.some((row) => row.kind === "new"));
+  const allowed = helpers.createPomodoroBulletMovePickerRows(entries, sourceLine, "read", { themesApi });
+  assert.ok(allowed.some((row) => row.kind === "new" && row.name === "READ"));
+  // Entry-mode rename rows follow the same rule.
+  const renamed = helpers.createPomodoroBulletMovePickerRows(entries, sourceLine, "snack", { mode: "entry", themesApi });
+  assert.ok(!renamed.some((row) => row.kind === "rename"));
+  const renamedOk = helpers.createPomodoroBulletMovePickerRows(entries, sourceLine, "read", { mode: "entry", themesApi });
+  assert.ok(renamedOk.some((row) => row.kind === "rename" && row.name === "READ"));
+  // `=` on a non-vocabulary source name offers nothing.
+  assert.deepEqual(
+    helpers.createPomodoroBulletMovePickerRows(entries, sourceLine, "=", { themesApi }),
+    [],
+  );
+  // `=NAME` splits whose split name is not a vocabulary name disappear.
+  assert.deepEqual(
+    helpers.createPomodoroBulletMovePickerRows(entries, reviewLine, "=review", { themesApi }),
+    [],
+  );
+  // Without the predicate the legacy permissive rows stay.
+  const legacy = helpers.createPomodoroBulletMovePickerRows(entries, sourceLine, "snack", {});
+  assert.ok(legacy.some((row) => row.kind === "new" && row.name === "SNACK"));
+});
+
 test("done-today themes stay Recent in bullet-move and entry pickers", () => {
   const content = [
     "## Pomodoros",

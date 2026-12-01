@@ -10,6 +10,7 @@ class BobLedgerToolsTaskThemeApiMixin {
       fetch: () => this.apiThemesFetch(),
       snapshot: () => this.apiThemesSnapshot(),
       isConfigured: (key) => this.pomodoroThemeIsConfigured(key),
+      isVocabularyName: (name) => this.apiThemesIsVocabularyName(name),
       hueFor: (key, name) => this.pomodoroThemeHueFor(key, name),
       componentsOf: (name) => pomodoroThemeComponentsOf(name),
       historyRows: (options) => this.pomodoroThemeHistoryRows(options),
@@ -664,6 +665,13 @@ class BobLedgerToolsTaskThemeApiMixin {
     } catch (error) {
       return false;
     }
+  }
+
+  // Closure gate for the Obsidian pickers: with a configured vocabulary,
+  // only names whose every `+` component is a configured type stay
+  // offerable. Delegates to the 279b vocabulary helper; never throws.
+  apiThemesIsVocabularyName(name) {
+    return apiThemesIsVocabularyName(this, name);
   }
 
   pomodoroThemeCatalogSpelling(key) {

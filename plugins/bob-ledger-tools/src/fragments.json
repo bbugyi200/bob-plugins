@@ -383,6 +383,7 @@
   "279-plugin-pomodoro-themes.js",
   "279-plugin-log-history.js",
   "279-plugin-task-theme-api.js",
+  "279b-plugin-task-theme-vocabulary.js",
   "279-plugin-pomodoro-theme-chips.js",
   "279-plugin-pomodoro-theme-chips-reading.js",
   "275-plugin-today-marks.js",

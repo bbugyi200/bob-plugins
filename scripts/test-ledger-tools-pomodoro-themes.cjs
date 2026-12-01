@@ -311,6 +311,42 @@ test("themes API reports vocabulary membership and returns null without a config
   assert.equal(plugin.pomodoroThemeIsConfigured("SNACK"), null);
 });
 
+test("themes API isVocabularyName closes minting to configured types", () => {
+  const plugin = new LedgerToolsPlugin({});
+  plugin.pomodoroThemesCache = {
+    report: {
+      ...LedgerToolsPlugin.helpers.pomodoroThemesEmptyReport(),
+      configured_themes: [
+        { key: "build", name: "BUILD", color: "yellow" },
+        { key: "read", name: "READ", color: "blue" },
+      ],
+      themes: [
+        { key: "build", name: "BUILD", configured: true },
+        { key: "read", name: "READ", configured: true },
+        { key: "later", name: "LATER", configured: true },
+        { key: "snack", name: "SNACK", configured: false },
+      ],
+    },
+  };
+  const api = plugin.pomodoroThemesApi();
+  assert.equal(api.isVocabularyName("BUILD"), true);
+  assert.equal(api.isVocabularyName("build + read"), true);
+  assert.equal(api.isVocabularyName("SNACK"), false);
+  assert.equal(api.isVocabularyName("BUILD + SNACK"), false);
+  // Inventory labels report configured but are not vocabulary names, so
+  // they do not pass the predicate Bob-cli mirrors in `mintable_name`.
+  assert.equal(api.isVocabularyName("LATER"), false);
+  assert.equal(api.isVocabularyName(""), true);
+  assert.equal(api.isVocabularyName("(unnamed)"), true);
+  plugin.pomodoroThemesCache = {
+    report: LedgerToolsPlugin.helpers.pomodoroThemesEmptyReport(),
+  };
+  const open = plugin.pomodoroThemesApi();
+  assert.equal(open.isVocabularyName("SNACK"), true);
+  assert.equal(open.isVocabularyName("LATER"), true);
+  assert.equal(open.isVocabularyName(""), true);
+});
+
 test("themes API Recent rows include configured never-used names in config order and omit strays", () => {
   const plugin = new LedgerToolsPlugin({});
   plugin.pomodoroThemesCache = {
@@ -987,7 +1023,7 @@ test("task-theme API is additive, path-bound, and read-only", () => {
   const api = plugin.pomodoroThemesApi();
   assert.equal(Object.isFrozen(api), true);
   for (const member of [
-    "available", "fetch", "snapshot", "isConfigured", "hueFor", "componentsOf",
+    "available", "fetch", "snapshot", "isConfigured", "isVocabularyName", "hueFor", "componentsOf",
     "historyRows", "similarTo", "hide", "unhide", "color", "rename", "onChange",
     "suggestFor", "taskThemeOf", "setTaskTheme", "clearTaskTheme", "isKnownTheme",
     "effectiveTypeFor", "typeComponentsOf", "typeAgrees", "agreeEntry", "settleClosed", "agreeLedgerEntries", "planRetype", "planLanding", "planSplit", "mergeNames", "narrowClosed", "shed", "isMeetName", "planPlacement", "planRelocation",

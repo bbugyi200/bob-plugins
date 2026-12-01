@@ -6,6 +6,8 @@ const assert = require("node:assert/strict");
 const {
   Plugin,
   helpers,
+  resetNotices,
+  lastNotice,
 } = require("./block-id-prompt-harness.cjs");
 
 test("pomodoro link picker choices normalize to existing/new or null", () => {
@@ -40,6 +42,53 @@ test("pomodoroLinkPicker api never rejects and validates choices", async () => {
     pickPomodoroLinkDestination: async () => { throw new Error("boom"); },
   });
   assert.equal(await throwing.pick(), null);
+});
+
+test("pomodoroLinkPicker api refuses non-vocabulary new choices with a Notice", async () => {
+  const { createPomodoroLinkPickerApi } = helpers;
+  const mintable = new Set(["build", "read"]);
+  const themes = {
+    version: 1,
+    isVocabularyName: (name) => String(name || "").split("+")
+      .map((raw) => raw.trim().toLowerCase().replace(/\s+/g, " "))
+      .filter(Boolean)
+      .every((key) => mintable.has(key)),
+    similarTo: () => ["BUILD"],
+  };
+  const app = { plugins: { plugins: { "bob-ledger-tools": { api: { themes } } } } };
+  const refused = createPomodoroLinkPickerApi({
+    app,
+    pickPomodoroLinkDestination: async () => ({ kind: "new", name: "SNACK" }),
+  });
+  resetNotices();
+  assert.equal(await refused.pick(), null);
+  assert.match(lastNotice(), /SNACK isn't one of your types/);
+  // Vocabulary names and existing entries pass through untouched.
+  const allowed = createPomodoroLinkPickerApi({
+    app,
+    pickPomodoroLinkDestination: async () => ({ kind: "new", name: "READ" }),
+  });
+  assert.deepEqual(await allowed.pick(), { kind: "new", name: "READ" });
+  const existing = createPomodoroLinkPickerApi({
+    app,
+    pickPomodoroLinkDestination: async () => ({
+      kind: "existing",
+      entryLine: 1,
+      entryText: "- [ ] () — SNACK",
+      title: "SNACK",
+    }),
+  });
+  assert.deepEqual(await existing.pick(), {
+    kind: "existing",
+    entryLine: 1,
+    entryText: "- [ ] () — SNACK",
+    title: "SNACK",
+  });
+  // Without a themes api the legacy permissive shape stays.
+  const legacy = createPomodoroLinkPickerApi({
+    pickPomodoroLinkDestination: async () => ({ kind: "new", name: "SNACK" }),
+  });
+  assert.deepEqual(await legacy.pick(), { kind: "new", name: "SNACK" });
 });
 
 test("destination pick refuses without a prompt when busy, noteless, unreadable, or sectionless", async () => {

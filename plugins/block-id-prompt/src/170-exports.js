@@ -34,6 +34,8 @@ module.exports.helpers = {
   pomodoroThemeSuggestedLabelSuffix,
   blockPomodoroThemeUnconfigured,
   blockPomodoroThemeUnconfiguredNames,
+  blockPomodoroMintableName,
+  pomodoroLinkPickerRefuseUnmintableChoice,
   buildTaskDependencyIndex,
   canonicalizePomodoroLinkName,
   collectAllOpenPomodoroRanges,
