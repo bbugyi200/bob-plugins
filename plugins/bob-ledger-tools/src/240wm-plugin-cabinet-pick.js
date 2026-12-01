@@ -460,7 +460,7 @@ function propertyCardCabinetStep(view) {
   if (propertyCardCabinetPickState.active === true) propertyCardCabinetPickDisarmPick({ silent: true });
   const result = propertyCardCabinetPickExecuteStep(view);
   if (result.ok && result.noOp) {
-    try { if (typeof Notice === "function") new Notice("No other cabinets — -0 toggles Properties"); } catch (_) {}
+    try { if (typeof Notice === "function") new Notice("No cabinets to step"); } catch (_) {}
     return true;
   }
   if (!result.ok) {
@@ -786,7 +786,8 @@ function propertyCardCabinetCanRoute(view) {
 }
 
 // Every actionable card arms, including cards with no numbered extras or one
-// extra. `--` is the single ladder step; `-0` owns the Properties toggle.
+// extra. `--` is the single ladder step; `-0` toggles Properties, and `--`
+// also toggles Properties on a card with no rungs.
 // The command runs this same dispatch, so arming works in Reading too.
 function propertyCardCabinetRoute(view, pluginHint, reportOutcome) {
   let collected = null;

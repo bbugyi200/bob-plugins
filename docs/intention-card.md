@@ -103,8 +103,7 @@ group.
 The rail is the card's floor: the last child, below the Properties cabinet.
 The disclosure, `-0` in Live Preview Vim normal
 mode, and **Toggle card properties** (palette or Command Mode) toggle the same
-drawer; `-` arms the cabinet pick and `--` is a no-op while Properties is
-closed, because day and period cards have no extras. Bare `_` is Vim's
+drawer; `-` arms the cabinet pick and `--` toggles Properties too, because day and period cards have no other rungs. Bare `_` is Vim's
 first-non-blank motion. Open state is a per-note session toggle shared by
 every pane on the note. `y` on a focused drawer row jumps to that key's exact
 YAML line. Painting and toggling never spawn bob and never write the note.

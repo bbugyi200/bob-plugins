@@ -338,7 +338,7 @@ test("other keys disarm and pass through; underscore is marked when it interrupt
   } finally { f.cleanup(); }
 });
 
-test("a details-only card exposes -- as its rung, while a property-only step is a no-op notice", () => {
+test("a details-only card exposes -- as its rung, while a property-only card toggles Properties", () => {
   const detail = fixture([], { details: { kind: "album" }, properties: false });
   try {
     arm(detail);
@@ -349,9 +349,33 @@ test("a details-only card exposes -- as its rung, while a property-only step is 
 
   const onlyProperties = fixture([]);
   try {
-    assert.equal(H.propertyCardCabinetStep(onlyProperties.view), true);
-    assert.equal(capturedNotices.at(-1), "No other cabinets — -0 toggles Properties");
+    arm(onlyProperties);
+    assert.deepEqual(onlyProperties.plugin.pushes[0].text.lead, { key: "-", verb: "open", noun: "Properties", muted: false });
+    const zeroChip = onlyProperties.plugin.pushes[0].text.chips.find((chip) => chip.key === "0");
+    assert.equal(zeroChip.target, "open");
+    assert.equal(onlyProperties.propertiesRow.panel.getAttribute("data-cabinet-next"), "open");
+    pressArmed(onlyProperties, "-");
+    assert.equal(H.propertyCardFootIsOpen(onlyProperties.path), true);
+    assert.equal(H.propertyCardCabinetPickActive(), false);
+    dashStep(onlyProperties);
+    assert.equal(H.propertyCardFootIsOpen(onlyProperties.path), false);
+    assert.equal(H.propertyCardCabinetPickActive(), false);
+    assert.equal(H.propertyCardCabinetLadderObserve(onlyProperties.path, H.propertyCardCabinetLadderSnapshot(onlyProperties.view))?.heading, null);
   } finally { onlyProperties.cleanup(); }
+
+  const stepFixture = fixture([]);
+  try {
+    assert.equal(H.propertyCardCabinetStep(stepFixture.view), true);
+    assert.equal(H.propertyCardFootIsOpen(stepFixture.path), true);
+    assert.equal(capturedNotices.at(-1), "Properties opened");
+  } finally { stepFixture.cleanup(); }
+
+  const rungless = fixture([], { properties: false });
+  try {
+    assert.equal(H.propertyCardCabinetRoute(rungless.view, rungless.plugin), false);
+    assert.equal(H.propertyCardCabinetStep(rungless.view), true);
+    assert.equal(capturedNotices.at(-1), "No cabinets to step");
+  } finally { rungless.cleanup(); }
 });
 
 test("pick disarms on plugin release and removes its overlay", () => {

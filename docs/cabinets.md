@@ -158,8 +158,8 @@ rungs.
 The resolver is pure. Given a snapshot and the path's heading memory, it
 returns one plan by these rules:
 
-1. **Properties open → close Properties.** This never reads or changes the heading. `--` never opens Properties; `-0` does that.
-2. **No rungs → nothing.** Properties is closed and there is nothing to step. `--` consumes the key and ends the pick, and the preview has already said so.
+1. **Properties open → close Properties.** This never reads or changes the heading. `--` opens Properties only on a card with no rungs; `-0` toggles Properties anywhere.
+2. **No rungs → open Properties.** Properties is closed and there is nothing else to step, so `--` toggles Properties and `----` is open, then close. With no Properties foot, `--` stays a no-op.
 3. **All rungs closed → open the lowest** (rung `1`, or the details fold). The heading becomes up.
 4. **All rungs open → close the highest.** The heading becomes down.
 5. **Mixed → follow the heading.** Up opens the lowest closed rung; down closes the highest open rung. With no heading, go up.
@@ -178,6 +178,13 @@ Notebooks, and `4` Projects, all closed:
 | `--` | `- close Notebooks` | {1} | down |
 | `--` | `- close Prose` | {} | down, turns at empty |
 | `--` | `- open Prose` | {1} | up |
+
+Day-card trace on a card whose only cabinet is Properties, closed:
+
+| Keys | Preview after the first `-` | Result |
+| --- | --- | --- |
+| `--` | `- open Properties` | Properties opens |
+| `--` | `- close Properties` | Properties closes |
 
 Four dashes are exactly two steps. Key repeat is swallowed while armed. An
 armed out-of-range digit nudges `Choose 0–N` (or `Choose 0` on a card with no
@@ -217,9 +224,10 @@ In the walker footer, the overlay leads with the promise:
 ```
 
 - The lead sentence comes first: a `-` keycap, the verb, and the noun. It
-  never sheds or truncates. On a card with nothing to step it reads
-  `[-] no other cabinets` in muted ink, right beside the `0 Properties` chip
-  it points to.
+  never sheds or truncates. On a card with no rungs it reads
+  `[-] open Properties` with the ring on the `0 Properties` chip. Only a card
+  with neither a Properties foot nor a rung keeps the muted
+  `[-] no other cabinets` lead as the defensive rendering for a `none` plan.
 - Chips run in ladder order. `0 Properties` comes first, set off by a thin
   divider, then `1…N`. Open chips are filled and closed chips are outlined.
   The target chip carries the card's ring or stripe.
@@ -242,8 +250,7 @@ In the walker footer, the overlay leads with the promise:
    `Cabinets changed — press - again`.
 3. **Intent, not toggle.** It never toggles a target that is already in the
    promised end state. That case is refused with the same message.
-4. **`--` always ends the pick.** That holds for success, refusal, and the
-   no-op alike.
+4. **`--` always ends the pick.** That holds for success and refusal.
 5. **Session only.** No vault writes, no bob spawns, no frontmatter.
 6. **Guards.** IME composition, modifier chords, window blur, hidden documents,
    mouse down, and leaf, layout, or file changes all disarm.
@@ -255,7 +262,7 @@ In the walker footer, the overlay leads with the promise:
   including in Reading view.
 - **Step card cabinets** (`step-card-cabinets`) takes one ladder step with the
   intent check and no preview. The no-op case shows
-  `No other cabinets — -0 toggles Properties` as a Notice.
+  `No cabinets to step` as a Notice.
 
 ## Absorption and fail-open
 

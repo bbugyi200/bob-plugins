@@ -126,10 +126,10 @@ const FAMILY_LADDER_SPECS = Object.freeze([
   { key: "prose-without-children", path: PATHS.prose, kind: "prose" },
   { key: "ref", path: PATHS.ref, kind: "ref" },
   { key: "bank", path: PATHS.bank, kind: "bank" },
-  { key: "day", path: PATHS.day, kind: "day" },
-  { key: "week", path: PATHS.week, kind: "week" },
-  { key: "quarter", path: PATHS.quarter, kind: "quarter" },
-  { key: "year", path: PATHS.year, kind: "year" },
+  { key: "day", path: PATHS.day, kind: "day", rungless: true },
+  { key: "week", path: PATHS.week, kind: "week", rungless: true },
+  { key: "quarter", path: PATHS.quarter, kind: "quarter", rungless: true },
+  { key: "year", path: PATHS.year, kind: "year", rungless: true },
 ]);
 
 // The named SASE project host has 23 open and 38 closed sub-projects.

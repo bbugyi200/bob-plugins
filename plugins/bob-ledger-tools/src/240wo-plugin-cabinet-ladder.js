@@ -123,10 +123,12 @@ function propertyCardCabinetLadderSortRungs(rungs) {
   });
 }
 
-// The five ladder rules. Returns
+// The five ladder rules. Rule 2 opens Properties on a card with no rungs.
+// Returns
 // { action: "open" | "close" | "none", kind, number, noun, heading, reason }
 // plus `signature` ("action:kind") used for the preview promise check.
-// Properties-close and no-op never read or change the heading.
+// Properties-close and no-op never read or change the heading. Properties
+// never steers the heading.
 function propertyCardCabinetLadderPlan(snapshot, entry) {
   const heading = propertyCardCabinetLadderHeadingOf(entry);
   try {
@@ -139,9 +141,15 @@ function propertyCardCabinetLadderPlan(snapshot, entry) {
     }
     const rungs = propertyCardCabinetLadderSortRungs(snapshot?.rungs);
     if (!rungs.length) {
+      if (snapshot?.properties == null) {
+        return {
+          action: "none", kind: null, number: null, noun: null,
+          heading, reason: "no-rungs", signature: "none:none",
+        };
+      }
       return {
-        action: "none", kind: null, number: null, noun: null,
-        heading, reason: "no-rungs", signature: "none:none",
+        action: "open", kind: "properties", number: null, noun: "Properties",
+        heading, reason: "no-rungs", signature: "open:properties",
       };
     }
     const openRungs = rungs.filter((row) => row.open === true);

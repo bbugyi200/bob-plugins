@@ -337,10 +337,15 @@ function cabinetProbeSource(leafId = null) {
     detailsExpanded: details?.getAttribute("aria-expanded") === "true",
     detailsNext: details?.getAttribute("data-cabinet-next") || null,
     detailsNextTag: nextTag(details),
+    propertiesNext: props?.getAttribute("data-cabinet-next") || null,
+    propertiesNextTag: nextTag(props),
     footerLead,
     target: (() => {
       const panel = panels.find((row) => row.next);
       if (panel) return { kind: panel.kind, verb: panel.next, source: "cabinet" };
+      if (props && props.getAttribute("data-cabinet-next")) {
+        return { kind: "properties", verb: props.getAttribute("data-cabinet-next"), source: "cabinet" };
+      }
       if (details && details.getAttribute("data-cabinet-next")) {
         return { kind: "details", verb: details.getAttribute("data-cabinet-next"), source: "details" };
       }
@@ -1022,7 +1027,13 @@ function previewAgrees(probe) {
   if (!target || target.verb !== lead.verb) return false;
   if (target.source === "cabinet") {
     const panel = (probe.panels || []).find((row) => row.kind === target.kind);
-    return Boolean(panel?.nextTag?.key === "-" && panel.nextTag.verb === lead.verb);
+    if (panel) return Boolean(panel?.nextTag?.key === "-" && panel.nextTag.verb === lead.verb);
+    if (target.kind === "properties") {
+      return probe.propertiesNext === lead.verb
+        && probe.propertiesNextTag?.key === "-"
+        && probe.propertiesNextTag?.verb === lead.verb;
+    }
+    return false;
   }
   return probe.detailsNext === lead.verb
     && probe.detailsNextTag?.key === "-"
@@ -1157,6 +1168,11 @@ async function runFamilyLadderAcceptance({ client, outDir, report, check, vault,
       target: armed.target, footerLead: armed.footerLead, detailsNext: armed.detailsNext,
       detailsNextTag: armed.detailsNextTag,
     });
+    if (spec.rungless === true) {
+      familyCheck(`${prefix}-rungless-armed-target-opens-properties`,
+        armed.target?.kind === "properties" && armed.target?.verb === "open",
+        { target: armed.target, footerLead: armed.footerLead });
+    }
     const shot = await shared.capture(client, outDir, `family-${spec.key}-armed`, 1400, "light", "live+armed");
     shot.armed = armed.armed;
     shot.captureFailures = [];
@@ -1176,9 +1192,17 @@ async function runFamilyLadderAcceptance({ client, outDir, report, check, vault,
     familyCheck(`${prefix}-double-dash-matches-preview`,
       !afterFirst.armed && stepApplied(beforeFirst, afterFirst, firstTarget, firstVerb),
       { before: beforeFirst, after: cabinetState(afterFirst), target: firstTarget, verb: firstVerb });
+    if (spec.rungless === true) {
+      familyCheck(`${prefix}-rungless-first-dash-opens-properties`,
+        afterFirst.propertyExpanded === true, { propertyExpanded: afterFirst.propertyExpanded });
+    }
 
     const afterSecond = await runOneLadderStep(client, familyCheck, `${prefix}-four-dash-second`);
     familyCheck(`${prefix}-four-dash-two-steps`, !afterSecond.armed, { after: cabinetState(afterSecond) });
+    if (spec.rungless === true) {
+      familyCheck(`${prefix}-rungless-second-dash-closes-properties`,
+        afterSecond.propertyExpanded === false, { propertyExpanded: afterSecond.propertyExpanded });
+    }
 
     await resetCabinetsAndFold(client);
     await sendKey(client, "-");

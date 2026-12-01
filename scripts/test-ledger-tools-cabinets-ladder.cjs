@@ -185,10 +185,10 @@ function resetAll() {
   H.propertyCardCabinetLadderResetForTests();
 }
 
-test("exhaustive sweep N=1..9 x arrangements x headings x Properties asserts the five rules", () => {
+test("exhaustive sweep N=0..9 x arrangements x headings x Properties asserts the five rules", () => {
   resetAll();
   const headings = [null, "up", "down"];
-  for (let n = 1; n <= 9; n += 1) {
+  for (let n = 0; n <= 9; n += 1) {
     const kinds = KINDS_NINE.slice(0, n);
     const total = 1 << n;
     for (let mask = 0; mask < total; mask += 1) {
@@ -207,7 +207,15 @@ test("exhaustive sweep N=1..9 x arrangements x headings x Properties asserts the
             continue;
           }
           const openCount = openKinds.length;
-          if (openCount === 0) {
+          if (n === 0) {
+            assert.equal(plan.action, "open");
+            assert.equal(plan.kind, "properties");
+            assert.equal(plan.number, null);
+            assert.equal(plan.noun, "Properties");
+            assert.equal(plan.heading, heading);
+            assert.equal(plan.reason, "no-rungs");
+            assert.equal(plan.signature, "open:properties");
+          } else if (openCount === 0) {
             const lowest = rungByNumber(snapshot, 1);
             assert.equal(plan.action, "open");
             assert.equal(plan.kind, lowest.kind);
@@ -327,7 +335,7 @@ test("observe: opens steer up, closes steer down, both-or-neither keep, membersh
   assert.equal(entry.heading, null, "membership change clears the heading");
 });
 
-test("details rung alternates; no rungs gives none or closes Properties", () => {
+test("details rung alternates; no rungs opens Properties or stays none", () => {
   resetAll();
   const detailsClosed = {
     path: "Areas/details.md",
@@ -345,14 +353,26 @@ test("details rung alternates; no rungs gives none or closes Properties", () => 
   assert.equal(plan.kind, "details");
   assert.equal(plan.heading, "down");
   const noneClosed = { path: "Day/2026-11-30.md", properties: { open: false }, rungs: [], rungSource: "none" };
-  plan = H.propertyCardCabinetLadderPlan(noneClosed, null);
-  assert.equal(plan.action, "none");
-  assert.equal(plan.signature, "none:none");
+  for (const heading of [null, "up", "down"]) {
+    const entry = heading ? { heading, membership: [], open: [], pending: null } : null;
+    plan = H.propertyCardCabinetLadderPlan(noneClosed, entry);
+    assert.equal(plan.action, "open");
+    assert.equal(plan.kind, "properties");
+    assert.equal(plan.number, null);
+    assert.equal(plan.noun, "Properties");
+    assert.equal(plan.heading, heading);
+    assert.equal(plan.reason, "no-rungs");
+    assert.equal(plan.signature, "open:properties");
+  }
   const nonePropsOpen = { ...noneClosed, properties: { open: true } };
   plan = H.propertyCardCabinetLadderPlan(nonePropsOpen, { heading: "down" });
   assert.equal(plan.action, "close");
   assert.equal(plan.kind, "properties");
   assert.equal(plan.heading, "down");
+  const noneNoProperties = { path: "Day/2026-11-30.md", properties: null, rungs: [], rungSource: "none" };
+  plan = H.propertyCardCabinetLadderPlan(noneNoProperties, null);
+  assert.equal(plan.action, "none");
+  assert.equal(plan.signature, "none:none");
 });
 
 test("settle overlay is used within the window and yields once the DOM agrees or the window passes", () => {

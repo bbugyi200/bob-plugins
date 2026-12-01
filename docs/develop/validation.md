@@ -966,7 +966,8 @@ profile's isolated Bob config; it never opens or writes the live vault. Named
 fixtures cover `love.md`, `dev.md`, `sase.md`, `bob.md`, `sase_blog.md`,
 `sase_blog_contents.md`, `movies.md`, and `eat.md`, including the first-paint
 thresholds, the Projects open/closed header counts, the `--` ladder (fill
-from the bottom, drain from the top, Properties first when open), a live
+from the bottom, drain from the top, Properties first when open, rungless
+temporal cards step Properties), a live
 arm/preview/`--` check per card family (area, project, album, record,
 notebook, prose with and without children, ref, bank, day, week, quarter,
 year), the Prose/Outline key pick, the Records threshold, the six-notebook
