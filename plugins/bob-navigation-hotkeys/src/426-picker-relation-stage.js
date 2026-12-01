@@ -888,6 +888,39 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     if (mergeEffect) {
       return this.commitRelationMergeLabel(item, label, withLabel);
     }
+    // Moving close labels (§23 MD2/MD8, policy phase): fail closed until
+    // the moving-close delegation (phase commit, 429b) is installed. See
+    // 426a-relation-move-guard.js. Already-closed sources keep the
+    // link-only path below. Typed entries and selected rows both flow
+    // through `label` here.
+    let movingClose = false;
+    try {
+      const movingConfig = typeof this.relationCloseLabelsConfig === "function"
+        ? this.relationCloseLabelsConfig()
+        : null;
+      movingClose = Boolean(label) &&
+        typeof relationCloseMovesDependents === "function" &&
+        relationCloseMovesDependents(label, movingConfig);
+    } catch (_movingEffectError) {
+      movingClose = false;
+    }
+    if (movingClose) {
+      if (typeof this.commitRelationMoveLabel === "function") {
+        return this.commitRelationMoveLabel(item, label, withLabel);
+      }
+      let allClosed = false;
+      try {
+        allClosed = typeof relationMovingCloseAllClosed === "function"
+          ? relationMovingCloseAllClosed(this)
+          : false;
+      } catch (_movingClosedError) {
+        allClosed = false;
+      }
+      if (!allClosed) {
+        new Notice(RELATION_MOVE_UPDATE_MESSAGE);
+        return false;
+      }
+    }
     const selectedPreview = item && (item.closePreview || item.cancelPreview);
     const cancelPreview = selectedPreview &&
       relationCancelLabelKey(item.label || "") === relationCancelLabelKey(label || "")

@@ -2454,6 +2454,7 @@ function emptyRelationsCancelLabels() {
   return Object.freeze({
     keys: Object.freeze([]),
     labels: Object.freeze({}),
+    moving: Object.freeze([]),
   });
 }
 
@@ -2469,11 +2470,24 @@ function resetRelationsCancelLabelsConfigCache() {
   relationsCancelLabelsWarnedKey = null;
 }
 
-function freezeRelationsCancelLabels(keys, labels) {
+function freezeRelationsCancelLabels(keys, labels, moving) {
+  const movingKeys = Array.isArray(moving) ? moving.slice() : [];
   return Object.freeze({
     keys: Object.freeze(keys.slice()),
     labels: Object.freeze({ ...labels }),
+    moving: Object.freeze(movingKeys),
   });
+}
+
+function relationCloseMovesDependents(key, closeConfig) {
+  const normalized = relationCancelLabelKey(key);
+  if (!normalized || !closeConfig) return false;
+  const inMoving = (list) => {
+    if (!list) return false;
+    if (Array.isArray(list.moving)) return list.moving.includes(normalized);
+    return false;
+  };
+  return inMoving(closeConfig.cancel) || inMoving(closeConfig.complete);
 }
 
 function emitRelationsCancelLabelWarnings(messages, cacheKey, emit) {
@@ -2779,40 +2793,98 @@ function loadRelationsCloseLabels(options = {}) {
         : kind === "merge"
           ? "merge_labels"
           : "successor_labels";
+    const allowDependents = kind === "cancel" || kind === "complete";
     const value = relations && relations[field];
     if (value === undefined || value === null) {
-      return freezeRelationsCancelLabels([], {});
+      return freezeRelationsCancelLabels([], {}, []);
     }
     if (!Array.isArray(value)) {
       warnings.push(
         RELATIONS_CLOSE_LABELS_LIST_WARNINGS[kind].replace("%s", configPath),
       );
-      return freezeRelationsCancelLabels([], {});
+      return freezeRelationsCancelLabels([], {}, []);
     }
     const keys = [];
     const labels = {};
-    const seen = new Set();
-    for (const entry of value) {
-      if (typeof entry !== "string") {
+    const moving = [];
+    const seen = new Map();
+    for (let index = 0; index < value.length; index += 1) {
+      const entry = value[index];
+      const entryIndex = index + 1;
+      const warnInvalid = (reason) => {
         warnings.push(
-          `invalid relations.${field} entry in ${configPath}: expected a relation label string`,
+          `invalid relations.${field}[${entryIndex}] in ${configPath}: ${reason}; skipping (link only)`,
         );
+      };
+      let rawLabel = null;
+      let dependents = "free";
+      if (typeof entry === "string") {
+        rawLabel = entry;
+      } else if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+        const entryKeys = Object.keys(entry);
+        let badReason = null;
+        for (const entryKey of entryKeys) {
+          if (entryKey === "label") continue;
+          if (entryKey === "dependents") {
+            if (!allowDependents) {
+              badReason = `dependents is not accepted on ${field}`;
+              break;
+            }
+            continue;
+          }
+          badReason = `unknown key "${entryKey}"`;
+          break;
+        }
+        if (badReason) {
+          warnInvalid(badReason);
+          continue;
+        }
+        if (!Object.prototype.hasOwnProperty.call(entry, "label")) {
+          warnInvalid("missing label");
+          continue;
+        }
+        if (typeof entry.label !== "string") {
+          warnInvalid("illegal label");
+          continue;
+        }
+        rawLabel = entry.label;
+        if (allowDependents && Object.prototype.hasOwnProperty.call(entry, "dependents")) {
+          const dependentsValue = entry.dependents;
+          if (dependentsValue !== "free" && dependentsValue !== "move") {
+            warnInvalid("dependents must be free or move");
+            continue;
+          }
+          dependents = dependentsValue;
+        }
+      } else {
+        warnInvalid("expected a label string or mapping");
         continue;
       }
-      const normalized = normalizeRelationLabel(entry);
+      const normalized = normalizeRelationLabel(rawLabel);
       if (!normalized) {
-        warnings.push(
-          `invalid relations.${field} entry in ${configPath}: not a legal relation label`,
-        );
+        warnInvalid("illegal label");
         continue;
       }
       const key = relationCancelLabelKey(normalized);
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
+      if (!key) {
+        warnInvalid("illegal label");
+        continue;
+      }
+      if (seen.has(key)) {
+        const previous = seen.get(key);
+        if (previous !== dependents) {
+          warnings.push(
+            `relations.${field}: “${labels[key]}” lists dependents more than once in ${configPath}; using the first (${previous})`,
+          );
+        }
+        continue;
+      }
+      seen.set(key, dependents);
       keys.push(key);
       labels[key] = normalized;
+      if (allowDependents && dependents === "move") moving.push(key);
     }
-    return freezeRelationsCancelLabels(keys, labels);
+    return freezeRelationsCancelLabels(keys, labels, moving);
   };
 
   let cancel = parseList("cancel");
@@ -2859,21 +2931,26 @@ function loadRelationsCloseLabels(options = {}) {
         );
       }
     }
+    const filterMoving = (list, keptKeys) => (Array.isArray(list.moving) ? list.moving.filter((key) => keptKeys.includes(key)) : []);
     cancel = freezeRelationsCancelLabels(
       cancelKeys,
       Object.fromEntries(cancelKeys.map((key) => [key, cancel.labels[key]])),
+      filterMoving(cancel, cancelKeys),
     );
     complete = freezeRelationsCancelLabels(
       completeKeys,
       Object.fromEntries(completeKeys.map((key) => [key, complete.labels[key]])),
+      filterMoving(complete, completeKeys),
     );
     successor = freezeRelationsCancelLabels(
       successorKeys,
       Object.fromEntries(successorKeys.map((key) => [key, successor.labels[key]])),
+      filterMoving(successor, successorKeys),
     );
     merge = freezeRelationsCancelLabels(
       mergeKeys,
       Object.fromEntries(mergeKeys.map((key) => [key, merge.labels[key]])),
+      filterMoving(merge, mergeKeys),
     );
   }
   emitRelationsCloseLabelWarnings(warnings, cacheKey, options.warn);
@@ -87897,6 +87974,39 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     if (mergeEffect) {
       return this.commitRelationMergeLabel(item, label, withLabel);
     }
+    // Moving close labels (§23 MD2/MD8, policy phase): fail closed until
+    // the moving-close delegation (phase commit, 429b) is installed. See
+    // 426a-relation-move-guard.js. Already-closed sources keep the
+    // link-only path below. Typed entries and selected rows both flow
+    // through `label` here.
+    let movingClose = false;
+    try {
+      const movingConfig = typeof this.relationCloseLabelsConfig === "function"
+        ? this.relationCloseLabelsConfig()
+        : null;
+      movingClose = Boolean(label) &&
+        typeof relationCloseMovesDependents === "function" &&
+        relationCloseMovesDependents(label, movingConfig);
+    } catch (_movingEffectError) {
+      movingClose = false;
+    }
+    if (movingClose) {
+      if (typeof this.commitRelationMoveLabel === "function") {
+        return this.commitRelationMoveLabel(item, label, withLabel);
+      }
+      let allClosed = false;
+      try {
+        allClosed = typeof relationMovingCloseAllClosed === "function"
+          ? relationMovingCloseAllClosed(this)
+          : false;
+      } catch (_movingClosedError) {
+        allClosed = false;
+      }
+      if (!allClosed) {
+        new Notice(RELATION_MOVE_UPDATE_MESSAGE);
+        return false;
+      }
+    }
     const selectedPreview = item && (item.closePreview || item.cancelPreview);
     const cancelPreview = selectedPreview &&
       relationCancelLabelKey(item.label || "") === relationCancelLabelKey(label || "")
@@ -87957,6 +88067,77 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
 
 }
 
+// ---- src/426a-relation-move-guard.js ----
+// Moving-label fail-closed guard (policy phase of
+// plan:202612/obsidian_moving_relations.md). Kept here so
+// 426-picker-relation-stage.js stays under the 1000-line cap. Until the
+// moving-close delegation (phase commit, 429b) is installed, a configured
+// `dependents: move` cancel/complete on an open source must never fall
+// through to the plain JS close writer.
+const RELATION_MOVE_UPDATE_MESSAGE = "Update Bob Navigation Hotkeys to move dependents";
+
+function relationMovingCloseAllClosed(stage) {
+  try {
+    const linkedFrom = typeof stage.isLinkedFromSession === "function"
+      ? stage.isLinkedFromSession()
+      : false;
+    const labelTargets = Array.isArray(stage.relationLabelTargets)
+      ? stage.relationLabelTargets
+      : [];
+    const stageSources = typeof stage.relationStageSourceRefs === "function"
+      ? stage.relationStageSourceRefs()
+      : [];
+    const closingSources = linkedFrom ? labelTargets : stageSources;
+    if (!Array.isArray(closingSources) || closingSources.length === 0) return false;
+    const statuses = [];
+    for (const source of closingSources) {
+      let rawLine = source && typeof source.rawLine === "string" ? source.rawLine : null;
+      if (rawLine == null && typeof stage.relationCancelContentForRef === "function") {
+        try {
+          const content = stage.relationCancelContentForRef(source);
+          const lines = String(content || "").split(/\r?\n/);
+          let lineIndex = Number(source && source.line);
+          if ((!Number.isInteger(lineIndex) || lineIndex < 0 || lineIndex >= lines.length) &&
+            source && (source.blockId || source.existingBlockId) &&
+            typeof findTaskLineByTrailingBlockId === "function") {
+            const found = findTaskLineByTrailingBlockId(
+              lines,
+              source.blockId || source.existingBlockId,
+            );
+            if (found !== null) lineIndex = found;
+          }
+          if (Number.isInteger(lineIndex) && lineIndex >= 0 && lineIndex < lines.length) {
+            rawLine = String(lines[lineIndex] || "");
+          }
+        } catch (_movingContentError) {
+          rawLine = null;
+        }
+      }
+      if (typeof rawLine !== "string" || rawLine === "") {
+        statuses.push(null);
+        continue;
+      }
+      let status = "";
+      try {
+        if (typeof relationCancelSourceStatus === "function") {
+          status = relationCancelSourceStatus(rawLine);
+        } else if (typeof getObsidianTaskCheckboxStatus === "function") {
+          status = getObsidianTaskCheckboxStatus(rawLine);
+        }
+      } catch (_movingStatusError) {
+        status = "";
+      }
+      statuses.push(status);
+    }
+    return statuses.length > 0 && statuses.every((status) =>
+      status !== "" && status !== null &&
+      typeof OPEN_OBSIDIAN_TASK_STATUSES !== "undefined" &&
+      typeof OPEN_OBSIDIAN_TASK_STATUSES.has === "function" &&
+      !OPEN_OBSIDIAN_TASK_STATUSES.has(status));
+  } catch (_movingClosedError) {
+    return false;
+  }
+}
 // ---- src/426b-relation-stage-view.js ----
 // Relation-stage list, footer, subtitle, and strip view helpers.
 // Split out of 426-picker-relation-stage.js to keep that fragment at or
@@ -155579,6 +155760,7 @@ Object.assign(module.exports.helpers, {
   relationSuccessorLabelsSet,
   relationSuccessorLabelForInverseKey,
   relationLabelEffectForKey,
+  relationCloseMovesDependents,
 });
 // ---- src/706-successor-relation-exports.js ----
 // Relation-successor presentation exports (`docs/task-dependencies.md`
@@ -155670,6 +155852,15 @@ Object.assign(module.exports.helpers, {
   RELATION_MERGE_ALREADY_CLOSED_MESSAGE,
   RELATION_MERGE_UNCHANGED_MESSAGE,
   RELATION_MERGE_MISSING_ID_MESSAGE,
+});
+// ---- src/710a-relation-stage-exports.js ----
+// Stage-mixin export for moving-label guard tests (policy phase of
+// plan:202612/obsidian_moving_relations.md). Sibling fragment so
+// src/700-exports.js stays under the 1000-line cap.
+Object.assign(module.exports.helpers, {
+  BulletPropertyPickerRelationStageMixin,
+  relationMovingCloseAllClosed,
+  RELATION_MOVE_UPDATE_MESSAGE,
 });
 // ---- src/711-pomodoro-name-agreement-exports.js ----
 // Exports for Pomodoro entry name agreement across move and cleanup writers.

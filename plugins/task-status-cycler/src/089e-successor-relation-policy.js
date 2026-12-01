@@ -11,6 +11,8 @@ const RELATIONS_CLOSE_LABELS_LIST_WARNINGS = Object.freeze({
     "invalid relations.complete_labels in %s: expected a list of relation labels; completing nothing",
   successor:
     "invalid relations.successor_labels in %s: expected a list of relation labels; offering nothing",
+  merge:
+    "invalid relations.merge_labels in %s: expected a list of relation labels; merging nothing",
 });
 
 const RELATION_LABEL_FORBIDDEN_RE = /[\[\]()"\\|•*~\u0000-\u001f\u007f-\u009f]/u;
@@ -87,6 +89,7 @@ function emptyRelationLabelList() {
   return Object.freeze({
     keys: Object.freeze([]),
     labels: Object.freeze({}),
+    moving: Object.freeze([]),
   });
 }
 
@@ -95,15 +98,29 @@ function emptyRelationCloseLabels() {
     cancel: emptyRelationLabelList(),
     complete: emptyRelationLabelList(),
     successor: emptyRelationLabelList(),
+    merge: emptyRelationLabelList(),
     warnings: Object.freeze([]),
   });
 }
 
-function freezeRelationLabelList(keys, labels) {
+function freezeRelationLabelList(keys, labels, moving) {
+  const movingKeys = Array.isArray(moving) ? moving.slice() : [];
   return Object.freeze({
     keys: Object.freeze(keys.slice()),
     labels: Object.freeze({ ...labels }),
+    moving: Object.freeze(movingKeys),
   });
+}
+
+function relationCloseMovesDependents(key, closeConfig) {
+  const normalized = relationLabelKey(key);
+  if (!normalized || !closeConfig) return false;
+  const inMoving = (list) => {
+    if (!list) return false;
+    if (Array.isArray(list.moving)) return list.moving.includes(normalized);
+    return false;
+  };
+  return inMoving(closeConfig.cancel) || inMoving(closeConfig.complete);
 }
 
 function relationLabelListSet(list) {
@@ -135,6 +152,12 @@ function relationLabelEffectForKey(key, closeConfig) {
     relationLabelListSet(closeConfig.successor).has(normalized)
   ) {
     return "successor";
+  }
+  if (
+    closeConfig && closeConfig.merge &&
+    relationLabelListSet(closeConfig.merge).has(normalized)
+  ) {
+    return "merge";
   }
   return null;
 }
@@ -229,80 +252,161 @@ function loadRelationSuccessorLabels(options = {}) {
       ? "cancel_labels"
       : kind === "complete"
         ? "complete_labels"
-        : "successor_labels";
+        : kind === "merge"
+          ? "merge_labels"
+          : "successor_labels";
+    const allowDependents = kind === "cancel" || kind === "complete";
     const value = relations && relations[field];
     if (value === undefined || value === null) {
-      return freezeRelationLabelList([], {});
+      return freezeRelationLabelList([], {}, []);
     }
     if (!Array.isArray(value)) {
       warnings.push(RELATIONS_CLOSE_LABELS_LIST_WARNINGS[kind].replace("%s", configPath));
-      return freezeRelationLabelList([], {});
+      return freezeRelationLabelList([], {}, []);
     }
     const keys = [];
     const labels = {};
-    const seen = new Set();
-    for (const entry of value) {
-      if (typeof entry !== "string") {
+    const moving = [];
+    const seen = new Map();
+    for (let index = 0; index < value.length; index += 1) {
+      const entry = value[index];
+      const entryIndex = index + 1;
+      const warnInvalid = (reason) => {
         warnings.push(
-          `invalid relations.${field} entry in ${configPath}: expected a relation label string`,
+          `invalid relations.${field}[${entryIndex}] in ${configPath}: ${reason}; skipping (link only)`,
         );
+      };
+      let rawLabel = null;
+      let dependents = "free";
+      if (typeof entry === "string") {
+        rawLabel = entry;
+      } else if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+        const entryKeys = Object.keys(entry);
+        let badReason = null;
+        for (const entryKey of entryKeys) {
+          if (entryKey === "label") continue;
+          if (entryKey === "dependents") {
+            if (!allowDependents) {
+              badReason = `dependents is not accepted on ${field}`;
+              break;
+            }
+            continue;
+          }
+          badReason = `unknown key "${entryKey}"`;
+          break;
+        }
+        if (badReason) {
+          warnInvalid(badReason);
+          continue;
+        }
+        if (!Object.prototype.hasOwnProperty.call(entry, "label")) {
+          warnInvalid("missing label");
+          continue;
+        }
+        if (typeof entry.label !== "string") {
+          warnInvalid("illegal label");
+          continue;
+        }
+        rawLabel = entry.label;
+        if (allowDependents && Object.prototype.hasOwnProperty.call(entry, "dependents")) {
+          const dependentsValue = entry.dependents;
+          if (dependentsValue !== "free" && dependentsValue !== "move") {
+            warnInvalid("dependents must be free or move");
+            continue;
+          }
+          dependents = dependentsValue;
+        }
+      } else {
+        warnInvalid("expected a label string or mapping");
         continue;
       }
-      const normalized = normalizeRelationLabel(entry);
+      const normalized = normalizeRelationLabel(rawLabel);
       if (!normalized) {
-        warnings.push(
-          `invalid relations.${field} entry in ${configPath}: not a legal relation label`,
-        );
+        warnInvalid("illegal label");
         continue;
       }
       const key = relationLabelKey(normalized);
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
+      if (!key) {
+        warnInvalid("illegal label");
+        continue;
+      }
+      if (seen.has(key)) {
+        const previous = seen.get(key);
+        if (previous !== dependents) {
+          warnings.push(
+            `relations.${field}: “${labels[key]}” lists dependents more than once in ${configPath}; using the first (${previous})`,
+          );
+        }
+        continue;
+      }
+      seen.set(key, dependents);
       keys.push(key);
       labels[key] = normalized;
+      if (allowDependents && dependents === "move") moving.push(key);
     }
-    return freezeRelationLabelList(keys, labels);
+    return freezeRelationLabelList(keys, labels, moving);
   };
 
   let cancel = parseList("cancel");
   let complete = parseList("complete");
   let successor = parseList("successor");
+  let merge = parseList("merge");
   const countIn = (key) =>
     (cancel.keys.includes(key) ? 1 : 0) +
     (complete.keys.includes(key) ? 1 : 0) +
-    (successor.keys.includes(key) ? 1 : 0);
-  const overlap = [...new Set([...cancel.keys, ...complete.keys, ...successor.keys])]
+    (successor.keys.includes(key) ? 1 : 0) +
+    (merge.keys.includes(key) ? 1 : 0);
+  const overlap = [...new Set([...cancel.keys, ...complete.keys, ...successor.keys, ...merge.keys])]
     .filter((key) => countIn(key) > 1);
   if (overlap.length > 0) {
     const cancelKeys = cancel.keys.filter((key) => !overlap.includes(key));
     const completeKeys = complete.keys.filter((key) => !overlap.includes(key));
     const successorKeys = successor.keys.filter((key) => !overlap.includes(key));
+    const mergeKeys = merge.keys.filter((key) => !overlap.includes(key));
     for (const key of overlap) {
-      const successorInvolved = successor.keys.includes(key);
-      if (successorInvolved) {
-        const label = successor.labels[key] || cancel.labels[key] ||
-          complete.labels[key] || key;
+      const mergeInvolved = merge.keys.includes(key);
+      if (mergeInvolved) {
+        const label = merge.labels[key] || successor.labels[key] ||
+          cancel.labels[key] || complete.labels[key] || key;
         warnings.push(
-          `relations: “${label}” is in more than one of cancel_labels, complete_labels, successor_labels in ${configPath}; it has no effect`,
+          `relations: “${label}” is in merge_labels and another effect list in ${configPath}; it has no effect`,
         );
       } else {
-        const label = cancel.labels[key] || complete.labels[key] || key;
-        warnings.push(
-          `relations: “${label}” is in both cancel_labels and complete_labels in ${configPath}; it closes nothing`,
-        );
+        const successorInvolved = successor.keys.includes(key);
+        if (successorInvolved) {
+          const label = successor.labels[key] || cancel.labels[key] ||
+            complete.labels[key] || key;
+          warnings.push(
+            `relations: “${label}” is in more than one of cancel_labels, complete_labels, successor_labels in ${configPath}; it has no effect`,
+          );
+        } else {
+          const label = cancel.labels[key] || complete.labels[key] || key;
+          warnings.push(
+            `relations: “${label}” is in both cancel_labels and complete_labels in ${configPath}; it closes nothing`,
+          );
+        }
       }
     }
+    const filterMoving = (list, keptKeys) => (Array.isArray(list.moving) ? list.moving.filter((key) => keptKeys.includes(key)) : []);
     cancel = freezeRelationLabelList(
       cancelKeys,
       Object.fromEntries(cancelKeys.map((key) => [key, cancel.labels[key]])),
+      filterMoving(cancel, cancelKeys),
     );
     complete = freezeRelationLabelList(
       completeKeys,
       Object.fromEntries(completeKeys.map((key) => [key, complete.labels[key]])),
+      filterMoving(complete, completeKeys),
     );
     successor = freezeRelationLabelList(
       successorKeys,
       Object.fromEntries(successorKeys.map((key) => [key, successor.labels[key]])),
+      filterMoving(successor, successorKeys),
+    );
+    merge = freezeRelationLabelList(
+      mergeKeys,
+      Object.fromEntries(mergeKeys.map((key) => [key, merge.labels[key]])),
+      filterMoving(merge, mergeKeys),
     );
   }
   emitRelationSuccessorLabelWarnings(warnings, cacheKey, options.warn);
@@ -310,6 +414,7 @@ function loadRelationSuccessorLabels(options = {}) {
     cancel,
     complete,
     successor,
+    merge,
     warnings: Object.freeze(warnings.slice()),
   }));
 }

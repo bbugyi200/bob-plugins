@@ -4,63 +4,9 @@ const path = require("node:path");
 const Module = require("node:module");
 const test = require("node:test");
 
-function scalar(raw) {
-  const value = String(raw ?? "").trim();
-  if (value === "" || value === "null" || value === "~") return value === "" ? "" : null;
-  if (value === "true") return true;
-  if (value === "false") return false;
-  if (value === "[]") return [];
-  if (/^-?\d+$/.test(value)) return Number(value);
-  if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-    return value.slice(1, -1);
-  }
-  return value;
-}
-
-function parseYaml(text) {
-  const root = {};
-  const stack = [{ indent: -1, value: root, kind: "map", pending: null }];
-  for (const raw of String(text || "").split(/\n/)) {
-    const line = raw.replace(/\s+#.*$/u, "").replace(/\s+$/u, "");
-    if (!line.trim()) continue;
-    const indent = line.match(/^\s*/)[0].length;
-    const body = line.trim();
-    while (stack.length > 1 && indent <= stack[stack.length - 1].indent) stack.pop();
-    let parent = stack[stack.length - 1];
-    if (body.startsWith("- ")) {
-      if (parent.kind === "map" && parent.pending) {
-        const list = [];
-        parent.value[parent.pending] = list;
-        parent.pending = null;
-        stack.push({ indent: parent.pendingIndent, value: list, kind: "list", pending: null });
-        parent = stack[stack.length - 1];
-      }
-      if (parent.kind !== "list") throw new Error("invalid yaml list");
-      parent.value.push(scalar(body.slice(2)));
-      continue;
-    }
-    const colon = body.indexOf(":");
-    if (colon < 0) continue;
-    const key = body.slice(0, colon).trim();
-    const rest = body.slice(colon + 1).trim();
-    const value = rest === "" ? undefined : scalar(rest);
-    if (parent.kind === "map" && parent.pending && indent > parent.indent) {
-      const nested = {};
-      parent.value[parent.pending] = nested;
-      stack.push({ indent: parent.pendingIndent, value: nested, kind: "map", pending: null });
-      parent = stack[stack.length - 1];
-    }
-    if (parent.kind !== "map") continue;
-    if (value === undefined) {
-      parent.pending = key;
-      parent.pendingIndent = indent;
-    } else {
-      parent.value[key] = value;
-      parent.pending = null;
-    }
-  }
-  return root;
-}
+// Shared moving-label YAML subset (§23 MD2): block/flow mappings,
+// booleans, and sequences the policy rejects must parse to real types.
+const { parseRelationConfigYaml: parseYaml } = require("./relation-config-yaml-test-helper.cjs");
 
 const notices = [];
 const originalLoad = Module._load;

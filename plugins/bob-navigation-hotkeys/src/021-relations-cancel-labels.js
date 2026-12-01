@@ -19,6 +19,7 @@ function emptyRelationsCancelLabels() {
   return Object.freeze({
     keys: Object.freeze([]),
     labels: Object.freeze({}),
+    moving: Object.freeze([]),
   });
 }
 
@@ -34,11 +35,24 @@ function resetRelationsCancelLabelsConfigCache() {
   relationsCancelLabelsWarnedKey = null;
 }
 
-function freezeRelationsCancelLabels(keys, labels) {
+function freezeRelationsCancelLabels(keys, labels, moving) {
+  const movingKeys = Array.isArray(moving) ? moving.slice() : [];
   return Object.freeze({
     keys: Object.freeze(keys.slice()),
     labels: Object.freeze({ ...labels }),
+    moving: Object.freeze(movingKeys),
   });
+}
+
+function relationCloseMovesDependents(key, closeConfig) {
+  const normalized = relationCancelLabelKey(key);
+  if (!normalized || !closeConfig) return false;
+  const inMoving = (list) => {
+    if (!list) return false;
+    if (Array.isArray(list.moving)) return list.moving.includes(normalized);
+    return false;
+  };
+  return inMoving(closeConfig.cancel) || inMoving(closeConfig.complete);
 }
 
 function emitRelationsCancelLabelWarnings(messages, cacheKey, emit) {

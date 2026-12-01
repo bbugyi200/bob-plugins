@@ -7,6 +7,7 @@ const { helpers: nav } = require("./navigation-hotkeys-harness.cjs");
 const { helpers: cycler } = require("./task-status-cycler-harness.cjs");
 const { helpers: blockId } = require("./block-id-prompt-harness.cjs");
 const { helpers: ledger } = require("./ledger-tools-harness.cjs");
+const { parseRelationConfigYaml } = require("./relation-config-yaml-test-helper.cjs");
 
 const ROOT = path.join(__dirname, "..");
 const PLUGINS = path.join(ROOT, "plugins");
@@ -104,5 +105,88 @@ test("MOVED shape stays closed to lowercase, marker-less, and plain user labels"
     assert.equal(cycler.isManagedMovedLine(line), expected, line);
     assert.equal(blockId.isManagedMovedLine(line), expected, line);
     assert.equal(ledger.isManagedMovedLine(line), expected, line);
+  }
+});
+
+function dependentMoveConfigActual(loaded) {
+  const listActual = (list, withDependents) => {
+    const keys = Array.isArray(list.keys) ? list.keys : [];
+    const labels = list.labels && typeof list.labels === "object" ? list.labels : {};
+    return keys.map((key) => {
+      const row = { label: String(labels[key] || key) };
+      if (withDependents) {
+        const moving = Array.isArray(list.moving) ? list.moving : [];
+        row.dependents = moving.includes(key) ? "move" : "free";
+      }
+      return row;
+    });
+  };
+  return {
+    cancel: listActual(loaded.cancel, true),
+    complete: listActual(loaded.complete, true),
+    successor: listActual(loaded.successor, false),
+    merge: listActual(loaded.merge, false),
+    warning_count: Array.isArray(loaded.warnings) ? loaded.warnings.length : 0,
+  };
+}
+
+function loadNavConfig(yaml, warnings) {
+  nav.resetRelationsCloseLabelsConfigCache();
+  try {
+    return nav.loadRelationsCloseLabels({
+      configPath: "/test/config.yml",
+      fsModule: {
+        statSync: () => ({ mtimeMs: 1, size: yaml.length }),
+        readFileSync: () => yaml,
+      },
+      parseYaml: parseRelationConfigYaml,
+      warn: (message) => warnings.push(String(message)),
+    });
+  } finally {
+    nav.resetRelationsCloseLabelsConfigCache();
+  }
+}
+
+function loadCyclerConfig(yaml, warnings) {
+  cycler.resetRelationSuccessorLabelsCache();
+  try {
+    return cycler.loadRelationSuccessorLabels({
+      configPath: "/test/config.yml",
+      fsModule: {
+        statSync: () => ({ mtimeMs: 1, size: yaml.length }),
+        readFileSync: () => yaml,
+      },
+      parseYaml: parseRelationConfigYaml,
+      warn: (message) => warnings.push(String(message)),
+    });
+  } finally {
+    cycler.resetRelationSuccessorLabelsCache();
+  }
+}
+
+test("moving config vectors pass through the navigation consumer", () => {
+  for (const vector of vectors.config || []) {
+    const warnings = [];
+    const loaded = loadNavConfig(String(vector.yaml || ""), warnings);
+    assert.deepEqual(dependentMoveConfigActual(loaded), vector.expected, `${vector.id} ${vector.name}`);
+    assert.equal(warnings.length, vector.expected.warning_count, `${vector.id} warning count`);
+    for (const row of [...loaded.cancel.keys, ...loaded.complete.keys]) {
+      const inCancelMoving = Array.isArray(loaded.cancel.moving) && loaded.cancel.moving.includes(row);
+      const inCompleteMoving = Array.isArray(loaded.complete.moving) && loaded.complete.moving.includes(row);
+      assert.equal(
+        nav.relationCloseMovesDependents(row, loaded),
+        inCancelMoving || inCompleteMoving,
+        `${vector.id} moving helper for ${row}`,
+      );
+    }
+  }
+});
+
+test("moving config vectors pass through the cycler consumer with merge overlap", () => {
+  for (const vector of vectors.config || []) {
+    const warnings = [];
+    const loaded = loadCyclerConfig(String(vector.yaml || ""), warnings);
+    assert.deepEqual(dependentMoveConfigActual(loaded), vector.expected, `${vector.id} ${vector.name}`);
+    assert.equal(warnings.length, vector.expected.warning_count, `${vector.id} warning count`);
   }
 });

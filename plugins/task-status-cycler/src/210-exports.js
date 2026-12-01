@@ -230,6 +230,7 @@ module.exports.helpers = {
   relationLabelEffectForKey,
   relationInverseForLabel,
   relationSuccessorLabelForInverseKey,
+  relationCloseMovesDependents,
   freezeRelationLabelList,
   emptyRelationCloseLabels,
   emptyRelationLabelList,

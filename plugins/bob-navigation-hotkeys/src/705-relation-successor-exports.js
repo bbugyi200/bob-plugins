@@ -18,4 +18,5 @@ Object.assign(module.exports.helpers, {
   relationSuccessorLabelsSet,
   relationSuccessorLabelForInverseKey,
   relationLabelEffectForKey,
+  relationCloseMovesDependents,
 });
