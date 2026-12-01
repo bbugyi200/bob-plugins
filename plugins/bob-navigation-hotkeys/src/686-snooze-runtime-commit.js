@@ -159,7 +159,7 @@ class BobNavigationHotkeysSnoozeRuntimeMixin {
     }
     const taskRefusal = snoozeRuntimeEligibility(linkedTask);
     if (taskRefusal && resolved.kind !== "history-link" && !(resolved.kind === "snoozed-row" && taskRefusal === "blocked")) {
-      return snoozeRuntimeRefusal(taskRefusal);
+      return Object.freeze({ ...snoozeRuntimeRefusal(taskRefusal), kind: resolved.kind, task: linkedTask });
     }
     return Object.freeze({ ...resolved, task: linkedTask });
   }

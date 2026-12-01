@@ -5,4 +5,8 @@ Object.assign(module.exports.helpers, {
   projectSnoozeWakeDestination,
   buildSnoozeCardFacts,
   interpretSnoozeWakeReport,
+  snoozeBatchIdentityKey,
+  snoozeBatchTargetTitle,
+  snoozeBatchSkipEntry,
+  snoozeBatchSharedDeparture,
 });

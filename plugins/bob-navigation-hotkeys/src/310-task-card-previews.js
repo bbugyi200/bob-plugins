@@ -473,9 +473,9 @@ function planTaskCard(context = {}) {
   const cancelAvailable = Boolean(
     cancelDescription && !cancelDescription.recurring && session.valid,
   );
-  const snoozeAvailable = Boolean(session.valid && session.targetCount === 1);
+  const snoozeAvailable = Boolean(session.valid && session.targetCount >= 1);
   const snoozeUnavailableReason = session.valid
-    ? (session.targetCount === 1 ? null : "Snooze handles one task; pick a single row")
+    ? (session.targetCount >= 1 ? null : "No task targets are available")
     : taskCardAvailabilityReason(session, "snooze");
   const rows = Object.freeze([
     row({
@@ -505,7 +505,11 @@ function planTaskCard(context = {}) {
       label: "Snooze",
       enabled: snoozeAvailable,
       unavailableReason: snoozeAvailable ? null : snoozeUnavailableReason,
-      detail: snoozeAvailable ? "Snooze for later today" : snoozeUnavailableReason,
+      detail: snoozeAvailable
+        ? (session.targetCount > 1
+          ? "Snooze " + session.targetCount + " tasks for later today"
+          : "Snooze for later today")
+        : snoozeUnavailableReason,
       targetCount: session.targetCount,
       deletable: false,
     }),

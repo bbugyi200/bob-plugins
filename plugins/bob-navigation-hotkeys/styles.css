@@ -6082,6 +6082,16 @@ body.bob-tab-numbers-lit .workspace-tabs.mod-active .workspace-tab-header.is-act
   min-height: 1.2em;
 }
 
+.bob-snooze-card-target {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.bob-snooze-card-skip {
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
 .bob-snooze-card-actions {
   margin-top: 8px;
 }

@@ -29,6 +29,7 @@ const required = [
   "snoozed-header-state-renders",
   "unnamed-task-naming-cancel-is-no-write", "retime-and-unsnooze", "wake-now-runs-current-bob",
   "resnooze-replaces-struck-history-and-closed-ledger-history-stays", "closed-daily-note-uses-vault-process",
+  "counted-alt-z-snoozes-batch", "task-card-counted-z-opens-batch",
   "ordinary-and-snoozed-screenshots", "over-cap-and-forced-colors-screenshots", "hotkey-conflict-preserves-config",
 ];
 
@@ -95,6 +96,9 @@ function fixture(now = new Date()) {
     "- [*] #task Next stable task [type:: WRITE] ^next-stable",
     "- [/] #task In progress stable task [type:: WRITE] ^progress-stable",
     "- [*] #task Task Card live-link task [type:: WRITE] ^task-card-link",
+    "- [*] #task Counted one [type:: WRITE] ^counted-one",
+    "- [?] #task Counted blocked [type:: WRITE] ^counted-blocked",
+    "- [*] #task Counted two [type:: WRITE] ^counted-two",
     "- [ ] #task Unnamed eligible task [type:: WRITE]",
     "- [*] #task History task [type:: WRITE] ^history",
     "- [*] #task Closed daily task [type:: WRITE] ^closed-daily",
@@ -113,6 +117,9 @@ function fixture(now = new Date()) {
     "    - preserve this authored note",
     "  - [[jobs#^task-card-link]]",
     "    - preserve Task Card link note",
+    "  - [[jobs#^counted-one]]",
+    "  - [[jobs#^counted-blocked]]",
+    "  - [[jobs#^counted-two]]",
     "- [/] (**" + hhmm(Math.max(0, clock.minutes - 10)) + "-" + hhmm(eventEnd) + "** [t:: 25m]) — MEET",
     "  - [[#^event-suggestion]]",
     "- [x] () — WRITE",
@@ -126,7 +133,7 @@ function fixture(now = new Date()) {
   ].join("\n");
   return {
     zone, date: clock.date, year: clock.year, stamp: clock.stamp, daily,
-    nowMinutes: clock.minutes, eventStart, eventEnd, wakeAt, retimeAt, blockedAt, planCap: 1, initialOnClockLinks: 3,
+    nowMinutes: clock.minutes, eventStart, eventEnd, wakeAt, retimeAt, blockedAt, planCap: 1, initialOnClockLinks: 6,
     tasks, dailyText,
   };
 }
@@ -298,6 +305,8 @@ async function cardProbe(client) {
       hint: (one(".bob-snooze-card-hint")?.textContent || "").trim(),
       notices: Array.from(document.querySelectorAll(".notice"), (n) => (n.textContent || "").trim()),
       rows,
+      targets: Array.from(card.querySelectorAll(".bob-snooze-card-target")).map((node) => (node.textContent || "").trim()),
+      skips: Array.from(card.querySelectorAll(".bob-snooze-card-skip")).map((node) => (node.textContent || "").trim()),
       actions: Array.from(card.querySelectorAll(".bob-snooze-card-actions > *")).map((node) => ({ text: (node.textContent || "").replace(/\\s+/g, " ").trim(), disabled: node.getAttribute("aria-disabled") === "true" })),
     };
   })()`);
@@ -348,6 +357,13 @@ async function openCardFromLink(ctx, needle, notePath = ctx.fixture.daily) {
       plugin.runSnoozeCommit = async function (...args) {
         try { const result = await run.apply(this, args); window.__snoozeE2ECommit = { result }; return result; }
         catch (error) { window.__snoozeE2ECommit = { error: String(error?.stack || error) }; throw error; }
+      };
+      if (typeof plugin.runSnoozeBatchCommit === "function") {
+        const batchRun = plugin.runSnoozeBatchCommit;
+        plugin.runSnoozeBatchCommit = async function (...args) {
+          try { const result = await batchRun.apply(this, args); window.__snoozeE2ECommit = { result, batch: true }; return result; }
+          catch (error) { window.__snoozeE2ECommit = { error: String(error?.stack || error), batch: true }; throw error; }
+        };
       };
       if (typeof plugin.writeLinkPickerNoteChange === "function") {
         const write = plugin.writeLinkPickerNoteChange;
@@ -792,10 +808,90 @@ async function runNormal(ctx) {
   const afterClosedDaily = await fileText(client, f.daily);
   check("closed-daily-note-uses-vault-process", dailyClosed && processPaths.includes(f.daily) && afterClosedDaily.includes("[[jobs#^closed-daily]]"), { dailyClosed, processPaths, row: afterClosedDaily.split("\n").find((line) => line.includes("^closed-daily")) });
 
+  await runCountedBatch(ctx, check);
+
   check("ordinary-and-snoozed-screenshots", report.screenshots.some((s) => s.name === "ordinary-light") && report.screenshots.some((s) => s.name === "ordinary-dark")
     && report.screenshots.some((s) => s.name === "snoozed-light") && report.screenshots.some((s) => s.name === "snoozed-dark")
     && report.screenshots.some((s) => s.name === "invalid-time-light") && report.screenshots.some((s) => s.name === "blocked-snoozed-light"), { screenshots: report.screenshots.map((s) => s.name) });
   check("over-cap-and-forced-colors-screenshots", report.screenshots.some((s) => s.name === "over-cap-footer-light") && report.screenshots.some((s) => s.name === "forced-colors-snooze-card"), { screenshots: report.screenshots.map((s) => s.name) });
+}
+
+async function runCountedBatch(ctx, check) {
+  const { client, fixture: f } = ctx;
+  await shared.openNote(client, f.daily, "live");
+  await client.evaluate(`app.vault.setConfig("vimMode", true)`);
+  await shared.waitFor(client, `Boolean(document.querySelector(".cm-editor.cm-vimMode") || document.body.classList.contains("is-vim-mode") || (app.workspace.activeLeaf?.view?.editor?.cm?.cm?.state?.vim))`, Boolean, "vim mode", 12_000);
+  await setCursor(client, f.daily, "[[jobs#^counted-one]]");
+  await press(client, "2");
+  await sleep(200);
+  await press(client, "P", 10); // Ctrl+Shift+P
+  await sleep(500);
+  await attachModalTarget(ctx, ".bob-task-card-modal");
+  try {
+    await shared.waitFor(ctx.modalClient, "document.querySelector('.bob-task-card-modal') ? 'open' : ''", Boolean, "counted Task Card", 1_500);
+  } catch (_) {
+    await client.evaluate(`app.commands.executeCommandById("bob-navigation-hotkeys:set-bullet-property")`);
+    await sleep(500);
+    await attachModalTarget(ctx, ".bob-task-card-modal");
+    await shared.waitFor(ctx.modalClient, "document.querySelector('.bob-task-card-modal') ? 'open' : ''", Boolean, "counted Task Card command fallback", 12_000);
+  }
+  await press(client, "z");
+  await sleep(300);
+  await attachModalTarget(ctx, ".bob-snooze-card-modal");
+  let card = await shared.waitFor(ctx.modalClient, "document.querySelector('.bob-snooze-card-modal') ? 'open' : ''", Boolean, "batch Snooze Card from counted Task Card z", 12_000).then(() => cardProbe(client));
+  const taskCardBatch = /Snooze 2 tasks/.test(card.title) && card.skips.some((line) => /skips Counted blocked/.test(line));
+  check("task-card-counted-z-opens-batch", card.open && taskCardBatch && card.actions.length === 0, card);
+  await press(client, "Escape");
+  await sleep(180);
+  client.cardClient = null;
+
+  const baseline = await editorText(client, f.daily);
+  if (client.cardClient) client.cardClient = null;
+  await client.evaluate(`document.querySelectorAll(".notice").forEach((node) => node.remove())`);
+  await shared.openNote(client, f.daily, "live");
+  await setCursor(client, f.daily, "[[jobs#^counted-one]]");
+  await client.evaluate(`(() => {
+    const plugin = app.plugins.plugins["bob-navigation-hotkeys"];
+    if (plugin && !plugin.__snoozeE2ECommitWrapped && typeof plugin.runSnoozeCommit === "function") {
+      const run = plugin.runSnoozeCommit;
+      plugin.runSnoozeCommit = async function (...args) {
+        try { const result = await run.apply(this, args); window.__snoozeE2ECommit = { result }; return result; }
+        catch (error) { window.__snoozeE2ECommit = { error: String(error?.stack || error) }; throw error; }
+      };
+      if (typeof plugin.runSnoozeBatchCommit === "function") {
+        const batchRun = plugin.runSnoozeBatchCommit;
+        plugin.runSnoozeBatchCommit = async function (...args) {
+          try { const result = await batchRun.apply(this, args); window.__snoozeE2ECommit = { result, batch: true }; return result; }
+          catch (error) { window.__snoozeE2ECommit = { error: String(error?.stack || error), batch: true }; throw error; }
+        };
+      }
+      plugin.__snoozeE2ECommitWrapped = true;
+    }
+  })()`);
+  await press(client, "2");
+  await sleep(200);
+  await press(client, "Z", 1);
+  await sleep(600);
+  await attachModalTarget(ctx, ".bob-snooze-card-modal");
+  await shared.waitFor(ctx.modalClient, "document.querySelector('.bob-snooze-card-modal') ? 'open' : ''", Boolean, "counted Alt+Z batch card", 12_000);
+  card = await cardProbe(client);
+  const batchLooksRight = /Snooze 2 tasks/.test(card.title) && card.skips.some((line) => /skips Counted blocked/.test(line));
+  await press(client, "Enter");
+  await sleep(800);
+  const after = await editorText(client, f.daily);
+  const pomodoros = after.split("## Pomodoros")[1]?.split("## Snoozed")[0] || "";
+  const snoozed = after.split("## Snoozed")[1] || "";
+  const movedOne = /^- \*\*\d{4}\*\* \[\[jobs#\^counted-one\]\]$/m.test(after);
+  const movedTwo = /^- \*\*\d{4}\*\* \[\[jobs#\^counted-two\]\]$/m.test(after);
+  const blockedStayed = pomodoros.includes("[[jobs#^counted-blocked]]") && !/^- \*\*\d{4}\*\* \[\[jobs#\^counted-blocked\]\]$/m.test(snoozed);
+  const eligibleLeft = !pomodoros.includes("[[jobs#^counted-one]]") && !pomodoros.includes("[[jobs#^counted-two]]");
+  check("counted-alt-z-snoozes-batch", batchLooksRight && movedOne && movedTwo && blockedStayed && eligibleLeft, {
+    card, pomodoros: pomodoros.slice(0, 400), snoozedHead: snoozed.slice(0, 400),
+  });
+  await press(client, "z", 2);
+  await shared.waitFor(client, "app.workspace.activeLeaf?.view?.editor?.getValue?.()", (value) => value === baseline, "counted batch undo restores daily note", 12_000);
+  await client.evaluate(`app.vault.setConfig("vimMode", false)`);
+  void baseline;
 }
 
 async function runConflict(ctx, executable) {
@@ -916,7 +1012,9 @@ function selfTest() {
   assert.match(f.dailyText, /preserve Task Card link note/);
   assert.match(f.tasks, /\^event-task/);
   assert.match(f.tasks, /\[\*\] #task Task Card live-link task \[type:: WRITE\] \^task-card-link/);
-  assert.deepEqual(required.length, 22);
+  assert.match(f.tasks, /\^counted-one/);
+  assert.match(f.dailyText, /\[\[jobs#\^counted-blocked\]\]/);
+  assert.deepEqual(required.length, 24);
   console.log("offline self-test complete (fixtures and required evidence only; no Obsidian or bob launched)");
 }
 

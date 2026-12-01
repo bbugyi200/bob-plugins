@@ -19,6 +19,7 @@ const SNOOZE_RUNTIME_REFUSAL_MESSAGES = Object.freeze({
   ambiguous_target: "That link matches more than one task; qualify it before snoozing",
   missing_task: "No task found at the cursor",
   multi_task: "Snooze handles one task; pick a single row",
+  counted_snoozed: "Counted snooze starts on a task or Task Link",
   event_task: "Calendar Event Tasks cannot be snoozed",
   blocked: "That task is Blocked; clear its prerequisites first",
   done: "That task is already done",
@@ -208,7 +209,10 @@ function snoozeRuntimeTaskAt(tasks, path, line) {
 
 function snoozeRuntimeAdoptTask(kind, task, extra) {
   const refusal = snoozeRuntimeEligibility(task);
-  if (refusal) return snoozeRuntimeRefusal(refusal);
+  if (refusal) {
+    const base = snoozeRuntimeRefusal(refusal);
+    return Object.freeze({ ...base, kind, task: task || null });
+  }
   const block = String((task && (task.block || task.blockId)) || "");
   if (!block) {
     return Object.freeze({
@@ -374,7 +378,9 @@ function resolveSnoozeCursorTarget(snapshot) {
       const kind = struck ? "history-link" : (wokenMatch ? "woken-link" : "live-link");
       if (linkTask && !struck) {
         const refusal = snoozeRuntimeEligibility(linkTask);
-        if (refusal) return snoozeRuntimeRefusal(refusal);
+        if (refusal) {
+          return Object.freeze({ ...snoozeRuntimeRefusal(refusal), kind, task: linkTask });
+        }
       }
       const enclosing = snoozeRuntimeEnclosingEntry(lines, cursorLine);
       return Object.freeze({

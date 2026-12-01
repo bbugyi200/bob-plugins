@@ -288,6 +288,7 @@ test("Task Card exposes snooze after Schedule with the z shortcut", () => {
   assert.ok(ids.includes("snooze"));
   const snoozeRow = minimal.rows.find((row) => row.id === "snooze");
   assert.equal(snoozeRow.action, "snooze");
+  assert.equal(snoozeRow.detail, "Snooze for later today");
   const single = planTaskCard({
     config: { properties: [] },
     content: "- [ ] #task Demo\n",
@@ -315,9 +316,19 @@ test("Task Card source projection preserves the single source line", () => {
     expectedIdentity: { route: "jobs.md", block: "task-card-link" },
   });
   assert.equal(snoozeTaskCardSource(linkCard(editor, "daily/2026-11-27.md", 4, "line", { valid: false })).refusal, "unavailable");
-  assert.equal(snoozeTaskCardSource(linkCard(editor, "daily/2026-11-27.md", 4, "line", {
-    targets: [{ line: 4, rawLine: "line" }, { line: 5, rawLine: "line 2" }],
-  })).refusal, "multi_task");
+  const batchSource = snoozeTaskCardSource(linkCard(editor, "daily/2026-11-27.md", 4, "  - [[jobs#^one]]", {
+    targets: [
+      { line: 4, rawLine: "  - [[jobs#^one]]" },
+      { line: 5, rawLine: "  - [[jobs#^two]]" },
+    ],
+    resolved: [
+      { path: "jobs.md", blockId: "one" },
+      { path: "jobs.md", blockId: "two" },
+    ],
+  }));
+  assert.equal(batchSource.ok, true);
+  assert.equal(batchSource.batch, true);
+  assert.equal(batchSource.explicitTargets.length, 2);
   assert.equal(snoozeTaskCardSource({
     editor,
     filePath: "jobs.md",
@@ -389,22 +400,73 @@ test("Task Card z keeps counted and plain definition cards on the definition pat
   });
 });
 
-test("Task Card z refuses multi-target sessions with single-task copy", async () => {
-  const sourcePath = "daily/2026-11-27.md";
-  const rawLine = "  - [[jobs#^task-card-link]]";
-  const content = "## Pomodoros\n\n- [ ] () — BUILD\n" + rawLine + "\n";
-  for (const cardOptions of [
-    { linkSession: { valid: true, targets: [{ line: 3, rawLine }, { line: 4, rawLine }], resolved: [{ path: "jobs.md", blockId: "task-card-link" }] } },
-    { taskSession: { explicit: true, targets: [{ line: 3, rawLine }, { line: 4, rawLine }] } },
-  ]) {
-    const h = taskCardSnoozeHarness({ sourcePath, content });
-    const card = { editor: h.editor, filePath: sourcePath, cursor: { line: 3, ch: 0 }, lineText: rawLine, ...cardOptions };
+test("Task Card z opens a batch card for counted and Task Link sessions", async () => {
+  await withSnoozeModalStub(async () => {
+    const sourcePath = "daily/2026-11-27.md";
+    const one = "  - [[jobs#^one]]";
+    const two = "  - [[jobs#^two]]";
+    const content = "## Pomodoros\n\n- [ ] () — BUILD\n" + one + "\n" + two + "\n";
+    const h = taskCardSnoozeHarness({
+      sourcePath,
+      content,
+      tasks: {
+        one: { displayText: "One" },
+        two: { displayText: "Two" },
+      },
+    });
+    const batches = [];
+    const original = h.plugin.getSnoozeBatchCardFacts && h.plugin.getSnoozeBatchCardFacts.bind(h.plugin);
+    h.plugin.getSnoozeBatchCardFacts = async (batch) => {
+      batches.push(batch);
+      return original ? original(batch) : { dateText: "2026-11-27", nowMinutes: 13 * 60, zone: "UTC" };
+    };
+    const card = {
+      editor: h.editor,
+      filePath: sourcePath,
+      cursor: { line: 3, ch: 0 },
+      lineText: one,
+      linkSession: {
+        valid: true,
+        targets: [{ line: 3, rawLine: one }, { line: 4, rawLine: two }],
+        resolved: [{ path: "jobs.md", blockId: "one" }, { path: "jobs.md", blockId: "two" }],
+      },
+    };
     notices.splice(0);
-    assert.equal(await h.plugin.openSnoozeCardFromTaskCard(card), false);
-    assert.match(notices.at(-1), /one task; pick a single row/);
-    assert.equal(h.resolutions.length, 0);
+    assert.equal(await h.plugin.openSnoozeCardFromTaskCard(card), true);
+    assert.equal(batches.length, 1);
+    assert.equal(batches[0].kind, "batch");
+    assert.equal(batches[0].targets.length, 2);
     assert.equal(h.editor.writes, 0);
-  }
+
+    const countedPath = "jobs.md";
+    const lineOne = "- [*] #task One ^one";
+    const lineTwo = "- [*] #task Two ^two";
+    const counted = taskCardSnoozeHarness({
+      sourcePath: countedPath,
+      content: lineOne + "\n" + lineTwo + "\n",
+      tasks: { one: { displayText: "One" }, two: { displayText: "Two" } },
+    });
+    const countedBatches = [];
+    counted.plugin.getSnoozeBatchCardFacts = async (batch) => {
+      countedBatches.push(batch);
+      return { dateText: "2026-11-27", nowMinutes: 13 * 60, zone: "UTC" };
+    };
+    const countedCard = {
+      editor: counted.editor,
+      filePath: countedPath,
+      cursor: { line: 0, ch: 0 },
+      lineText: lineOne,
+      taskSession: {
+        explicit: true,
+        targets: [{ line: 0, rawLine: lineOne }, { line: 1, rawLine: lineTwo }],
+      },
+    };
+    assert.equal(await counted.plugin.openSnoozeCardFromTaskCard(countedCard), true);
+    assert.equal(countedBatches.length, 1);
+    assert.equal(countedBatches[0].kind, "batch");
+    assert.equal(countedBatches[0].targets.length, 2);
+    assert.equal(counted.editor.writes, 0);
+  });
 });
 
 test("Task Card z refuses stale source, active view, and resolved identity without writes", async () => {

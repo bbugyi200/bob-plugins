@@ -169,26 +169,76 @@ function buildSnoozeCardFooter(input) {
   return parts.join(" · ");
 }
 
+function snoozeCardForecastIdentityCounted(identity, identities) {
+  const value = identity && typeof identity === "object" ? identity : {};
+  const blockId = String(value.block || value.blockId || "");
+  const normalize = (item) => String(item || "").replace(/\\/g, "/").replace(/\.md$/i, "").replace(/^\/+/, "");
+  const expectedTargets = new Set([value.route, value.path, ...(Array.isArray(value.targets) ? value.targets : [])].map(normalize).filter(Boolean));
+  if (blockId === "" || !Array.isArray(identities)) return false;
+  return identities.some((link) =>
+    link && String(link.blockId || link.block || "") === blockId && expectedTargets.has(normalize(link.target || link.path)),
+  );
+}
+
 // Forecast TODAY from the pure planner's daily postimage. `identities` must
 // be the budget's canonical, on-clock identities; callers omit the `after`
 // segment when either that set or effective clock classification is unknown.
+// A batch passes `targets: [{identity, onClock}, ...]`; a single card keeps
+// `identity` plus a boolean `onClock`. Any unknown clock omits `after`.
 function snoozeCardForecastCounts(input) {
   const options = input && typeof input === "object" ? input : {};
   if (!Number.isInteger(options.nowCount) || !Number.isInteger(options.cap)) return null;
   const result = { nowCount: options.nowCount, nowCap: options.cap, overCap: false };
-  if (!Array.isArray(options.identities) || typeof options.onClock !== "boolean") return result;
-  const identity = options.identity && typeof options.identity === "object" ? options.identity : {};
-  const blockId = String(identity.block || identity.blockId || "");
-  const normalize = (value) => String(value || "").replace(/\\/g, "/").replace(/\.md$/i, "").replace(/^\/+/, "");
-  const expectedTargets = new Set([identity.route, identity.path, ...(Array.isArray(identity.targets) ? identity.targets : [])].map(normalize).filter(Boolean));
-  const counted = blockId !== "" && options.identities.some((link) =>
-    link && String(link.blockId || link.block || "") === blockId && expectedTargets.has(normalize(link.target || link.path)),
-  );
-  const afterCount = options.nowCount + (options.onClock && !counted ? 1 : 0);
+  const forecastTargets = Array.isArray(options.targets) && options.targets.length > 0
+    ? options.targets
+    : (options.identity ? [{ identity: options.identity, onClock: options.onClock }] : null);
+  if (!Array.isArray(options.identities) || !forecastTargets) return result;
+  if (forecastTargets.some((item) => !item || typeof item.onClock !== "boolean")) return result;
+  let extra = 0;
+  for (const item of forecastTargets) {
+    const counted = snoozeCardForecastIdentityCounted(item.identity, options.identities);
+    if (item.onClock && !counted) extra += 1;
+  }
+  const afterCount = options.nowCount + extra;
   result.afterCount = afterCount;
   result.afterCap = options.cap;
   result.overCap = afterCount > options.cap;
   return result;
+}
+
+function snoozeCardBatchTitle(count) {
+  const n = Math.max(0, Math.floor(Number(count) || 0));
+  return "⏰ Snooze " + n + " tasks";
+}
+
+function snoozeCardBatchAriaLabel(count) {
+  const n = Math.max(0, Math.floor(Number(count) || 0));
+  return "Snooze " + n + " tasks";
+}
+
+function snoozeCardBatchListCopy(titles, limit) {
+  const list = Array.isArray(titles) ? titles.map((item) => String(item || "").trim()).filter(Boolean) : [];
+  const cap = Number.isInteger(limit) && limit > 0 ? limit : 5;
+  const shown = list.slice(0, cap);
+  const extra = list.length - shown.length;
+  if (extra > 0) shown.push("+" + extra + " more");
+  return Object.freeze(shown.slice());
+}
+
+function snoozeCardSkippedLine(title, reason) {
+  const name = String(title == null ? "task" : title).trim() || "task";
+  const detail = String(reason == null ? "" : reason).trim() || "unavailable";
+  return "skips " + name + " · " + detail;
+}
+
+function snoozeCardBatchSuccessNotice(count, hhmm, skipped) {
+  const n = Math.max(0, Math.floor(Number(count) || 0));
+  const raw = String(hhmm == null ? "" : hhmm);
+  const display = raw.length === 4 ? raw.slice(0, 2) + ":" + raw.slice(2) : raw;
+  let text = "⏰ Snoozed " + n + " tasks until " + display;
+  const skip = Math.max(0, Math.floor(Number(skipped) || 0));
+  if (skip > 0) text += " · skipped " + skip;
+  return text;
 }
 
 // Snoozed-mode header: `Snoozed until 15:30 · in 2h`
@@ -254,6 +304,8 @@ function snoozeCardRefusalMessage(input) {
       return "That link matches more than one task; qualify it before snoozing";
     case "multi_task":
       return "Snooze handles one task; pick a single row";
+    case "counted_snoozed":
+      return "Counted snooze starts on a task or Task Link";
     case "missing_task":
       return "No task found at the cursor";
     case "no_pomodoros":
@@ -323,6 +375,11 @@ Object.assign(module.exports.helpers, {
   snoozeCardInText,
   buildSnoozeCardFooter,
   snoozeCardForecastCounts,
+  snoozeCardBatchTitle,
+  snoozeCardBatchAriaLabel,
+  snoozeCardBatchListCopy,
+  snoozeCardSkippedLine,
+  snoozeCardBatchSuccessNotice,
   buildSnoozeCardSnoozedHeader,
   snoozeCardInputMessage,
   snoozeCardRefusalMessage,

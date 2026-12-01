@@ -197,7 +197,8 @@ function registerSnoozeAltZFallback(plugin, commandId, conflicts) {
       event.preventDefault();
       event.stopImmediatePropagation();
       plugin.snoozeAltZFallbackDispatches = (Number(plugin.snoozeAltZFallbackDispatches) || 0) + 1;
-      void openSnoozeCardCommon(plugin, editor, view, null);
+      const additionalCount = withPendingSnoozeCount(editor, view, plugin);
+      void openSnoozeCardCommon(plugin, editor, view, null, { additionalCount });
     } catch (_) {}
   };
   try {
@@ -257,6 +258,15 @@ if (typeof BulletPropertyPickerModal !== "undefined" && dispatchTaskCardIntentBe
 // Alt+Z entry shared by the command and the Task Card row. Feature-detects
 // compatible providers and exposes a meaningful refusal instead of
 // half-working controls.
+function snoozeTaskCardLinkIdentity(resolvedTarget) {
+  if (!resolvedTarget || typeof resolvedTarget !== "object") return null;
+  const identity = {
+    route: snoozeRuntimeNormalizePath(resolvedTarget.path || resolvedTarget.route),
+    block: String(resolvedTarget.blockId || resolvedTarget.block || ""),
+  };
+  return identity.route && identity.block ? Object.freeze(identity) : null;
+}
+
 function snoozeTaskCardSource(taskCard) {
   const unavailable = () => snoozeRuntimeRefusal("unavailable");
   if (!taskCard || typeof taskCard !== "object") return unavailable();
@@ -267,43 +277,83 @@ function snoozeTaskCardSource(taskCard) {
   const linkSession = taskCard.linkSession;
   if (linkSession) {
     const targets = Array.isArray(linkSession.targets) ? linkSession.targets : [];
-    if (targets.length > 1) return snoozeRuntimeRefusal("multi_task");
     const resolved = Array.isArray(linkSession.resolved) ? linkSession.resolved : [];
-    if (linkSession.valid !== true || targets.length !== 1 || resolved.length !== 1) return unavailable();
-    const target = targets[0];
-    const resolvedTarget = resolved[0];
-    const identity = resolvedTarget && typeof resolvedTarget === "object"
-      ? {
-        route: snoozeRuntimeNormalizePath(resolvedTarget.path),
-        block: String(resolvedTarget.blockId || ""),
+    if (linkSession.valid !== true || targets.length === 0) return unavailable();
+    if (targets.length === 1) {
+      const target = targets[0];
+      const identity = snoozeTaskCardLinkIdentity(resolved[0]);
+      if (!target || !Number.isInteger(target.line) || typeof target.rawLine !== "string"
+        || !identity) return unavailable();
+      return Object.freeze({
+        ok: true,
+        editor,
+        sourcePath,
+        cursorLine: target.line,
+        expectedLine: target.rawLine,
+        expectedIdentity: identity,
+      });
+    }
+    if (targets.length !== resolved.length) return unavailable();
+    const explicitTargets = [];
+    for (let index = 0; index < targets.length; index += 1) {
+      const target = targets[index];
+      const identity = snoozeTaskCardLinkIdentity(resolved[index]);
+      if (!target || !Number.isInteger(target.line) || typeof target.rawLine !== "string" || !identity) {
+        return unavailable();
       }
-      : null;
-    if (!target || !Number.isInteger(target.line) || typeof target.rawLine !== "string"
-      || !identity || !identity.route || !identity.block) return unavailable();
+      explicitTargets.push(Object.freeze({
+        line: target.line,
+        rawLine: target.rawLine,
+        expectedIdentity: identity,
+      }));
+    }
     return Object.freeze({
       ok: true,
       editor,
       sourcePath,
-      cursorLine: target.line,
-      expectedLine: target.rawLine,
-      expectedIdentity: Object.freeze(identity),
+      cursorLine: explicitTargets[0].line,
+      expectedLine: explicitTargets[0].rawLine,
+      expectedIdentity: explicitTargets[0].expectedIdentity,
+      explicitTargets: Object.freeze(explicitTargets),
+      batch: true,
     });
   }
 
   const taskSession = taskCard.taskSession;
   if (taskSession && taskSession.explicit === true) {
     const targets = Array.isArray(taskSession.targets) ? taskSession.targets : [];
-    if (targets.length > 1) return snoozeRuntimeRefusal("multi_task");
-    if (targets.length !== 1) return unavailable();
-    const target = (targets[0] && targets[0].target) || targets[0];
-    if (!target || !Number.isInteger(target.line) || typeof target.rawLine !== "string") return unavailable();
+    if (targets.length === 0) return unavailable();
+    if (targets.length === 1) {
+      const target = (targets[0] && targets[0].target) || targets[0];
+      if (!target || !Number.isInteger(target.line) || typeof target.rawLine !== "string") return unavailable();
+      return Object.freeze({
+        ok: true,
+        editor,
+        sourcePath,
+        cursorLine: target.line,
+        expectedLine: target.rawLine,
+        expectedIdentity: null,
+      });
+    }
+    const explicitTargets = [];
+    for (const item of targets) {
+      const target = (item && item.target) || item;
+      if (!target || !Number.isInteger(target.line) || typeof target.rawLine !== "string") return unavailable();
+      explicitTargets.push(Object.freeze({
+        line: target.line,
+        rawLine: target.rawLine,
+        expectedIdentity: null,
+      }));
+    }
     return Object.freeze({
       ok: true,
       editor,
       sourcePath,
-      cursorLine: target.line,
-      expectedLine: target.rawLine,
+      cursorLine: explicitTargets[0].line,
+      expectedLine: explicitTargets[0].rawLine,
       expectedIdentity: null,
+      explicitTargets: Object.freeze(explicitTargets),
+      batch: true,
     });
   }
 
@@ -319,17 +369,47 @@ function snoozeTaskCardSource(taskCard) {
   });
 }
 
-function openSnoozeCardCommon(plugin, editor, view, cursorOverride) {
+function withPendingSnoozeCount(editor, view, plugin) {
+  const host = plugin || null;
+  if (!host || typeof host.isVimNormalModeEditor !== "function") return 0;
+  const vimView = view || (typeof host.getActiveMarkdownView === "function" ? host.getActiveMarkdownView() : null);
+  if (!host.isVimNormalModeEditor(editor, vimView)) return 0;
+  const cm = typeof host.resolveVimCodeMirror === "function" ? host.resolveVimCodeMirror(editor, vimView) : null;
+  const pending = typeof getPendingVimRepeat === "function" ? getPendingVimRepeat(cm) : null;
+  if (!pending || pending.explicit !== true) return 0;
+  if (typeof resetPendingVimInputState === "function") resetPendingVimInputState(cm, "counted-snooze");
+  const repeat = Math.floor(Number(pending.repeat) || 0);
+  return repeat > 0 ? repeat : 0;
+}
+
+function snoozeCardLineAt(editor, sourceContents, line) {
+  if (!Number.isInteger(line)) return null;
+  if (editor && typeof editor.getLine === "function") return editor.getLine(line);
+  return String(sourceContents || "").split(/\r\n|\r|\n/)[line];
+}
+
+function openSnoozeCardCommon(plugin, editor, view, cursorOverride, options) {
   const app = plugin && plugin.app;
+  const extra = options && typeof options === "object" ? options : {};
+  const additionalCount = Math.max(0, Math.floor(Number(extra.additionalCount) || 0));
+  if (plugin && plugin.snoozeCardDispatching === true) return Promise.resolve(false);
+  if (plugin) plugin.snoozeCardDispatching = true;
+  const finish = (value) => {
+    if (plugin) plugin.snoozeCardDispatching = false;
+    return value;
+  };
   const activeView = view || (typeof plugin.getActiveMarkdownView === "function" ? plugin.getActiveMarkdownView() : null);
   const activeEditor = editor || (activeView && activeView.editor) || null;
   if (!activeEditor || typeof activeEditor.getValue !== "function") {
     new Notice("No active markdown editor");
-    return Promise.resolve(false);
+    return Promise.resolve(finish(false));
   }
   const override = cursorOverride && typeof cursorOverride === "object" ? cursorOverride : null;
+  const explicitTargets = override && Array.isArray(override.explicitTargets) ? override.explicitTargets : null;
+  const useBatch = additionalCount > 0 || (explicitTargets && explicitTargets.length > 1);
   let cursorLine = null;
   let sourcePath = "";
+  const sourceContents = String(activeEditor.getValue() || "");
   if (override) {
     cursorLine = Number.isInteger(override.cursorLine) ? override.cursorLine : null;
     sourcePath = String(override.sourcePath || "");
@@ -338,16 +418,17 @@ function openSnoozeCardCommon(plugin, editor, view, cursorOverride) {
       currentView = typeof plugin.getActiveMarkdownView === "function" ? plugin.getActiveMarkdownView() : null;
     } catch (_) {}
     const currentPath = String(currentView && currentView.file && currentView.file.path || "");
-    const sourceContents = String(activeEditor.getValue() || "");
-    const currentLine = Number.isInteger(cursorLine)
-      ? (typeof activeEditor.getLine === "function"
-        ? activeEditor.getLine(cursorLine)
-        : sourceContents.split(/\r\n|\r|\n/)[cursorLine])
-      : null;
-    if (!currentView || currentView.editor !== activeEditor || currentPath !== sourcePath
-      || typeof override.expectedLine !== "string" || currentLine !== override.expectedLine) {
+    if (!currentView || currentView.editor !== activeEditor || currentPath !== sourcePath) {
       new Notice(SNOOZE_RUNTIME_REFUSAL_MESSAGES.stale);
-      return Promise.resolve(false);
+      return Promise.resolve(finish(false));
+    }
+    const staleTargets = explicitTargets && explicitTargets.length > 0 ? explicitTargets : [{ line: cursorLine, rawLine: override.expectedLine }];
+    for (const target of staleTargets) {
+      const currentLine = snoozeCardLineAt(activeEditor, sourceContents, target.line);
+      if (typeof target.rawLine !== "string" || currentLine !== target.rawLine) {
+        new Notice(SNOOZE_RUNTIME_REFUSAL_MESSAGES.stale);
+        return Promise.resolve(finish(false));
+      }
     }
   } else {
     try {
@@ -358,29 +439,37 @@ function openSnoozeCardCommon(plugin, editor, view, cursorOverride) {
     }
     sourcePath = (activeView && activeView.file && activeView.file.path) || "";
   }
-  const sourceContents = String(activeEditor.getValue() || "");
   const planning = typeof plugin.getSnoozePlanningAdapter === "function" ? plugin.getSnoozePlanningAdapter() : null;
   const factsProvider = typeof plugin.getSnoozeFactsProvider === "function" ? plugin.getSnoozeFactsProvider() : null;
   if (!planning || !factsProvider) {
     new Notice("Snooze is unavailable here");
-    return Promise.resolve(false);
+    return Promise.resolve(finish(false));
   }
-  return Promise.resolve()
-    .then(() => plugin.resolveSnoozeAtCursor(activeEditor, {
+  const resolve = useBatch && typeof plugin.resolveSnoozeBatchAtCursor === "function"
+    ? plugin.resolveSnoozeBatchAtCursor(activeEditor, {
+      sourcePath,
+      sourceContents,
+      cursorLine,
+      additionalCount,
+      explicitTargets,
+    })
+    : plugin.resolveSnoozeAtCursor(activeEditor, {
       sourcePath,
       sourceContents,
       cursorLine,
       explicitTargets: null,
-    }))
+    });
+  return Promise.resolve()
+    .then(() => resolve)
     .then(async (resolution) => {
-      if (override && override.expectedIdentity && resolution && resolution.ok === true) {
+      if (override && override.expectedIdentity && resolution && resolution.ok === true && resolution.kind !== "batch") {
         const identity = resolution.identity;
         const matches = identity
           && snoozeRuntimeNormalizePath(identity.route) === snoozeRuntimeNormalizePath(override.expectedIdentity.route)
           && String(identity.block || "") === String(override.expectedIdentity.block || "");
         if (!matches) {
           new Notice(SNOOZE_RUNTIME_REFUSAL_MESSAGES.stale);
-          return false;
+          return finish(false);
         }
       }
       if (!resolution || resolution.ok !== true) {
@@ -390,23 +479,43 @@ function openSnoozeCardCommon(plugin, editor, view, cursorOverride) {
         const unnamedEligibleTask = /^\s*[-*+]\s+\[([ *\/])\]\s+.*#task\b/i.test(line)
           && !/\^[A-Za-z0-9-]+\s*$/.test(line)
           && !/^\s*[-*+]\s+\[\/\]\s+#task\s+\*\*(?:\d{4}-\d{4}|all day)\*\*/i.test(line);
-        if ((resolution && resolution.refusal === "needs_naming") || (resolution && resolution.refusal === "missing_task" && unnamedEligibleTask)) {
+        if (!useBatch && ((resolution && resolution.refusal === "needs_naming") || (resolution && resolution.refusal === "missing_task" && unnamedEligibleTask))) {
           try {
             const blockIdPrompt = app && app.plugins && app.plugins.plugins && app.plugins.plugins["block-id-prompt"];
             if (blockIdPrompt && typeof blockIdPrompt.openSelectedBlockIdPrompt === "function") {
               blockIdPrompt.openSelectedBlockIdPrompt(activeEditor, activeView);
-              return false;
+              return finish(false);
             }
           } catch (_) {}
         }
         new Notice((resolution && resolution.message) || "Snooze is unavailable here");
-        return false;
+        return finish(false);
+      }
+      const reviewAnchor = plugin.reviewAnchor || null;
+      if (resolution.kind === "batch") {
+        const facts = typeof plugin.getSnoozeBatchCardFacts === "function"
+          ? await plugin.getSnoozeBatchCardFacts(resolution)
+          : null;
+        const modal = new SnoozeCardModal(app, plugin, {
+          batch: resolution,
+          resolution: resolution.targets[0],
+          facts,
+          clock: null,
+          taskTitle: String(resolution.targets.length) + " tasks",
+          reviewAnchor,
+          onReturnToTaskCard: null,
+        });
+        try {
+          modal.open();
+        } catch (_) {
+          return finish(false);
+        }
+        return finish(true);
       }
       const facts = typeof plugin.getSnoozeCardFacts === "function"
         ? await plugin.getSnoozeCardFacts(resolution)
         : null;
       const taskTitle = snoozeCardTaskTitleForResolution(resolution);
-      const reviewAnchor = plugin.reviewAnchor || null;
       const modal = new SnoozeCardModal(app, plugin, {
         resolution,
         facts,
@@ -418,19 +527,20 @@ function openSnoozeCardCommon(plugin, editor, view, cursorOverride) {
       try {
         modal.open();
       } catch (_) {
-        return false;
+        return finish(false);
       }
-      return true;
+      return finish(true);
     })
     .catch(() => {
       new Notice("Snooze is unavailable here");
-      return false;
+      return finish(false);
     });
 }
 
 if (typeof BobNavigationHotkeysSnoozeRuntimeMixin !== "undefined") {
   BobNavigationHotkeysSnoozeRuntimeMixin.prototype.openSnoozeCardAtCursor = function openSnoozeCardAtCursor(editor, view) {
-    return openSnoozeCardCommon(this, editor || null, view || null, null);
+    const additionalCount = withPendingSnoozeCount(editor || null, view || null, this);
+    return openSnoozeCardCommon(this, editor || null, view || null, null, { additionalCount });
   };
   BobNavigationHotkeysSnoozeRuntimeMixin.prototype.openSnoozeCardFromTaskCard = function openSnoozeCardFromTaskCard(taskCard) {
     const source = snoozeTaskCardSource(taskCard);
@@ -456,6 +566,9 @@ if (typeof BobNavigationHotkeysSnoozeRuntimeMixin !== "undefined") {
     for (const name of ["openSnoozeCardAtCursor", "openSnoozeCardFromTaskCard", "isSnoozeAltZKeyEvent"]) {
       BobNavigationHotkeysPlugin.prototype[name] = BobNavigationHotkeysSnoozeRuntimeMixin.prototype[name];
     }
+    BobNavigationHotkeysPlugin.prototype.withPendingSnoozeCount = function withPendingSnoozeCountOnPlugin(editor, view) {
+      return withPendingSnoozeCount(editor, view, this);
+    };
   }
 }
 
@@ -506,7 +619,8 @@ async function registerSnoozeTaskCommand(plugin) {
       name: "Snooze task for later today",
       hotkeys: [{ modifiers: ["Alt"], key: "Z" }],
       editorCallback: (editor, view) => {
-        void openSnoozeCardCommon(plugin, editor, view, null);
+        const additionalCount = withPendingSnoozeCount(editor, view, plugin);
+        void openSnoozeCardCommon(plugin, editor, view, null, { additionalCount });
       },
     });
   } catch (_) {
@@ -539,6 +653,7 @@ async function registerSnoozeTaskCommand(plugin) {
 Object.assign(module.exports.helpers, {
   snoozeCardTaskTitleForResolution,
   snoozeTaskCardSource,
+  withPendingSnoozeCount,
   openSnoozeCardCommon,
   isSnoozeAltZBinding,
   snoozeCardAltZConflict,

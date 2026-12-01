@@ -7,7 +7,8 @@ class SnoozeCardModal extends Modal {
     super(app);
     const settings = options && typeof options === "object" ? options : {};
     this.plugin = plugin || null;
-    this.resolution = settings.resolution || null;
+    this.batch = settings.batch && settings.batch.kind === "batch" ? settings.batch : null;
+    this.resolution = settings.resolution || (this.batch && Array.isArray(this.batch.targets) ? this.batch.targets[0] : null);
     this.facts = settings.facts && typeof settings.facts === "object" ? settings.facts : null;
     this.clock = settings.clock && typeof settings.clock === "object" ? settings.clock : null;
     this.taskTitle = String(settings.taskTitle || "task");
@@ -85,10 +86,14 @@ class SnoozeCardModal extends Modal {
     contentEl.empty();
     this.modalEl.addClass("bob-decay-card-modal");
     this.modalEl.addClass("bob-snooze-card-modal");
+    const batchCount = this.batch && Array.isArray(this.batch.targets) ? this.batch.targets.length : 0;
+    const ariaLabel = this.batch
+      ? (typeof snoozeCardBatchAriaLabel === "function" ? snoozeCardBatchAriaLabel(batchCount) : "Snooze " + batchCount + " tasks")
+      : "Snooze \"" + this.taskTitle + "\"";
     if (typeof this.modalEl.setAttribute === "function") {
       this.modalEl.setAttribute("role", "dialog");
       this.modalEl.setAttribute("aria-modal", "true");
-      this.modalEl.setAttribute("aria-label", "Snooze \"" + this.taskTitle + "\"");
+      this.modalEl.setAttribute("aria-label", ariaLabel);
     }
     contentEl.addClass("bob-decay-card");
     contentEl.addClass("bob-snooze-card");
@@ -100,8 +105,24 @@ class SnoozeCardModal extends Modal {
     const headerText = header.createDiv({ cls: "bob-decay-card-header-text" });
     headerText.createDiv({
       cls: "bob-decay-card-title bob-key-card-title",
-      text: "⏰ Snooze \"" + this.taskTitle + "\"",
+      text: this.batch
+        ? (typeof snoozeCardBatchTitle === "function" ? snoozeCardBatchTitle(batchCount) : "⏰ Snooze " + batchCount + " tasks")
+        : "⏰ Snooze \"" + this.taskTitle + "\"",
     });
+    if (this.batch) {
+      const titles = this.batch.targets.map((item) => snoozeBatchTargetTitle(item));
+      const listed = typeof snoozeCardBatchListCopy === "function" ? snoozeCardBatchListCopy(titles) : titles.slice(0, 5);
+      for (const line of listed) {
+        headerText.createDiv({ cls: "bob-snooze-card-target", text: line });
+      }
+      const skipped = Array.isArray(this.batch.skipped) ? this.batch.skipped : [];
+      for (const skip of skipped) {
+        const copy = typeof snoozeCardSkippedLine === "function"
+          ? snoozeCardSkippedLine(skip.title, skip.reason)
+          : "skips " + (skip.title || "task") + " · " + (skip.reason || "");
+        headerText.createDiv({ cls: "bob-snooze-card-skip", text: copy });
+      }
+    }
     const refusal = this.resolution && this.resolution.ok !== true ? this.resolution : null;
     if (refusal) {
       const detail = refusal.reason === "blocked" && this.resolution.task && this.resolution.task.blockedReason
@@ -112,7 +133,7 @@ class SnoozeCardModal extends Modal {
         text: snoozeCardRefusalMessage(detail),
       });
       this.mode = "refusal";
-    } else if (this.resolution && this.resolution.kind === "snoozed-row") {
+    } else if (!this.batch && this.resolution && this.resolution.kind === "snoozed-row") {
       this.mode = "snoozed";
       let headerTextValue = "Snoozed";
       try {
@@ -145,7 +166,7 @@ class SnoozeCardModal extends Modal {
     this.listEl = contentEl.createDiv({ cls: "bob-decay-card-rows bob-snooze-card-list", attr: { role: "listbox", "aria-label": "Snooze times" } });
     this.footerEl = contentEl.createDiv({ cls: "bob-decay-card-footer bob-key-card-footer bob-snooze-card-footer", attr: { "aria-live": "polite" } });
     this.hintEl = contentEl.createDiv({ cls: "bob-snooze-card-hint" });
-    if (this.mode === "snoozed") {
+    if (this.mode === "snoozed" && !this.batch) {
       this.actionRowsEl = contentEl.createDiv({ cls: "bob-decay-card-rows bob-snooze-card-actions" });
       this.renderSnoozedActions();
     }
@@ -196,8 +217,13 @@ class SnoozeCardModal extends Modal {
   async refreshCardFacts(authored) {
     if (this.settled) return;
     try {
-      if (this.plugin && typeof this.plugin.getSnoozeCardFacts === "function") {
-        const fresh = await this.plugin.getSnoozeCardFacts(this.resolution);
+      const loader = this.batch && this.plugin && typeof this.plugin.getSnoozeBatchCardFacts === "function"
+        ? this.plugin.getSnoozeBatchCardFacts(this.batch)
+        : (this.plugin && typeof this.plugin.getSnoozeCardFacts === "function"
+          ? this.plugin.getSnoozeCardFacts(this.resolution)
+          : null);
+      if (loader) {
+        const fresh = await loader;
         if (fresh && typeof fresh === "object") {
           this.facts = fresh;
           if (Number.isInteger(fresh.nowMinutes) && typeof fresh.dateText === "string" && typeof fresh.zone === "string") {
@@ -365,8 +391,12 @@ class SnoozeCardModal extends Modal {
       const taskFacts = this.snoozeCardTaskFacts();
       const clock = this.snoozeCardClock();
       const inText = clock ? snoozeCardInText(valid.value.minutes, clock.nowMinutes) : null;
-      const departure = this.resolution && this.resolution.sourcePomodoro ? this.resolution.sourcePomodoro : null;
-      const destination = (facts && facts.destination && facts.destination.name) || (taskFacts && (taskFacts.typeName || taskFacts.typeKey)) || null;
+      const departure = this.batch
+        ? (this.batch.departure || null)
+        : (this.resolution && this.resolution.sourcePomodoro ? this.resolution.sourcePomodoro : null);
+      const destination = this.batch
+        ? ((facts && facts.destination && facts.destination.name) || null)
+        : ((facts && facts.destination && facts.destination.name) || (taskFacts && (taskFacts.typeName || taskFacts.typeKey)) || null);
       let preview = null;
       try {
         if (facts && typeof facts.previewCounts === "function") preview = facts.previewCounts(valid.value.hhmm);
@@ -474,12 +504,19 @@ class SnoozeCardModal extends Modal {
     }
     this.confirming = true;
     try {
-      const outcome = await this.plugin.runSnoozeCommit(this.resolution, {
-        action: "add",
-        when: valid.value.hhmm,
-        clock: this.snoozeCardClock(),
-        advanceReview: this.reviewAnchor ? { anchor: this.reviewAnchor } : undefined,
-      });
+      const outcome = this.batch
+        ? await this.plugin.runSnoozeBatchCommit(this.batch, {
+          action: "add",
+          when: valid.value.hhmm,
+          clock: this.snoozeCardClock(),
+          advanceReview: this.reviewAnchor ? { anchor: this.reviewAnchor } : undefined,
+        })
+        : await this.plugin.runSnoozeCommit(this.resolution, {
+          action: "add",
+          when: valid.value.hhmm,
+          clock: this.snoozeCardClock(),
+          advanceReview: this.reviewAnchor ? { anchor: this.reviewAnchor } : undefined,
+        });
       if (!outcome || outcome.ok !== true) {
         new Notice((outcome && outcome.message) || "Snooze cannot be made here");
         this.confirming = false;
@@ -490,7 +527,14 @@ class SnoozeCardModal extends Modal {
       try {
         this.close();
       } catch (_) {}
-      new Notice("⏰ Snoozed until " + valid.value.hhmm.slice(0, 2) + ":" + valid.value.hhmm.slice(2));
+      if (this.batch) {
+        const skipped = Array.isArray(this.batch.skipped) ? this.batch.skipped.length : 0;
+        new Notice(typeof snoozeCardBatchSuccessNotice === "function"
+          ? snoozeCardBatchSuccessNotice(this.batch.targets.length, valid.value.hhmm, skipped)
+          : "⏰ Snoozed " + this.batch.targets.length + " tasks until " + valid.value.hhmm.slice(0, 2) + ":" + valid.value.hhmm.slice(2));
+      } else {
+        new Notice("⏰ Snoozed until " + valid.value.hhmm.slice(0, 2) + ":" + valid.value.hhmm.slice(2));
+      }
     } catch (error) {
       new Notice("Snooze cannot be made here");
       this.confirming = false;

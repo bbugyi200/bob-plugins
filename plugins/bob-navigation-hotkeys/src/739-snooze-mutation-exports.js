@@ -1,1 +1,5 @@
-Object.assign(module.exports.helpers, { snoozeMutationPlanner });
+Object.assign(module.exports.helpers, {
+  snoozeMutationPlanner,
+  snoozeMutationFindUniqueBlockLine,
+  snoozeMutationPlanBatch,
+});
