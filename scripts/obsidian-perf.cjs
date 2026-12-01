@@ -1065,6 +1065,41 @@ function quickSwitcherInputExpression() {
   })()`;
 }
 
+function quickSwitcherQueryMatchesExpression(query) {
+  return `(() => {
+    const dialog=document.querySelector(".prompt");
+    const input=dialog&&dialog.querySelector("input.prompt-input, input[type=search], input");
+    return Boolean(dialog&&input&&String(input.value||"")===${JSON.stringify(query)});
+  })()`;
+}
+
+function quickSwitcherDiagnosticsExpression(notePath, query) {
+  const expected = path.basename(notePath).replace(/\.md$/iu, "").normalize("NFKC");
+  return `(() => {
+    const dialog=document.querySelector(".prompt");
+    const input=dialog&&dialog.querySelector("input.prompt-input, input[type=search], input");
+    const rows=dialog?[...dialog.querySelectorAll(".suggestion-item")]:[];
+    const selected=rows.find((row)=>row.classList.contains("is-selected")||row.getAttribute("aria-selected")==="true")||null;
+    const identity=(row)=>row&&(row.getAttribute("data-path")||row.dataset&&row.dataset.path)||null;
+    const title=(row)=>String(row&&((row.querySelector(".suggestion-title")||{}).textContent)||row&&row.textContent||"").trim().normalize("NFKC");
+    const target=${JSON.stringify(notePath)};
+    const expected=${JSON.stringify(expected)};
+    const query=${JSON.stringify(query)};
+    const matches=(row)=>identity(row)===target||(!identity(row)&&Boolean(expected&&title(row).split(/\\s+/u).includes(expected)));
+    return {
+      dialog:Boolean(dialog),
+      inputFocused:Boolean(input&&document.activeElement===input),
+      inputMatches:Boolean(input&&String(input.value||"")===query),
+      inputLength:input?String(input.value||"").length:0,
+      rowCount:rows.length,
+      selectedIndex:selected?rows.indexOf(selected):-1,
+      selectedHasPath:Boolean(identity(selected)),
+      selectedMatchesTarget:Boolean(selected&&matches(selected)),
+      matchingRows:rows.filter(matches).length
+    };
+  })()`;
+}
+
 function quickSwitcherSelectionExpression() {
   return `(() => {
     const row=document.querySelector(".prompt .suggestion-item.is-selected, .prompt .suggestion-item[aria-selected=true]");
@@ -1081,12 +1116,26 @@ async function quickSwitcherGesture(client, notePath) {
   await waitFor(client, quickSwitcherInputExpression(), "quick-switcher-input");
   const query = path.basename(notePath).replace(/\.md$/iu, "");
   await typeText(client, query);
+  await waitForQuickSwitcherQuery(client, query);
   await waitForQuickSwitcherSelection(client, notePath);
   await sendKey(client, "Enter", "Enter");
   await waitFor(client, `(() => { const w=window.app&&window.app.workspace; const f=w&&w.getActiveFile&&w.getActiveFile(); return Boolean(f&&f.path===${JSON.stringify(notePath)}&&${editorFocusedExpression()}); })()`, "quick-switcher-target-and-focus");
   const after = await editorSelection(client);
   if (!after || after.path !== notePath || !after.focused) throw new Error("quick switcher did not leave the exact target focused");
   return after;
+}
+
+async function waitForQuickSwitcherQuery(client, query, timeout = GESTURE_TIMEOUT_MS) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (interrupted) throw new Error(`profile interrupted by ${interrupted}`);
+    try {
+      if (await evaluate(client, quickSwitcherQueryMatchesExpression(query), Math.min(3000, Math.max(500, deadline - Date.now())))) return;
+    } catch {}
+    await sleep(Math.min(100, Math.max(1, deadline - Date.now())));
+  }
+  const snapshot = await evaluate(client, quickSwitcherDiagnosticsExpression("", query), 3000).catch(() => null);
+  throw new Error(`quick switcher did not accept the requested query ${snapshot ? JSON.stringify(snapshot) : ""}`.trim());
 }
 
 async function waitForQuickSwitcherSelection(client, notePath, timeout = GESTURE_TIMEOUT_MS) {
@@ -1099,7 +1148,8 @@ async function waitForQuickSwitcherSelection(client, notePath, timeout = GESTURE
     } catch {}
     await sleep(Math.min(100, Math.max(1, deadline - Date.now())));
   }
-  throw new Error("quick switcher did not settle on the requested target");
+  const snapshot = await evaluate(client, quickSwitcherDiagnosticsExpression(notePath, path.basename(notePath).replace(/\.md$/iu, "")), 3000).catch(() => null);
+  throw new Error(`quick switcher did not settle on the requested target ${snapshot ? JSON.stringify(snapshot) : ""}`.trim());
 }
 
 async function clickMarker(client, marker) {
@@ -2184,7 +2234,9 @@ module.exports = {
   pickMarkdownLeaf,
   publicNoteOpenSnapshot,
   publicSelectionIdentity,
+  quickSwitcherQueryMatchesExpression,
   quickSwitcherSelectionMatches,
+  waitForQuickSwitcherQuery,
   waitForQuickSwitcherSelection,
   readInstalledObsidianVersion,
   rewriteCloseTargetDone,

@@ -505,6 +505,7 @@ test("note-open treats a markdown leaf with the target file as open and omits pa
   const quickSwitcher = source.slice(source.indexOf("async function quickSwitcherGesture("), source.indexOf("async function clickMarker("));
   assert.match(quickSwitcher, /chord\(client, "o", "KeyO", \{ ctrl: true \}\)/);
   assert.match(quickSwitcher, /await typeText\(client, query\)/);
+  assert.match(quickSwitcher, /await waitForQuickSwitcherQuery\(client, query\)/);
   assert.match(quickSwitcher, /await waitForQuickSwitcherSelection\(client, notePath\)/);
   assert.match(quickSwitcher, /quickSwitcherSelectionMatches\(notePath, selected\)/);
   assert.match(quickSwitcher, /quick-switcher-target-and-focus/u);
@@ -528,6 +529,18 @@ test("quick switcher waits past a stale selected row until the requested target 
 
   const staleClient = { evaluate: async () => wrong };
   await assert.rejects(perf.waitForQuickSwitcherSelection(staleClient, "2026/20261130.md", 50), /did not settle/u);
+});
+
+test("quick switcher waits for the typed query to reach the focused input", async () => {
+  let reads = 0;
+  const client = { evaluate: async () => ++reads > 1 };
+  await perf.waitForQuickSwitcherQuery(client, "20261201", 500);
+  assert.equal(reads, 2);
+
+  const stalled = { evaluate: async (expression) => expression.includes("return {")
+    ? { dialog: true, inputFocused: true, inputMatches: false, inputLength: 0, rowCount: 1, selectedIndex: 0, selectedHasPath: false, selectedMatchesTarget: false, matchingRows: 0 }
+    : false };
+  await assert.rejects(perf.waitForQuickSwitcherQuery(stalled, "20261201", 5), /requested query.*inputMatches.*false/u);
 });
 
 test("walk samples send three real ]s gestures and await the settled product landing", () => {
