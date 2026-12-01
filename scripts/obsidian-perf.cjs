@@ -16,7 +16,9 @@ const PLUGIN_TIMEOUT_MS = 180_000;
 const CDP_TIMEOUT_MS = 10_000;
 const SETUP_INPUT_TIMEOUT_MS = 2_000;
 const GESTURE_TIMEOUT_MS = 20_000;
-const OVERALL_TIMEOUT_MS = 90 * 60_000;
+// Live-vault sample 2026-11-30: all-enabled plus part of a second scenario took
+// 89 minutes on the 7.6k-note vault before the old 90-minute bound self-fired.
+const OVERALL_TIMEOUT_MS = 180 * 60_000;
 const IDLE_WINDOW_MS = 1_000;
 const WALK_PRESSES = 3;
 const FIXED_SENTENCE = "Bob profiler fixed sentence.";
@@ -50,7 +52,7 @@ const HELP_TEXT = [
   "",
   `Scenarios: ${support.SCENARIO_NAMES.join(", ")}`,
   "The full matrix requires 10 or more measured repetitions for percentile evidence.",
-  "The default three-scenario matrix is bounded to 90 minutes, including vault copies and startup.",
+  "The default three-scenario matrix is bounded to 180 minutes, including vault copies and startup.",
   "Node 22+ has WebSocket enabled by default. Node 20 requires --experimental-websocket.",
   "Run under an independent Xvfb display, for example: xvfb-run -a node --experimental-websocket scripts/obsidian-perf.cjs -v ~/bob -e /snap/obsidian/current/app/obsidian -o /tmp/obsidian-perf.json",
 ].join("\n");
@@ -451,7 +453,7 @@ async function selectOwnedTarget(port, expectedVault, shouldStop) {
     if (shouldStop && shouldStop()) throw new Error("Obsidian process exited before its private vault opened");
     let targets = [];
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(CDP_TIMEOUT_MS) });
       if (response.ok) targets = await response.json();
     } catch {}
     for (const target of targets.filter((entry) => entry && entry.type === "page" && entry.webSocketDebuggerUrl)) {

@@ -389,10 +389,10 @@ test("CLI options have aliases, sorted help, and the full scenario matrix is def
 });
 
 test("overall timeout covers the default three-scenario 10-run live-vault matrix", () => {
-  assert.ok(perf.OVERALL_TIMEOUT_MS >= 90 * 60_000);
+  assert.ok(perf.OVERALL_TIMEOUT_MS >= 180 * 60_000);
   assert.ok(perf.STARTUP_TIMEOUT_MS >= 300_000);
   assert.ok(perf.PLUGIN_TIMEOUT_MS >= 180_000);
-  assert.match(perf.HELP_TEXT, /bounded to 90 minutes/u);
+  assert.match(perf.HELP_TEXT, /bounded to 180 minutes/u);
 });
 
 test("private scratch lives under a short temp parent so Chromium's singleton socket fits", () => {

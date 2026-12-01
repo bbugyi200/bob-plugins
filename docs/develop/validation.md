@@ -125,7 +125,7 @@ count, then the measured repetitions. Shared operations across all three
 scenarios are open-today, type, switch-note, and save. The first two
 scenarios also measure `]s` walk and Ctrl+Enter close. Percentiles are
 nearest-rank: `sorted[ceil(p*n)-1]`, with sample count in the report.
-The default full matrix is bounded to 90 minutes.
+The default full matrix is bounded to 180 minutes.
 
 The JSON report is schema v1. It records host/OS/Node/Obsidian/Bob
 versions, plugin source SHA and build hashes, a dirty-state indicator,
