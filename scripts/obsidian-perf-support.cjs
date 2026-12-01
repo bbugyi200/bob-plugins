@@ -212,20 +212,25 @@ function copyObsidianConfig(sourceVault, targetVault, options = {}) {
   const corePlugins = readJson(path.join(sourceConfig, "core-plugins.json"), []);
   const suppressedCore = (Array.isArray(corePlugins) ? corePlugins : []).filter((id) => id === "sync");
   const safeCore = (Array.isArray(corePlugins) ? corePlugins : []).filter((id) => id !== "sync");
+  const switcherAdded = !safeCore.includes("switcher");
+  if (switcherAdded) safeCore.push("switcher");
   const suppressions = {
     corePlugins: suppressedCore,
     communityPlugins: sourceEnabled.filter((id) => AUTO_SYNC_PLUGIN_IDS.includes(id)),
     environment: ["external-network", "external-launches"],
   };
   const fixtureOverrides = {
+    corePlugins: {
+      switcher: { enabled: true, added: switcherAdded },
+    },
     hotkeys: {
       "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }],
     },
   };
   for (const name of CORE_CONFIG_FILES) {
     const sourceFile = path.join(sourceConfig, name);
-    if (!isRegularFileNoFollow(sourceFile) && name !== "hotkeys.json") continue;
-    let value = readJson(sourceFile, name === "hotkeys.json" ? {} : null);
+    if (!isRegularFileNoFollow(sourceFile) && name !== "hotkeys.json" && name !== "core-plugins.json") continue;
+    let value = readJson(sourceFile, name === "hotkeys.json" ? {} : name === "core-plugins.json" ? [] : null);
     if (name === "core-plugins.json") value = safeCore;
     if (name === "community-plugins.json") value = sourceEnabled.filter((id) => !AUTO_SYNC_PLUGIN_IDS.includes(id));
     if (name === "hotkeys.json") {

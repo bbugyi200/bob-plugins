@@ -77,14 +77,30 @@ test("Obsidian config copies only enabled plugins and rewrites source vault path
     "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }],
   });
   assert.deepEqual(result.fixtureOverrides, {
+    corePlugins: { switcher: { enabled: true, added: true } },
     hotkeys: { "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }] },
   });
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(source, ".obsidian", "hotkeys.json"), "utf8")), sourceHotkeys);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "core-plugins.json"), "utf8")).includes("sync"), false);
+  const targetCorePlugins = JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "core-plugins.json"), "utf8"));
+  assert.equal(targetCorePlugins.includes("sync"), false);
+  assert.equal(targetCorePlugins.includes("switcher"), true);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), ["third-party"]);
   assert.equal(JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "app.json"), "utf8")).path, `${target}/notes/daily.md`);
   assert.equal(JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "plugins", "third-party", "data.json"), "utf8")).vault, `${target}/notes/daily.md`);
   assert.equal(fs.existsSync(path.join(target, ".obsidian", "plugins", "third-party", "unused.lock")), false);
+});
+
+test("Obsidian config enables the required Switcher core plugin when its config is absent", (t) => {
+  const root = temporaryDirectory();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  const target = path.join(root, "target");
+  fs.mkdirSync(path.join(source, ".obsidian"), { recursive: true });
+
+  const result = support.copyObsidianConfig(source, target);
+
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "core-plugins.json"), "utf8")), ["switcher"]);
+  assert.deepEqual(result.fixtureOverrides.corePlugins, { switcher: { enabled: true, added: true } });
 });
 
 test("managed build installation replaces runtime files and preserves per-vault plugin settings", (t) => {

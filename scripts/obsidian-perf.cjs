@@ -1077,6 +1077,11 @@ function quickSwitcherRuntimeDiagnosticsExpression() {
     let commandRegistered=null;
     let bindings=null;
     try { commandRegistered=Boolean(app&&app.commands&&app.commands.findCommand&&app.commands.findCommand("switcher:open")); } catch {}
+    let switcherPluginEnabled=null;
+    try {
+      const plugin=app&&app.internalPlugins&&app.internalPlugins.getPluginById&&app.internalPlugins.getPluginById("switcher");
+      switcherPluginEnabled=Boolean(plugin&&plugin.enabled);
+    } catch {}
     try {
       const values=app&&app.hotkeyManager&&app.hotkeyManager.getHotkeys&&app.hotkeyManager.getHotkeys("switcher:open");
       if(Array.isArray(values)) bindings=values.slice(0,6).map((item)=>({
@@ -1087,6 +1092,7 @@ function quickSwitcherRuntimeDiagnosticsExpression() {
     const hasCtrlO=Array.isArray(bindings)&&bindings.some((item)=>String(item.key||"").toLowerCase()==="o"&&Array.isArray(item.modifiers)&&(item.modifiers.includes("Ctrl")||item.modifiers.includes("Mod")));
     return {
       commandRegistered,
+      switcherPluginEnabled,
       hasCtrlO,
       bindings,
       promptPresent:Boolean(dialog),
