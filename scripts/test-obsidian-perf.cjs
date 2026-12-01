@@ -686,15 +686,19 @@ test("private scratch lives under a short temp parent so Chromium's singleton so
 });
 
 test("sandbox arguments provide a writable /dev and keep the private network namespace", () => {
-  const args = perf.sandboxArguments("/tmp/bob-obsidian-perf-root", "/tmp/source-vault", [
+  const inputs = ["/tmp/bob-obsidian-perf-root", "/tmp/source-vault", [
     { temp: "/tmp/report.json.tmp" },
     { temp: "/tmp/report.md.tmp" },
-  ], "/tmp/bob-obsidian-perf-root/home/.cargo/bin/bob", "/tmp/bob-obsidian-perf-root/xdg/runtime/Xauthority");
+  ], "/tmp/bob-obsidian-perf-root/home/.cargo/bin/bob", "/tmp/bob-obsidian-perf-root/xdg/runtime/Xauthority"];
+  const args = perf.sandboxArguments(...inputs, false);
   assert.equal(args.includes("--unshare-net"), true);
   assert.equal(args.includes("--dev"), true);
   assert.equal(args[args.indexOf("--dev") + 1], "/dev");
   assert.equal(args.includes("/dev/shm"), true);
   assert.equal(args.includes("/tmp/bob-obsidian-perf-root/xdg/runtime/Xauthority"), true);
+  assert.equal(args.includes("BOB_OBSIDIAN_PERF_KEY_DIAG"), false);
+  const diagnosticArgs = perf.sandboxArguments(...inputs, true);
+  assert.equal(diagnosticArgs[diagnosticArgs.indexOf("BOB_OBSIDIAN_PERF_KEY_DIAG") + 1], "1");
 });
 
 test("cleanup allows /tmp roots and the configured sandbox root even when TMPDIR is nested", (t) => {

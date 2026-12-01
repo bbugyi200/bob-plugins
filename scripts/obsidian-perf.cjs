@@ -324,7 +324,7 @@ function stageXauthority(root) {
   return null;
 }
 
-function sandboxArguments(root, sourceVault, outputFiles, bobBinary, xauthority) {
+function sandboxArguments(root, sourceVault, outputFiles, bobBinary, xauthority, keyDiagnostics = process.env.BOB_OBSIDIAN_PERF_KEY_DIAG === "1") {
   const home = os.homedir();
   const args = ["--die-with-parent", "--new-session", "--unshare-net", "--ro-bind", "/", "/", "--dev", "/dev", "--tmpfs", "/dev/shm", "--tmpfs", home];
   const dirs = new Set();
@@ -357,6 +357,9 @@ function sandboxArguments(root, sourceVault, outputFiles, bobBinary, xauthority)
     XAUTHORITY: xauthority || "",
   };
   for (const [key, value] of Object.entries(env)) if (value) args.push("--setenv", key, value);
+  // The opt-in diagnostic records only dispatched key names/modifiers and Vim
+  // readiness. Forward only the exact enable value into the isolated process.
+  if (keyDiagnostics === true) args.push("--setenv", "BOB_OBSIDIAN_PERF_KEY_DIAG", "1");
   args.push("--", path.join(root, "bin", "node"), ...process.execArgv, path.join(repoRoot, "scripts", "obsidian-perf.cjs"), ...process.argv.slice(2));
   return args;
 }
