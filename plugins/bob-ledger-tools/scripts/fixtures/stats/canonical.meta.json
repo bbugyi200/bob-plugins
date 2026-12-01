@@ -2,9 +2,9 @@
   "fixture_version": "stats-browser-preview-homes-4",
   "schema_version": 1,
   "source": "bob-cli tests/fixtures/stats/homes_vault",
-  "bob_cli_version": "0.4.0",
-  "bob_cli_revision": "247440cc97349c3ef658b032e281b07b936e531f",
+  "bob_cli_version": "0.6.0",
+  "bob_cli_revision": "9ce353b8073b3b7fb91bedf9d48dcb8274613b77",
   "bob_now": "2026-10-18 12:00:00",
   "requested_range": "4w",
-  "renderer_version": "1.84.0"
+  "renderer_version": "1.182.1"
 }

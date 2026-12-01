@@ -158,7 +158,7 @@ test("fact displays are selected from the exact day point, even with null headli
     assert.equal(report.metrics.find((metric) => metric.id === "worked").summary.headline, null);
     const result = helpers.dayStripModel(report, day, { localToday: report.today, fetchedAt: "2026-10-24T14:50:00" });
     assert.equal(result.state, "ready");
-    assert.deepEqual(result.facts.map((fact) => fact.id), ["worked", "reviewed", "done", "created", "review_closed"]);
+    assert.deepEqual(result.facts.map((fact) => fact.id), ["worked", "reviewed", "done", "created", "review_closed", "gaps"]);
     for (const fact of result.facts) {
       const metric = report.metrics.find((item) => item.id === fact.id);
       const point = helpers.statsChartDailyPoints(metric, report).find((item) => item.date === day);
@@ -270,7 +270,7 @@ test("skeleton carries placeholder text per fact and the same tag and class sequ
   const skeleton = helpers.dayStripModel(null, fixtures.today.day, { localToday: fixtures.today.localToday });
   assert.deepEqual(
     skeleton.facts.map((fact) => [fact.id, fact.display]),
-    [["worked", "0h 00m"], ["reviewed", "00"], ["done", "00"], ["created", "00"], ["review_closed", "not yet"]],
+    [["worked", "0h 00m"], ["reviewed", "00"], ["done", "00"], ["created", "00"], ["review_closed", "not yet"], ["gaps", "0h 00m"]],
   );
   const skeletonRoot = paint(skeleton).root;
   const readyRoot = paint(ready).root;
@@ -297,8 +297,10 @@ test("skeleton carries placeholder text per fact and the same tag and class sequ
   const refPart = (classes) => (classes || "").split(/\s+/).some((name) =>
     name === "bob-day-strip-ref-word" || name === "bob-day-strip-ref-num" ||
     name === "bob-day-strip-ref-mark");
+  const ribbonPart = (classes) => (classes || "").split(/\s+/).some((name) =>
+    name === "bob-day-strip-ribbon" || name.startsWith("bob-day-strip-ribbon-"));
   const shape = (root) => findAll(root, () => true)
-    .filter((node) => !legendPart(node.getAttribute("class")) && !markPart(node.getAttribute("class")) && !refPart(node.getAttribute("class")))
+    .filter((node) => !legendPart(node.getAttribute("class")) && !markPart(node.getAttribute("class")) && !refPart(node.getAttribute("class")) && !ribbonPart(node.getAttribute("class")))
     .map((node) => node.tagName + "|" + normalize(node.getAttribute("class")));
   assert.deepEqual(shape(skeletonRoot), shape(readyRoot));
 });

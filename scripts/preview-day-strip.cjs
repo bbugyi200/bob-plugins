@@ -16,6 +16,11 @@ const DAY_STRIP_HEIGHT_WRAPPED = 198;
 // Single-lane budgets at a 16 px base, measured plus 2 px.
 const DAY_STRIP_HEIGHT_ONE_LANE_ONE_LINE = 100;
 const DAY_STRIP_HEIGHT_ONE_LANE_WRAPPED = 166;
+// Explicit ribbon and hint lines: added to the strip budget only when
+// they paint, measured with the theme lane plus 2 px. Ribbon-off,
+// hint-less strips keep the budgets above unchanged.
+const DAY_STRIP_RIBBON_HEIGHT = 46;
+const DAY_STRIP_HINT_HEIGHT = 10;
 
 // Obsidian's app.css rules that reach plugin DOM. This commented baseline
 // is what once broke the strip: every tile was a <button>, so the 30 px
@@ -89,8 +94,16 @@ function loadFixtures() {
   const source = require(path.join(pluginRoot, "scripts/fixtures/stats/day-strip-fixtures.cjs"));
   const result = {};
   for (const [key, value] of Object.entries(source)) {
-    if (key === "createReport" || !value || typeof value !== "object" || !value.report) continue;
+    if (key === "createReport" || key === "createDaySpan" || !value || typeof value !== "object" || !value.report) continue;
     result[key] = value;
+  }
+  // Attach one internally consistent day_span per fixture so the shared
+  // ribbon paints in the matrix. Old-bob fixtures stay ribbon-less.
+  for (const [key, value] of Object.entries(result)) {
+    if (key === "areaOnly" || key === "oldBob" || !value.report || !value.day) continue;
+    const isToday = value.day === value.localToday;
+    const variant = key === "noPomodoros" ? "noSpan" : isToday ? "openGap" : "closed";
+    value.report.day_spans = [source.createDaySpan(value.day, variant, { isToday })];
   }
   const notTrackedWarning = JSON.parse(JSON.stringify(result.notTracked));
   notTrackedWarning.name = "not tracked plus a journal warning";
@@ -112,6 +125,18 @@ function loadFixtures() {
     }
   }
   result.metPast = metPast;
+  for (const [key, variant] of [["ribbonRunning", "running"], ["ribbonPartial", "partial"]]) {
+    const clone = JSON.parse(JSON.stringify(result.today));
+    clone.name = variant === "running" ? "ribbon · running session" : "ribbon · doubtful day";
+    clone.report.day_spans = [source.createDaySpan(clone.day, variant, { isToday: true })];
+    result[key] = clone;
+  }
+  // Equivalent-capabilities reference for the skeleton/old-bob geometry
+  // checks: six facts with real lanes, but no ribbon row and no hint row.
+  const bare = JSON.parse(JSON.stringify(result.today));
+  bare.name = "today without ribbon or hint · geometry reference";
+  bare.report.day_spans = [source.createDaySpan(bare.day, "closed", { isToday: false })];
+  result.todayBare = bare;
   return result;
 }
 
@@ -230,10 +255,25 @@ function checkMeasurement(item, context) {
   if (item.hasButton) failures.push(`strip contains a <button> element`);
   if (!item.relaxed) {
     if (item.factRows > 2 && item.state !== "unavailable") failures.push(`${item.factRows} fact rows (max 2)`);
-    const budget = isSingleLaneView
+    const baseBudget = isSingleLaneView
       ? (item.factRows <= 1 ? DAY_STRIP_HEIGHT_ONE_LANE_ONE_LINE : DAY_STRIP_HEIGHT_ONE_LANE_WRAPPED)
       : (item.factRows <= 1 ? DAY_STRIP_HEIGHT_ONE_LINE : DAY_STRIP_HEIGHT_WRAPPED);
+    const budget = baseBudget
+      + (item.ribbonPresent ? DAY_STRIP_RIBBON_HEIGHT : 0)
+      + (item.hintHeight > 0 ? DAY_STRIP_HINT_HEIGHT : 0);
     if (item.stripHeight > budget + 0.5) failures.push(`height ${item.stripHeight}px over the ${budget}px budget`);
+  }
+  // (y) the shared ribbon paints once above the lanes with one tab stop
+  // and bob's summary label; legend halves never overlap; labels paint
+  // only on labelled gaps and never collide. Hidden, old-bob, skeleton,
+  // and no-span strips paint no ribbon row.
+  if (item.ribbonPresent) {
+    if (item.ribbonTabStops !== 1) failures.push(`ribbon has ${item.ribbonTabStops} tab stops (want 1)`);
+    if (item.ribbonLegendOverlap > 0.5) failures.push(`ribbon legend halves overlap`);
+    if (item.ribbonLabelOverlap > 0.5) failures.push(`ribbon gap labels collide`);
+    if (item.ribbonStrayLabel > 0) failures.push(`${item.ribbonStrayLabel} unlabelled ribbon segments carry labels`);
+  } else if (!String(item.state).startsWith("skeleton") && item.state !== "unavailable" && item.state !== "old-bob" && item.state !== "area-only" && item.state !== "ribbon-hidden" && !String(item.state).startsWith("no-pomodoros") && !String(item.state).startsWith("today-bare") && item.state !== "hover" && item.state !== "focus" && item.state !== "reading") {
+    failures.push(`ribbon is absent but the day has a span`);
   }
   // (i) the strip precedes .bob-plan with a calm 6–16 px gap.
   if (item.domOrderOk === false && item.state !== "unavailable" && !String(item.state).startsWith("skeleton")) {
@@ -556,18 +596,19 @@ function matrixMarkdown(matrix, browser, revision, interactionChecks) {
     "",
     `- Renderer checkout revision: ${revision}.`,
     `- Browser: ${browser}.`,
-    "- Source: production `main.js`, `styles.css`, and synthetic presentation fixtures; no fixture is captured vault data.",
+    "- Source: production `main.js`, `styles.css`, and synthetic presentation fixtures; no fixture is captured vault data. Skeleton, old-bob, and area-only heights compare against the today-bare reference (six facts, real lanes, no ribbon, no hint).",
     "- Each strip renders above mock plan badges (TODAY / PENDING / NEXT / READY plus a ★ theme line) inside a Live Preview code-block container, with a bare `## Pomodoros` heading below; one extra Reading-view cell renders today.",
     "- An Obsidian baseline stylesheet (30 px inline-flex buttons, link colours, rendered line-height) loads before the production CSS, so a `<button>` regression fails the matrix.",
-    "- Grid: light and dark themes × 410, 540, and 700 px note columns × 24 states in both plus roots/themes for eight lanes cases plus Reading view.",
-    `- Height budgets (16 px base): both ≤${DAY_STRIP_HEIGHT_ONE_LINE} px one-line / ≤${DAY_STRIP_HEIGHT_WRAPPED} px wrapped; single-lane ≤${DAY_STRIP_HEIGHT_ONE_LANE_ONE_LINE} px one-line / ≤${DAY_STRIP_HEIGHT_ONE_LANE_WRAPPED} px wrapped. The long-labels case is relaxed: geometry is enforced, height is reported.`,
-    "- Geometry checks: (a) every strip descendant's box lies inside the strip's box (±0.5 px); (b) no two facts overlap, line 1 and line 2 never overlap, lanes never overlap, and legend items and meta never overlap; (c) values share a baseline within each wrapped line (≤1 px); (d) skeleton, today, and old-bob heights match at every width (≤0.5 px); (e) the height budget holds; (f) the today and wide-values facts fit on one line at 540 and 700; (g) the strip contains no `button` element; (h) forcing hover on a fact never shifts its box, and forcing `:focus-visible` shows an outline; (i) the strip precedes `.bob-plan` in the DOM with its bottom 6–16 px above the badges' top; (j) every lane bar spans the strip's content width (±1 px) and the last painted bar is the strip's last line box; (k) no legend label is truncated and no legend item spills past its box; (l) at every width, per legend, the visible counter equals that lane's segments minus its visible items, with screenshotDay showing all four roots at 540 and 700 px and at least three at 410 px; (m) ready cells with ≤8 non-gray root segments carry pairwise distinct bar hues and matching legend dots; theme swatches are square with a radius below half their width and match their segment background, and themeCollision adjacent coloured segments compute different backgrounds; (n) ready and stale values render at least 2× their heads; (o) every fact aria-label starts with `<label> <display>` and, when a reference is ready or short, includes bob's words, and no value holds a warning; (p) folded rows start without a hairline at 410 px while wider rows draw every hairline; (q) the no-Pomodoros bar shows its track colour; (r) every `.bob-day-strip-mark` is square within ±0.5 px, measures 0.95–1.12× its value's computed font size, lies inside its value box, and has its vertical centre within 1 px of the value box centre; (s) in ready cells the met, missed, and pending marks compute three distinct non-gray rim/ring colours, and in stale cells the mark ink computes to the muted text colour; (t) the switch anchor is identical across the three views for every switchable fixture; (u) single-lane views paint one lane row and bar with the chosen lane; (v) skeleton height equals ready height per view; (w) the switch marks are square at the legend dot size with a round roots mark, a rounded themes mark, a transparent off mark with a ring, and a 20×14 box inside the top row; (x) every fact has exactly one aria-hidden reference line; reference lines share a baseline within 0.5 px on each wrapped row; no reference clips; marks are square, inside their line, and vertically centred on the number; the line's colour contrasts at least 4.5:1 in light and dark.",
+    "- Grid: light and dark themes × 360, 410, 540, 700, and 900 px note columns × ribbon states (open gap, running, doubtful, hidden) plus the full state set in both plus roots/themes for eight lanes cases plus Reading view, plus 540 px forced-colors and reduced-motion passes.",
+    `- Height budgets (16 px base): both ≤${DAY_STRIP_HEIGHT_ONE_LINE} px one-line / ≤${DAY_STRIP_HEIGHT_WRAPPED} px wrapped; single-lane ≤${DAY_STRIP_HEIGHT_ONE_LANE_ONE_LINE} px one-line / ≤${DAY_STRIP_HEIGHT_ONE_LANE_WRAPPED} px wrapped; a painted hint adds ≤${DAY_STRIP_HINT_HEIGHT} px and the painted ribbon adds an explicit ≤${DAY_STRIP_RIBBON_HEIGHT} px (44.8 px measured with the doubtful warning row, 24.5 px otherwise). Ribbon-off, hint-less strips keep the lane budgets. The long-labels case is relaxed: geometry is enforced, height is reported.`,
+    "- Geometry checks: (a) every strip descendant's box lies inside the strip's box (±0.5 px); (b) no two facts overlap, line 1 and line 2 never overlap, lanes never overlap, and legend items and meta never overlap; (c) values share a baseline within each wrapped line (≤1 px); (d) skeleton, today, and old-bob heights match at every width (≤0.5 px); (e) the height budget holds; (f) the today and wide-values facts fit on one line at 540 and 700; (g) the strip contains no `button` element; (h) forcing hover on a fact never shifts its box, and forcing `:focus-visible` shows an outline; (i) the strip precedes `.bob-plan` in the DOM with its bottom 6–16 px above the badges' top; (j) every lane bar spans the strip's content width (±1 px) and the last painted bar is the strip's last line box; (k) no legend label is truncated and no legend item spills past its box; (l) at every width, per legend, the visible counter equals that lane's segments minus its visible items, with screenshotDay showing all four roots at 540 and 700 px and at least three at 410 px; (m) ready cells with ≤8 non-gray root segments carry pairwise distinct bar hues and matching legend dots; theme swatches are square with a radius below half their width and match their segment background, and themeCollision adjacent coloured segments compute different backgrounds; (n) ready and stale values render at least 2× their heads; (o) every fact aria-label starts with `<label> <display>` and, when a reference is ready or short, includes bob's words, and no value holds a warning; (p) folded rows start without a hairline at 410 px while wider rows draw every hairline; (q) the no-Pomodoros bar shows its track colour; (r) every `.bob-day-strip-mark` is square within ±0.5 px, measures 0.95–1.12× its value's computed font size, lies inside its value box, and has its vertical centre within 1 px of the value box centre; (s) in ready cells the met, missed, and pending marks compute three distinct non-gray rim/ring colours, and in stale cells the mark ink computes to the muted text colour; (t) the switch anchor is identical across the three views for every switchable fixture; (u) single-lane views paint one lane row and bar with the chosen lane; (v) skeleton height equals ready height per view; (w) the switch marks are square at the legend dot size with a round roots mark, a rounded themes mark, a transparent off mark with a ring, and a 20×14 box inside the top row; (x) every fact has exactly one aria-hidden reference line; reference lines share a baseline within 0.5 px on each wrapped row; no reference clips; marks are square, inside their line, and vertically centred on the number; the line's colour contrasts at least 4.5:1 in light and dark; (y) the painted ribbon sits above the lanes with one tab stop and bob's summary label, legend halves never overlap, labels paint only on labelled gaps and never collide, and hidden, old-bob, skeleton, and no-span strips paint no ribbon row; (z) forced-colors and reduced-motion render the 540 px light matrix without crashes or new geometry failures.",
     "",
     "| Width | Theme | State | View | Strip height | Budget | Fact rows | Overflow | Facts overlap | Lines overlap | Legend overlap | Value baseline spread | Skeleton delta | Button | Result | Screenshot |",
     "| ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |",
     ...measurements.map((item) => {
       const single = (item.view || "both") !== "both";
-      const budget = item.relaxed ? "—" : `${item.factRows <= 1 ? (single ? DAY_STRIP_HEIGHT_ONE_LANE_ONE_LINE : DAY_STRIP_HEIGHT_ONE_LINE) : (single ? DAY_STRIP_HEIGHT_ONE_LANE_WRAPPED : DAY_STRIP_HEIGHT_WRAPPED)}px`;
+      const base = item.factRows <= 1 ? (single ? DAY_STRIP_HEIGHT_ONE_LANE_ONE_LINE : DAY_STRIP_HEIGHT_ONE_LINE) : (single ? DAY_STRIP_HEIGHT_ONE_LANE_WRAPPED : DAY_STRIP_HEIGHT_WRAPPED);
+      const budget = item.relaxed ? "—" : `${base + (item.ribbonPresent ? DAY_STRIP_RIBBON_HEIGHT : 0) + (item.hintHeight > 0 ? DAY_STRIP_HINT_HEIGHT : 0)}px`;
       return `| ${item.width}px | ${item.theme} | ${item.state} | ${item.view || "both"} | ${item.stripHeight}px | ${budget} | ${item.factRows} | ${item.maxOverflow}px | ${item.maxFactOverlap}px | ${item.linesOverlap}px | ${item.legendOverlap}px | ${item.valueBaselineSpread}px | ${item.skeletonHeightDelta === null ? "—" : `${item.skeletonHeightDelta}px`} | ${item.hasButton ? "yes" : "no"} | ${item.result} | ${item.screenshot} |`;
     }),
     "",
@@ -575,7 +616,7 @@ function matrixMarkdown(matrix, browser, revision, interactionChecks) {
     "",
     ...interactionChecks.map((item) => `- ${item.width}px ${item.theme}: ${item.label} — ${item.result}${item.detail ? ` (${item.detail})` : ""}`),
     "",
-    "Synthetic cases: today in progress, complete past day, skeleton, stale cached frame, unavailable, no Pomodoros, not tracked with a journal warning, seven areas with `+N`, an old-bob report without `root_parent`, same-area roots get distinct hues, seven roots with `+N`, four roots that fit at 540 and 700 px, same-hue themes get shades, seven themes and unnamed, theme parts without `theme_hues`, a redefined `worked` without area parts, long labels (with a long `job_2026_apply_29` root), wide values (`10h 05m` with `▲ typical 10h 05m`), short typical history, D missing, old bob without `typical`, closed-out past day · met, forced hover, forced `:focus-visible`, and a Reading-view today cell, plus roots/themes views for today, past, screenshotDay, themeCollision, noPomodoros, noThemeHues, skeleton, and stale.",
+    "Synthetic cases: today in progress (open-gap ribbon), complete past day, skeleton, stale cached frame, unavailable, no Pomodoros, not tracked with a journal warning, seven areas with `+N`, an old-bob report without `root_parent`, same-area roots get distinct hues, seven roots with `+N`, four roots that fit at 540 and 700 px, same-hue themes get shades, seven themes and unnamed, theme parts without `theme_hues`, a redefined `worked` without area parts, long labels (with a long `job_2026_apply_29` root), wide values (`10h 05m` with `▲ typical 10h 05m`), short typical history, D missing, old bob without `typical`, closed-out past day · met, off-clock hint states, ribbon running, ribbon doubtful, ribbon hidden, today-bare geometry reference, forced hover, forced `:focus-visible`, and a Reading-view today cell, plus roots/themes views for today, today-bare, past, screenshotDay, themeCollision, noPomodoros, noThemeHues, skeleton, and stale.",
     "",
   ].join("\n");
 }
@@ -619,13 +660,19 @@ async function main() {
     const revision = spawnSync("git", ["rev-parse", "--short=12", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).stdout.trim();
     const matrix = [];
     const interactionChecks = [];
-    for (const width of [410, 540, 700]) {
+    const onlyWidths = String(process.env.DAYSTRIP_ONLY_WIDTHS || "")
+      .split(",").map((part) => Number(part.trim())).filter((n) => Number.isFinite(n) && n > 0);
+    for (const width of (onlyWidths.length ? onlyWidths : [360, 410, 540, 700, 900])) {
       for (const theme of ["light", "dark"]) {
         await client.call("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
         const result = await client.evaluate(`window.dayStripPreview.renderMatrix(${width}, ${JSON.stringify(theme)})`);
         const byState = new Map(result.measurements.map((item) => [item.state, item]));
+        // Equivalent capabilities compare: skeleton and old-bob compare
+        // against the hint-less, ribbon-less today-bare reference, which
+        // carries the same six facts and real lanes. No absent ribbon ever
+        // requires an empty ribbon row.
         const skeletonDeltaForView = (view) => {
-          const todayId = view === "both" ? "today" : `today-${view}`;
+          const todayId = view === "both" ? "today-bare" : `today-bare-${view}`;
           const skeletonId = view === "both" ? "skeleton" : `skeleton-${view}`;
           const ready = byState.get(todayId);
           const skeleton = byState.get(skeletonId);
@@ -646,14 +693,14 @@ async function main() {
               failures.push(`skeleton height differs from today by ${delta}px in ${view} view`);
             }
           }
-          if (item.state === "old-bob") {
-            const ready = byState.get("today");
+          if (item.state === "old-bob" || item.state === "area-only") {
+            const ready = byState.get("today-bare");
             const skeleton = byState.get("skeleton");
             if (ready && Math.abs(item.stripHeight - ready.stripHeight) > 0.5) {
-              failures.push(`old-bob height differs from today by ${Math.round(Math.abs(item.stripHeight - ready.stripHeight) * 10) / 10}px`);
+              failures.push(`${item.state} height differs from today-bare by ${Math.round(Math.abs(item.stripHeight - ready.stripHeight) * 10) / 10}px`);
             }
             if (skeleton && Math.abs(item.stripHeight - skeleton.stripHeight) > 0.5) {
-              failures.push(`old-bob height differs from skeleton by ${Math.round(Math.abs(item.stripHeight - skeleton.stripHeight) * 10) / 10}px`);
+              failures.push(`${item.state} height differs from skeleton by ${Math.round(Math.abs(item.stripHeight - skeleton.stripHeight) * 10) / 10}px`);
             }
           }
           return {
@@ -752,10 +799,40 @@ async function main() {
         matrix.push({ ...result, measurements, screenshot });
       }
     }
-    const report = matrixMarkdown(matrix, browserVersion.product, revision, interactionChecks);
+    // (z) forced-colors and reduced-motion render the 540 px light matrix
+    // without crashes. Contrast under forced colors belongs to the system
+    // palette, so that check is dropped there; every other check holds.
+    const emulationPasses = [];
+    for (const [modeLabel, media, dropContrast] of [
+      ["forced-colors", { forcedColors: "active" }, true],
+      ["reduced-motion", { reducedMotion: "reduce" }, false],
+    ]) {
+      await client.call("Emulation.setEmulatedMedia", media);
+      await client.call("Emulation.setDeviceMetricsOverride", { width: 540, height: 1000, deviceScaleFactor: 1, mobile: false });
+      const emulated = await client.evaluate(`window.dayStripPreview.renderMatrix(540, "light")`);
+      const modeFailures = [];
+      for (const item of emulated.measurements) {
+        let itemFailures = checkMeasurement(item, { width: 540, theme: "light" });
+        if (dropContrast) itemFailures = itemFailures.filter((failure) => !/contrast/i.test(failure));
+        if (itemFailures.length) modeFailures.push(`${item.state}: ${itemFailures.join("; ")}`);
+      }
+      const screenshot = `day-strip-540-${modeLabel}.png`;
+      await capturePage(client, path.join(args.out, screenshot));
+      emulationPasses.push({ mode: modeLabel, failures: modeFailures, screenshot });
+    }
+    await client.call("Emulation.setEmulatedMedia", {});
+    let report = matrixMarkdown(matrix, browserVersion.product, revision, interactionChecks);
+    report += [
+      "",
+      "Forced-colors and reduced-motion passes (540 px, light):",
+      "",
+      ...emulationPasses.map((pass) => `- ${pass.mode}: ${pass.failures.length ? "FAIL — " + pass.failures.join(" | ") : "pass"} (${pass.screenshot})`),
+      "",
+    ].join("\n");
     fs.writeFileSync(path.join(args.out, "matrix-report.md"), report);
     const failures = matrix.flatMap((entry) => entry.measurements.filter((item) => item.result !== "pass").map((item) => `${entry.width}px ${entry.theme} ${item.state}: ${item.failures.join("; ")}`));
     const interactionFailures = interactionChecks.filter((item) => item.result !== "pass").map((item) => `${item.width}px ${item.theme} ${item.label}: ${item.detail}`);
+    const emulationFailures = emulationPasses.flatMap((pass) => pass.failures.map((failure) => `540px light ${pass.mode} ${failure}`));
     const overflow = matrix.filter((item) => item.pageScrollWidth > item.viewportWidth);
     if (process.env.DAYSTRIP_WIDTHS) {
       for (const entry of matrix) {
@@ -766,8 +843,8 @@ async function main() {
         }
       }
     }
-    console.log(JSON.stringify({ output: args.out, html: htmlFile, chromium, browser: browserVersion.product, screenshots: matrix.map((item) => path.join(args.out, item.screenshot)), cells: matrix.reduce((sum, item) => sum + item.measurements.length, 0), failures: [...failures, ...interactionFailures], overflow: overflow.map((item) => `${item.width}px ${item.theme}`) }, null, 2));
-    const allFailures = [...failures, ...interactionFailures];
+    console.log(JSON.stringify({ output: args.out, html: htmlFile, chromium, browser: browserVersion.product, screenshots: matrix.map((item) => path.join(args.out, item.screenshot)), cells: matrix.reduce((sum, item) => sum + item.measurements.length, 0), failures: [...failures, ...interactionFailures, ...emulationFailures], overflow: overflow.map((item) => `${item.width}px ${item.theme}`) }, null, 2));
+    const allFailures = [...failures, ...interactionFailures, ...emulationFailures];
     if (allFailures.length || overflow.length) throw new Error("Preview matrix failed its geometry or no-overflow checks; inspect matrix-report.md and screenshots.");
   } finally {
     if (client) client.socket.close();

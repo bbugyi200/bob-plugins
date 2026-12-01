@@ -56639,13 +56639,14 @@ function statsWindowLanesModel(report, context) {
 // Pure model for the daily-note Day strip. Bob owns every displayed
 // value; this model only selects the requested day's points and arranges
 // their supplied labels, parts, and quality information for the painter.
-const DAY_STRIP_METRIC_IDS = ["worked", "reviewed", "done", "created", "review_closed"];
+const DAY_STRIP_METRIC_IDS = ["worked", "reviewed", "done", "created", "review_closed", "gaps"];
 const DAY_STRIP_LABELS = {
   worked: "Worked",
   reviewed: "Reviewed",
   done: "Done",
   created: "Created",
   review_closed: "Review closed",
+  gaps: "Gaps",
 };
 // Transparent-text skeleton placeholders, one per fact, so the skeleton
 // keeps the loaded strip's line boxes and wrap points.
@@ -56655,6 +56656,7 @@ const DAY_STRIP_SKELETON_DISPLAYS = {
   done: "00",
   created: "00",
   review_closed: "not yet",
+  gaps: "0h 00m",
 };
 const DAY_STRIP_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAY_STRIP_WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -57157,6 +57159,30 @@ function dayStripModel(report, day, context) {
       ? ((error && error.title) || (typeof safeContext.error === "string" ? safeContext.error : "Refresh failed")) +
         " · showing the " + (asOf || "cached") + " report"
       : "";
+    let ribbon = { present: false, daySpan: null, isToday: day === localToday };
+    try {
+      if (typeof dayRibbonBuild === "function") {
+        ribbon = dayRibbonBuild(safeReport, day, { localToday, fetchedAt: safeContext.fetchedAt }) || ribbon;
+      }
+    } catch (ribbonError) {
+      ribbon = { present: false, daySpan: null, isToday: day === localToday, reason: "error" };
+    }
+    try {
+      if (ribbon && ribbon.openHint) {
+        const gapsFact = facts.find((fact) => fact && fact.id === "gaps");
+        if (gapsFact) {
+          gapsFact.hint = {
+            kind: "open-gap",
+            display: ribbon.openHint.display,
+            minutes: ribbon.openHint.minutes,
+            fill: ribbon.openHint.fill,
+            since: ribbon.openHint.since,
+          };
+        }
+      }
+    } catch (hintError) {
+      // An open-gap hint failure never breaks the strip.
+    }
     return {
       state: "ready",
       day,
@@ -57168,6 +57194,7 @@ function dayStripModel(report, day, context) {
       mix,
       themes,
       lanes,
+      ribbon,
       ariaLabel,
       stale,
       staleTitle,
@@ -57193,6 +57220,325 @@ function dayStripModel(report, day, context) {
       stale: false,
       error: { code: "model-error", title: "bob stats failed", hint: "" },
     };
+  }
+}
+// ---- src/239-plugin-day-ribbon-model.js ----
+// Shared day-ribbon model: pure selection of bob's `day_span` block and
+// its presentation helpers. Bob owns every value; this file only selects
+// the requested day's block, decodes it defensively, and arranges supplied
+// labels, fills, and quality information for the painter. Time-to-pixel
+// projection and segment styling live in the render fragment; gap totals,
+// rankings, coverage, and typicals are never derived here.
+// Never throws into Obsidian.
+function dayRibbonMinutes(text) {
+  try {
+    const match = typeof text === "string" ? /^(\d{2}):(\d{2})$/.exec(text) : null;
+    if (!match) return null;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return null;
+    if (hours < 0 || hours > 24 || minutes < 0 || minutes > 59) return null;
+    if (hours === 24 && minutes !== 0) return null;
+    return hours * 60 + minutes;
+  } catch (error) {
+    return null;
+  }
+}
+
+// Select only `report.day_spans`' matching date with supported version 1.
+// Absent blocks, unknown versions/states, malformed optional fields, and
+// older bob degrade to null so the existing strip keeps working.
+// Never manufactures zero and never borrows another date's block.
+function dayRibbonSelectDaySpan(report, day) {
+  try {
+    if (!report || typeof report !== "object") return null;
+    if (!dayStripDateParts(day)) return null;
+    const blocks = Array.isArray(report.day_spans) ? report.day_spans : null;
+    if (!blocks) return null;
+    const block = blocks.find((candidate) =>
+      candidate && typeof candidate === "object" && candidate.date === day) || null;
+    if (!block) return null;
+    if (block.version !== 1) return null;
+    const state = typeof block.state === "string" ? block.state : "";
+    if (state !== "none" && state !== "not_started" && state !== "running" &&
+      state !== "open_gap" && state !== "closed") return null;
+    const span = block.span && typeof block.span === "object" ? block.span : null;
+    if (span) {
+      const start = dayRibbonMinutes(span.start);
+      const end = dayRibbonMinutes(span.end);
+      if (start === null || end === null) return null;
+    } else if (state === "running" || state === "open_gap" || state === "closed") {
+      return null;
+    }
+    const segments = Array.isArray(block.segments) ? block.segments : [];
+    const display = block.display && typeof block.display === "object" ? block.display : {};
+    return {
+      version: 1,
+      date: block.date,
+      state,
+      quality: typeof block.quality === "string" ? block.quality : "ok",
+      asOf: typeof block.as_of === "string" ? block.as_of : "",
+      span: span
+        ? {
+          start: span.start,
+          end: span.end,
+          minutes: typeof span.minutes === "number" && Number.isFinite(span.minutes) ? span.minutes : null,
+        }
+        : null,
+      tracked: block.tracked && typeof block.tracked === "object" ? block.tracked : null,
+      gaps: block.gaps && typeof block.gaps === "object" ? block.gaps : null,
+      coverageBp: typeof block.coverage_bp === "number" && Number.isFinite(block.coverage_bp) ? block.coverage_bp : null,
+      live: block.live && typeof block.live === "object" ? block.live : null,
+      segments,
+      display: {
+        span: typeof display.span === "string" ? display.span : "",
+        tracked: typeof display.tracked === "string" ? display.tracked : "",
+        gaps: typeof display.gaps === "string" ? display.gaps : "",
+        coverage: typeof display.coverage === "string" ? display.coverage : "",
+        open: typeof display.open === "string" ? display.open : "",
+        openHint: typeof display.open_hint === "string" ? display.open_hint : "",
+        summary: typeof display.summary === "string" ? display.summary : "",
+      },
+      warnings: Array.isArray(block.warnings) ? block.warnings : [],
+    };
+  } catch (error) {
+    return null;
+  }
+}
+
+function dayRibbonAsOfMinute(daySpan, fallbackFetchedAt) {
+  try {
+    const raw = daySpan && typeof daySpan.asOf === "string" && daySpan.asOf ? daySpan.asOf : "";
+    if (raw) {
+      const parsed = new Date(raw);
+      if (Number.isFinite(parsed.getTime())) {
+        return String(parsed.getHours()).padStart(2, "0") + ":" + String(parsed.getMinutes()).padStart(2, "0");
+      }
+    }
+    return dayStripAsOf(fallbackFetchedAt, true);
+  } catch (error) {
+    return "";
+  }
+}
+
+// Today-only `┄ +<open display> open` hint beneath GAPS. Parallel to
+// `dayStripOffClockHint`; its own keyboard stop opens Stats with D pinned
+// and `gaps` focused. Null on past days, without a live open gap, or when
+// bob reports no open display.
+function dayRibbonOpenHint(daySpan, day, localToday) {
+  try {
+    if (!daySpan || typeof daySpan !== "object") return null;
+    if (!day || !localToday || day !== localToday) return null;
+    const live = daySpan.live && typeof daySpan.live === "object" ? daySpan.live : null;
+    if (!live || live.kind !== "open_gap") return null;
+    const minutes = typeof live.minutes === "number" && Number.isFinite(live.minutes) ? live.minutes : null;
+    if (minutes === null || minutes < 0) return null;
+    const openDisplay = daySpan.display && typeof daySpan.display.open === "string"
+      ? daySpan.display.open.trim()
+      : "";
+    if (!openDisplay || openDisplay === "–") return null;
+    return {
+      display: openDisplay,
+      minutes,
+      fill: typeof live.fill === "string" && live.fill ? live.fill : "",
+      since: typeof live.since === "string" ? live.since : "",
+    };
+  } catch (error) {
+    return null;
+  }
+}
+
+function dayRibbonSegmentKind(segment) {
+  try {
+    const kind = segment && typeof segment.kind === "string" ? segment.kind : "";
+    return kind === "session" || kind === "gap" ? kind : "";
+  } catch (error) {
+    return "";
+  }
+}
+
+// Exact tooltip copy deck from the Gap Time design. Today appends the
+// `click to copy` suffix only when a fill exists. The open-gap tooltip
+// explains that it counts once the next session starts.
+function dayRibbonGapTooltip(segment, isToday) {
+  try {
+    const start = segment && typeof segment.start === "string" ? segment.start : "";
+    const end = segment && typeof segment.end === "string" ? segment.end : "";
+    const minutes = segment && typeof segment.minutes === "number" && Number.isFinite(segment.minutes)
+      ? segment.minutes
+      : null;
+    const display = minutes === null ? "" : minutes >= 60
+      ? Math.floor(minutes / 60) + "h " + String(minutes % 60).padStart(2, "0") + "m"
+      : minutes + "m";
+    let text = "Gap " + start + "–" + end + (display ? " · " + display : "");
+    const fill = segment && typeof segment.fill === "string" ? segment.fill : "";
+    if (isToday && fill) text += " · click to copy " + fill;
+    return text;
+  } catch (error) {
+    return "Gap";
+  }
+}
+
+function dayRibbonOpenTooltip(live, isToday) {
+  try {
+    const since = live && typeof live.since === "string" ? live.since : "";
+    const minutes = live && typeof live.minutes === "number" && Number.isFinite(live.minutes) ? live.minutes : null;
+    const display = minutes === null ? "" : minutes >= 60
+      ? Math.floor(minutes / 60) + "h " + String(minutes % 60).padStart(2, "0") + "m"
+      : minutes + "m";
+    let text = "Open gap since " + since + (display ? " · " + display : "") +
+      " · counts once the next session starts";
+    const fill = live && typeof live.fill === "string" ? live.fill : "";
+    if (isToday && fill) text += " · click to copy " + fill;
+    return text;
+  } catch (error) {
+    return "Open gap";
+  }
+}
+
+function dayRibbonSessionTooltip(segment, isToday) {
+  try {
+    const name = segment && typeof segment.name === "string" && segment.name ? segment.name : "Session";
+    const start = segment && typeof segment.start === "string" ? segment.start : "";
+    const end = segment && typeof segment.end === "string" ? segment.end : "";
+    const minutes = segment && typeof segment.minutes === "number" && Number.isFinite(segment.minutes)
+      ? segment.minutes
+      : null;
+    const display = minutes === null ? "" : minutes + "m";
+    const clock = segment && typeof segment.clock === "string" ? segment.clock : "worked";
+    const root = segment && typeof segment.root === "string" && segment.root ? segment.root : "";
+    const type = segment && typeof segment.type === "string" && segment.type ? segment.type : "";
+    const running = Boolean(segment && segment.running === true);
+    const label = root || type;
+    if (running) return name + " running since " + start + (display ? " · " + display + " so far" : " · so far");
+    let text = name + " " + start + "–" + end + (display ? " · " + display : "");
+    if (clock === "off-clock" || clock === "off_clock" || clock === "off") {
+      text = "◌ " + text + " off-clock" + (label ? " · " + label : "");
+    } else if (label) {
+      text += " · " + label;
+    }
+    void isToday;
+    return text;
+  } catch (error) {
+    return "Session";
+  }
+}
+
+// Build the shared ribbon model for one day. Accepted intervals and
+// displays arrive computed; only presentation (legend copy, live minute,
+// tooltips) is derived. Never throws.
+function dayRibbonBuild(report, day, context) {
+  try {
+    const safeContext = context && typeof context === "object" ? context : {};
+    const localToday = typeof safeContext.localToday === "string" ? safeContext.localToday : "";
+    const daySpan = dayRibbonSelectDaySpan(report, day);
+    if (!daySpan || !daySpan.span) {
+      return { present: false, daySpan: null, isToday: day === localToday, reason: daySpan ? "no-span" : "absent" };
+    }
+    const isToday = day === localToday && Boolean(localToday);
+    const liveMinute = isToday ? dayRibbonAsOfMinute(daySpan, safeContext.fetchedAt) : "";
+    const legendLeft = (daySpan.span.start || "") + " → " + (daySpan.span.end || "") +
+      (daySpan.display.span ? " · span " + daySpan.display.span : "");
+    let legendRight = "";
+    if (isToday) {
+      const coverage = daySpan.quality === "partial" ? "◆" : daySpan.display.coverage;
+      legendRight = [coverage ? coverage + " tracked" : "", "so far", liveMinute].filter(Boolean).join(" · ");
+    } else {
+      const coverage = daySpan.quality === "partial" ? "◆" : daySpan.display.coverage;
+      legendRight = coverage ? coverage + " tracked" : "";
+    }
+    const segments = (Array.isArray(daySpan.segments) ? daySpan.segments : []).map((segment, index) => {
+      if (!segment || typeof segment !== "object") return null;
+      const kind = dayRibbonSegmentKind(segment);
+      if (!kind) return null;
+      return {
+        index,
+        kind,
+        start: typeof segment.start === "string" ? segment.start : "",
+        end: typeof segment.end === "string" ? segment.end : "",
+        minutes: typeof segment.minutes === "number" && Number.isFinite(segment.minutes) ? segment.minutes : 0,
+        clock: typeof segment.clock === "string" ? segment.clock : (kind === "session" ? "worked" : ""),
+        name: typeof segment.name === "string" ? segment.name : "",
+        root: typeof segment.root === "string" ? segment.root : "",
+        type: typeof segment.type === "string" ? segment.type : "",
+        hue: typeof segment.hue === "string" ? segment.hue : (segment.hue === null ? null : ""),
+        line: typeof segment.line === "number" && Number.isFinite(segment.line) ? segment.line : null,
+        fill: typeof segment.fill === "string" ? segment.fill : "",
+        labelled: segment.labelled === true,
+        running: segment.running === true,
+        rank: typeof segment.rank === "number" ? segment.rank : null,
+        tooltip: kind === "gap" ? dayRibbonGapTooltip(segment, isToday) : dayRibbonSessionTooltip(segment, isToday),
+      };
+    }).filter(Boolean);
+    const openHint = dayRibbonOpenHint(daySpan, day, localToday);
+    const live = daySpan.live && typeof daySpan.live === "object" ? daySpan.live : null;
+    const openTooltip = live && (live.kind === "open_gap" || live.kind === "open") && isToday
+      ? dayRibbonOpenTooltip(live, isToday)
+      : "";
+    return {
+      present: true,
+      daySpan,
+      isToday,
+      liveMinute,
+      legendLeft,
+      legendRight,
+      summary: daySpan.display.summary || "",
+      state: daySpan.state,
+      quality: daySpan.quality,
+      segments,
+      openHint,
+      live: live
+        ? {
+          kind: typeof live.kind === "string" ? live.kind : "",
+          since: typeof live.since === "string" ? live.since : "",
+          minutes: typeof live.minutes === "number" && Number.isFinite(live.minutes) ? live.minutes : null,
+          fill: typeof live.fill === "string" ? live.fill : "",
+          line: typeof live.line === "number" && Number.isFinite(live.line) ? live.line : null,
+          tooltip: openTooltip,
+        }
+        : null,
+      coverageDisplay: daySpan.display.coverage || "",
+    };
+  } catch (error) {
+    return { present: false, daySpan: null, isToday: false, reason: "error" };
+  }
+}
+
+// Paint deduplication key: a changed gap fill, live minute, toggle, lane
+// state, or warning must repaint even when fact values are unchanged.
+// Supplied settled totals stay authoritative; the key never recomputes them.
+function dayRibbonDedupKey(ribbon, view, ribbonEnabled, liveMinuteOverride) {
+  try {
+    if (!ribbon || ribbon.present !== true || !ribbon.daySpan) {
+      return "absent:" + String(view || "") + ":" + (ribbonEnabled === false ? "off" : "on");
+    }
+    const daySpan = ribbon.daySpan;
+    const segments = Array.isArray(ribbon.segments) ? ribbon.segments : [];
+    const live = ribbon.live && typeof ribbon.live === "object" ? ribbon.live : null;
+    const warnings = Array.isArray(daySpan.warnings) ? daySpan.warnings : [];
+    const liveMinute = typeof liveMinuteOverride === "string" && liveMinuteOverride
+      ? liveMinuteOverride
+      : (ribbon.liveMinute || "");
+    return [
+      daySpan.date,
+      daySpan.state,
+      daySpan.quality,
+      daySpan.span ? daySpan.span.start + "-" + daySpan.span.end : "",
+      segments.map((segment) =>
+        [segment.kind, segment.start, segment.end, segment.clock, segment.fill || "",
+          segment.labelled ? "L" : "", segment.running ? "R" : "", segment.line === null ? "" : segment.line].join(",")).join(";"),
+      live ? [live.kind, live.since, live.minutes, live.fill || ""].join(",") : "",
+      liveMinute,
+      daySpan.display ? [daySpan.display.coverage, daySpan.display.gaps, daySpan.display.open].join(",") : "",
+      warnings.map((warning) =>
+        warning && typeof warning === "object"
+          ? [warning.code || "", warning.line === undefined ? "" : warning.line, warning.message || ""].join(",")
+          : String(warning)).join(";"),
+      String(view || ""),
+      ribbonEnabled === false ? "off" : "on",
+    ].join("|");
+  } catch (error) {
+    return "error";
   }
 }
 // ---- src/239-plugin-day-strip-theme-model.js ----
@@ -57786,6 +58132,23 @@ function dayStripRenderHint(doc, fact, model, handlers) {
     const hint = fact.hint;
     if (!hint || typeof hint.display !== "string" || !hint.display.trim()) return null;
     const day = model.day || "";
+    if (hint.kind === "open-gap") {
+      const text = "┄ +" + hint.display.trim() + " open";
+      const label = "Open gap " + hint.display.trim() + " on " + day + ", open Stats";
+      const title = "Open Stats on " + day + " gaps";
+      const node = dayStripLink(doc, "bob-day-strip-hint bob-day-strip-hint-open", label, title);
+      if (!node) return null;
+      if (node.setAttribute) {
+        node.setAttribute("data-day-strip-hint", "gaps");
+      }
+      dayStripAppend(node, statsEl(doc, "span", { class: "bob-day-strip-hint-text" }, text));
+      dayStripActivate(node, (newLeaf) => {
+        if (typeof handlers.openStats === "function") {
+          handlers.openStats({ day: model.day, metric: "gaps", panel: undefined, clock: "worked", newLeaf });
+        }
+      });
+      return node;
+    }
     const text = "◌ +" + hint.display.trim() + " off-clock";
     const label = "Off-clock " + hint.display.trim() + " on " + day + ", open Stats";
     const title = "Open Stats on " + day + " off-clock";
@@ -57801,6 +58164,61 @@ function dayStripRenderHint(doc, fact, model, handlers) {
       }
     });
     return node;
+  } catch (error) {
+    return null;
+  }
+}
+
+function dayStripRibbonEnabledFor(handlers) {
+  try {
+    if (handlers && typeof handlers.ribbonEnabled === "boolean") return handlers.ribbonEnabled;
+    if (handlers && typeof handlers.ribbonEnabled === "function") return handlers.ribbonEnabled() !== false;
+    return true;
+  } catch (error) {
+    return true;
+  }
+}
+
+function dayStripRenderRibbon(doc, model, handlers, record) {
+  try {
+    if (!model || model.state !== "ready") return null;
+    if (dayStripRibbonEnabledFor(handlers) !== true) return null;
+    const ribbon = model.ribbon && typeof model.ribbon === "object" ? model.ribbon : null;
+    if (!ribbon || ribbon.present !== true) return null;
+    if (typeof dayRibbonRenderNode !== "function") return null;
+    const view = (model.lanes && typeof model.lanes.view === "string") ? model.lanes.view : "both";
+    const liveMinute = record && typeof record.ribbonLiveMinute === "string" && record.ribbonLiveMinute
+      ? record.ribbonLiveMinute
+      : ribbon.liveMinute;
+    const ribbonHandlers = {
+      openStats: (opts) => {
+        try {
+          const safe = opts && typeof opts === "object" ? opts : {};
+          if (handlers && typeof handlers.openStats === "function") {
+            handlers.openStats({
+              day: model.day,
+              metric: typeof safe.metric === "string" ? safe.metric : "gaps",
+              panel: safe.panel,
+              clock: safe.clock || "worked",
+              newLeaf: safe.newLeaf,
+            });
+          }
+        } catch (error) {
+          // Ribbon Stats hand-off is best-effort.
+        }
+      },
+      openLedgerLine: (line) => {
+        try {
+          if (handlers && typeof handlers.openLedgerLine === "function") handlers.openLedgerLine(line);
+        } catch (error) {
+          // Ledger navigation is best-effort.
+        }
+      },
+      copyText: handlers && typeof handlers.copyText === "function" ? handlers.copyText : null,
+      copyApi: handlers && handlers.copyApi ? handlers.copyApi : null,
+      themeHueFor: handlers && typeof handlers.themeHueFor === "function" ? handlers.themeHueFor : null,
+    };
+    return dayRibbonRenderNode(doc, ribbon, view, ribbonHandlers, record, liveMinute);
   } catch (error) {
     return null;
   }
@@ -58158,6 +58576,13 @@ function paintDayStrip(el, model, handlers) {
       dayStripAppend(facts, dayStripRenderFact(doc, fact, safeModel, safeHandlers, Boolean(arriveIds[fact.id])));
     }
     dayStripAppend(el, facts);
+    try {
+      const ribbonRecord = (safeHandlers && safeHandlers.__record) || safeModel.__record || null;
+      const ribbonNode = dayStripRenderRibbon(doc, safeModel, safeHandlers, ribbonRecord);
+      if (ribbonNode) dayStripAppend(el, ribbonNode);
+    } catch (error) {
+      // A ribbon failure never breaks the strip.
+    }
     if (shown.length > 0) {
       shown.forEach((lane, index) => {
         const isFirst = index === 0;
@@ -58224,6 +58649,817 @@ function paintDayStrip(el, model, handlers) {
   } catch (error) {
     // A failed paint must not escape into Obsidian's render lifecycle.
     return el;
+  }
+}
+// ---- src/239-plugin-day-ribbon-render.js ----
+// Shared day-ribbon painter: one `day_span` per the Gap Time visual
+// language. The Period weave and the Dash day panel reuse this renderer.
+// Accepted intervals and displays arrive computed; only time-to-pixel
+// projection and supplied segment styling happen here. Never derives gaps,
+// totals, rankings, or coverage. Never throws into Obsidian.
+function dayRibbonTrackDomain(ribbon, liveMinute) {
+  try {
+    const daySpan = ribbon && ribbon.daySpan ? ribbon.daySpan : null;
+    const span = daySpan && daySpan.span ? daySpan.span : null;
+    if (!span || !span.start || !span.end) return null;
+    const start = dayRibbonMinutes(span.start);
+    let end = dayRibbonMinutes(span.end);
+    if (start === null || end === null) return null;
+    if (ribbon.isToday) {
+      const now = dayRibbonMinutes(typeof liveMinute === "string" && liveMinute ? liveMinute : ribbon.liveMinute);
+      if (now !== null && now > end) end = now;
+      const live = ribbon.live && typeof ribbon.live === "object" ? ribbon.live : null;
+      if (live && (live.kind === "running" || live.kind === "open_gap")) {
+        const since = dayRibbonMinutes(live.since);
+        if (since !== null && since < start) return { start: since, end, startText: live.since, endText: span.end };
+      }
+    }
+    if (!(end > start)) return null;
+    return { start, end, startText: span.start, endText: span.end };
+  } catch (error) {
+    return null;
+  }
+}
+
+function dayRibbonHueFor(segment, view, handlers) {
+  try {
+    if (segment && (segment.clock === "off-clock" || segment.clock === "off_clock" || segment.clock === "off")) {
+      return typeof segment.hue === "string" && segment.hue ? segment.hue : "gray";
+    }
+    if (view === "themes" || view === "types") {
+      const type = segment && typeof segment.type === "string" ? segment.type : "";
+      if (type && handlers && typeof handlers.themeHueFor === "function") {
+        try {
+          const resolved = handlers.themeHueFor(type, type);
+          const hue = resolved && typeof resolved.hue === "string" ? resolved.hue : "";
+          if (hue) return hue;
+        } catch (error) {
+          // Fall through to the supplied hue.
+        }
+      }
+      if (type && typeof statsThemeRef === "function") {
+        try {
+          const ref = statsThemeRef(null, type, null);
+          if (ref && typeof ref.hue === "string" && ref.hue && ref.gray !== true) return ref.hue;
+        } catch (error) {
+          // Fall through to the supplied hue.
+        }
+      }
+    }
+    if (segment && typeof segment.hue === "string" && segment.hue) return segment.hue;
+    return "gray";
+  } catch (error) {
+    return "gray";
+  }
+}
+
+function dayRibbonOffClock(segment) {
+  try {
+    const clock = segment && typeof segment.clock === "string" ? segment.clock : "";
+    return clock === "off-clock" || clock === "off_clock" || clock === "off";
+  } catch (error) {
+    return false;
+  }
+}
+
+function dayRibbonLabelMinutes(text) {
+  try {
+    const match = /^(\d+)h (\d+)m$/.exec(typeof text === "string" ? text : "");
+    if (match) return Number(match[1]) * 60 + Number(match[2]);
+    const short = /^(\d+)m$/.exec(typeof text === "string" ? text : "");
+    if (short) return Number(short[1]);
+    return 0;
+  } catch (error) {
+    return 0;
+  }
+}
+
+// Painted label text for a labelled gap: bob's duration display derived
+// from supplied minutes (presentation only). Hidden at paint time when the
+// segment cannot fit ~44 px at a 540 px reference width.
+function dayRibbonGapLabel(segment, domainMinutes) {
+  try {
+    if (!segment || segment.labelled !== true) return "";
+    const minutes = typeof segment.minutes === "number" ? segment.minutes : 0;
+    if (!(minutes >= 30)) return "";
+    if (domainMinutes > 0) {
+      const px = (minutes / domainMinutes) * 540;
+      if (px < 44) return "";
+    }
+    if (minutes >= 60) return Math.floor(minutes / 60) + "h " + String(minutes % 60).padStart(2, "0") + "m";
+    return minutes + "m";
+  } catch (error) {
+    return "";
+  }
+}
+
+function dayRibbonFlashCopied(doc, anchor, text) {
+  try {
+    if (!doc || typeof doc.createElement !== "function") return;
+    const node = doc.createElement("span");
+    if (!node) return;
+    if (typeof node.setAttribute === "function") node.setAttribute("class", "bob-day-strip-ribbon-flash");
+    if ("textContent" in node) node.textContent = text || "Copied ✓";
+    const parent = anchor && anchor.parentNode ? anchor.parentNode : null;
+    if (parent && typeof parent.appendChild === "function") {
+      parent.appendChild(node);
+      const remove = () => {
+        try {
+          if (node.parentNode === parent && typeof parent.removeChild === "function") parent.removeChild(node);
+          else if (typeof node.remove === "function") node.remove();
+        } catch (error) {
+          // Flash cleanup is best-effort.
+        }
+      };
+      try {
+        if (typeof window !== "undefined" && typeof window.setTimeout === "function") window.setTimeout(remove, 1600);
+        else if (typeof setTimeout === "function") setTimeout(remove, 1600);
+      } catch (error) {
+        // A stuck flash is cosmetic.
+      }
+    }
+  } catch (error) {
+    // Flash is best-effort.
+  }
+}
+
+function dayRibbonCopyText(handlers, text) {
+  try {
+    if (!text) return Promise.resolve({ ok: false, reason: "empty" });
+    if (handlers && typeof handlers.copyText === "function") {
+      try {
+        const result = handlers.copyText(text);
+        if (result && typeof result.then === "function") return result;
+        return Promise.resolve(result);
+      } catch (error) {
+        // Fall through to the API below.
+      }
+    }
+    const api = handlers && handlers.copyApi ? handlers.copyApi : null;
+    if (api && typeof api.copy === "function") {
+      try {
+        const result = api.copy(text);
+        if (result && typeof result.then === "function") return result;
+        return Promise.resolve(result);
+      } catch (error) {
+        // Fall through to the clipboard below.
+      }
+    }
+    try {
+      const nav = typeof navigator !== "undefined" ? navigator : null;
+      const clipboard = nav && nav.clipboard && typeof nav.clipboard.writeText === "function" ? nav.clipboard : null;
+      if (clipboard) return clipboard.writeText(text).then(() => ({ ok: true }), () => ({ ok: false, reason: "unavailable" }));
+    } catch (error) {
+      // Fall through to failure.
+    }
+    return Promise.resolve({ ok: false, reason: "unavailable" });
+  } catch (error) {
+    return Promise.resolve({ ok: false, reason: "copy failed" });
+  }
+}
+
+function dayRibbonSelectedIndex(record, count) {
+  try {
+    const raw = record && Number.isInteger(record.ribbonSelected) ? record.ribbonSelected : -1;
+    if (raw >= 0 && raw < count) return raw;
+    return -1;
+  } catch (error) {
+    return -1;
+  }
+}
+
+// The ribbon node: one tab stop, `role="img"`, bob's `display.summary`
+// as its accessible label. Left/Right walk segments with a moving
+// tooltip; Enter performs the supported action. Never one tab stop per
+// bead. Selection is perceivable without color (outline + visible
+// tooltip text). Never throws.
+function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute) {
+  const node = statsEl(doc, "div", { class: "bob-day-strip-ribbon" });
+  if (!node) return null;
+  try {
+    const summary = ribbon && typeof ribbon.summary === "string" && ribbon.summary ? ribbon.summary : "Day span";
+    if (node.setAttribute) {
+      node.setAttribute("role", "img");
+      node.setAttribute("tabindex", "0");
+      node.setAttribute("aria-label", summary);
+      node.setAttribute("data-day-strip-ribbon", "true");
+    }
+    const legend = statsEl(doc, "div", { class: "bob-day-strip-ribbon-legend", "aria-hidden": "true" });
+    const coverage = ribbon && ribbon.quality === "partial"
+      ? statsEl(doc, "span", { class: "bob-day-strip-ribbon-coverage bob-day-strip-ribbon-warning", title: "Doubtful day" }, "◆")
+      : null;
+    const left = statsEl(doc, "span", { class: "bob-day-strip-ribbon-legend-left" }, ribbon.legendLeft || "");
+    dayStripAppend(legend, left);
+    const rightText = ribbon.legendRight || "";
+    const right = statsEl(doc, "span", { class: "bob-day-strip-ribbon-legend-right" }, rightText);
+    if (coverage && right && typeof right.appendChild === "function") {
+      // Partial quality replaces the coverage label with the warning mark.
+      try {
+        right.textContent = "";
+      } catch (error) {
+        // Text reset is best-effort.
+      }
+      dayStripAppend(right, coverage);
+      const rest = (ribbon.legendRight || "").replace(/^[^·]*·\s*/, "");
+      if (rest) dayStripAppend(right, statsEl(doc, "span", {}, " " + rest));
+    }
+    dayStripAppend(legend, right);
+    dayStripAppend(node, legend);
+    const track = statsEl(doc, "div", { class: "bob-day-strip-ribbon-track", "aria-hidden": "true" });
+    const domain = dayRibbonTrackDomain(ribbon, liveMinute);
+    if (!domain) {
+      dayStripAppend(node, track);
+      return node;
+    }
+    const domainMinutes = domain.end - domain.start;
+    const hourTicks = [];
+    try {
+      const firstHour = Math.ceil(domain.start / 60) * 60;
+      for (let tick = firstHour; tick < domain.end; tick += 60) hourTicks.push(tick);
+    } catch (error) {
+      // Ticks are cosmetic.
+    }
+    for (const tick of hourTicks) {
+      const tickNode = statsEl(doc, "span", { class: "bob-day-strip-ribbon-tick", "aria-hidden": "true" });
+      if (tickNode && tickNode.style) {
+        tickNode.style.left = String(((tick - domain.start) / domainMinutes) * 100) + "%";
+      }
+      dayStripAppend(track, tickNode);
+    }
+    const segments = Array.isArray(ribbon.segments) ? ribbon.segments : [];
+    const selected = dayRibbonSelectedIndex(record, segments.length + (ribbon.live ? 1 : 0));
+    const tooltip = statsEl(doc, "div", { class: "bob-day-strip-ribbon-tip", "aria-hidden": "true" });
+    const showTip = (text) => {
+      try {
+        if (tooltip && "textContent" in tooltip) tooltip.textContent = text || "";
+      } catch (error) {
+        // Tooltip text is best-effort.
+      }
+    };
+    const activateIndex = (index, viaKeyboard) => {
+      try {
+        if (record) record.ribbonSelected = index;
+        const total = segments.length + (ribbon.live && ribbon.live.kind === "open_gap" ? 1 : 0);
+        const safe = index >= 0 && index < total ? index : -1;
+        const kids = track && track.children ? Array.from(track.children) : [];
+        for (const kid of kids) {
+          try {
+            if (kid && typeof kid.setAttribute === "function") {
+              const kidIndex = Number(kid.getAttribute("data-ribbon-index"));
+              if (Number.isInteger(kidIndex) && kidIndex === safe) kid.setAttribute("data-selected", "true");
+              else kid.removeAttribute("data-selected");
+            }
+          } catch (error) {
+            // Selection paint is best-effort.
+          }
+        }
+        if (safe < 0) {
+          showTip("");
+          return;
+        }
+        if (safe < segments.length) {
+          const segment = segments[safe];
+          showTip(segment.tooltip || "");
+          if (!viaKeyboard) dayRibbonActivateSegment(segment, ribbon, handlers, node, showTip);
+          return;
+        }
+        showTip(ribbon.live && ribbon.live.tooltip ? ribbon.live.tooltip : "");
+        if (!viaKeyboard) dayRibbonActivateOpenGap(ribbon, handlers, node, showTip);
+      } catch (error) {
+        // Activation is best-effort.
+      }
+    };
+    segments.forEach((segment, index) => {
+      const startMin = dayRibbonMinutes(segment.start);
+      let endMin = dayRibbonMinutes(segment.end);
+      if (startMin === null || endMin === null) return;
+      if (segment.kind === "session" && segment.running === true && ribbon.isToday) {
+        const now = dayRibbonMinutes(typeof liveMinute === "string" && liveMinute ? liveMinute : ribbon.liveMinute);
+        if (now !== null && now > startMin) endMin = Math.min(Math.max(now, startMin), domain.end);
+      }
+      const clampedStart = Math.max(startMin, domain.start);
+      const clampedEnd = Math.min(endMin, domain.end);
+      if (!(clampedEnd > clampedStart)) return;
+      const isGap = segment.kind === "gap";
+      const offClock = dayRibbonOffClock(segment);
+      const hue = dayRibbonHueFor(segment, view, handlers);
+      // Bead hues reuse the established `bob-day-strip-hue-*` lane
+      // classes, never a hash or a vault scan; unknown slots fall back
+      // to the faint default.
+      const hueClass = !isGap && typeof hue === "string" && /^[a-z]+$/.test(hue)
+        ? "bob-day-strip-hue-" + hue
+        : "";
+      const classes = ["bob-day-strip-ribbon-segment",
+        isGap ? "bob-day-strip-ribbon-gap" : "bob-day-strip-ribbon-session",
+        hueClass,
+        offClock ? "bob-day-strip-ribbon-off-clock" : "",
+        segment.running === true ? "bob-day-strip-ribbon-running" : "",
+        segment.labelled === true && isGap ? "bob-day-strip-ribbon-labelled" : "",
+      ].filter(Boolean).join(" ");
+      const part = statsEl(doc, "span", { class: classes, title: segment.tooltip || null });
+      if (part && part.setAttribute) {
+        part.setAttribute("data-ribbon-index", String(index));
+        part.setAttribute("data-ribbon-kind", segment.kind);
+        if (hueClass) part.setAttribute("data-hue", hue);
+        if (offClock) part.setAttribute("data-off-clock", "true");
+        if (segment.running === true) part.setAttribute("data-running", "true");
+        if (index === selected) part.setAttribute("data-selected", "true");
+      }
+      if (part && part.style) {
+        part.style.left = String(((clampedStart - domain.start) / domainMinutes) * 100) + "%";
+        part.style.width = String(((clampedEnd - clampedStart) / domainMinutes) * 100) + "%";
+      }
+      if (!isGap) {
+        const label = segment.labelled === true && isGap ? "" : "";
+        void label;
+      } else {
+        const labelText = dayRibbonGapLabel(segment, domainMinutes);
+        if (labelText) dayStripAppend(part, statsEl(doc, "span", { class: "bob-day-strip-ribbon-label" }, labelText));
+      }
+      if (part && typeof part.addEventListener === "function") {
+        part.addEventListener("mouseenter", () => showTip(segment.tooltip || ""));
+        part.addEventListener("mouseleave", () => {
+          const current = dayRibbonSelectedIndex(record, segments.length + (ribbon.live ? 1 : 0));
+          if (current < 0) showTip("");
+          else if (current < segments.length) showTip(segments[current].tooltip || "");
+          else showTip(ribbon.live && ribbon.live.tooltip ? ribbon.live.tooltip : "");
+        });
+        part.addEventListener("click", (event) => {
+          try {
+            if (event && event.stopPropagation) event.stopPropagation();
+          } catch (error) {
+            // Stop is best-effort.
+          }
+          activateIndex(index, false);
+        });
+      }
+      dayStripAppend(track, part);
+    });
+    if (ribbon.live && (ribbon.live.kind === "open_gap" || ribbon.live.kind === "open") && ribbon.isToday) {
+      const sinceMin = dayRibbonMinutes(ribbon.live.since);
+      const nowMin = dayRibbonMinutes(typeof liveMinute === "string" && liveMinute ? liveMinute : ribbon.liveMinute);
+      if (sinceMin !== null && nowMin !== null && nowMin > sinceMin) {
+        const thread = statsEl(doc, "span", {
+          class: "bob-day-strip-ribbon-open",
+          title: ribbon.live.tooltip || null,
+        });
+        if (thread && thread.setAttribute) {
+          thread.setAttribute("data-ribbon-index", String(segments.length));
+          thread.setAttribute("data-ribbon-kind", "open-gap");
+          if (segments.length === selected) thread.setAttribute("data-selected", "true");
+        }
+        if (thread && thread.style) {
+          thread.style.left = String((Math.max(sinceMin, domain.start) - domain.start) / domainMinutes * 100) + "%";
+          thread.style.width = String((Math.min(nowMin, domain.end) - Math.max(sinceMin, domain.start)) / domainMinutes * 100) + "%";
+        }
+        if (thread && typeof thread.addEventListener === "function") {
+          thread.addEventListener("mouseenter", () => showTip(ribbon.live.tooltip || ""));
+          thread.addEventListener("mouseleave", () => showTip(""));
+          thread.addEventListener("click", (event) => {
+            try {
+              if (event && event.stopPropagation) event.stopPropagation();
+            } catch (error) {
+              // Stop is best-effort.
+            }
+            activateIndex(segments.length, false);
+          });
+        }
+        dayStripAppend(track, thread);
+        const tickNode = statsEl(doc, "span", { class: "bob-day-strip-ribbon-now", "aria-hidden": "true" });
+        if (tickNode && tickNode.style) {
+          tickNode.style.left = String((Math.min(nowMin, domain.end) - domain.start) / domainMinutes * 100) + "%";
+        }
+        dayStripAppend(track, tickNode);
+      }
+    }
+    if (track && typeof track.addEventListener === "function") {
+      // Blank track opens Stats pinned to D with gaps focused. Segment
+      // events stop propagation so they never also open Stats.
+      track.addEventListener("click", () => {
+        try {
+          if (handlers && typeof handlers.openStats === "function") {
+            handlers.openStats({ metric: "gaps", panel: undefined, clock: "worked" });
+          }
+        } catch (error) {
+          // Blank-track navigation is best-effort.
+        }
+      });
+    }
+    dayStripAppend(node, track);
+    dayStripAppend(node, tooltip);
+    const warnings = ribbon.daySpan && Array.isArray(ribbon.daySpan.warnings) ? ribbon.daySpan.warnings : [];
+    if (ribbon.quality === "partial" && warnings.length) {
+      const first = warnings[0] || {};
+      const message = typeof first.message === "string" && first.message ? first.message : "Doubtful day";
+      const line = typeof first.line === "number" && Number.isFinite(first.line) ? first.line : null;
+      if (line !== null && handlers && typeof handlers.openLedgerLine === "function") {
+        const warnNode = dayStripLink(doc, "bob-day-strip-ribbon-warning", message, message);
+        if (warnNode) {
+          dayStripActivate(warnNode, () => handlers.openLedgerLine(line));
+          dayStripAppend(warnNode, statsEl(doc, "span", {}, "◆ " + message));
+          dayStripAppend(node, warnNode);
+        }
+      } else {
+        dayStripAppend(node, statsEl(doc, "span", { class: "bob-day-strip-ribbon-warning", title: message }, "◆ " + message));
+      }
+    }
+    if (node && typeof node.addEventListener === "function") {
+      node.addEventListener("keydown", (event) => {
+        try {
+          if (!event || (event.key !== "ArrowLeft" && event.key !== "ArrowRight" &&
+            event.key !== "Home" && event.key !== "End" &&
+            event.key !== "Enter" && event.key !== " ")) return;
+          if (event.preventDefault) event.preventDefault();
+          if (event.stopPropagation) event.stopPropagation();
+          const total = segments.length + (ribbon.live && ribbon.live.kind === "open_gap" ? 1 : 0);
+          if (total <= 0) return;
+          let current = dayRibbonSelectedIndex(record, total);
+          if (event.key === "ArrowRight") current = current < 0 ? 0 : Math.min(total - 1, current + 1);
+          else if (event.key === "ArrowLeft") current = current < 0 ? total - 1 : Math.max(0, current - 1);
+          else if (event.key === "Home") current = 0;
+          else if (event.key === "End") current = total - 1;
+          else {
+            if (current < 0) current = 0;
+            activateIndex(current, false);
+            return;
+          }
+          if (record) record.ribbonSelected = current;
+          activateIndex(current, true);
+        } catch (error) {
+          // Keyboard navigation is best-effort.
+        }
+      });
+      node.addEventListener("focus", () => {
+        try {
+          const total = segments.length + (ribbon.live && ribbon.live.kind === "open_gap" ? 1 : 0);
+          const current = dayRibbonSelectedIndex(record, total);
+          if (current >= 0 && current < segments.length) showTip(segments[current].tooltip || "");
+          else if (current >= segments.length && ribbon.live) showTip(ribbon.live.tooltip || "");
+        } catch (error) {
+          // Focus restore is best-effort.
+        }
+      });
+    }
+    return node;
+  } catch (error) {
+    return node;
+  }
+}
+
+function dayRibbonActivateSegment(segment, ribbon, handlers, anchor, showTip) {
+  try {
+    if (!segment) return;
+    if (segment.kind === "gap") {
+      const fill = typeof segment.fill === "string" ? segment.fill : "";
+      if (ribbon && ribbon.isToday && fill) {
+        dayRibbonCopyText(handlers, fill).then((result) => {
+          try {
+            if (result && result.ok === true) {
+              dayRibbonFlashCopied(anchor && anchor.ownerDocument ? anchor.ownerDocument : null, anchor, "Copied ✓");
+              if (showTip) showTip(segment.tooltip + " · copied");
+            } else if (showTip) {
+              showTip(segment.tooltip + " · copy unavailable");
+            }
+          } catch (error) {
+            // Flash is best-effort.
+          }
+        });
+      }
+      return;
+    }
+    if (segment.kind === "session" && typeof segment.line === "number" && handlers &&
+      typeof handlers.openLedgerLine === "function") {
+      handlers.openLedgerLine(segment.line);
+    }
+  } catch (error) {
+    // Activation is best-effort.
+  }
+}
+
+// Shared handler builders for the Day strip registry: ledger-line
+// navigation (with the 1-based to 0-based conversion at the navigation
+// boundary), the copy stack (bob-chips API with clipboard fallback), and
+// theme-hue resolution. Extracted so the registry fragment stays within
+// its 1000-line budget. Never throws.
+function dayStripRibbonLedgerHandlers(plugin, record) {
+  return {
+    openLedgerLine: (line) => {
+      try {
+        const target = Number(line);
+        if (!Number.isFinite(target) || target < 1) return;
+        const workspace = plugin && plugin.app && plugin.app.workspace;
+        const path = record && record.path;
+        if (!path || !workspace || typeof workspace.openLinkText !== "function") return;
+        // Bob reports 1-based ledger lines; the editor is 0-based.
+        const openResult = workspace.openLinkText(path, path, false);
+        const jump = () => {
+          try {
+            const leaf = workspace.activeLeaf ||
+              (typeof workspace.getMostRecentLeaf === "function" && workspace.getMostRecentLeaf());
+            const editor = leaf && leaf.view && leaf.view.editor;
+            const zeroBased = Math.max(0, Math.floor(target) - 1);
+            if (editor && typeof editor.setCursor === "function") {
+              editor.setCursor({ line: zeroBased, ch: 0 });
+              if (typeof editor.scrollIntoView === "function") {
+                editor.scrollIntoView({ from: { line: zeroBased, ch: 0 }, to: { line: zeroBased, ch: 0 } }, true);
+              }
+            }
+          } catch (error) {
+            // Opening the daily note is still useful if the editor cannot jump.
+          }
+        };
+        if (openResult && typeof openResult.then === "function") openResult.then(jump, () => {});
+        else if (typeof window !== "undefined" && typeof window.setTimeout === "function") window.setTimeout(jump, 0);
+        else jump();
+      } catch (error) {
+        // Ledger navigation is best-effort.
+      }
+    },
+    copyApi: (() => {
+      try {
+        const api = plugin && plugin.api;
+        if (api && api.copyChips && typeof api.copyChips.copy === "function") return api.copyChips;
+        return null;
+      } catch (error) {
+        return null;
+      }
+    })(),
+    copyText: (text) => {
+      try {
+        const api = plugin && plugin.api;
+        const copier = api && api.copyChips && typeof api.copyChips.copy === "function" ? api.copyChips : null;
+        if (copier) {
+          try {
+            const result = copier.copy(text);
+            if (result && typeof result.then === "function") return result;
+            return Promise.resolve(result);
+          } catch (error) {
+            // Fall through to the clipboard below.
+          }
+        }
+        const nav = typeof navigator !== "undefined" ? navigator : null;
+        const clipboard = nav && nav.clipboard && typeof nav.clipboard.writeText === "function" ? nav.clipboard : null;
+        if (clipboard) {
+          return clipboard.writeText(text).then(() => ({ ok: true }), () => ({ ok: false, reason: "unavailable" }));
+        }
+        return Promise.resolve({ ok: false, reason: "unavailable" });
+      } catch (error) {
+        return Promise.resolve({ ok: false, reason: "copy failed" });
+      }
+    },
+    themeHueFor: (key, name) => {
+      try {
+        if (plugin && typeof plugin.pomodoroThemeHueFor === "function") return plugin.pomodoroThemeHueFor(key, name);
+      } catch (error) {
+        // Hue resolution is best-effort.
+      }
+      return null;
+    },
+  };
+}
+
+function dayRibbonActivateOpenGap(ribbon, handlers, anchor, showTip) {
+  try {
+    const live = ribbon && ribbon.live ? ribbon.live : null;
+    const fill = live && typeof live.fill === "string" ? live.fill : "";
+    if (ribbon && ribbon.isToday && fill) {
+      dayRibbonCopyText(handlers, fill).then((result) => {
+        try {
+          if (result && result.ok === true) {
+            dayRibbonFlashCopied(anchor && anchor.ownerDocument ? anchor.ownerDocument : null, anchor, "Copied ✓");
+            if (showTip) showTip((live.tooltip || "Open gap") + " · copied");
+          } else if (showTip) {
+            showTip((live.tooltip || "Open gap") + " · copy unavailable");
+          }
+        } catch (error) {
+          // Flash is best-effort.
+        }
+      });
+    }
+  } catch (error) {
+    // Activation is best-effort.
+  }
+}
+// ---- src/239-plugin-day-ribbon-tick.js ----
+// Shared day-ribbon live clock: one 60 s timer per plugin while a
+// visible, enabled current-day ribbon has a live block. Advances only the
+// live edge, now tick, and associated live elapsed copy from bob's
+// `as_of`; supplied settled gaps/coverage/typical/summary stay
+// authoritative. Never spawns bob and never recomputes totals. Testable
+// now seam: tests set `dayRibbonNowOverride`. Never throws.
+const DAY_RIBBON_TICK_MS = 60 * 1000;
+
+class BobLedgerToolsDayRibbonMixin {
+  dayRibbonNowMinute() {
+    try {
+      if (typeof this.dayRibbonNowOverride === "string" && /^\d{2}:\d{2}$/.test(this.dayRibbonNowOverride)) {
+        return this.dayRibbonNowOverride;
+      }
+      const now = new Date();
+      if (!Number.isFinite(now.getTime())) return "";
+      return String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+    } catch (error) {
+      return "";
+    }
+  }
+
+  dayRibbonLocalToday() {
+    try {
+      if (typeof this.dayStripLocalNow === "function") return this.dayStripLocalNow();
+      return dayStripLocalToday(new Date());
+    } catch (error) {
+      return "";
+    }
+  }
+
+  dayRibbonSessionOn() {
+    try {
+      return this.dayRibbonSessionEnabled !== false;
+    } catch (error) {
+      return true;
+    }
+  }
+
+  dayRibbonEffectiveOn() {
+    try {
+      const config = typeof this.dayRibbonConfigEnabled === "function"
+        ? this.dayRibbonConfigEnabled()
+        : statsReadConfigValue("day_ribbon") !== false;
+      return config && this.dayRibbonSessionOn();
+    } catch (error) {
+      return true;
+    }
+  }
+
+  dayRibbonLiveKind(record) {
+    try {
+      const model = record && record.lastRibbon ? record.lastRibbon : null;
+      if (!model || model.present !== true || model.isToday !== true) return "";
+      const live = model.live && typeof model.live === "object" ? model.live : null;
+      const kind = live && typeof live.kind === "string" ? live.kind : "";
+      if (kind === "running" || kind === "open_gap" || kind === "open") return kind;
+      const segments = Array.isArray(model.segments) ? model.segments : [];
+      if (segments.some((segment) => segment && segment.running === true)) return "running";
+      return "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  dayRibbonHasLiveRecord() {
+    try {
+      if (this.dayRibbonEffectiveOn() !== true) return false;
+      const store = typeof this.dayStripViewsStore === "function" ? this.dayStripViewsStore() : null;
+      if (!store || typeof store[Symbol.iterator] !== "function") return false;
+      for (const record of Array.from(store)) {
+        try {
+          if (!record || !record.el) continue;
+          if (record.visible === false) continue;
+          if (typeof this.dayStripRecordIsShown === "function" && !this.dayStripRecordIsShown(record)) continue;
+          if (this.dayRibbonLiveKind(record)) return true;
+        } catch (error) {
+          // One unreadable record never keeps the timer alive.
+        }
+      }
+      return false;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  dayRibbonTickOnce() {
+    try {
+      const today = this.dayRibbonLocalToday();
+      if (today && this.dayRibbonLastToday && this.dayRibbonLastToday !== today) {
+        this.dayRibbonLastToday = today;
+        try {
+          if (typeof this.dayStripHandleRollover === "function") this.dayStripHandleRollover();
+        } catch (error) {
+          // Rollover is best-effort.
+        }
+        try {
+          this.dayRibbonEnsureTick();
+        } catch (error) {
+          // Reschedule is best-effort.
+        }
+        return;
+      }
+      if (today) this.dayRibbonLastToday = today;
+      if (!this.dayRibbonHasLiveRecord()) {
+        this.dayRibbonStopTick();
+        return;
+      }
+      const minute = this.dayRibbonNowMinute();
+      if (!minute) return;
+      const store = typeof this.dayStripViewsStore === "function" ? this.dayStripViewsStore() : null;
+      if (!store || typeof store[Symbol.iterator] !== "function") return;
+      for (const record of Array.from(store)) {
+        try {
+          if (!record || !record.el) continue;
+          if (!this.dayRibbonLiveKind(record)) continue;
+          if (record.visible === false) continue;
+          if (typeof this.dayStripRecordIsShown === "function" && !this.dayStripRecordIsShown(record)) continue;
+          record.ribbonLiveMinute = minute;
+          try {
+            if (typeof this.dayStripPaint === "function") this.dayStripPaint(record);
+          } catch (error) {
+            // One stale strip never breaks the others.
+          }
+        } catch (error) {
+          // One stale strip never breaks the others.
+        }
+      }
+    } catch (error) {
+      // Ticks never throw.
+    }
+  }
+
+  dayRibbonEnsureTick() {
+    try {
+      if (this.dayRibbonHasLiveRecord()) {
+        if (this.dayRibbonTimer !== null && this.dayRibbonTimer !== undefined) return;
+        const scheduler = typeof window !== "undefined" && window && typeof window.setInterval === "function"
+          ? window.setInterval.bind(window)
+          : (typeof setInterval === "function" ? setInterval : null);
+        if (!scheduler) return;
+        this.dayRibbonTimer = scheduler(() => this.dayRibbonTickOnce(), DAY_RIBBON_TICK_MS);
+        try {
+          if (typeof this.registerInterval === "function") this.registerInterval(this.dayRibbonTimer);
+        } catch (error) {
+          // Interval registration is best-effort.
+        }
+        if (!this.dayRibbonLastToday) {
+          try {
+            this.dayRibbonLastToday = this.dayRibbonLocalToday();
+          } catch (error) {
+            // Today tracking is best-effort.
+          }
+        }
+      } else {
+        this.dayRibbonStopTick();
+      }
+    } catch (error) {
+      // Scheduling is best-effort.
+    }
+  }
+
+  dayRibbonStopTick() {
+    try {
+      if (this.dayRibbonTimer !== null && this.dayRibbonTimer !== undefined) {
+        const clearer = typeof window !== "undefined" && window && typeof window.clearInterval === "function"
+          ? window.clearInterval.bind(window)
+          : (typeof clearInterval === "function" ? clearInterval : null);
+        if (clearer) {
+          try {
+            clearer(this.dayRibbonTimer);
+          } catch (error) {
+            // Timer cleanup is best-effort.
+          }
+        }
+      }
+    } catch (error) {
+      // Cleanup is best-effort.
+    }
+    this.dayRibbonTimer = null;
+  }
+
+  dayRibbonNotePainted(record, ribbon) {
+    try {
+      if (record) record.lastRibbon = ribbon || null;
+    } catch (error) {
+      // Bookkeeping is best-effort.
+    }
+    try {
+      this.dayRibbonEnsureTick();
+    } catch (error) {
+      // Scheduling is best-effort.
+    }
+  }
+
+  dayRibbonNoteRemoved(record) {
+    try {
+      if (record) record.lastRibbon = null;
+    } catch (error) {
+      // Bookkeeping is best-effort.
+    }
+    try {
+      this.dayRibbonEnsureTick();
+    } catch (error) {
+      // Scheduling is best-effort.
+    }
+  }
+
+  dayRibbonTeardown() {
+    try {
+      this.dayRibbonStopTick();
+    } catch (error) {
+      // Teardown is best-effort.
+    }
+    try {
+      this.dayRibbonLastToday = null;
+    } catch (error) {
+      // Reset is best-effort.
+    }
   }
 }
 // ---- src/239-plugin-day-strip-fit.js ----
@@ -59458,6 +60694,94 @@ function dayStripDayInReportWindow(day, report) {
   }
 }
 
+// ---- src/239-plugin-day-strip-observe.js ----
+// Day strip visibility observer: extracted from the registry so the
+// registry fragment stays within the 1000-line budget. Behavior unchanged.
+class BobLedgerToolsDayStripObserveMixin {
+  dayStripObserve(record) {
+    try {
+      if (!record) {
+        return;
+      }
+      let Observer = null;
+      try {
+        Observer =
+          typeof IntersectionObserver !== "undefined"
+            ? IntersectionObserver
+            : null;
+      } catch (error) {
+        Observer = null;
+      }
+      if (typeof Observer !== "function") {
+        this.bankBadgeMarkFenceVisible
+          ? this.bankBadgeMarkFenceVisible(record)
+          : (record.visible = true);
+        return;
+      }
+      try {
+        if (
+          record.observer &&
+          typeof record.observer.disconnect === "function"
+        ) {
+          record.observer.disconnect();
+        }
+      } catch (error) {
+        // Observer reset is best-effort.
+      }
+      const observer = new Observer((entries) => {
+        try {
+          const list = Array.isArray(entries) ? entries : [];
+          for (const entry of list) {
+            if (entry && typeof entry.isIntersecting === "boolean") {
+              record.visible = entry.isIntersecting;
+            }
+          }
+          // Processors can receive detached elements: re-check the
+          // popover/embed/canvas exclusion on every callback so tests and
+          // the real DOM agree.
+          if (record && record.kind === "plan" && record.planView && record.planView.el) {
+            try {
+              const blockEl = record.planView.el;
+              let excluded = false;
+              try {
+                excluded =
+                  typeof dayStripPlanHostExcluded === "function" &&
+                  dayStripPlanHostExcluded(blockEl);
+              } catch (error) {
+                excluded = false;
+              }
+              if (excluded && typeof this.dayStripReleasePlanHost === "function") {
+                this.dayStripReleasePlanHost(record.planView);
+                return;
+              }
+            } catch (error) {
+              // Exclusion re-check is best-effort.
+            }
+          }
+          if (record.visible !== false) {
+            record.visible = true;
+            this.dayStripCheck(record);
+            try {
+              if (typeof this.bankBadgeMarkFenceVisible === "function") this.bankBadgeMarkFenceVisible(record);
+            } catch (error) {}
+          }
+        } catch (error) {
+          // Observation is best-effort.
+        }
+      });
+      record.observer = observer;
+      if (record.el && typeof observer.observe === "function") {
+        observer.observe(record.el);
+      }
+    } catch (error) {
+      try {
+        record.visible = true;
+      } catch (inner) {
+        // Visibility is best-effort.
+      }
+    }
+  }
+}
 // ---- src/239-plugin-day-strip-registry.js ----
 // Day strip registry and refresh policy: the strip record set, the
 // synchronous cache-first paint, the visible/dirty/aged re-run gate
@@ -59665,6 +60989,11 @@ class BobLedgerToolsDayStripMixin {
 
   teardownDayStripHosts() {
     try {
+      if (typeof this.dayRibbonTeardown === "function") this.dayRibbonTeardown();
+    } catch (error) {
+      // Ribbon timer cleanup is best-effort.
+    }
+    try {
       const clear =
         typeof window !== "undefined" &&
         typeof window.clearTimeout === "function"
@@ -59848,7 +61177,17 @@ class BobLedgerToolsDayStripMixin {
       } catch (error) {
         laneView = "both";
       }
+      const plugin = this;
       const handlers = {
+        __record: record,
+        ribbonEnabled: (() => {
+          try {
+            if (typeof plugin.dayRibbonEffectiveOn === "function") return plugin.dayRibbonEffectiveOn() === true;
+            return true;
+          } catch (error) {
+            return true;
+          }
+        })(),
         openStats: (opts) => {
           try {
             const safe = opts && typeof opts === "object" ? opts : {};
@@ -59865,6 +61204,7 @@ class BobLedgerToolsDayStripMixin {
             // Opening Stats is best-effort here; openStatsForDay Notices.
           }
         },
+        ...dayStripRibbonLedgerHandlers(plugin, record),
         retry: () => {
           try {
             this.dayStripCheck(record, { force: true });
@@ -59891,6 +61231,19 @@ class BobLedgerToolsDayStripMixin {
             : "");
           const laneSig = (model.lanes && typeof model.lanes.view === "string" ? model.lanes.view : laneView)
             + ":" + (model.lanes && Array.isArray(model.lanes.shown) ? model.lanes.shown.join(",") : "");
+          let ribbonSig = "";
+          try {
+            if (typeof dayRibbonDedupKey === "function") {
+              ribbonSig = dayRibbonDedupKey(
+                model.ribbon || null,
+                laneView,
+                handlers.ribbonEnabled === true,
+                record.ribbonLiveMinute || "",
+              );
+            }
+          } catch (error) {
+            ribbonSig = "";
+          }
           const key = [
             model.state,
             model.day,
@@ -59907,16 +61260,33 @@ class BobLedgerToolsDayStripMixin {
                 ref.mark || "",
                 ref.display || "",
                 hint && typeof hint.display === "string" ? hint.display : "",
+                hint && typeof hint.fill === "string" ? hint.fill : "",
               ].join(":");
             }).join(","),
             themeSig,
             laneSig,
+            ribbonSig,
           ].join("|");
           if (record.paintedKey === key) {
+            try {
+              if (typeof this.dayRibbonNotePainted === "function") this.dayRibbonNotePainted(record, model.ribbon || null);
+            } catch (error) {
+              // Tick bookkeeping is best-effort.
+            }
             return model;
           }
           record.paintedKey = key;
+          try {
+            model.__record = record;
+          } catch (error) {
+            // Record link is best-effort.
+          }
           paintDayStrip(record.el, model, handlers);
+          try {
+            if (typeof this.dayRibbonNotePainted === "function") this.dayRibbonNotePainted(record, model.ribbon || null);
+          } catch (error) {
+            // Tick bookkeeping is best-effort.
+          }
           if (counter === "cached") {
             this.dayStripPaintsCached = (Number(this.dayStripPaintsCached) || 0) + 1;
           } else if (counter === "skeleton") {
@@ -60332,6 +61702,11 @@ class BobLedgerToolsDayStripMixin {
 
   dayStripReleaseRecord(record) {
     try {
+      if (typeof this.dayRibbonNoteRemoved === "function") this.dayRibbonNoteRemoved(record);
+    } catch (error) {
+      // Ribbon bookkeeping is best-effort.
+    }
+    try {
       try {
         if (
           record &&
@@ -60364,89 +61739,6 @@ class BobLedgerToolsDayStripMixin {
     }
   }
 
-  dayStripObserve(record) {
-    try {
-      if (!record) {
-        return;
-      }
-      let Observer = null;
-      try {
-        Observer =
-          typeof IntersectionObserver !== "undefined"
-            ? IntersectionObserver
-            : null;
-      } catch (error) {
-        Observer = null;
-      }
-      if (typeof Observer !== "function") {
-        this.bankBadgeMarkFenceVisible
-          ? this.bankBadgeMarkFenceVisible(record)
-          : (record.visible = true);
-        return;
-      }
-      try {
-        if (
-          record.observer &&
-          typeof record.observer.disconnect === "function"
-        ) {
-          record.observer.disconnect();
-        }
-      } catch (error) {
-        // Observer reset is best-effort.
-      }
-      const observer = new Observer((entries) => {
-        try {
-          const list = Array.isArray(entries) ? entries : [];
-          for (const entry of list) {
-            if (entry && typeof entry.isIntersecting === "boolean") {
-              record.visible = entry.isIntersecting;
-            }
-          }
-          // Processors can receive detached elements: re-check the
-          // popover/embed/canvas exclusion on every callback so tests and
-          // the real DOM agree.
-          if (record && record.kind === "plan" && record.planView && record.planView.el) {
-            try {
-              const blockEl = record.planView.el;
-              let excluded = false;
-              try {
-                excluded =
-                  typeof dayStripPlanHostExcluded === "function" &&
-                  dayStripPlanHostExcluded(blockEl);
-              } catch (error) {
-                excluded = false;
-              }
-              if (excluded && typeof this.dayStripReleasePlanHost === "function") {
-                this.dayStripReleasePlanHost(record.planView);
-                return;
-              }
-            } catch (error) {
-              // Exclusion re-check is best-effort.
-            }
-          }
-          if (record.visible !== false) {
-            record.visible = true;
-            this.dayStripCheck(record);
-            try {
-              if (typeof this.bankBadgeMarkFenceVisible === "function") this.bankBadgeMarkFenceVisible(record);
-            } catch (error) {}
-          }
-        } catch (error) {
-          // Observation is best-effort.
-        }
-      });
-      record.observer = observer;
-      if (record.el && typeof observer.observe === "function") {
-        observer.observe(record.el);
-      }
-    } catch (error) {
-      try {
-        record.visible = true;
-      } catch (inner) {
-        // Visibility is best-effort.
-      }
-    }
-  }
 }
 // ---- src/239-plugin-day-strip-fence.js ----
 // Day strip fence and Stats hand-off: the `bob-day-stats` code block
@@ -60868,6 +62160,10 @@ class BobLedgerToolsDayStripPlanHostMixin {
       if (this.dayStripPlanHostSetup === true) return;
       this.dayStripPlanHostSetup = true;
       this.dayStripConfigLastEnabled = this.dayStripConfigEnabled();
+      if (typeof this.dayRibbonSessionEnabled !== "boolean") {
+        this.dayRibbonSessionEnabled = true;
+      }
+      this.dayRibbonConfigLastEnabled = this.dayRibbonConfigEnabled();
       if (typeof this.addCommand === "function") {
         this.addCommand({
           id: "toggle-day-stats",
@@ -60878,6 +62174,11 @@ class BobLedgerToolsDayStripPlanHostMixin {
           id: "cycle-day-stats-bars",
           name: "Cycle Day stats bars",
           callback: () => this.cycleDayStripBarsCommand(),
+        });
+        this.addCommand({
+          id: "toggle-day-ribbon",
+          name: "Toggle Day ribbon",
+          callback: () => this.toggleDayRibbon(),
         });
       }
       try {
@@ -60919,8 +62220,46 @@ class BobLedgerToolsDayStripPlanHostMixin {
   dayStripCheckConfig() {
     try {
       const enabled = this.dayStripConfigEnabled();
-      if (enabled === this.dayStripConfigLastEnabled) return false;
-      this.dayStripConfigLastEnabled = enabled;
+      let changed = false;
+      if (enabled !== this.dayStripConfigLastEnabled) {
+        this.dayStripConfigLastEnabled = enabled;
+        changed = true;
+      }
+      let ribbonEnabled = true;
+      try {
+        ribbonEnabled = this.dayRibbonConfigEnabled();
+      } catch (error) {
+        ribbonEnabled = true;
+      }
+      if (ribbonEnabled !== this.dayRibbonConfigLastEnabled) {
+        this.dayRibbonConfigLastEnabled = ribbonEnabled;
+        changed = true;
+      }
+      if (!changed) {
+        try {
+          if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick();
+        } catch (error) {
+          // Tick scheduling is best-effort.
+        }
+        return false;
+      }
+      try {
+        for (const record of Array.from(this.dayStripViewsStore())) {
+          try {
+            record.paintedKey = null;
+            this.dayStripPaint(record);
+          } catch (error) {
+            // One stale strip never breaks the others.
+          }
+        }
+      } catch (error) {
+        // Repaint is best-effort.
+      }
+      try {
+        if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick();
+      } catch (error) {
+        // Tick scheduling is best-effort.
+      }
       this.refreshDayStripPlanHosts();
       return true;
     } catch (error) {
@@ -60941,6 +62280,63 @@ class BobLedgerToolsDayStripPlanHostMixin {
       return enabled;
     } catch (error) {
       return this.dayStripSessionEnabled !== false;
+    }
+  }
+
+  dayRibbonConfigEnabled() {
+    try {
+      if (typeof this.dayRibbonConfigEnabledFallback === "function") {
+        return this.dayRibbonConfigEnabledFallback();
+      }
+      if (typeof statsReadConfigValue === "function") {
+        return statsReadConfigValue("day_ribbon") !== false;
+      }
+      return true;
+    } catch (error) {
+      return true;
+    }
+  }
+
+  dayRibbonConfigCached() {
+    if (typeof this.dayRibbonConfigLastEnabled !== "boolean") {
+      this.dayRibbonConfigLastEnabled = this.dayRibbonConfigEnabled();
+    }
+    return this.dayRibbonConfigLastEnabled;
+  }
+
+  // Session toggle for the Day ribbon. Hiding the ribbon leaves GAPS and
+  // the other facts available; a config/session change repaints from
+  // cache, stops an unnecessary timer, and keeps bars switching stable.
+  // It never writes settings or note content.
+  toggleDayRibbon() {
+    try {
+      this.dayRibbonSessionEnabled = this.dayRibbonSessionEnabled === false;
+      const enabled = this.dayRibbonSessionEnabled;
+      try {
+        for (const record of Array.from(this.dayStripViewsStore())) {
+          try {
+            record.paintedKey = null;
+            this.dayStripPaint(record);
+          } catch (error) {
+            // One stale strip never breaks the others.
+          }
+        }
+      } catch (error) {
+        // Repaint is best-effort.
+      }
+      try {
+        if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick();
+      } catch (error) {
+        // Tick scheduling is best-effort.
+      }
+      try {
+        new Notice(enabled ? "Day ribbon on" : "Day ribbon off");
+      } catch (error) {
+        // Notice is best-effort.
+      }
+      return enabled;
+    } catch (error) {
+      return this.dayRibbonSessionEnabled !== false;
     }
   }
 
@@ -219914,6 +221310,8 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsStatsLanesMixin,
   BobLedgerToolsDayStripMixin,
   BobLedgerToolsDayStripLanesMixin,
+  BobLedgerToolsDayStripObserveMixin,
+  BobLedgerToolsDayRibbonMixin,
   BobLedgerToolsDayStripFenceMixin,
   BobLedgerToolsDayStripPlanHostMixin,
   BobLedgerToolsPeriodStripMixin,
@@ -223077,6 +224475,30 @@ try {
 } catch (error) {
   // Test exports are best-effort.
 }
+// ---- src/351-exports-day-ribbon.js ----
+// Test and preview entry points for the shared day ribbon. Kept in its
+// own fragment so the generated 350-exports registry stays within its
+// 1000-line budget. Runtime behavior is unchanged: these names join the
+// same `helpers` object every other fragment extends.
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      dayRibbonMinutes,
+      dayRibbonSelectDaySpan,
+      dayRibbonOpenHint,
+      dayRibbonGapTooltip,
+      dayRibbonOpenTooltip,
+      dayRibbonSessionTooltip,
+      dayRibbonBuild,
+      dayRibbonDedupKey,
+      dayRibbonTrackDomain,
+      dayRibbonRenderNode,
+      dayStripRibbonLedgerHandlers,
+      dayStripRenderRibbon,
+      BobLedgerToolsDayRibbonMixin,
+    });
+  }
+} catch (_) {}
 // ---- src/351-exports-task-reqs.js ----
 // Task requirement recognizer helpers, exported beside the task-tag surface.
 try {

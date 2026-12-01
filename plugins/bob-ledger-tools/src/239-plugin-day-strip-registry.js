@@ -204,6 +204,11 @@ class BobLedgerToolsDayStripMixin {
 
   teardownDayStripHosts() {
     try {
+      if (typeof this.dayRibbonTeardown === "function") this.dayRibbonTeardown();
+    } catch (error) {
+      // Ribbon timer cleanup is best-effort.
+    }
+    try {
       const clear =
         typeof window !== "undefined" &&
         typeof window.clearTimeout === "function"
@@ -387,7 +392,17 @@ class BobLedgerToolsDayStripMixin {
       } catch (error) {
         laneView = "both";
       }
+      const plugin = this;
       const handlers = {
+        __record: record,
+        ribbonEnabled: (() => {
+          try {
+            if (typeof plugin.dayRibbonEffectiveOn === "function") return plugin.dayRibbonEffectiveOn() === true;
+            return true;
+          } catch (error) {
+            return true;
+          }
+        })(),
         openStats: (opts) => {
           try {
             const safe = opts && typeof opts === "object" ? opts : {};
@@ -404,6 +419,7 @@ class BobLedgerToolsDayStripMixin {
             // Opening Stats is best-effort here; openStatsForDay Notices.
           }
         },
+        ...dayStripRibbonLedgerHandlers(plugin, record),
         retry: () => {
           try {
             this.dayStripCheck(record, { force: true });
@@ -430,6 +446,19 @@ class BobLedgerToolsDayStripMixin {
             : "");
           const laneSig = (model.lanes && typeof model.lanes.view === "string" ? model.lanes.view : laneView)
             + ":" + (model.lanes && Array.isArray(model.lanes.shown) ? model.lanes.shown.join(",") : "");
+          let ribbonSig = "";
+          try {
+            if (typeof dayRibbonDedupKey === "function") {
+              ribbonSig = dayRibbonDedupKey(
+                model.ribbon || null,
+                laneView,
+                handlers.ribbonEnabled === true,
+                record.ribbonLiveMinute || "",
+              );
+            }
+          } catch (error) {
+            ribbonSig = "";
+          }
           const key = [
             model.state,
             model.day,
@@ -446,16 +475,33 @@ class BobLedgerToolsDayStripMixin {
                 ref.mark || "",
                 ref.display || "",
                 hint && typeof hint.display === "string" ? hint.display : "",
+                hint && typeof hint.fill === "string" ? hint.fill : "",
               ].join(":");
             }).join(","),
             themeSig,
             laneSig,
+            ribbonSig,
           ].join("|");
           if (record.paintedKey === key) {
+            try {
+              if (typeof this.dayRibbonNotePainted === "function") this.dayRibbonNotePainted(record, model.ribbon || null);
+            } catch (error) {
+              // Tick bookkeeping is best-effort.
+            }
             return model;
           }
           record.paintedKey = key;
+          try {
+            model.__record = record;
+          } catch (error) {
+            // Record link is best-effort.
+          }
           paintDayStrip(record.el, model, handlers);
+          try {
+            if (typeof this.dayRibbonNotePainted === "function") this.dayRibbonNotePainted(record, model.ribbon || null);
+          } catch (error) {
+            // Tick bookkeeping is best-effort.
+          }
           if (counter === "cached") {
             this.dayStripPaintsCached = (Number(this.dayStripPaintsCached) || 0) + 1;
           } else if (counter === "skeleton") {
@@ -871,6 +917,11 @@ class BobLedgerToolsDayStripMixin {
 
   dayStripReleaseRecord(record) {
     try {
+      if (typeof this.dayRibbonNoteRemoved === "function") this.dayRibbonNoteRemoved(record);
+    } catch (error) {
+      // Ribbon bookkeeping is best-effort.
+    }
+    try {
       try {
         if (
           record &&
@@ -903,87 +954,4 @@ class BobLedgerToolsDayStripMixin {
     }
   }
 
-  dayStripObserve(record) {
-    try {
-      if (!record) {
-        return;
-      }
-      let Observer = null;
-      try {
-        Observer =
-          typeof IntersectionObserver !== "undefined"
-            ? IntersectionObserver
-            : null;
-      } catch (error) {
-        Observer = null;
-      }
-      if (typeof Observer !== "function") {
-        this.bankBadgeMarkFenceVisible
-          ? this.bankBadgeMarkFenceVisible(record)
-          : (record.visible = true);
-        return;
-      }
-      try {
-        if (
-          record.observer &&
-          typeof record.observer.disconnect === "function"
-        ) {
-          record.observer.disconnect();
-        }
-      } catch (error) {
-        // Observer reset is best-effort.
-      }
-      const observer = new Observer((entries) => {
-        try {
-          const list = Array.isArray(entries) ? entries : [];
-          for (const entry of list) {
-            if (entry && typeof entry.isIntersecting === "boolean") {
-              record.visible = entry.isIntersecting;
-            }
-          }
-          // Processors can receive detached elements: re-check the
-          // popover/embed/canvas exclusion on every callback so tests and
-          // the real DOM agree.
-          if (record && record.kind === "plan" && record.planView && record.planView.el) {
-            try {
-              const blockEl = record.planView.el;
-              let excluded = false;
-              try {
-                excluded =
-                  typeof dayStripPlanHostExcluded === "function" &&
-                  dayStripPlanHostExcluded(blockEl);
-              } catch (error) {
-                excluded = false;
-              }
-              if (excluded && typeof this.dayStripReleasePlanHost === "function") {
-                this.dayStripReleasePlanHost(record.planView);
-                return;
-              }
-            } catch (error) {
-              // Exclusion re-check is best-effort.
-            }
-          }
-          if (record.visible !== false) {
-            record.visible = true;
-            this.dayStripCheck(record);
-            try {
-              if (typeof this.bankBadgeMarkFenceVisible === "function") this.bankBadgeMarkFenceVisible(record);
-            } catch (error) {}
-          }
-        } catch (error) {
-          // Observation is best-effort.
-        }
-      });
-      record.observer = observer;
-      if (record.el && typeof observer.observe === "function") {
-        observer.observe(record.el);
-      }
-    } catch (error) {
-      try {
-        record.visible = true;
-      } catch (inner) {
-        // Visibility is best-effort.
-      }
-    }
-  }
 }

@@ -157,6 +157,10 @@ class BobLedgerToolsDayStripPlanHostMixin {
       if (this.dayStripPlanHostSetup === true) return;
       this.dayStripPlanHostSetup = true;
       this.dayStripConfigLastEnabled = this.dayStripConfigEnabled();
+      if (typeof this.dayRibbonSessionEnabled !== "boolean") {
+        this.dayRibbonSessionEnabled = true;
+      }
+      this.dayRibbonConfigLastEnabled = this.dayRibbonConfigEnabled();
       if (typeof this.addCommand === "function") {
         this.addCommand({
           id: "toggle-day-stats",
@@ -167,6 +171,11 @@ class BobLedgerToolsDayStripPlanHostMixin {
           id: "cycle-day-stats-bars",
           name: "Cycle Day stats bars",
           callback: () => this.cycleDayStripBarsCommand(),
+        });
+        this.addCommand({
+          id: "toggle-day-ribbon",
+          name: "Toggle Day ribbon",
+          callback: () => this.toggleDayRibbon(),
         });
       }
       try {
@@ -208,8 +217,46 @@ class BobLedgerToolsDayStripPlanHostMixin {
   dayStripCheckConfig() {
     try {
       const enabled = this.dayStripConfigEnabled();
-      if (enabled === this.dayStripConfigLastEnabled) return false;
-      this.dayStripConfigLastEnabled = enabled;
+      let changed = false;
+      if (enabled !== this.dayStripConfigLastEnabled) {
+        this.dayStripConfigLastEnabled = enabled;
+        changed = true;
+      }
+      let ribbonEnabled = true;
+      try {
+        ribbonEnabled = this.dayRibbonConfigEnabled();
+      } catch (error) {
+        ribbonEnabled = true;
+      }
+      if (ribbonEnabled !== this.dayRibbonConfigLastEnabled) {
+        this.dayRibbonConfigLastEnabled = ribbonEnabled;
+        changed = true;
+      }
+      if (!changed) {
+        try {
+          if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick();
+        } catch (error) {
+          // Tick scheduling is best-effort.
+        }
+        return false;
+      }
+      try {
+        for (const record of Array.from(this.dayStripViewsStore())) {
+          try {
+            record.paintedKey = null;
+            this.dayStripPaint(record);
+          } catch (error) {
+            // One stale strip never breaks the others.
+          }
+        }
+      } catch (error) {
+        // Repaint is best-effort.
+      }
+      try {
+        if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick();
+      } catch (error) {
+        // Tick scheduling is best-effort.
+      }
       this.refreshDayStripPlanHosts();
       return true;
     } catch (error) {
@@ -230,6 +277,63 @@ class BobLedgerToolsDayStripPlanHostMixin {
       return enabled;
     } catch (error) {
       return this.dayStripSessionEnabled !== false;
+    }
+  }
+
+  dayRibbonConfigEnabled() {
+    try {
+      if (typeof this.dayRibbonConfigEnabledFallback === "function") {
+        return this.dayRibbonConfigEnabledFallback();
+      }
+      if (typeof statsReadConfigValue === "function") {
+        return statsReadConfigValue("day_ribbon") !== false;
+      }
+      return true;
+    } catch (error) {
+      return true;
+    }
+  }
+
+  dayRibbonConfigCached() {
+    if (typeof this.dayRibbonConfigLastEnabled !== "boolean") {
+      this.dayRibbonConfigLastEnabled = this.dayRibbonConfigEnabled();
+    }
+    return this.dayRibbonConfigLastEnabled;
+  }
+
+  // Session toggle for the Day ribbon. Hiding the ribbon leaves GAPS and
+  // the other facts available; a config/session change repaints from
+  // cache, stops an unnecessary timer, and keeps bars switching stable.
+  // It never writes settings or note content.
+  toggleDayRibbon() {
+    try {
+      this.dayRibbonSessionEnabled = this.dayRibbonSessionEnabled === false;
+      const enabled = this.dayRibbonSessionEnabled;
+      try {
+        for (const record of Array.from(this.dayStripViewsStore())) {
+          try {
+            record.paintedKey = null;
+            this.dayStripPaint(record);
+          } catch (error) {
+            // One stale strip never breaks the others.
+          }
+        }
+      } catch (error) {
+        // Repaint is best-effort.
+      }
+      try {
+        if (typeof this.dayRibbonEnsureTick === "function") this.dayRibbonEnsureTick();
+      } catch (error) {
+        // Tick scheduling is best-effort.
+      }
+      try {
+        new Notice(enabled ? "Day ribbon on" : "Day ribbon off");
+      } catch (error) {
+        // Notice is best-effort.
+      }
+      return enabled;
+    } catch (error) {
+      return this.dayRibbonSessionEnabled !== false;
     }
   }
 

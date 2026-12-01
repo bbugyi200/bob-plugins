@@ -295,6 +295,23 @@ function dayStripRenderHint(doc, fact, model, handlers) {
     const hint = fact.hint;
     if (!hint || typeof hint.display !== "string" || !hint.display.trim()) return null;
     const day = model.day || "";
+    if (hint.kind === "open-gap") {
+      const text = "┄ +" + hint.display.trim() + " open";
+      const label = "Open gap " + hint.display.trim() + " on " + day + ", open Stats";
+      const title = "Open Stats on " + day + " gaps";
+      const node = dayStripLink(doc, "bob-day-strip-hint bob-day-strip-hint-open", label, title);
+      if (!node) return null;
+      if (node.setAttribute) {
+        node.setAttribute("data-day-strip-hint", "gaps");
+      }
+      dayStripAppend(node, statsEl(doc, "span", { class: "bob-day-strip-hint-text" }, text));
+      dayStripActivate(node, (newLeaf) => {
+        if (typeof handlers.openStats === "function") {
+          handlers.openStats({ day: model.day, metric: "gaps", panel: undefined, clock: "worked", newLeaf });
+        }
+      });
+      return node;
+    }
     const text = "◌ +" + hint.display.trim() + " off-clock";
     const label = "Off-clock " + hint.display.trim() + " on " + day + ", open Stats";
     const title = "Open Stats on " + day + " off-clock";
@@ -310,6 +327,61 @@ function dayStripRenderHint(doc, fact, model, handlers) {
       }
     });
     return node;
+  } catch (error) {
+    return null;
+  }
+}
+
+function dayStripRibbonEnabledFor(handlers) {
+  try {
+    if (handlers && typeof handlers.ribbonEnabled === "boolean") return handlers.ribbonEnabled;
+    if (handlers && typeof handlers.ribbonEnabled === "function") return handlers.ribbonEnabled() !== false;
+    return true;
+  } catch (error) {
+    return true;
+  }
+}
+
+function dayStripRenderRibbon(doc, model, handlers, record) {
+  try {
+    if (!model || model.state !== "ready") return null;
+    if (dayStripRibbonEnabledFor(handlers) !== true) return null;
+    const ribbon = model.ribbon && typeof model.ribbon === "object" ? model.ribbon : null;
+    if (!ribbon || ribbon.present !== true) return null;
+    if (typeof dayRibbonRenderNode !== "function") return null;
+    const view = (model.lanes && typeof model.lanes.view === "string") ? model.lanes.view : "both";
+    const liveMinute = record && typeof record.ribbonLiveMinute === "string" && record.ribbonLiveMinute
+      ? record.ribbonLiveMinute
+      : ribbon.liveMinute;
+    const ribbonHandlers = {
+      openStats: (opts) => {
+        try {
+          const safe = opts && typeof opts === "object" ? opts : {};
+          if (handlers && typeof handlers.openStats === "function") {
+            handlers.openStats({
+              day: model.day,
+              metric: typeof safe.metric === "string" ? safe.metric : "gaps",
+              panel: safe.panel,
+              clock: safe.clock || "worked",
+              newLeaf: safe.newLeaf,
+            });
+          }
+        } catch (error) {
+          // Ribbon Stats hand-off is best-effort.
+        }
+      },
+      openLedgerLine: (line) => {
+        try {
+          if (handlers && typeof handlers.openLedgerLine === "function") handlers.openLedgerLine(line);
+        } catch (error) {
+          // Ledger navigation is best-effort.
+        }
+      },
+      copyText: handlers && typeof handlers.copyText === "function" ? handlers.copyText : null,
+      copyApi: handlers && handlers.copyApi ? handlers.copyApi : null,
+      themeHueFor: handlers && typeof handlers.themeHueFor === "function" ? handlers.themeHueFor : null,
+    };
+    return dayRibbonRenderNode(doc, ribbon, view, ribbonHandlers, record, liveMinute);
   } catch (error) {
     return null;
   }
@@ -667,6 +739,13 @@ function paintDayStrip(el, model, handlers) {
       dayStripAppend(facts, dayStripRenderFact(doc, fact, safeModel, safeHandlers, Boolean(arriveIds[fact.id])));
     }
     dayStripAppend(el, facts);
+    try {
+      const ribbonRecord = (safeHandlers && safeHandlers.__record) || safeModel.__record || null;
+      const ribbonNode = dayStripRenderRibbon(doc, safeModel, safeHandlers, ribbonRecord);
+      if (ribbonNode) dayStripAppend(el, ribbonNode);
+    } catch (error) {
+      // A ribbon failure never breaks the strip.
+    }
     if (shown.length > 0) {
       shown.forEach((lane, index) => {
         const isFirst = index === 0;

@@ -52,6 +52,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Pick card cabinet | `toggle-card-details` | — |
 | Reflect on yesterday | `reflect-on-yesterday` | — |
 | Step card cabinets | `step-card-cabinets` | — |
+| Toggle Day ribbon | `toggle-day-ribbon` | — |
 | Toggle Day stats | `toggle-day-stats` | — |
 | Toggle Gmail sync on daily-note creation | `toggle-gmail-sync-on-create` | — |
 | Toggle Google Calendar sync on daily-note creation | `toggle-gcal-sync-on-create` | — |
@@ -418,10 +419,12 @@ Behavior and hues: [Task types](https://bobs-org.github.io/task-types/).
 The **Day strip** is a read-only daily Stats receipt above the `bob-plan`
 badges of canonical daily notes, in Live Preview and Reading view. It shows
 that day as stacked stats (uppercase label over value over typical-day line on
-each numeric fact), then two lanes on the same working minutes: the root-parent
-legend with `so far · HH:MM` over the root-parent bar, then a type legend over
-the full-width type bar separating the strip from the badges — painted from
-bob's Stats report; it never writes the vault. The top-lane switch cycles both
+each numeric fact), then the shared day ribbon, then two lanes on the same
+working minutes: the root-parent legend with `so far · HH:MM` over the
+root-parent bar, then a type legend over the full-width type bar separating
+the strip from the badges — painted from bob's Stats report; it never writes
+the vault. The sixth fact is GAPS: settled uncovered minutes inside the day's
+span, with bob's typical line unchanged. The top-lane switch cycles both
 bars → root parents only → types only for every daily note at once; the choice
 is remembered on this device. Closed review shows a green check, red ✕, or
 yellow In Progress half-ring while today's review stays open. The roots bar
@@ -430,9 +433,24 @@ predates `root_parent`); grey roots sort last. The type bar groups the same
 minutes by task type in each type's hue; clicking opens Stats on Types. Each
 legend fits its line. When Worked carries positive off-clock time,
 `◌ +<display> off-clock` under WORKED opens Stats on that day with the
-Off-clock lens. Notes without `bob-plan` show no strip. Place one explicitly
-with a `bob-day-stats` fence in any note, optionally with `day: YYYY-MM-DD`; a
-fence inside a daily note renders its own strip.
+Off-clock lens. Today only, GAPS carries a `┄ +<open> open` hint that opens
+Stats with D pinned and gaps focused; Worked still excludes off-clock time
+while Gap Time counts it as tracked. Notes without `bob-plan` show no strip.
+Place one explicitly with a `bob-day-stats` fence in any note, optionally with
+`day: YYYY-MM-DD`; a fence inside a daily note renders its own strip.
+
+The ribbon paints one `day_span`: sessions are beads in the lane hue,
+off-clock beads keep that identity dashed, gaps are neutral hairlines labelled
+only where bob marks them `labelled`, the open gap is a dashed accent thread
+to a now tick, and the running bead ends at now. No span, or an older bob
+without `day_spans`, means no ribbon. Hovering shows the Gap Time tooltip;
+clicking a gap (today only) copies its `x=~HHMM` fill, clicking a session
+opens its ledger line, and blank track opens Stats with D pinned and `gaps`
+focused. One `role="img"` tab stop with bob's summary: Left/Right walk,
+Enter acts, `◆` warning rows jump to the ledger line. A 60-second clock
+advances only the live edge from `as_of` while a live current-day ribbon is
+visible. `Toggle Day ribbon` and `stats.day_ribbon` (default true) hide the
+ribbon while leaving GAPS available, repainting from cache.
 
 The **period stats strip** (`bob-stats-strip`) paints Roots and Types on period notes. `Cycle period stats charts` changes the per-device view. Arrows move, Enter opens the note, and Alt+Enter opens Stats pinned to the day. Cached and read-only; Retry on failure. See bob-cli `docs/stats.md`.
 
@@ -566,6 +584,10 @@ default hotkey.
 `Toggle Day stats` hides or restores the automatic Day strip above the
 `bob-plan` badges for the current session. It does not remove an explicit
 `bob-day-stats` fence.
+
+`Toggle Day ribbon` hides or restores the shared day ribbon for the current
+session, leaving GAPS available. See `stats.day_ribbon` in bob-cli
+`docs/reference/configuration.md` (default on).
 
 `Toggle Task Link frees marks` and `Toggle Task Link keep-moving marks` hide
 or restore today's `🔑 N` and `⏭ N` ledger echoes without writing the vault.

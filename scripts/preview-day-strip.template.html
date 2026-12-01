@@ -110,10 +110,14 @@
       { id: "off-clock-hint", title: "Off-clock hint below WORKED", fixture: "offClockHint", relaxed: true },
       { id: "off-clock-hint-today", title: "Off-clock hint on today", fixture: "offClockHintToday", relaxed: true },
       { id: "off-clock-raw", title: "Off-clock hint from numeric fallback", fixture: "offClockRaw", relaxed: true },
+      { id: "ribbon-running", title: "Ribbon · running session to now", fixture: "ribbonRunning" },
+      { id: "ribbon-partial", title: "Ribbon · doubtful day warning", fixture: "ribbonPartial" },
+      { id: "ribbon-hidden", title: "Ribbon hidden · facts stay", fixture: "today", ribbonEnabled: false },
+      { id: "today-bare", title: "Today without ribbon or hint · geometry reference", fixture: "todayBare", ribbonEnabled: false },
       { id: "hover", title: "Forced hover on a fact", fixture: "today", pseudo: "hover" },
       { id: "focus", title: "Forced focus-visible on a fact", fixture: "today", pseudo: "focus-visible" },
     ];
-    const viewAxis = ["today", "past", "screenshot-day", "theme-collision", "no-pomodoros", "no-theme-hues", "skeleton", "stale"];
+    const viewAxis = ["today", "today-bare", "past", "screenshot-day", "theme-collision", "no-pomodoros", "no-theme-hues", "skeleton", "stale"];
     const cases = [];
     for (const base of baseCases) {
       cases.push({ ...base, view: "both" });
@@ -316,7 +320,65 @@
         ...measureStripStats(strip, factBoxes, rowOf),
         ...measureStripMarks(strip),
         ...measureStripRefs(strip),
+        ...measureStripRibbon(strip),
       };
+    }
+
+    // Shared ribbon: presence, height, legend/legend separation, labels
+    // only on supplied labelled gaps, and no label collisions.
+    function measureStripRibbon(strip) {
+      const out = {
+        ribbonPresent: false,
+        ribbonHeight: 0,
+        ribbonLegendOverlap: 0,
+        ribbonLabelOverlap: 0,
+        ribbonStrayLabel: 0,
+        ribbonTabStops: 0,
+        ribbonSelectionCount: 0,
+        hintHeight: 0,
+      };
+      try {
+        const hint = strip.querySelector(".bob-day-strip-facts .bob-day-strip-hint");
+        if (hint) {
+          const box = hint.getBoundingClientRect();
+          if (box.width > 0 && box.height > 0) out.hintHeight = Math.round(box.height * 10) / 10;
+        }
+      } catch (error) {
+        // Hint measurement never breaks the matrix.
+      }
+      try {
+        const ribbon = strip.querySelector(":scope > .bob-day-strip-ribbon, .bob-day-strip-ribbon");
+        if (!ribbon) return out;
+        out.ribbonPresent = true;
+        const box = ribbon.getBoundingClientRect();
+        out.ribbonHeight = Math.round(box.height * 10) / 10;
+        out.ribbonTabStops = ribbon.getAttribute("tabindex") === "0" ? 1 : 0;
+        const legend = ribbon.querySelector(".bob-day-strip-ribbon-legend");
+        if (legend) {
+          const kids = Array.from(legend.children).map(visibleBox).filter(Boolean);
+          for (let i = 0; i < kids.length; i += 1) {
+            for (let j = i + 1; j < kids.length; j += 1) {
+              if (boxesOverlap(kids[i], kids[j], 0.5)) out.ribbonLegendOverlap = Math.max(out.ribbonLegendOverlap, 1);
+            }
+          }
+        }
+        const labels = Array.from(ribbon.querySelectorAll(".bob-day-strip-ribbon-label")).map((node) => node.getBoundingClientRect()).filter((box) => box.width > 0 && box.height > 0);
+        for (let i = 0; i < labels.length; i += 1) {
+          for (let j = i + 1; j < labels.length; j += 1) {
+            if (boxesOverlap(labels[i], labels[j], 0.5)) out.ribbonLabelOverlap = Math.max(out.ribbonLabelOverlap, 1);
+          }
+        }
+        const segments = ribbon.querySelectorAll(".bob-day-strip-ribbon-track > .bob-day-strip-ribbon-segment");
+        out.ribbonSelectionCount = segments.length;
+        for (const segment of segments) {
+          const hasLabel = Boolean(segment.querySelector(".bob-day-strip-ribbon-label"));
+          const labelled = segment.classList && segment.classList.contains("bob-day-strip-ribbon-labelled");
+          if (hasLabel && !labelled) out.ribbonStrayLabel += 1;
+        }
+      } catch (error) {
+        // Ribbon measurement never breaks the matrix.
+      }
+      return out;
     }
 
     // (r) Geometry of boolean status marks; (s) ready inks vs stale muted ink.
@@ -526,9 +588,15 @@
         }
         for (let i = 0; i < facts.length; i += 1) {
           if (i === 0) continue;
+          // A hint-wrapped fact carries its hairline on the wrap, never on
+          // the inner fact: measure the element that draws it.
+          const carrier = facts[i].parentElement && facts[i].parentElement.classList
+            && facts[i].parentElement.classList.contains("bob-day-strip-fact-wrap")
+            ? facts[i].parentElement
+            : facts[i];
           let style = null;
           try {
-            style = getComputedStyle(facts[i], "::before");
+            style = getComputedStyle(carrier, "::before");
           } catch (error) { style = null; }
           const record = {
             display: style ? style.display : "",
@@ -880,7 +948,7 @@
           ? { localToday: fixture.localToday, fetchedAt: fixture.fetchedAt, stale: item.stale === true, error: item.stale ? { code: "timeout", title: "bob stats timed out" } : null, laneView }
           : { localToday: "2026-10-24", error: item.error || null, laneView };
         const model = helpers.dayStripModel(fixture && fixture.report, fixture ? fixture.day : "2026-10-24", context);
-        helpers.paintDayStrip(strip, model, { openStats() {}, retry() {} });
+        helpers.paintDayStrip(strip, model, { openStats() {}, retry() {}, ribbonEnabled: item.ribbonEnabled !== false });
         const mixOmitted = Boolean(!model || !model.mix || model.mix.omitted);
         const segments = !mixOmitted && model && model.mix && Array.isArray(model.mix.segments) ? model.mix.segments.length : 0;
         const themeOmitted = Boolean(!model || !model.themes || model.themes.omitted);
@@ -906,7 +974,7 @@
       root.appendChild(readingCard);
       const fixture = fixtureReports.today;
       const readingModel = helpers.dayStripModel(fixture.report, fixture.day, { localToday: fixture.localToday, fetchedAt: fixture.fetchedAt, laneView: "both" });
-      helpers.paintDayStrip(readingStrip, readingModel, { openStats() {}, retry() {} });
+      helpers.paintDayStrip(readingStrip, readingModel, { openStats() {}, retry() {}, ribbonEnabled: true });
       const readingOmitted = Boolean(!readingModel || !readingModel.mix || readingModel.mix.omitted);
       const readingSegments = !readingOmitted && readingModel && readingModel.mix && Array.isArray(readingModel.mix.segments) ? readingModel.mix.segments.length : 0;
       const readingThemeOmitted = Boolean(!readingModel || !readingModel.themes || readingModel.themes.omitted);

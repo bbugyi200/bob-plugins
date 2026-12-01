@@ -97,6 +97,8 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsStatsLanesMixin,
   BobLedgerToolsDayStripMixin,
   BobLedgerToolsDayStripLanesMixin,
+  BobLedgerToolsDayStripObserveMixin,
+  BobLedgerToolsDayRibbonMixin,
   BobLedgerToolsDayStripFenceMixin,
   BobLedgerToolsDayStripPlanHostMixin,
   BobLedgerToolsPeriodStripMixin,

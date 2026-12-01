@@ -83,6 +83,7 @@ function defaultTypicalSpecs(options) {
       reviewed: { display: "–", value: null, relation: null, days: 2 },
       done: { display: "–", value: null, relation: null, days: 2 },
       created: { display: "–", value: null, relation: null, days: 2 },
+      gaps: { display: "–", value: null, relation: null, days: 2 },
     };
   }
   if (options.wideValues) {
@@ -91,6 +92,7 @@ function defaultTypicalSpecs(options) {
       reviewed: { display: "54", value: 54, relation: "above" },
       done: { display: "19", value: 19, relation: "above" },
       created: { display: "23", value: 23, relation: "above" },
+      gaps: { display: "8h 10m", value: 490, relation: "above" },
     };
   }
   if (options.provisional === false) {
@@ -99,6 +101,7 @@ function defaultTypicalSpecs(options) {
       reviewed: { display: "6", value: 6, relation: "above" },
       done: { display: "8", value: 8, relation: "equal" },
       created: { display: "23", value: 23, relation: "below" },
+      gaps: { display: "5h 40m", value: 340, relation: "below" },
     };
   }
   return {
@@ -106,6 +109,7 @@ function defaultTypicalSpecs(options) {
     reviewed: { display: "54", value: 54, relation: null, provisional: true },
     done: { display: "17", value: 17, relation: null, provisional: true },
     created: { display: "22", value: 22, relation: null, provisional: true },
+    gaps: { display: "6h 05m", value: 365, relation: null, provisional: true },
   };
 }
 
@@ -337,12 +341,24 @@ function makeReport(options = {}) {
       provisional: date === day && day === today,
     });
   });
+  const gapsPoints = dates.map((date, index) => {
+    if (options.noPomodoros && date === day) {
+      return dailyPoint(date, null, "–", { provisional: false });
+    }
+    const value = date === day
+      ? (options.wideValues ? 490 : 365)
+      : 300 + index * 5;
+    return dailyPoint(date, value, minutesDisplay(value), {
+      provisional: date === day && options.provisional !== false && day === today,
+    });
+  });
   const definitions = {
     worked: "Minutes in completed Pomodoros attributed to this day's areas.",
     reviewed: "GTD review answers completed on this day.",
     done: "Tasks completed on this day.",
     created: "Tasks created on this day.",
     review_closed: "Whether this day's review checklist was closed.",
+    gaps: "Settled uncovered minutes inside the day's span of timed Pomodoros.",
   };
   const metric = (id, label, unit, kind, points, extra = {}) => ({
     id,
@@ -370,6 +386,11 @@ function makeReport(options = {}) {
     metric("created", "Created", "count", "tasks", numberPoints(4)),
     metric("review_closed", "Review closed", "bool", "checklist", closedPoints),
   ];
+  // An older bob without `gaps` omits the fact, as `stats.hide` does:
+  // `areaOnly` keeps the five-fact strip.
+  if (!options.areaOnly) {
+    metrics.push(metric("gaps", "Gaps", "minutes", "span", gapsPoints));
+  }
   attachDayTypical(metrics, day, { ...options, group });
   const warnings = options.missingWarning ? [{ code: "journal_gap", date: day, message: "The review journal has a gap for this day." }] : [];
   let themeHues = null;
@@ -434,6 +455,74 @@ function fixture(name, options = {}) {
   return { name, day, localToday: options.localToday || DAY, fetchedAt: "2026-10-24T14:50:00", report: makeReport({ ...options, day }) };
 }
 
+// Internally consistent `day_span` presentation blocks for the shared
+// ribbon. The settled segments never change across live variants; only the
+// live edge, tooltip suffixes, and fills do. Fills appear only for today.
+function baseDaySpanSegments(isToday) {
+  const fill = (token) => (isToday ? token : "");
+  return [
+    { kind: "session", start: "07:35", end: "08:00", minutes: 25, clock: "worked", name: "BLOG", line: 31, hue: "blue", root: "sase.md", type: "blog" },
+    { kind: "gap", start: "08:00", end: "08:04", minutes: 4 },
+    { kind: "session", start: "08:10", end: "09:00", minutes: 50, clock: "worked", name: "HACK", line: 33, hue: "orange", root: "bob.md", type: "hack" },
+    { kind: "gap", start: "09:00", end: "09:30", minutes: 30, rank: 4, labelled: false, segment: "~4", fill: fill("x=~0900") },
+    { kind: "session", start: "09:30", end: "09:45", minutes: 15, clock: "off-clock", name: "MEET", line: 35, hue: "orange", root: "gtd.md", type: "meet" },
+    { kind: "gap", start: "11:30", end: "12:55", minutes: 85, rank: 1, labelled: true, segment: "~2", fill: fill("x=~1130") },
+    { kind: "session", start: "12:55", end: "13:20", minutes: 25, clock: "worked", name: "PLAN", line: 40, hue: "blue", root: "sase.md", type: "plan" },
+    { kind: "gap", start: "13:20", end: "14:00", minutes: 40, rank: 3, labelled: true, segment: "~3", fill: fill("x=~1320") },
+  ];
+}
+
+function createDaySpan(day, variant = "closed", overrides = {}) {
+  const safe = overrides && typeof overrides === "object" ? overrides : {};
+  const isToday = safe.isToday !== undefined ? safe.isToday === true : true;
+  const withFills = isToday && safe.fills !== false;
+  const segments = baseDaySpanSegments(withFills).map((segment) => ({ ...segment }));
+  if (variant === "overlapping") {
+    segments.push({ kind: "session", start: "13:55", end: "14:05", minutes: 10, clock: "worked", name: "OVERLAP", line: 44, hue: "blue", root: "sase.md", type: "plan" });
+  }
+  if (variant === "running") {
+    segments.push({ kind: "session", start: "17:20", end: "17:45", minutes: 25, clock: "worked", name: "BUILD", line: 61, hue: "blue", root: "bob.md", type: "build", running: true });
+  }
+  const quality = variant === "partial" ? "partial" : "ok";
+  const warnings = variant === "partial"
+    ? [{ code: "open_past_pomodoro", line: 61, message: "1 open row needs closing" }]
+    : [];
+  const live = variant === "running"
+    ? { kind: "running", since: "17:20", minutes: 25, line: 61 }
+    : variant === "openGap" || variant === "zeroOpenGap"
+      ? { kind: "open_gap", since: "17:10", minutes: variant === "zeroOpenGap" ? 0 : 35, ...(withFills && variant === "openGap" ? { fill: "x=~1710" } : {}) }
+      : null;
+  const openDisplay = live && live.kind === "open_gap" && live.minutes > 0 ? live.minutes + "m" : "–";
+  return {
+    version: safe.version !== undefined ? safe.version : 1,
+    date: day,
+    as_of: isToday ? day + "T17:45:00" : undefined,
+    state: variant === "noSpan" ? (isToday ? "not_started" : "none") : variant === "running" ? "running" : variant === "openGap" || variant === "zeroOpenGap" ? "open_gap" : "closed",
+    quality,
+    span: variant === "noSpan"
+      ? null
+      : { start: "07:35", end: "17:10", minutes: 575 },
+    tracked: { minutes: 215, worked: 190, off_clock: 25, overlap: variant === "overlapping" ? 10 : 0 },
+    gaps: { minutes: 360, count: 12, numbered: 9 },
+    coverage_bp: 3739,
+    ...(live ? { live } : {}),
+    segments: variant === "noSpan" ? [] : segments,
+    display: {
+      span: variant === "noSpan" ? "–" : "9h 35m",
+      tracked: variant === "noSpan" ? "–" : "3h 35m",
+      gaps: variant === "noSpan" ? "–" : "6h 00m",
+      coverage: variant === "noSpan" ? "–" : "37%",
+      open: variant === "noSpan" ? "–" : openDisplay,
+      open_hint: live && live.kind === "open_gap" && live.minutes >= 15 && withFills ? "x=~1710 fills it" : "",
+      summary: variant === "noSpan"
+        ? "No timed Pomodoros yet on " + day + "."
+        : "Day span 07:35 to 17:10, 9 hours 35 minutes: 3 hours 35 minutes tracked, 37 percent; 6 hours in 12 gaps; largest 11:30 to 12:55, 1 hour 25 minutes" +
+          (live && live.kind === "open_gap" ? "; open gap 35 minutes since 17:10." : "."),
+    },
+    warnings,
+  };
+}
+
 const fixtures = {
   today: fixture("today in progress", { provisional: true }),
   past: fixture("complete past day", { day: "2026-10-21", localToday: DAY, today: DAY, provisional: false }),
@@ -465,4 +554,4 @@ const fixtures = {
   offClockRedefined: fixture("no hint for redefined worked", { redefinedWorked: true, offClockMinutes: 30, provisional: false }),
 };
 
-module.exports = { ...fixtures, createReport: makeReport };
+module.exports = { ...fixtures, createReport: makeReport, createDaySpan };

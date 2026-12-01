@@ -1,13 +1,14 @@
 // Pure model for the daily-note Day strip. Bob owns every displayed
 // value; this model only selects the requested day's points and arranges
 // their supplied labels, parts, and quality information for the painter.
-const DAY_STRIP_METRIC_IDS = ["worked", "reviewed", "done", "created", "review_closed"];
+const DAY_STRIP_METRIC_IDS = ["worked", "reviewed", "done", "created", "review_closed", "gaps"];
 const DAY_STRIP_LABELS = {
   worked: "Worked",
   reviewed: "Reviewed",
   done: "Done",
   created: "Created",
   review_closed: "Review closed",
+  gaps: "Gaps",
 };
 // Transparent-text skeleton placeholders, one per fact, so the skeleton
 // keeps the loaded strip's line boxes and wrap points.
@@ -17,6 +18,7 @@ const DAY_STRIP_SKELETON_DISPLAYS = {
   done: "00",
   created: "00",
   review_closed: "not yet",
+  gaps: "0h 00m",
 };
 const DAY_STRIP_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAY_STRIP_WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -519,6 +521,30 @@ function dayStripModel(report, day, context) {
       ? ((error && error.title) || (typeof safeContext.error === "string" ? safeContext.error : "Refresh failed")) +
         " · showing the " + (asOf || "cached") + " report"
       : "";
+    let ribbon = { present: false, daySpan: null, isToday: day === localToday };
+    try {
+      if (typeof dayRibbonBuild === "function") {
+        ribbon = dayRibbonBuild(safeReport, day, { localToday, fetchedAt: safeContext.fetchedAt }) || ribbon;
+      }
+    } catch (ribbonError) {
+      ribbon = { present: false, daySpan: null, isToday: day === localToday, reason: "error" };
+    }
+    try {
+      if (ribbon && ribbon.openHint) {
+        const gapsFact = facts.find((fact) => fact && fact.id === "gaps");
+        if (gapsFact) {
+          gapsFact.hint = {
+            kind: "open-gap",
+            display: ribbon.openHint.display,
+            minutes: ribbon.openHint.minutes,
+            fill: ribbon.openHint.fill,
+            since: ribbon.openHint.since,
+          };
+        }
+      }
+    } catch (hintError) {
+      // An open-gap hint failure never breaks the strip.
+    }
     return {
       state: "ready",
       day,
@@ -530,6 +556,7 @@ function dayStripModel(report, day, context) {
       mix,
       themes,
       lanes,
+      ribbon,
       ariaLabel,
       stale,
       staleTitle,

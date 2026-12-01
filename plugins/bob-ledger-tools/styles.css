@@ -7453,10 +7453,11 @@ body:not(.bob-root-marks) .bob-root-mark-native {
   justify-content: flex-start;
   min-width: 0;
   gap: 0.15em;
-  padding: 0.25em 0.7em 0.3em;
+  padding: 0.25em 0.5em 0.3em;
   border-radius: var(--radius-s);
   cursor: pointer;
 }
+
 .bob-day-strip-fact + .bob-day-strip-fact::before,
 .bob-day-strip-fact-wrap + .bob-day-strip-fact::before,
 .bob-day-strip-fact + .bob-day-strip-fact-wrap::before,
@@ -7481,7 +7482,7 @@ body:not(.bob-root-marks) .bob-root-mark-native {
   border-radius: var(--radius-s);
 }
 .bob-day-strip-fact-wrap > .bob-day-strip-fact {
-  padding: 0.25em 0.7em 0;
+  padding: 0.25em 0.5em 0;
   border-radius: var(--radius-s) var(--radius-s) 0 0;
 }
 .bob-day-strip-hint {
@@ -7490,7 +7491,7 @@ body:not(.bob-root-marks) .bob-root-mark-native {
   gap: 0.3em;
   height: 1.25em;
   margin-top: 0.15em;
-  padding: 0 0.7em 0.3em;
+  padding: 0 0.5em 0.3em;
   width: auto;
   max-width: 100%;
   overflow: hidden;
@@ -7731,6 +7732,26 @@ body:not(.bob-root-marks) .bob-root-mark-native {
 @media (forced-colors: active) {
   .bob-day-strip-ref {
     color: CanvasText;
+  }
+}
+
+/* Six facts share one line at 540 px: below 38 em the facts tighten
+   their side padding and the reference line its gaps so the sixth
+   fact's reference fits without clipping. Wider strips keep the
+   roomier spacing. This block sits after the fact and ref rules so it
+   wins at equal specificity. */
+@container (max-width: 38em) {
+  .bob-day-strip-fact {
+    padding-left: 0.35em;
+    padding-right: 0.35em;
+  }
+  .bob-day-strip-fact-wrap > .bob-day-strip-fact,
+  .bob-day-strip-hint {
+    padding-left: 0.35em;
+    padding-right: 0.35em;
+  }
+  .bob-day-strip-ref {
+    gap: 0.2em;
   }
 }
 
@@ -8011,6 +8032,166 @@ body:not(.bob-root-marks) .bob-root-mark-native {
     scroll-behavior: auto;
     transition: none;
     animation: none;
+  }
+}
+
+.bob-day-strip-ribbon {
+  margin: 2px 0 0;
+  outline: none;
+}
+
+.bob-day-strip-ribbon:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+.bob-day-strip-ribbon-legend {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6em;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bob-day-strip-ribbon-legend-left,
+.bob-day-strip-ribbon-legend-right {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bob-day-strip-ribbon-warning {
+  color: var(--text-warning, var(--text-muted));
+}
+
+a.bob-day-strip-ribbon-warning,
+span.bob-day-strip-ribbon-warning[role="link"] {
+  cursor: pointer;
+}
+
+.bob-day-strip-ribbon-track {
+  position: relative;
+  height: 8px;
+  margin-top: 2px;
+}
+
+.bob-day-strip-ribbon-tick {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 8px;
+  background: var(--background-modifier-border);
+  opacity: 0.6;
+}
+
+.bob-day-strip-ribbon-segment {
+  position: absolute;
+  top: 1px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--bob-day-strip-hue, var(--text-faint));
+}
+
+/* Session beads reuse the established `bob-day-strip-hue-*` lane
+   classes for their `--bob-day-strip-hue`, so no new palette entries. */
+
+.bob-day-strip-ribbon-off-clock {
+  background-color: color-mix(in srgb, var(--bob-day-strip-hue, var(--text-faint)) 28%, var(--background-primary));
+  border: 1px dashed var(--bob-day-strip-hue, var(--text-faint));
+  box-sizing: border-box;
+}
+
+.bob-day-strip-ribbon-running {
+  box-shadow: inset -2px 0 0 var(--interactive-accent);
+}
+
+.bob-day-strip-ribbon-gap {
+  top: 3px;
+  height: 1px;
+  background: var(--text-faint);
+  border-radius: 0;
+}
+
+.bob-day-strip-ribbon-label {
+  position: absolute;
+  top: -13px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: var(--background-primary);
+  padding: 0 3px;
+}
+
+.bob-day-strip-ribbon-open {
+  top: 3px;
+  height: 1px;
+  background: repeating-linear-gradient(to right, var(--interactive-accent) 0 3px, transparent 3px 5px);
+  opacity: 0.55;
+  border-radius: 0;
+}
+
+.bob-day-strip-ribbon-now {
+  position: absolute;
+  top: -2px;
+  width: 1px;
+  height: 12px;
+  margin-left: -1px;
+  background: var(--interactive-accent);
+}
+
+.bob-day-strip-ribbon-segment[data-selected="true"],
+.bob-day-strip-ribbon-open[data-selected="true"] {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+.bob-day-strip-ribbon-tip {
+  min-height: 1em;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.bob-day-strip-ribbon-tip:empty {
+  display: none;
+}
+
+.bob-day-strip-ribbon-flash {
+  margin-left: 0.4em;
+  color: var(--color-green, var(--text-muted));
+  font-size: 11px;
+}
+
+.bob-day-strip-hint-open {
+  color: var(--text-muted);
+}
+
+@media (forced-colors: active) {
+  .bob-day-strip-ribbon-session {
+    background: CanvasText;
+  }
+  .bob-day-strip-ribbon-off-clock {
+    background: CanvasText;
+    border: 1px dashed CanvasText;
+  }
+  .bob-day-strip-ribbon-gap,
+  .bob-day-strip-ribbon-tick {
+    background: GrayText;
+  }
+  .bob-day-strip-ribbon-open {
+    background: CanvasText;
+  }
+  .bob-day-strip-ribbon-now {
+    background: CanvasText;
+  }
+  .bob-day-strip-ribbon-label {
+    color: GrayText;
+    background: Canvas;
   }
 }
 
