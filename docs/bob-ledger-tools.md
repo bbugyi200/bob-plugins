@@ -186,8 +186,8 @@ multi-hyphen text keep normal Tab behavior.
 
 ### Calendar-aware starts
 
-`se<X>` + Tab inside a Pomodoro `()` mirrors `bob capture`'s `=<X>` for calendar
-sessions, pinned by bob-cli's shared `meet_event_run` vectors.
+`se<X>` + Tab inside a Pomodoro `()` mirrors `bob capture`'s `=<X>`, pinned by
+`meet_event_run`. Empty `se` fits before next event; `se5` keeps 25m.
 
 On a `MEET` session, empty `se` follows the **event run**: the earliest open,
 unended Event Task linked as a plain same-note `[[#^id]]` child, plus every

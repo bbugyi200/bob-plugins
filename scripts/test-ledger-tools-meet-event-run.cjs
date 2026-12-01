@@ -173,6 +173,14 @@ for (const vector of fixture.cases) {
     } else {
       assert.deepEqual(codes, []);
     }
+    if (typeof vector.expected_default_fit_minutes === "number") {
+      const range = helpers.parseTimeRange(line);
+      assert.equal(
+        helpers.pomodoroDurationMinutes(line, range),
+        vector.expected_default_fit_minutes,
+        `${vector.id}: fitted minutes`,
+      );
+    }
     if (vector.expected_source) {
       assert.equal(adjusted.eventRun.source, vector.expected_source);
     } else if (name === "MEET") {
@@ -311,11 +319,11 @@ const WARN_DAY = [
   "- [ ] (**1150-1215**) — MEET",
 ];
 
-test("a non-MEET se<X> start warns when it newly crosses an open event", () => {
+test("a counted se5 start warns when it newly crosses an open event", () => {
   const lines = WARN_DAY.slice();
-  lines[6] = "- [ ] (se) — BOB";
+  lines[6] = "- [ ] (se5) — BOB";
   const now = new Date(2026, 10, 1, 11, 47, 0);
-  const expansion = helpers.findExpansion(lines[6], "- [ ] (se".length, now);
+  const expansion = helpers.findExpansion(lines[6], "- [ ] (se5".length, now);
   const adjusted = helpers.applyEventRunToExpansion(lines, 6, expansion, now);
   assert.equal(adjusted.expansion.replacement.includes("[t::"), true);
   assert.deepEqual(adjusted.notices, [
@@ -324,6 +332,57 @@ test("a non-MEET se<X> start warns when it newly crosses an open event", () => {
       message: "⚠ BOB 1150-1215 runs 15m into Standup (1200-1230) · se2 ends at 1200",
     },
   ]);
+});
+
+test("empty-length se fits before the next event instead of warning", () => {
+  const lines = WARN_DAY.slice();
+  lines[6] = "- [ ] (se) — BOB";
+  const now = new Date(2026, 10, 1, 11, 47, 0);
+  const expansion = helpers.findExpansion(lines[6], "- [ ] (se".length, now);
+  const adjusted = helpers.applyEventRunToExpansion(lines, 6, expansion, now);
+  assert.equal(adjusted.expansion.replacement, "(**1150-1200** [t:: 10m])");
+  assert.deepEqual(adjusted.notices, [
+    {
+      code: "pomodoro_fits_before_event",
+      message: "⇥ BOB 1150-1200 fits before Standup (1200-1230) · 10m, not 25m · se5 for the full 25m",
+    },
+  ]);
+});
+
+test("empty-length se on an unnamed session labels the notice session", () => {
+  const lines = [
+    "## Events",
+    "- [ ] #task **1200-1230** Standup ^standup",
+    "",
+    "## Pomodoros",
+    "- [ ] (se)",
+  ];
+  const now = new Date(2026, 10, 1, 11, 50, 0);
+  const expansion = helpers.findExpansion(lines[4], "- [ ] (se".length, now);
+  const adjusted = helpers.applyEventRunToExpansion(lines, 4, expansion, now);
+  assert.equal(
+    adjusted.notices[0].message,
+    "⇥ session 1150-1200 fits before Standup (1200-1230) · 10m, not 25m · se5 for the full 25m",
+  );
+});
+
+test("a restart from a running range that already crossed still fits", () => {
+  const lines = [
+    "## Events",
+    "- [ ] #task **1200-1230** Standup ^standup",
+    "",
+    "## Pomodoros",
+    "- [ ] (**1150-1215** [t:: 25m]) — BOB",
+  ];
+  const now = new Date(2026, 10, 1, 11, 47, 0);
+  lines[4] = lines[4].replace(/\([^)]*\)/, "(se)");
+  const expansion = helpers.findExpansion(lines[4], "- [ ] (se".length, now);
+  const adjusted = helpers.applyEventRunToExpansion(lines, 4, expansion, now);
+  assert.equal(adjusted.expansion.replacement, "(**1150-1200** [t:: 10m])");
+  assert.equal(
+    adjusted.notices[0].message,
+    "⇥ BOB 1150-1200 fits before Standup (1200-1230) · 10m, not 25m · se5 for the full 25m",
+  );
 });
 
 test("a counted start that fits ends before the event and stays silent", () => {
@@ -466,7 +525,44 @@ test("event_buffer description vectors stay bob-cli's HTML reader", () => {
   assert.ok(Array.isArray(bufferFixture.description) && bufferFixture.description.length > 0);
 });
 
-test("a buffered se<X> start warns into the lead-in and fits at the buffered start", () => {
+test("a counted se5 start warns into the lead-in and fits at the buffered start", () => {
+  const lines = [
+    "## Events",
+    "- [ ] #task **1200-1300** Lunch [buffer:: -30m +15m] ^lunch",
+    "",
+    "## Pomodoros",
+    "- [ ] (se5) — BOB",
+  ];
+  const now = new Date(2026, 10, 1, 11, 10, 0);
+  const expansion = helpers.findExpansion(lines[4], "- [ ] (se5".length, now);
+  const adjusted = helpers.applyEventRunToExpansion(lines, 4, expansion, now);
+  assert.deepEqual(adjusted.notices, [
+    {
+      code: "pomodoro_runs_past_event",
+      message: "⚠ BOB 1110-1135 runs 5m into Lunch's −30m buffer (1200-1300) · se4 ends at 1130",
+    },
+  ]);
+});
+
+test("signed-later empty se+ spells se5+1 in the fit notice", () => {
+  const lines = [
+    "## Events",
+    "- [ ] #task **0800-0830** Standup ^standup",
+    "",
+    "## Pomodoros",
+    "- [ ] (se+) — BOB",
+  ];
+  const now = new Date(2026, 10, 1, 7, 50, 0);
+  const expansion = helpers.findExpansion(lines[4], "- [ ] (se+".length, now);
+  const adjusted = helpers.applyEventRunToExpansion(lines, 4, expansion, now);
+  assert.equal(adjusted.expansion.replacement, "(**0755-0800** [t:: 5m])");
+  assert.equal(
+    adjusted.notices[0].message,
+    "⇥ BOB 0755-0800 fits before Standup (0800-0830) · 5m, not 25m · se5+1 for the full 25m",
+  );
+});
+
+test("empty-length se fits before a lead-in instead of warning", () => {
   const lines = [
     "## Events",
     "- [ ] #task **1200-1300** Lunch [buffer:: -30m +15m] ^lunch",
@@ -477,10 +573,11 @@ test("a buffered se<X> start warns into the lead-in and fits at the buffered sta
   const now = new Date(2026, 10, 1, 11, 10, 0);
   const expansion = helpers.findExpansion(lines[4], "- [ ] (se".length, now);
   const adjusted = helpers.applyEventRunToExpansion(lines, 4, expansion, now);
+  assert.equal(adjusted.expansion.replacement, "(**1110-1130** [t:: 20m])");
   assert.deepEqual(adjusted.notices, [
     {
-      code: "pomodoro_runs_past_event",
-      message: "⚠ BOB 1110-1135 runs 5m into Lunch's −30m buffer (1200-1300) · se4 ends at 1130",
+      code: "pomodoro_fits_before_event",
+      message: "⇥ BOB 1110-1130 fits before Lunch's −30m buffer (1200-1300) · 20m, not 25m · se5 for the full 25m",
     },
   ]);
 });

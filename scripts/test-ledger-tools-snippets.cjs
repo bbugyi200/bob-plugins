@@ -229,6 +229,12 @@ test("compatibility: existing snippets remain unchanged and uppercase T/DT remai
 
   // Ledger range se
   assert.equal(helpers.parseTrigger("se").kind, "ledgerRange");
+  assert.equal(helpers.parseTrigger("se").durationTyped, false);
+  assert.equal(helpers.parseTrigger("se5").durationTyped, true);
+  assert.equal(helpers.parseTrigger("se0").durationTyped, true);
+  assert.equal(helpers.parseTrigger("se+").durationTyped, false);
+  assert.equal(helpers.parseTrigger("se-2").durationTyped, false);
+  assert.equal(helpers.parseTrigger("se5-2").durationTyped, true);
 
   // Case-sensitive exclusions: T, DT, dT, Dt, TA, SE must NOT be supported
   assert.equal(helpers.parseTrigger("T0"), null);

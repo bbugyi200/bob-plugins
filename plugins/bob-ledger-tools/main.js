@@ -465,6 +465,7 @@ function parseTrigger(textBeforeCursor) {
     laterMultiplier,
     sign,
     dashPresent,
+    durationTyped: durationText !== "",
   };
 }
 
@@ -1441,8 +1442,8 @@ function expandLineAtCursor(line, cursorCh, now = new Date()) {
 // ---- src/035-meet-event-run.js ----
 // --- Calendar-aware Pomodoro starts: pure mirror of bob capture -----------
 // The MEET event run, the `#off` clock rule, `[buffer::]` occupied
-// spans, and the run-past-event notice. Shared contracts: bob-cli's
-// tests/fixtures/meet_event_run/vectors.json,
+// spans, the run-past-event notice, and (in 035a) the empty-length default
+// fit. Shared contracts: bob-cli's tests/fixtures/meet_event_run/vectors.json,
 // tests/fixtures/event_buffer/vectors.json, and
 // tests/fixtures/pomodoro_clock/vectors.json (copied byte-for-byte under
 // scripts/fixtures/). Everything here reads lines and returns text or
@@ -2106,8 +2107,7 @@ function eventRunFitToken(kind, span, old, event, offsetUnits = 0, laterUnits = 
   if (kind === "start") {
     const count = Math.floor(eventRunMinutesAhead(span.start, target) / STEP_MINUTES);
     if (count <= 0) return null;
-    if (laterUnits) return `se${count}+${laterUnits}`;
-    return offsetUnits ? `se${count}-${offsetUnits}` : `se${count}`;
+    return eventRunStartFitToken(count, offsetUnits, laterUnits);
   }
   if (kind === "extend" || kind === "later") {
     const count = Math.floor(eventRunMinutesAhead(old.end, target) / STEP_MINUTES);
@@ -2190,6 +2190,7 @@ function applyEventRunToExpansion(lines, lineIndex, expansion, now = new Date(),
     }
     const nowMinutes = now.getHours() * 60 + now.getMinutes();
     const base = computeRange(now, trigger.durationMultiplier, trigger.offsetMultiplier, trigger.dashPresent, trigger.laterMultiplier);
+    let writtenRange = base;
     const written = lineText.slice(0, expansion.fromCh) + expansion.replacement + lineText.slice(expansion.toCh);
     const name = eventRunLineName(written);
     const suffix = expansion.replacement.slice(expansion.range.length);
@@ -2239,16 +2240,40 @@ function applyEventRunToExpansion(lines, lineIndex, expansion, now = new Date(),
       }
     }
     // MEET sessions never warn about running into an event; every other
-    // session does when it newly crosses one.
+    // session does when it newly crosses one. An uncounted start fits
+    // before the earliest conflict instead of warning.
     if (!eventRunIsMeetName(name)) {
       const rest = lineText.slice(0, expansion.fromCh) + lineText.slice(expansion.toCh);
       const previous = parseTimeRange(rest);
       const old = previous ? eventRunSpan(previous.startMinutes, previous.endMinutes) : null;
       const span = eventRunSpan(base.startMinutes, base.endMinutes);
-      const crossed = eventRunNewCrossings(lines, lineIndex, span, old);
-      if (crossed.length > 0) {
-        const fit = eventRunFitToken("start", span, old, crossed[0], trigger.offsetMultiplier, trigger.laterMultiplier);
-        result.notices.push(eventRunConflictNotice(name, span, crossed, fit));
+      const fitPlan = eventRunDefaultFitPlan(lines, lineIndex, span, trigger);
+      if (fitPlan) {
+        writtenRange = computeRange(
+          now,
+          fitPlan.units,
+          trigger.offsetMultiplier,
+          trigger.dashPresent,
+          trigger.laterMultiplier,
+        );
+        result.expansion = {
+          ...expansion,
+          range: writtenRange.text,
+          replacement: writtenRange.text + suffix,
+        };
+        result.notices.push(eventRunDefaultFitNotice(
+          name,
+          eventRunSpan(writtenRange.startMinutes, writtenRange.endMinutes),
+          fitPlan.event,
+          writtenRange.durationMinutes,
+          fitPlan.full,
+        ));
+      } else {
+        const crossed = eventRunNewCrossings(lines, lineIndex, span, old);
+        if (crossed.length > 0) {
+          const fit = eventRunFitToken("start", span, old, crossed[0], trigger.offsetMultiplier, trigger.laterMultiplier);
+          result.notices.push(eventRunConflictNotice(name, span, crossed, fit));
+        }
       }
     }
     // Which clock the lineup puts this session on: all effective off-clock links write
@@ -2263,13 +2288,71 @@ function applyEventRunToExpansion(lines, lineIndex, expansion, now = new Date(),
     result.notices.push(...lineup.notices);
     if (lineup.offClock) {
       result.offClock = true;
-      const range = formatTimeRange(base.startMinutes, base.endMinutes, "compact", ` ${formatOffClockField(base.durationMinutes)}`);
+      const range = formatTimeRange(
+        writtenRange.startMinutes,
+        writtenRange.endMinutes,
+        "compact",
+        ` ${formatOffClockField(writtenRange.durationMinutes)}`,
+      );
       result.expansion = { ...expansion, range, replacement: range + suffix };
     }
     return result;
   } catch (error) {
     return { expansion, notices: [], offClock: false, eventRun: null };
   }
+}
+// ---- src/035a-meet-event-default-fit.js ----
+// --- Empty-length se<X> fits before the next event ------------------------
+// Mirror of bob-cli's default-fit rule: when the duration digits are
+// absent and the default 25 minutes would run into an open Event Task,
+// rewrite the expansion to the fit draft and raise
+// `pomodoro_fits_before_event`. Counted triggers keep today's warning.
+// Shared contract: bob-cli's tests/fixtures/meet_event_run/vectors.json.
+
+const EVENT_RUN_DEFAULT_UNITS = 5;
+
+function eventRunStartFitToken(count, offsetUnits = 0, laterUnits = 0) {
+  if (laterUnits) return `se${count}+${laterUnits}`;
+  return offsetUnits ? `se${count}-${offsetUnits}` : `se${count}`;
+}
+
+function eventRunDefaultFitTarget(event) {
+  if (event.buffer && event.buffer.beforeMin > 0) {
+    return `${event.title}'s ${eventBufferPartLabel(event.buffer, "before")} buffer (${event.timeRange})`;
+  }
+  return eventRunWithBufferLabel(event.title, event.timeRange, event.buffer);
+}
+
+function eventRunDefaultFitNotice(name, span, event, minutes, full) {
+  const session = typeof name === "string" && name.trim() ? name.trim() : "session";
+  const target = eventRunDefaultFitTarget(event);
+  return {
+    code: "pomodoro_fits_before_event",
+    message: `⇥ ${session} ${eventRunHhmm(span.start)}-${eventRunHhmm(span.end)} fits before ${target} · ${minutes}m, not 25m · ${full} for the full 25m`,
+  };
+}
+
+// Crossings use `old = null` so a restart still fits even when the previous
+// span already occupied the event. Null when the duration was typed, no
+// conflict exists, or no positive count ends at the occupied start.
+function eventRunDefaultFitPlan(lines, lineIndex, span, trigger) {
+  if (!trigger || trigger.durationTyped || !span) return null;
+  const crossed = eventRunNewCrossings(lines, lineIndex, span, null);
+  if (crossed.length === 0) return null;
+  const event = crossed[0];
+  const target = eventRunFitTarget(event, "start");
+  if (target == null) return null;
+  const units = Math.floor(eventRunMinutesAhead(span.start, target) / STEP_MINUTES);
+  if (units < 1) return null;
+  return {
+    units,
+    event,
+    full: eventRunStartFitToken(
+      EVENT_RUN_DEFAULT_UNITS,
+      trigger.offsetMultiplier,
+      trigger.laterMultiplier,
+    ),
+  };
 }
 // ---- src/036-pomodoro-clock.js ----
 // --- Which clock a session is on: pure mirror of bob's counted-links rule ---

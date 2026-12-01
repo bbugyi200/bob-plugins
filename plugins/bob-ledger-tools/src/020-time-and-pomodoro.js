@@ -111,6 +111,7 @@ function parseTrigger(textBeforeCursor) {
     laterMultiplier,
     sign,
     dashPresent,
+    durationTyped: durationText !== "",
   };
 }
 

@@ -1,33 +1,36 @@
-# MEET event-run vectors
+# MEET event-run and default-fit vectors
 
 `vectors.json` was copied byte-for-byte from bob-cli commit
-`f9601b704b23f6857cb26cef45a2c870afbdd1b6` (`feat(capture): add signed later
-Pomodoro starts`), at `tests/fixtures/meet_event_run/vectors.json`.
-bob-cli is the source of truth. This plugin drives each `=`, `=meet`, and
-`=5#meet` case as an `se<X>` + Tab inside the target `()` (a restart replaces
-the running range with `(se)`); the `~K` drop and kept-ledger swap cases are
-capture-only gestures.
+`c0f1db2aeff1bedad2b0754dd607fd7822201ed0` (`feat(capture)!: fit
+default-length Pomodoros before events`), at
+`tests/fixtures/meet_event_run/vectors.json`. bob-cli is the source of truth.
+This plugin drives each `=`, `=meet`, and `=5#meet` case as an `se<X>` + Tab
+inside the target `()` (a restart replaces the running range with `(se)`); the
+`~K` drop and kept-ledger swap cases are capture-only gestures.
 
-Each case gives the whole daily note (`day`, path `2026/20261101.md`), the
-clock (`now`), the capture `token`, and the expected note after the start
-(`expected_day`), whether the written session is off-clock
-(`expected_off_clock`), and the written span (`expected_span`). Off-clock spans
-carry `[off:: Nm]`; worked spans carry `[t:: Nm]`. A non-MEET start whose
+Each case gives the whole daily note (`day`, path `2026/20261101.md`),
+optional other notes (`notes`, path → contents; notes may carry
+frontmatter), the clock (`now`), the capture `token`, and the expected note
+after the start (`expected_day`), whether the written session is off-clock
+(`expected_off_clock`), an optional shared inherited note path
+(`expected_clock_note`), and the written span (`expected_span`). Off-clock
+spans carry `[off:: Nm]`; worked spans carry `[t:: Nm]`. A non-MEET start whose
 counted lineup is all `#offclock` (or an alias) writes `[off::]` too; only a
 MEET with a non-empty event run classifies from the run instead of the whole
 lineup (see `pomodoro_clock/` for the lineup rule). `expected_source` is the
 `pomodoro_start.event_run.source` the JSON reports (`calendar` when the span
 follows the run, `explicit` when a counted suffix or a kept ledger set it,
 absent when the MEET has no run). `expected_warning` is a structured warning
-`code` the start raises.
+`code` the start raises. `expected_default_fit_minutes` records the fitted
+length, and those cases expect the `pomodoro_fits_before_event` warning.
 
-Pin: the buffered cases (ids containing `buffer` or `lead-out`) were added with
-the `[buffer::]` field in bob-cli (`event_buffer/vectors.json` is the field and
-conflict contract). A buffered event runs on its buffered span (`start - before`
-through `end + after`): candidates, sorting, clustering, the written span, the
-early start, and the far-run warning all use it, while a run never bridges
-clocks. A copy that predates the `expected_off_clock` key (it carried
-`expected_tracked`) is stale.
+Pin: copy this file from the bob-cli commit that adds the default-fit cases.
+Earlier buffered cases (ids containing `buffer` or `lead-out`) and the
+inherited-root and signed-later cases remain. A copy that predates the
+default-fit cases is stale. A buffered event runs on its buffered span
+(`start - before` through `end + after`): candidates, sorting, clustering,
+the written span, the early start, and the far-run warning all use it,
+while a run never bridges clocks.
 
 The vectors use only hand-written Event Tasks; no Google Calendar account or
 generated sync state is needed.
