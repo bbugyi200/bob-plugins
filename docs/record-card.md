@@ -11,7 +11,7 @@ Properties block while keeping its DOM node as the title-slot anchor. The
 report arrives, the record noun; the sheet tile shows the album emoji else a
 page icon. The title paints from local metadata before any report; fields
 and ghosts join inside the same node, and the shared foot below the walk
-rail carries the created stamp plus a `_` Properties cabinet with every frontmatter
+rail carries the created stamp plus a `-0` Properties cabinet with every frontmatter
 key. Source mode, embeds, hover popovers, canvas, and mobile keep native
 rendering. The **Record Card editor** is the keyboard-first editor for those
 values.
@@ -20,7 +20,7 @@ For note-level loose properties, use the [Property Editor](property-editor.md).
 Its role marks hand record fields back to this editor and keep identity or
 derived values locked with a YAML escape.
 
-Open or close the Properties cabinet with its **Properties** disclosure, `_` in Live
+Open or close the Properties cabinet with its **Properties** disclosure, `-0` in Live
 Preview Vim normal mode when the editor content has focus, the **Toggle card properties** palette
 command, or the same Vault row in Command Mode. The command acts on the active
 view and only when this card's foot is mounted there. Cabinet state is shared by
@@ -165,15 +165,17 @@ with the species editor opener, never a YAML dump.
 The rail is the card's floor: the last child, below the Properties cabinet,
 so the stamp stays visible on identity-only, broken-schema, and collapsed
 cards. The
-disclosure, `_` in Live Preview Vim normal mode, and **Toggle card
-properties** (palette or Command Mode) toggle the same cabinet; open state is a
-per-note session toggle shared by every pane on the note. `y` on a focused
-cabinet row jumps to that key's exact YAML line. Painting, toggling, and
-collapsing never spawn bob and never write the note.
+disclosure, `-0` in Live Preview Vim normal mode, and **Toggle card
+properties** (palette or Command Mode) toggle the same cabinet; `-` arms the
+pick and `--` steps the details fold. Bare `_` is Vim's first-non-blank
+motion. Open state is a per-note session toggle shared by every pane on the
+note. `y` on a focused cabinet row jumps to that key's exact YAML line.
+Painting, toggling, and collapsing never spawn bob and never write the note.
+See [Cabinets](cabinets.md).
 
 The card starts expanded. Collapse is a per-path session toggle: title plus
-choice chips (group field first) and `· N fields`. `-` folds it (`Toggle
-record details (-)`). Cabinet and collapse state stay out of frontmatter and settings.
+choice chips (group field first) and `· N fields`. `--` folds it (`Toggle
+record details (--)`). Cabinet and collapse state stay out of frontmatter and settings.
 
 On a `subscriptions/*.md` record the existing subscription money line,
 charge timeline, and finding sentence dock as a trailing band of this
@@ -352,9 +354,9 @@ Done.
 | `Ctrl+Shift+P` on a record where the Task Card has no target | Open the Record Card editor; tasks, links, and dependency rows keep priority. |
 | **Edit record** palette command | Open the editor; non-records say `Open a record note to edit its fields.` |
 | Command Mode Vault row | Run **Edit record** through Obsidian's command route. |
-| Collapse control / `-` | Session-collapse or expand this record card. |
-| Properties disclosure (`Toggle properties (_)`) | Session-show or hide every frontmatter key in the Properties cabinet. |
-| `_` in Vim normal mode in Live Preview | Toggle the Properties cabinet; counts, registers, operator-pending keys, Source mode, insert and visual modes, views without a mounted foot, and focus outside the editor content keep Vim's `_` motion. |
+| Collapse control / `--` | Session-collapse or expand this record card. |
+| Properties disclosure (`Toggle properties (-0)`) | Session-show or hide every frontmatter key in the Properties cabinet. |
+| `-0` in Vim normal mode in Live Preview | Toggle the Properties cabinet; `-` arms the pick. Counts, registers, operator-pending keys, Source mode, insert and visual modes, views without a mounted foot, and focus outside the editor content keep Vim's motions. |
 | **Toggle card properties** (palette or Command Mode) | Toggle the Properties cabinet. |
 | `y` on a focused row, ghost, or cabinet row | Open this record in Source on that YAML key. |
 | Open album YAML (broken schema) | Open the parent album in Source on the diagnostic line. |

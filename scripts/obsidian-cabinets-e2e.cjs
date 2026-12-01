@@ -186,6 +186,12 @@ const FIXTURE_BOB_REPORTS = Object.freeze({
   capabilityCatalog: { ok: true, protocol: 1, features: [
     "clicolor-force", "progress-env", "props_contract_v1", "props_ref_contract_v1", "props_v1", "run-receipt",
   ] },
+  // Ref-card and period-card paint fetch these after open. Serve them so a
+  // failed shim (exit 87) cannot revalidate into the family gesture window.
+  ref: JSON.parse(fs.readFileSync(path.join(repoRoot,
+    "plugins/bob-ledger-tools/scripts/fixtures/ref-library-report/list.json"), "utf8")),
+  periods: JSON.parse(fs.readFileSync(path.join(repoRoot,
+    "plugins/bob-ledger-tools/scripts/fixtures/stats/period-strip-current-week.json"), "utf8")),
 });
 
 function albumFixture(stem, title, noun, records, fields, parent = "cash") {
@@ -257,6 +263,23 @@ function cabinetProbeSource(leafId = null) {
     text: String(button.textContent || "").replace(/\\s+/g, " ").trim(),
   }));
   const stack = card?.querySelector?.(".bob-property-card-cabinets") || root?.querySelector?.(".bob-property-card-cabinets");
+  const nextTag = (host) => {
+    const tag = host?.querySelector?.(".bob-cabinet-next");
+    if (!tag) return null;
+    return {
+      key: String(tag.querySelector(".bob-cabinet-next-key")?.textContent || "").trim(),
+      verb: String(tag.querySelector(".bob-cabinet-next-verb")?.textContent || "").trim(),
+    };
+  };
+  const overlayNode = plugin?.walkerFooterOverlayFallback?.isConnected ? plugin.walkerFooterOverlayFallback
+    : plugin?.freshnessStatusEl?.querySelector?.(".bob-walker-footer-overlay");
+  const leadNode = overlayNode?.querySelector?.(".bob-walker-footer-overlay-lead");
+  const footerLead = leadNode ? {
+    key: String(leadNode.querySelector(".bob-walker-footer-overlay-key")?.textContent || "").trim(),
+    verb: String(leadNode.querySelector(".bob-walker-footer-overlay-verb")?.textContent || "").trim(),
+    noun: String(leadNode.querySelector(".bob-walker-footer-overlay-lead-noun")?.textContent || "").trim(),
+    muted: leadNode.classList.contains("is-muted"),
+  } : null;
   const panels = Array.from(stack?.querySelectorAll?.("[data-cabinet-kind]") || []).map((panel) => {
     const button = panel.querySelector(".bob-cabinet-toggle, [data-card-fold]");
     const body = panel.querySelector(".bob-cabinet-provider-content, .bob-cabinet-content, .bob-cabinet-drawer-inner");
@@ -267,6 +290,7 @@ function cabinetProbeSource(leafId = null) {
       kind: node.getAttribute("data-callout"), text: String(node.textContent || "").replace(/\\s+/g, " ").trim(),
       rows: node.querySelectorAll("li").length,
     }));
+    const next = panel.getAttribute("data-cabinet-next") || null;
     return {
       kind: panel.getAttribute("data-cabinet-kind"),
       expanded: button?.getAttribute("aria-expanded") === "true",
@@ -282,6 +306,8 @@ function cabinetProbeSource(leafId = null) {
       error: String(error?.textContent || "").replace(/\\s+/g, " ").trim() || null,
       callouts,
       keycap: String(panel.querySelector(".bob-cabinet-keycap")?.textContent || "").trim(),
+      next,
+      nextTag: nextTag(panel),
     };
   });
   const callouts = Array.from(root?.querySelectorAll?.(".callout[data-callout]") || [])
@@ -309,6 +335,17 @@ function cabinetProbeSource(leafId = null) {
     propertiesLast: panels.length > 0 && panels[panels.length - 1].kind === "properties",
     propertyExpanded: props?.querySelector(".bob-cabinet-toggle")?.getAttribute("aria-expanded") === "true",
     detailsExpanded: details?.getAttribute("aria-expanded") === "true",
+    detailsNext: details?.getAttribute("data-cabinet-next") || null,
+    detailsNextTag: nextTag(details),
+    footerLead,
+    target: (() => {
+      const panel = panels.find((row) => row.next);
+      if (panel) return { kind: panel.kind, verb: panel.next, source: "cabinet" };
+      if (details && details.getAttribute("data-cabinet-next")) {
+        return { kind: "details", verb: details.getAttribute("data-cabinet-next"), source: "details" };
+      }
+      return null;
+    })(),
     callouts, headings,
     hiddenCalloutCount: callouts.filter((row) => !row.visible).length,
     statusBarDisplay: getComputedStyle(document.querySelector(".status-bar") || document.body).display,
@@ -377,7 +414,7 @@ function writeBobFixture(profileDir) {
   const logPath = path.join(profileDir, "bob-spawns.jsonl");
   fs.mkdirSync(shimDir, { recursive: true });
   const file = path.join(shimDir, "bob");
-  fs.writeFileSync(file, `#!/usr/bin/env node\nconst fs = require("node:fs");\nconst log = ${JSON.stringify(logPath)};\nconst reports = ${JSON.stringify(FIXTURE_BOB_REPORTS)};\nconst args = process.argv.slice(2);\nconst key = args[0] === "albums" && args[1] === "list" ? "albums"\n  : args[0] === "bank" && args[1] === "config" ? "bank"\n  : ["areas", "projects", "notebooks"].includes(args[0]) && args[1] === "list" ? args[0]\n  : args[0] === "__catalog" && args[1] === "--protocol" && args[2] === "1" ? "capabilityCatalog" : null;\ntry { fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), args, fixture: key }) + "\\n"); } catch (_) {}\nif (key && (key === "capabilityCatalog" || (args.includes("-f") && args.includes("json")))) { process.stdout.write(JSON.stringify(reports[key]) + "\\n"); process.exit(0); }\nprocess.stderr.write("Unexpected bob spawn in cabinet acceptance\\n");\nprocess.exit(87);\n`);
+  fs.writeFileSync(file, `#!/usr/bin/env node\nconst fs = require("node:fs");\nconst log = ${JSON.stringify(logPath)};\nconst reports = ${JSON.stringify(FIXTURE_BOB_REPORTS)};\nconst args = process.argv.slice(2);\nconst key = args[0] === "albums" && args[1] === "list" ? "albums"\n  : args[0] === "bank" && args[1] === "config" ? "bank"\n  : ["areas", "projects", "notebooks"].includes(args[0]) && args[1] === "list" ? args[0]\n  : args[0] === "ref" && args[1] === "list" ? "ref"\n  : args[0] === "periods" && args[1] === "show" ? "periods"\n  : args[0] === "__catalog" && args[1] === "--protocol" && args[2] === "1" ? "capabilityCatalog" : null;\ntry { fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), args, fixture: key }) + "\\n"); } catch (_) {}\nif (key && (key === "capabilityCatalog" || (args.includes("-f") && args.includes("json")))) { process.stdout.write(JSON.stringify(reports[key]) + "\\n"); process.exit(0); }\nprocess.stderr.write("Unexpected bob spawn in cabinet acceptance\\n");\nprocess.exit(87);\n`);
   fs.chmodSync(file, 0o755);
   return { shimDir, logPath };
 }
@@ -410,6 +447,23 @@ function readLog(file) {
   return fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => {
     try { return JSON.parse(line); } catch (_) { return { raw: line }; }
   });
+}
+
+async function waitForQuietBobLog(logPath, quietMs = 900, timeoutMs = 6_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = readLog(logPath).length;
+  let quietSince = Date.now();
+  while (Date.now() < deadline) {
+    await sleep(150);
+    const count = readLog(logPath).length;
+    if (count !== last) {
+      last = count;
+      quietSince = Date.now();
+    } else if (Date.now() - quietSince >= quietMs) {
+      return last;
+    }
+  }
+  return readLog(logPath).length;
 }
 
 function sha256File(file) {
@@ -949,6 +1003,226 @@ async function resetPanels(client) {
   }
   probe.resetFailure = "One or more active-view cabinets stayed open after three close attempts";
   return probe;
+}
+
+function cabinetState(probe) {
+  return {
+    propertyExpanded: probe?.propertyExpanded === true,
+    detailsExpanded: probe?.detailsExpanded === true,
+    panels: (probe?.panels || []).map((row) => ({ kind: row.kind, expanded: row.expanded === true })),
+  };
+}
+
+function previewAgrees(probe) {
+  const lead = probe?.footerLead || null;
+  const target = probe?.target || null;
+  if (!lead || lead.key !== "-") return false;
+  if (lead.muted === true || lead.verb === "no other cabinets") return !target;
+  if (lead.verb !== "open" && lead.verb !== "close") return false;
+  if (!target || target.verb !== lead.verb) return false;
+  if (target.source === "cabinet") {
+    const panel = (probe.panels || []).find((row) => row.kind === target.kind);
+    return Boolean(panel?.nextTag?.key === "-" && panel.nextTag.verb === lead.verb);
+  }
+  return probe.detailsNext === lead.verb
+    && probe.detailsNextTag?.key === "-"
+    && probe.detailsNextTag?.verb === lead.verb;
+}
+
+function stepApplied(before, after, target, verb) {
+  if (verb !== "open" && verb !== "close") {
+    return JSON.stringify(cabinetState(after)) === JSON.stringify(cabinetState(before));
+  }
+  const wantOpen = verb === "open";
+  if (!target) return false;
+  if (target.kind === "details") return after.detailsExpanded === wantOpen;
+  if (target.kind === "properties") return after.propertyExpanded === wantOpen;
+  return after.panels?.find((row) => row.kind === target.kind)?.expanded === wantOpen;
+}
+
+async function resetCabinetsAndFold(client) {
+  let probe = await refreshProbe(client);
+  if (probe.armed) {
+    await sendKey(client, "Escape");
+    probe = await settleProbe(client, (value) => !value?.armed, "disarm before cabinet reset", 5_000);
+  }
+  probe = await resetPanels(client);
+  if (probe.detailsExpanded) {
+    const hasFold = await client.evaluate(`Boolean((() => {
+      const view = app.workspace.activeLeaf?.view;
+      const root = view?.contentEl?.querySelector?.(".markdown-source-view") || view?.containerEl;
+      return root?.querySelector?.("[data-card-fold-role='details'][data-card-fold]");
+    })())`);
+    if (hasFold) {
+      await clickSelector(client, "[data-card-fold-role='details'][data-card-fold]");
+      probe = await settleProbe(client, (value) => value?.detailsExpanded === false,
+        "details fold closed", 5_000);
+    }
+  }
+  if (probe.armed) {
+    await sendKey(client, "Escape");
+    probe = await settleProbe(client, (value) => !value?.armed, "disarm after cabinet reset", 5_000);
+  }
+  return probe;
+}
+
+async function editorCursor(client) {
+  return client.evaluate(`(() => {
+    const editor = app.workspace.activeLeaf?.view?.editor;
+    const cursor = editor?.getCursor?.();
+    if (!cursor) return null;
+    return { line: cursor.line, ch: cursor.ch, value: editor.getLine?.(cursor.line) || "" };
+  })()`);
+}
+
+async function placeCursorAtLineEnd(client) {
+  return client.evaluate(`(() => {
+    const editor = app.workspace.activeLeaf?.view?.editor;
+    if (!editor?.setCursor) return null;
+    const last = typeof editor.lastLine === "function" ? editor.lastLine() : 0;
+    for (let line = last; line >= 0; line -= 1) {
+      const value = editor.getLine?.(line) || "";
+      if (!value.trim()) continue;
+      editor.setCursor({ line, ch: value.length });
+      const cursor = editor.getCursor?.() || { line, ch: value.length };
+      return { line: cursor.line, ch: cursor.ch, value };
+    }
+    editor.setCursor({ line: 0, ch: 0 });
+    const cursor = editor.getCursor?.() || { line: 0, ch: 0 };
+    return { line: cursor.line, ch: cursor.ch, value: editor.getLine?.(0) || "" };
+  })()`);
+}
+
+async function armCabinetPick(client, label) {
+  await sendKey(client, "-");
+  return settleProbe(client, (value) => value?.armed === true && Boolean(value?.footerLead),
+    label, 5_000);
+}
+
+async function executeArmedStep(client, check, prefix, armed) {
+  const before = cabinetState(armed);
+  const target = armed.target;
+  const verb = target?.verb || (armed.footerLead?.muted ? "none" : armed.footerLead?.verb);
+  await sendKey(client, "-");
+  const after = await settleProbe(client, (value) => !value?.armed
+    && stepApplied(before, value, target, verb), `${prefix} stepped`, 5_000);
+  const applied = !after?.armed && stepApplied(before, after, target, verb);
+  check(`${prefix}-step-matches-preview`, applied, {
+    before, after: cabinetState(after), target, verb,
+  });
+  return after;
+}
+
+async function runOneLadderStep(client, check, prefix) {
+  const armed = await armCabinetPick(client, `${prefix} armed`);
+  check(`${prefix}-preview-agrees`, previewAgrees(armed), {
+    target: armed.target, footerLead: armed.footerLead, detailsNext: armed.detailsNext,
+  });
+  return executeArmedStep(client, check, prefix, armed);
+}
+
+async function armForExecute(client, label) {
+  let probe = await refreshProbe(client);
+  if (probe?.armed && previewAgrees(probe)) return probe;
+  if (probe?.armed) {
+    await sendKey(client, "Escape");
+    await settleProbe(client, (value) => !value?.armed, `${label} disarm before re-arm`, 5_000);
+  }
+  return armCabinetPick(client, label);
+}
+
+async function runFamilyLadderAcceptance({ client, outDir, report, check, vault, logPath }) {
+  const familyChecks = [];
+  const familyCheck = (name, ok, detail = null) => {
+    familyChecks.push({ name, status: ok ? "pass" : "fail", detail });
+    check(`family-${name}`, ok, detail);
+  };
+  const hashBefore = shared.markdownFilesHash(vault);
+  const spawnNotes = [];
+  for (const spec of lib.FAMILY_LADDER_SPECS) {
+    const prefix = spec.key;
+    await openAndProbe(client, spec.path, "live");
+    await sendKey(client, "Escape");
+    await resetCabinetsAndFold(client);
+    await shared.setViewport(client, 1400);
+    await shared.setTheme(client, "light");
+    await resetCabinetsAndFold(client);
+    await setActiveViewScroll(client, "top");
+    const spawnBefore = await waitForQuietBobLog(logPath);
+    const armed = await armCabinetPick(client, `${prefix} family armed`);
+    familyCheck(`${prefix}-minus-arms`, armed.armed === true && armed.cardKind === spec.kind, {
+      kind: armed.cardKind, armed: armed.armed, path: armed.path,
+    });
+    familyCheck(`${prefix}-preview-agrees`, previewAgrees(armed), {
+      target: armed.target, footerLead: armed.footerLead, detailsNext: armed.detailsNext,
+      detailsNextTag: armed.detailsNextTag,
+    });
+    const shot = await shared.capture(client, outDir, `family-${spec.key}-armed`, 1400, "light", "live+armed");
+    shot.armed = armed.armed;
+    shot.captureFailures = [];
+    if (!armed.armed) shot.captureFailures.push("armed screenshot has no armed pick");
+    shot.visualVerdict = "pending visual review";
+    report.screenshots.push(shot);
+
+    // Scroll and capture can blur the window and disarm the pick. Re-arm
+    // immediately before `--` so the screenshot is not part of the gesture.
+    const executeArmed = await armForExecute(client, `${prefix} re-arm after screenshot`);
+    const beforeFirst = cabinetState(executeArmed);
+    const firstTarget = executeArmed.target;
+    const firstVerb = firstTarget?.verb || (executeArmed.footerLead?.muted ? "none" : executeArmed.footerLead?.verb);
+    await sendKey(client, "-");
+    const afterFirst = await settleProbe(client, (value) => !value?.armed
+      && stepApplied(beforeFirst, value, firstTarget, firstVerb), `${prefix} first --`, 5_000);
+    familyCheck(`${prefix}-double-dash-matches-preview`,
+      !afterFirst.armed && stepApplied(beforeFirst, afterFirst, firstTarget, firstVerb),
+      { before: beforeFirst, after: cabinetState(afterFirst), target: firstTarget, verb: firstVerb });
+
+    const afterSecond = await runOneLadderStep(client, familyCheck, `${prefix}-four-dash-second`);
+    familyCheck(`${prefix}-four-dash-two-steps`, !afterSecond.armed, { after: cabinetState(afterSecond) });
+
+    await resetCabinetsAndFold(client);
+    await sendKey(client, "-");
+    await sendKey(client, "0");
+    const opened = await settleProbe(client, (value) => !value?.armed && value?.propertyExpanded === true,
+      `${prefix} -0 opens Properties`, 5_000);
+    familyCheck(`${prefix}-minus-zero-toggles-properties`, opened.propertyExpanded === true, opened);
+
+    const closeArmed = await armCabinetPick(client, `${prefix} armed with Properties open`);
+    familyCheck(`${prefix}-open-properties-preview-close`,
+      closeArmed.target?.kind === "properties" && closeArmed.target?.verb === "close"
+        && closeArmed.footerLead?.verb === "close",
+      { target: closeArmed.target, footerLead: closeArmed.footerLead });
+    await sendKey(client, "-");
+    const closed = await settleProbe(client, (value) => !value?.armed && value?.propertyExpanded === false,
+      `${prefix} -- closes Properties`, 5_000);
+    familyCheck(`${prefix}-open-properties-double-dash-closes`,
+      closed.propertyExpanded === false, { propertyExpanded: closed.propertyExpanded });
+
+    await sendKey(client, "Escape");
+    await resetCabinetsAndFold(client);
+    const beforeUnderscore = cabinetState(await refreshProbe(client));
+    await placeCursorAtLineEnd(client);
+    const cursorBefore = await editorCursor(client);
+    await sendKey(client, "_");
+    const afterUnderscore = await refreshProbe(client);
+    const cursorAfter = await editorCursor(client);
+    const cursorMoved = Boolean(cursorBefore && cursorAfter
+      && (cursorAfter.line !== cursorBefore.line || cursorAfter.ch !== cursorBefore.ch));
+    familyCheck(`${prefix}-underscore-moves-cursor`, cursorMoved, { cursorBefore, cursorAfter });
+    familyCheck(`${prefix}-underscore-leaves-cabinets`,
+      JSON.stringify(cabinetState(afterUnderscore)) === JSON.stringify(beforeUnderscore)
+        && afterUnderscore.armed !== true,
+      { before: beforeUnderscore, after: cabinetState(afterUnderscore) });
+    const extraSpawns = readLog(logPath).slice(spawnBefore);
+    if (extraSpawns.length) spawnNotes.push({ family: prefix, newSpawns: extraSpawns });
+  }
+  const hashAfter = shared.markdownFilesHash(vault);
+  familyCheck("no-bob-spawns", spawnNotes.length === 0, { spawnNotes });
+  familyCheck("no-vault-writes", JSON.stringify(hashBefore) === JSON.stringify(hashAfter), {
+    hashBefore, hashAfter,
+  });
+  report.familyLadder = familyChecks;
+  return familyChecks;
 }
 
 const FIND_INSIDE_SENTINEL = "Project catalog sentinel";
@@ -2005,6 +2279,8 @@ async function run(args) {
     keyCheck("window-blur-disarms", !probe.armed, probe);
     for (const row of keyChecks) check(`keys-${row.name}`, row.status === "pass", row.detail);
     report.keyMatrix = keyChecks;
+
+    await runFamilyLadderAcceptance({ client, outDir, report, check, vault, logPath });
 
     // Absorption and fail-open contexts: stored bytes stay available in source, embeds, hover, print, malformed input, and teardown.
     const failOpen = [];

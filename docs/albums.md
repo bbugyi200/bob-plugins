@@ -97,8 +97,8 @@ When bob's report arrives, `＋ <noun>` and the **Schema** and **Records**
 [cabinets](cabinets.md) join the card. Records starts closed beside a closed
 Schema; a stored `[!records]` index stays in the note and shows in Source
 mode and every fail-open context. In Live Preview Vim normal mode, `-`
-toggles the only extra cabinet, or arms the numbered pick when both show;
-**Toggle card details** also works in Reading and outside Vim.
+arms the cabinet pick; `--` or `-1` opens Schema, and `-2` opens Records.
+**Pick card cabinet** also works in Reading and outside Vim.
 When the
 album sets a valid `walk_by`, the Records summary ends with `· walks by
 Section` (the field's label), whose
@@ -128,11 +128,13 @@ linted rows.
 
 The Properties cabinet sits below the schema cabinet and any rail or mobile
 hint, including identity-only cards that paint before the report arrives. The disclosure,
-`_` in Live Preview Vim normal mode, and **Toggle card properties** (palette
-or Command Mode) toggle the same cabinet; open state is a per-note session
-toggle shared by every pane on the note. `y` on a focused cabinet row jumps to
-that key's exact YAML line. Painting, toggling, and collapsing never spawn bob
-and never write the note.
+`-0` in Live Preview Vim normal mode, and **Toggle card properties** (palette
+or Command Mode) toggle the same cabinet; `-` arms the pick and `--` steps
+Schema then Records. Bare `_` is Vim's first-non-blank motion. Open state is a
+per-note session toggle shared by every pane on the note. `y` on a focused
+cabinet row jumps to that key's exact YAML line. Painting, toggling, and
+collapsing never spawn bob and never write the note. See
+[Cabinets](cabinets.md).
 
 With a mounted card and foot, valid source matching the metadata cache,
 confirmed `props_v1` for the current bob executable, and working property-editor
@@ -141,7 +143,7 @@ block in desktop Live Preview and Reading. The native node stays as the
 title-slot anchor. Uncertain capability, invalid or stale source/cache,
 or failed routing restores the block with the existing per-row hiding;
 failed mounts and denied contexts restore native rendering entirely.
-`_` shows every property, `+` opens the Property Editor, and `=` keeps
+`-0` shows every property, `+` opens the Property Editor, and `=` keeps
 the album schema editor. See [Cabinets](cabinets.md) for the full key table. **Add file property** routes to Add mode on an
 owned note; the File Properties sidebar remains native. See
 [native access and recovery](property-editor.md#native-properties-and-recovery).

@@ -60,12 +60,11 @@ The card never computes counts, numbers, or stubs, starts Bob, or writes the vau
 ## Keys
 
 In Live Preview Vim normal mode, `=` focuses `title` (Add mode prefilled
-when missing), `+` opens the Property Editor, `_` toggles the Properties
-cabinet, and `-` toggles the Outline cabinet — or arms the numbered pick when
-child prose notes add a Prose cabinet. In an armed pick, `1` toggles Outline,
-`2` toggles Prose, and `--` toggles the highest-numbered open cabinet, or
-opens cabinet 1 when none are open, skipping Properties. A lone Prose cabinet
-toggles with a single `-`. The card owns only the inline title: every body
+when missing), `+` opens the Property Editor, `-` arms the cabinet pick, `-0`
+toggles Properties, and `--` takes one ladder step. Outline is rung `1`;
+child prose notes add a Prose cabinet as rung `2`. A lone Outline cabinet
+opens with `--` or `-1`. Bare `_` is Vim's first-non-blank motion. See
+[Cabinets](cabinets.md). The card owns only the inline title: every body
 heading is a numbered section and stays visible. Painting never spawns bob
 and never writes the vault. Source mode, embeds, hover, canvas, print,
 mobile, uncertain evidence, failed mounts, and unload keep or restore

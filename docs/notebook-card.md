@@ -30,9 +30,10 @@ card's floor, below that cabinet.
 ## Keys
 
 In Live Preview Vim normal mode, `=` focuses `summary` (Add mode
-prefilled when missing), `+` opens the Property Editor, `_` toggles the
-Properties cabinet, and `-` toggles or picks the cabinets above it, falling
-back to the card's own details fold when none exist. The card paints from local data
+prefilled when missing), `+` opens the Property Editor, `-` arms the cabinet
+pick, `-0` toggles the Properties cabinet, and `--` steps the details fold
+when it is the only rung. Bare `_` is Vim's first-non-blank motion. See
+[Cabinets](cabinets.md). The card paints from local data
 and the shared report; painting never spawns bob and never writes the
 vault. Source mode, embeds, hover, canvas, print, mobile, uncertain
 evidence, failed mounts, and unload keep or restore native Properties and

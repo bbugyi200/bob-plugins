@@ -127,17 +127,17 @@ hosts are needed. Core unit entry points are
 
 The capture-phase gate splits by key. `=` still uses the pending-`indentAuto`
 operator arm, the species registry, and an `<Esc>` injection to cancel the
-pending operator. `-`, `_`, and `+` use bare arms: they act only in Live Preview Vim
+pending operator. `-` and `+` use bare arms: they act only in Live Preview Vim
 normal mode when the event targets the editor's `contentDOM` (or a descendant
 that is not an `input`, `textarea`, or `select` and whose closest
 `[contenteditable]` is that same `contentDOM`), with no pending operator, no
-count, no register, and an empty key buffer. `_` calls
-`propertyCardToggleProperties(view)` only when the current view contains a live
-foot for its current note. `-` routes cabinet toggles or arms the numbered
-picker when the current view has multiple extras; the armed `--` toggle closes
-the highest-numbered open extra, or opens cabinet 1 if none are open, without
-counting Properties. A one-shot 350 ms guard consumes a fast second unmodified
-`-` after an immediate single-cabinet or details-fold toggle. `+` runs the
+count, no register, and an empty key buffer. `-` always arms the cabinet pick
+when the view has a mounted Properties foot or any rung. While a pick is
+armed, a following `0` toggles Properties, `1`–`9` toggle numbered rungs, and
+a second `-` (`--`) takes one ladder step through
+`propertyCardCabinetLadderPlan` with the preview promise. Bare `_` reaches
+Vim as first-non-blank, and the first `_` per plugin session may show a
+`Properties moved to -0` footer hint. `+` runs the
 registered Property Editor arm on any
 Markdown note. Counts, registers, operator-pending keys (including a pending
 `=`), Source mode, insert and visual modes, views without a mounted foot or
@@ -195,7 +195,7 @@ returning `{ text, tooltip, state, dateOnly }`, and
 `propertyCardFootIsOpen(path)`, `propertyCardFootToggle(path)`, and
 `propertyCardFootOnToggle(listener)`; the mount registry tracks each live foot
 per view. `propertyCardToggleProperties(view)` and
-`propertyCardCanToggleProperties(view)` implement the guarded `_` action. The
+`propertyCardCanToggleProperties(view)` implement the guarded `-0` action. The
 `240r` adapter helpers `propertyCardFootAdapterSpec(options = {})`,
 `propertyCardFootAdapterAppend(card, path, doc, spec, handlers, pendingScroll)`,
 `propertyCardFootAdapterTrack(container, path, card, tracked)`,
@@ -234,9 +234,9 @@ The Area and Project hosts own one title and one shared Properties foot when
 `props_v1`, `props_contract_v1`, source/cache evidence, and editor routing are confirmed.
 They keep the Project's `^prj` line as its editable control. `bank.md` is
 excluded from those hosts by path because it is the taskless Bank hub, never
-an Area; its one Bank Card uses the `props_v1` gate. The card keys stay `_`
-(Properties cabinet), `-` (cabinet routing), `=` (species editor), and `+` (generic
-Property Editor). See [Area and Project Cards](https://bobs-org.github.io/reference/plugins/area-and-project-cards/) and [Cabinets](https://bobs-org.github.io/reference/plugins/cabinets/).
+an Area; its one Bank Card uses the `props_v1` gate. The card keys stay `-0`
+(Properties cabinet), `-` (arm the pick) / `--` (one ladder step), `=`
+(species editor), and `+` (generic Property Editor). See [Area and Project Cards](https://bobs-org.github.io/reference/plugins/area-and-project-cards/) and [Cabinets](https://bobs-org.github.io/reference/plugins/cabinets/).
 
 `propertyCardOwnTitle(scope, { path, recognizer, view })` hides the view's
 inline title and the recognized source title range. In Live Preview, one

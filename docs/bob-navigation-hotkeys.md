@@ -696,9 +696,10 @@ Keyboard layers:
   Obsidian's link opener. Missing APIs fall through; `⌘↵ Highlights` marks it.
 - **Editor and Vim handlers** act below the palette layer. `\s` pins the
   current tab (Ledger Tools owns `\p` for Pomodoro increments). `=` opens
-  card editors; `_` toggles the Properties drawer; `+` opens the
+  card editors; `-0` toggles Properties; `-` arms the
+  [cabinet pick](cabinets.md); `+` opens the
   [Property Editor](property-editor.md). A vimrc `=` map never fires on card
-  notes: the gate claims `=` first.
+  notes.
   Exactly `Ctrl+S` with no Shift, Alt, or Meta inside a Pomodoro block of the first
   `## Pomodoros` section splits (stopping propagation only when it acts),
   with an `editor:save-file` callback fallback; everywhere else the key

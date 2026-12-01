@@ -70,11 +70,11 @@ missing snapshot is never shown as zero. Areas can show an inbox pill when the i
 route API says the note is the inbox, and Projects can show a root pill, but cards do
 not infer inbox status from the filename or display inherited policy values.
 
-One shared Properties cabinet remains below the card as its foot. `_` toggles that
-cabinet, `-` toggles or picks the child catalog cabinets above it (the details
-fold only when none exist); in an armed pick, `--` toggles the highest-numbered
-open cabinet, or opens cabinet 1 if none are open, skipping Properties. `=` opens the Area or Project settings editor, and
-`+` opens the generic Property Editor. A policy chip opens its own setting.
+One shared Properties cabinet remains below the card as its foot. `-` arms
+the cabinet pick and shows what `--` will do; `-0` toggles Properties; `--`
+takes one ladder step. Bare `_` is Vim's first-non-blank motion. `=` opens
+the Area or Project settings editor, and `+` opens the generic Property
+Editor. A policy chip opens its own setting. See [Cabinets](cabinets.md).
 Collapse is per-note for the session.
 Collapsing an Area hides its summary and property chips/readout; a Project keeps
 its lifecycle line visible.
@@ -90,10 +90,8 @@ keeps the inline `link — summary` shape; a row without a summary ends in an
 inline `＋ Add summary` ghost that opens the child note and focuses `summary`.
 When any child lacks a summary the header carries a `⚠ no summary +N` chip
 (`N prose notes need a one-line summary`, problems `summary-missing:N`). `-`
-with one extra toggles it at once; with two or more it arms the numbered pick.
-A card whose only extra is Prose toggles it with a single `-`. In an armed
-pick, `--` closes the highest-numbered open extra, or opens cabinet `1` when
-none are open, skipping Properties. The stored callouts stay in the note and
+always arms the numbered pick, including on a card whose only extra is Prose;
+`--` or `-1` opens that extra. The stored callouts stay in the note and
 show in Source mode and every fail-open context; Prose has no stored callout
 and hides nothing. See [Cabinets](cabinets.md) for order, defaults, the pick,
 and absorption.
@@ -106,7 +104,7 @@ child, below the cabinet stack. `‹ prev · ↑ parent · next ›` steps the r
 (the `↑` item is absent for a Top-level sentinel). `⏮ parent · ticks · parent ⏭`
 tours occupied parents in outline order; a wrapping arm shows `↺`. A singleton
 with no other parent has no rail — the kicker already names the parent. The
-rail is compass chrome, not a cabinet: it has no `_` number and never sits
+rail is compass chrome, not a cabinet: it has no digit and never sits
 inside a collapsible body. A click re-resolves the walk, then runs the same
 `[n` / `]n` / `[N` / `]N` commands as the keys so jump history agrees.
 

@@ -86,11 +86,9 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 ## Property-card cabinets
 
 Child catalogs render as [cabinets](cabinets.md) above the Properties
-cabinet. `-` toggles the only extra, or arms the numbered pick with two or
-more; armed `--` toggles the highest-numbered open cabinet, or opens cabinet
-1 when none are open, skipping Properties. `_` toggles Properties, `=` edits
-the species, and `+` opens the
-Property Editor.
+cabinet. `-` arms the pick on every card and shows what `--` will do; `-0`
+toggles Properties; `--` takes one ladder step. `=` edits the species, and
+`+` opens the Property Editor. Bare `_` is Vim's first-non-blank motion.
 
 ## Bank cards and the bank badge
 
@@ -121,7 +119,7 @@ charge (older output said `charged <row date>`); a focus ring appears, and
 plugin-off still shows 🔁.
 
 The **bank card** owns `bank.md`'s top (`[🏦] BANK · Cash` kicker, `Bank` title,
-`summary` subtitle) and hides `# 🏦 Bank`. Setup stays closed; attention shows in the closed header. `-` toggles the Setup [cabinet](cabinets.md). Expanded foot shows `parent`,
+`summary` subtitle) and hides `# 🏦 Bank`. Setup stays closed; attention shows in the closed header. `--` or `-1` toggles the Setup [cabinet](cabinets.md). Expanded foot shows `parent`,
 `summary`, `bank`, and `created`; fences, categories, and modals have none.
 **⊞ Setup**, **Edit bank setup**, Vim `=`, and Command Mode open the editor;
 `↗ YAML` handles invalid, missing, unsupported, or mobile states. It uses the

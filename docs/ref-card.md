@@ -48,8 +48,9 @@ it never invents reading progress or annotation counts.
 In Live Preview Vim normal mode, `=` opens the Reference editor: the shared Property
 Editor on Bob's `REFERENCE` settings contract when Bob reports the
 `props_ref_contract_v1` capability, else focus-or-add on `title:`. `+` opens the
-ordinary Property Editor, `_` opens the Properties cabinet, and `-` compacts the card
-to its kicker and title.
+ordinary Property Editor, `-0` toggles the Properties cabinet, and `--`
+compacts the card to its kicker and title. `-` arms that pick; bare `_` is
+Vim's first-non-blank motion. See [Cabinets](cabinets.md).
 
 The Reference editor holds six editable rows — Title, Summary, Authors, Published,
 Source, and Aliases — each with Bob's validation and a previewed, undoable

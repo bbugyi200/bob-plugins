@@ -115,6 +115,23 @@ const SCREENSHOT_HOSTS = Object.freeze([
   { key: "stack-dev", path: THRESHOLD_PATHS.dev, mode: "live", state: "rest" },
 ]);
 
+// One live arm / preview / `--` acceptance host per card family.
+const FAMILY_LADDER_SPECS = Object.freeze([
+  { key: "area", path: PATHS.area, kind: "area" },
+  { key: "project", path: PATHS.project, kind: "project" },
+  { key: "album", path: PATHS.album, kind: "album" },
+  { key: "record", path: PATHS.record, kind: "record" },
+  { key: "notebook", path: PATHS.notebook, kind: "notebook" },
+  { key: "prose-with-children", path: THRESHOLD_PATHS.saseBlogContents, kind: "prose" },
+  { key: "prose-without-children", path: PATHS.prose, kind: "prose" },
+  { key: "ref", path: PATHS.ref, kind: "ref" },
+  { key: "bank", path: PATHS.bank, kind: "bank" },
+  { key: "day", path: PATHS.day, kind: "day" },
+  { key: "week", path: PATHS.week, kind: "week" },
+  { key: "quarter", path: PATHS.quarter, kind: "quarter" },
+  { key: "year", path: PATHS.year, kind: "year" },
+]);
+
 // The named SASE project host has 23 open and 38 closed sub-projects.
 const PROJECT_OPEN_ROWS = 23;
 const PROJECT_CLOSED_ROWS = 38;
@@ -279,6 +296,7 @@ function screenshotNeeds() {
   for (const key of ["love", "dev", "sase", "bob", "sase-blog", "sase-blog-contents", "movies", "eat"]) {
     result.push(`threshold-${key}`);
   }
+  for (const spec of FAMILY_LADDER_SPECS) result.push(`family-${spec.key}-armed`);
   return result;
 }
 
@@ -351,7 +369,7 @@ function selfTest() {
   assert.match(notes[PATHS.duplicate], /## Projects[\s\S]*## Projects/);
   assert.ok(notes["cabinet-context.canvas"]);
   assert.equal(SPECS.length, 16);
-  assert.equal(screenshotNeeds().length, 86);
+  assert.equal(screenshotNeeds().length, 86 + FAMILY_LADDER_SPECS.length);
   assert.match(notes[PATHS.album], /## Notes\s*\n+\[\[eat#Records\|Jump to Records\]\]/);
   assert.doesNotMatch(notes[PATHS.album].split("## Notes")[0], /\[\[eat#Records/);
   assert.match(notes[PATHS.area], /Project catalog sentinel/);
@@ -371,6 +389,6 @@ function selfTest() {
 
 module.exports = {
   HELP_TEXT, PATHS, SPECS, THRESHOLD_PATHS, THRESHOLD_CASES, CABINET_DEFAULTS_YAML,
-  SCREENSHOT_HOSTS, fixtureNotes, screenshotNeeds, parseArgs,
+  SCREENSHOT_HOSTS, FAMILY_LADDER_SPECS, fixtureNotes, screenshotNeeds, parseArgs,
   countCatalogRows, storedCatalogRows, selfTest,
 };

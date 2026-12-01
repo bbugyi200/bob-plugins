@@ -58,8 +58,12 @@ test("fixtures cover every property-card species and high-content catalogs", () 
 
 test("screenshot inventory covers the full theme, width, mode, and state matrix", () => {
   const needs = lib.screenshotNeeds();
-  assert.equal(needs.length, 86);
+  assert.equal(needs.length, 86 + lib.FAMILY_LADDER_SPECS.length);
   assert.equal(new Set(needs).size, needs.length);
+  assert.equal(lib.FAMILY_LADDER_SPECS.length, 13);
+  for (const spec of lib.FAMILY_LADDER_SPECS) {
+    assert.ok(needs.includes(`family-${spec.key}-armed`), `family-${spec.key}-armed`);
+  }
   for (const name of [
     "area-live-light-narrow", "area-reading-dark-wide", "area-live-dark-narrow-armed",
     "area-reading-light-wide-armed", "album-live-dark-wide", "bank-reading-light-narrow",
@@ -110,6 +114,15 @@ test("browser probe is valid and runner covers acceptance-critical interactions"
     "threshold-prose-child-metadata-refresh", "threshold-prose-child-metadata-restore",
     "threshold-sase-blog-contents-minus-arms-pick",
     "threshold-sase-blog-contents-double-dash-opens-outline",
+    "runFamilyLadderAcceptance",
+    "FAMILY_LADDER_SPECS",
+    "${prefix}-preview-agrees",
+    "${prefix}-double-dash-matches-preview",
+    "${prefix}-underscore-moves-cursor",
+    "no-bob-spawns",
+    "no-vault-writes",
+    "data-cabinet-next",
+    "footerLead",
     "threshold-latch-sixth-notebook-stays-open", "threshold-latch-resets-closed-after-plugin-reload",
     "threshold-config-edit-starts-closed-at-five", "threshold-config-edit-re-resolves-untouched-card",
   ]) assert.ok(source.includes(check), `runner includes ${check}`);
@@ -176,6 +189,10 @@ test("report fixtures provide valid read-only catalog data for the visual matrix
   for (const feature of ["props_contract_v1", "props_ref_contract_v1"]) {
     assert.ok(runner.FIXTURE_BOB_REPORTS.capabilityCatalog.features.includes(feature), feature);
   }
+  assert.equal(runner.FIXTURE_BOB_REPORTS.ref.ok, true);
+  assert.equal(runner.FIXTURE_BOB_REPORTS.ref.schema_version, 1);
+  assert.equal(runner.FIXTURE_BOB_REPORTS.periods.ok, true);
+  assert.equal(runner.FIXTURE_BOB_REPORTS.periods.schema_version, 1);
 });
 
 test("Obsidian child inherits disk-backed temporary storage", () => {

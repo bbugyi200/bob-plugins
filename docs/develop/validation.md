@@ -618,7 +618,7 @@ built ledger-tools plus navigation-hotkeys, task-status-cycler, and Tasks, pins
 process/profile/CDP target. A `bob` shim on `PATH` records every subprocess. The run
 proves both species in Live Preview and Reading, extra fixtures (archived terminal,
 late H1, deep ancestry, long summary, shadowed/invalid clock, cap-off, created
-stamps, nested inbox, nested `^prj`, untyped control), `-` collapse and `_` drawer in both
+stamps, nested inbox, nested `^prj`, untyped control), `--` collapse and `-0` drawer in both
 modes, Settings/chip handoff to the browse editor, missing-editor inert rendering,
 modifier crumbs, Source/eligibility/rename/delete, injected mount failure with native
 title restore, denied embed/print/mobile contexts, native Properties hidden only while
@@ -631,13 +631,13 @@ the report's checks, note-byte hashes, and bob invocation log. Copy the report a
 screenshots back from athena and retain them through `/sase_artifact`.
 
 The cursor walkthrough puts Vim on body text below an Area card and a Project card.
-After each Live Preview `_` drawer open/close and `-` collapse/expand, it checks that
+After each Live Preview `-0` drawer open/close and `--` collapse/expand, it checks that
 the editor head is unchanged, the card height changed, and the painted block cursor is
 within 2 px of `coordsAtPos(head, 1)`. The report records the checks
 `underscore-open-cursor-tracks-text`, `underscore-close-cursor-tracks-text`,
 `minus-collapse-cursor-tracks-text`, `minus-expand-cursor-tracks-text`,
 `minus-project-collapse-cursor-tracks-text`, and `minus-project-expand-cursor-tracks-text`.
-It also checks Project `-` collapse/expand. Each step keeps the same editor head,
+It also checks Project `--` collapse/expand. Each step keeps the same editor head,
 changes card height, and leaves the drawn block cursor within 2 px of the text.
 
 ## Bank and home-card takeover evidence
@@ -650,7 +650,7 @@ foot, with native Properties hidden, in Live Preview and Reading. Untyped `area.
 native. A `props_v1`-only bob keeps Area and Project native (fail open) while Bank stays
 owned. Bank never takes Area ownership.
 
-On Area and Project in Live Preview, `_` toggles the Properties drawer and `-` folds the details.
+On Area and Project in Live Preview, `-0` toggles the Properties drawer and `--` folds the details.
 `=` opens species Settings, bare `+` opens the generic editor, and Esc, `q`, and
 Ctrl+`[` close it. Vim `k`/`gg` and Up land on visible body text. The active `^prj` line
 keeps its byte hash through selection and adjacent typing. CDP IME composition does not
@@ -671,7 +671,7 @@ GO 63/63 runs, before the Area and Project fixtures, are report
 drawer in an isolated Obsidian vault with a real bob. It covers album, record,
 day, week, quarter, year, and bank setup feet in Reading and Live Preview,
 including identity-only notes and collapsed record/bank states. It proves the
-disclosure and `_` toggle the same drawer, normal `=` still opens the
+disclosure and `-0` toggle the same drawer, normal `=` still opens the
 appropriate editor, palette/Command Mode work without a Vim prefix, cursor and
 selection stay unchanged on `-`, typing `a-b` in Vim's `/` search prompt leaves
 the drawer unchanged, opening an off-screen foot scrolls it into
@@ -909,17 +909,20 @@ writes the accepted `open_up_to: 5` defaults and album Schema choice into the
 profile's isolated Bob config; it never opens or writes the live vault. Named
 fixtures cover `love.md`, `dev.md`, `sase.md`, `bob.md`, `sase_blog.md`,
 `sase_blog_contents.md`, `movies.md`, and `eat.md`, including the first-paint
-thresholds, the Projects open/closed header counts, `--` closing the highest
-open cabinet and opening cabinet 1 while skipping Properties, the Prose/Outline key pick,
-the Records threshold, the six-notebook session latch and reload, and config
-change re-resolution. The runner puts a refusing `bob` shim first on `PATH`.
-The report records every Live Preview and Reading species, keyboard and
-fail-open checks (Source mode, embeds, hover, print, a forced mount error, and
-plugin disable), Find strict-inside reveal of a hidden catalog, Outline-pane
-reveal of Projects and Records, same-note `#Records` heading-link reveal,
-content parity of each cabinet body against the stored callout rows in the
-note's bytes, cabinet paint timings, markdown hashes, unexpected Bob spawns,
-and each captured screenshot's hash and dimensions. The
+thresholds, the Projects open/closed header counts, the `--` ladder (fill
+from the bottom, drain from the top, Properties first when open), a live
+arm/preview/`--` check per card family (area, project, album, record,
+notebook, prose with and without children, ref, bank, day, week, quarter,
+year), the Prose/Outline key pick, the Records threshold, the six-notebook
+session latch and reload, and config change re-resolution. The runner puts a
+refusing `bob` shim first on `PATH`. The report records every Live Preview
+and Reading species, keyboard and fail-open checks (Source mode, embeds,
+hover, print, a forced mount error, and plugin disable), Find strict-inside
+reveal of a hidden catalog, Outline-pane reveal of Projects and Records,
+same-note `#Records` heading-link reveal, content parity of each cabinet body
+against the stored callout rows in the note's bytes, cabinet paint timings,
+markdown hashes, unexpected Bob spawns, armed-state family screenshots, and
+each captured screenshot's hash and dimensions. The
 cabinet-vs-inline perf budget needed the closed preview gate, so it retired at
 go-live; the acceptance GO evidence on `bob-cli-qq.8` holds it.
 

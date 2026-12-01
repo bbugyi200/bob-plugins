@@ -1,6 +1,6 @@
 ---
 title: "Property Card Cabinets"
-description: "Reference for the cabinet stack on property cards: kinds, order, defaults, the - pick, absorption, and passive guarantees."
+description: "Reference for the cabinet stack on property cards: kinds, order, defaults, the - pick and -- ladder, absorption, and passive guarantees."
 ---
 
 Every [property card](area-and-project-cards.md) ends in one ordered stack of
@@ -9,14 +9,19 @@ own body. A cabinet has one header row — a chevron, the noun, a one-line
 summary that still says what a closed cabinet holds, any attention chip or
 stamp, and a keycap — over a body that opens in place. The stack replaces the
 old per-card details fold and the loose catalog callouts: child catalogs
-render as cabinets above the **Properties cabinet**, and `-` toggles or picks
-them instead of folding the card. `_` toggles Properties.
+render as cabinets above the **Properties cabinet**.
+
+`-` opens the cabinet pick and shows what `--` will do. `--` moves the stack's
+water level one drawer at a time: Properties first, then fill from the bottom
+and drain from the top, turning only at full or empty.
 
 ## Kinds and order
 
 Cabinets stack in one fixed top-to-bottom order. Numbers count upward from
 the bottom extra, so they stay useful when one card owns only some of the
-family:
+family. Properties is always `0`. Resting hover keycaps read `-0` on
+Properties and `-1`…`-N` on extras. A compact details fold with no extras
+uses `--` as its rest keycap.
 
 | Cabinet | Noun | Role | On |
 | --- | --- | --- | --- |
@@ -32,12 +37,11 @@ family:
 | Properties | Properties | properties | Every card, always last |
 
 The Properties cabinet is the card's foot: `created` plus every top-level
-key, with managed and sync-owned rows grouped under **Managed**. Only one
-extra above it keeps a bare digit; with two or more, `-` arms the numbered
-pick below. In an armed pick, `--` toggles the highest-numbered open cabinet,
-or opens cabinet `1` when none are open, skipping Properties. `_` toggles
-Properties, including from an armed pick, and Esc, `q`, or Ctrl+`[` cancels.
-A card with no cabinet above Properties keeps `-` for its own details fold.
+key, with managed and sync-owned rows grouped under **Managed**. Day, week,
+quarter, and year cards have Properties and no extras. A card with no extras
+but a compact details fold (record, notebook, ref, and a leaf area or
+project) treats that fold as its one ladder rung. See [The `-` pick and the
+`--` ladder](#the-pick-and-the-ladder).
 
 ## Look
 
@@ -46,9 +50,9 @@ above the card. An open cabinet's body sits in a fainter **tray** joined
 directly under that front, so front plus tray read as one compartment.
 Spacing, not rules, separates drawers, with a wider gap at each role
 boundary (content → config → properties). Clicking anywhere on a front that
-is not one of its own controls toggles that cabinet; `-` / `_` keys are
-unchanged. Under forced colors, fills vanish and fronts and open trays are
-outlined instead.
+is not one of its own controls toggles that cabinet; the `-` pick and
+`-0` / `--` keys below are unchanged. Under forced colors, fills vanish and
+fronts and open trays are outlined instead.
 
 ## Defaults
 
@@ -129,20 +133,129 @@ Mobile, a missing file, or a parse error all fall back to closed. A config edit
 reaches untouched cabinets on their next paint and invalidates their threshold
 latches.
 
-## The `-` pick
+<a id="the-pick-and-the-ladder"></a>
+## The `-` pick and the `--` ladder
 
-In Live Preview Vim normal mode, `-` routes on the extras above Properties:
-zero extras falls back to the details fold, one extra toggles it at once, and
-two or more arm a cancel-safe pick. Arming lights the digits on the headers
-and pushes a footer overlay — `▤ Cabinets 1 Areas ▸ · 2 Projects ▸ · _
-Properties esc` — with `▸`/`▾` naming each cabinet's state. A digit toggles
-that cabinet; `-` again (`--`) toggles the highest-numbered open cabinet, or
-opens cabinet `1` when none are open, even if Properties is open. `_` toggles
-Properties, and any other key disarms. The pick snapshots semantic kinds,
-never positions, and re-checks them before acting; a changed stack announces
-itself instead of toggling the wrong cabinet. At 420 px the overlay sheds
-`esc` first, then truncates nouns with an ellipsis; the label and the keycaps
-never clip.
+The grammar applies on every card whose view has a mounted Properties foot, in
+Live Preview Vim normal mode.
+
+| Keys | Action |
+| --- | --- |
+| `-` | Arms the pick on every card. It never toggles anything, and the preview appears. |
+| `-0` | Toggles Properties. |
+| `-1` … `-9` | Toggles that cabinet. Numbering is unchanged: bottom-up from `1` just above Properties. |
+| `--` | Takes exactly one ladder step, then ends the pick. |
+| `-` then Esc / `q` / Ctrl+`[` | Cancels. Nothing changes. |
+| `-` then any other key | Disarms and passes the key through, so `-_` is just Vim's `_`. |
+| bare `_` | Vim's first-non-blank motion again, on every note. |
+| bare `0`, `=`, `+` | Unchanged: Vim `0`, species editor, Property Editor. `=` and `+` still disarm an armed pick and pass through. |
+
+**Rungs** are the numbered extras above Properties, including delegated Schema,
+Setup, and Outline. A card with no extras but a compact details fold has that
+fold as its single rung; the fold has no digit. Day through year cards have no
+rungs.
+
+The resolver is pure. Given a snapshot and the path's heading memory, it
+returns one plan by these rules:
+
+1. **Properties open → close Properties.** This never reads or changes the heading. `--` never opens Properties; `-0` does that.
+2. **No rungs → nothing.** Properties is closed and there is nothing to step. `--` consumes the key and ends the pick, and the preview has already said so.
+3. **All rungs closed → open the lowest** (rung `1`, or the details fold). The heading becomes up.
+4. **All rungs open → close the highest.** The heading becomes down.
+5. **Mixed → follow the heading.** Up opens the lowest closed rung; down closes the highest open rung. With no heading, go up.
+
+Worked trace on an area card whose rungs are `1` Prose, `2` Albums, `3`
+Notebooks, and `4` Projects, all closed:
+
+| Keys | Preview after the first `-` | Result | Heading |
+| --- | --- | --- | --- |
+| `--` | `- open Prose` | {1} | up |
+| `--` | `- open Albums` | {1,2} | up |
+| `-0` | — | Properties opens | up (Properties never steers) |
+| `--` | `- close Properties` | Properties closes | up |
+| `--` | `- open Notebooks` | {1,2,3} | up |
+| `-2` | — | {1,3} | down (you closed something) |
+| `--` | `- close Notebooks` | {1} | down |
+| `--` | `- close Prose` | {} | down, turns at empty |
+| `--` | `- open Prose` | {1} | up |
+
+Four dashes are exactly two steps. Key repeat is swallowed while armed. An
+armed out-of-range digit nudges `Choose 0–N` (or `Choose 0` on a card with no
+extras) and stays armed.
+
+### The preview: every keycap you see is the next key
+
+While armed, every keycap on screen names the very next key to press, and the
+`--` target says its verb in words. The `-` keycap means "press `-` again".
+Digits mean "press this digit". Chevrons stay honest: they only ever show
+current state.
+
+On the card, painted synchronously at 0 ms:
+
+```text
+ ▸ Projects   · 4 active                     4
+ ▸ Notebooks  · 2 notebooks                  3
+┆▸ Albums     · 3 albums          [-] open   2┆   ← dashed accent ring: `--` opens this
+ ▾ Prose      · 5 notes                      1
+ ▸ Properties · 9 keys                       0
+```
+
+- Every keycap lights its digit, and Properties shows `0` instead of `_`.
+- The target drawer front gets `data-cabinet-next="open"|"close"` and a verb
+  tag just left of its keycap: a mini `-` keycap and the word **open** or
+  **close**. An open target wears a dashed accent ring. A close target wears a
+  solid 3 px accent stripe on its leading edge.
+- When the details fold is the rung, the fold control gets the same attribute,
+  ring or stripe, and verb tag.
+- When Properties is open, Properties is the target: `[-] close  0`.
+- Row height never changes. Arming never moves focus or scrolls.
+
+In the walker footer, the overlay leads with the promise:
+
+```text
+▤ Cabinets   [-] open Albums   0 Properties ▸ │ 1 Prose ▾ · ⟨2 Albums ▸⟩ · 3 Notebooks ▸ · 4 Projects ▸   esc
+```
+
+- The lead sentence comes first: a `-` keycap, the verb, and the noun. It
+  never sheds or truncates. On a card with nothing to step it reads
+  `[-] no other cabinets` in muted ink, right beside the `0 Properties` chip
+  it points to.
+- Chips run in ladder order. `0 Properties` comes first, set off by a thin
+  divider, then `1…N`. Open chips are filled and closed chips are outlined.
+  The target chip carries the card's ring or stripe.
+- Timing: the footer pushes at 0 ms when the armed stack is off-screen, and
+  after a 150 ms anti-flash delay when the stack is visible.
+- Shedding: `esc` goes first, then chip nouns ellipsize. The label, lead,
+  keycaps, and state glyphs never clip. `q` never appears.
+- The `aria-live` region (polite) announces, for example:
+  `Cabinets. Minus opens Albums. 0 Properties, closed. 1 Prose, open. 2 Albums, closed. Escape cancels.`
+- Under `prefers-reduced-motion` there are no transitions, but every cue still
+  appears. Under `forced-colors` the ring and stripe use `Highlight` and the
+  words carry the meaning.
+
+### Reliability
+
+1. **One resolver.** The preview and the execution call the same pure function.
+2. **The preview is a promise.** At `--`, the handler recomputes the plan from
+   a fresh, validated snapshot. It acts only if the action and kind match what
+   was shown. Otherwise it consumes the key, disarms, and says
+   `Cabinets changed — press - again`.
+3. **Intent, not toggle.** It never toggles a target that is already in the
+   promised end state. That case is refused with the same message.
+4. **`--` always ends the pick.** That holds for success, refusal, and the
+   no-op alike.
+5. **Session only.** No vault writes, no bob spawns, no frontmatter.
+6. **Guards.** IME composition, modifier chords, window blur, hidden documents,
+   mouse down, and leaf, layout, or file changes all disarm.
+
+### Commands
+
+- **Toggle card properties** (`toggle-card-properties`) toggles Properties.
+- **Pick card cabinet** (`toggle-card-details`) runs the `-` dispatch and arms,
+  including in Reading view.
+- **Step card cabinets** (`step-card-cabinets`) takes one ladder step with the
+  intent check and no preview. The no-op case shows
+  `No other cabinets — -0 toggles Properties` as a Notice.
 
 ## Absorption and fail-open
 
@@ -179,8 +292,11 @@ bob; only an explicit **Sync** click invokes Bob's existing writer.
 ## Keys
 
 In Live Preview Vim normal mode, `=` opens the species editor, `+` opens the
-Property Editor, `_` toggles the Properties cabinet, and `-` routes as above.
-The same dispatch backs **Toggle card details** (palette and Command Mode),
-so arming also works in Reading view and digits work in any mode while armed.
-Counts, registers, operator-pending keys, Source mode, insert and visual
-modes, and views without a mounted foot keep Vim's motions.
+Property Editor, `-` arms the cabinet pick, `-0` toggles Properties, and `--`
+takes one ladder step. Bare `_` is Vim's first-non-blank motion. The first
+bare `_` per plugin session on a view with a mounted Properties foot shows
+`Properties moved to -0` in the walker footer for about 2.5 s; the key is
+never consumed. **Pick card cabinet** (palette and Command Mode) runs the
+same `-` dispatch, so arming also works in Reading view and digits work in
+any mode while armed. Counts, registers, operator-pending keys, Source mode,
+insert and visual modes, and views without a mounted foot keep Vim's motions.
