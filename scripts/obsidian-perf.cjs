@@ -1965,7 +1965,7 @@ async function resetDependencyProbe(client, notes) {
 
 async function dependencyEditGesture(client, notes) {
   const deadline = stepDeadline();
-  await chord(client, "d", "KeyD", { ctrl: true, shift: true }, remainingMs(deadline));
+  await chord(client, "D", "KeyD", { ctrl: true, shift: true }, remainingMs(deadline));
   await waitFor(client, `Boolean(document.querySelector(".bob-cnp-input"))`, "dependency-picker-open", remainingMs(deadline));
   await typeText(client, notes.dependencyTargetMarker, remainingMs(deadline));
   await waitFor(client, `(() => [...document.querySelectorAll(".bob-cnp-dep-row")].some((row)=>row.textContent.includes(${JSON.stringify(notes.dependencyTargetMarker)})))()`, "dependency-target-selectable", remainingMs(deadline));

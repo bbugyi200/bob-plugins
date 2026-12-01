@@ -231,6 +231,7 @@ function copyObsidianConfig(sourceVault, targetVault, options = {}) {
     hotkeys: {
       "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }],
       "task-status-cycler:toggle-task-open-done": [{ modifiers: ["Ctrl"], key: "Enter" }],
+      "bob-navigation-hotkeys:delete-current-file": [],
       "bob-navigation-hotkeys:edit-task-dependencies": [{ modifiers: ["Ctrl", "Shift"], key: "D" }],
     },
   } : { corePlugins: {}, hotkeys: {} };

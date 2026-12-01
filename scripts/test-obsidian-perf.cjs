@@ -59,6 +59,7 @@ test("Obsidian config copies only enabled plugins and rewrites source vault path
   const sourceHotkeys = {
     "switcher:open": [],
     "task-status-cycler:cycle-task-status-forward": [{ modifiers: ["Alt"], key: "]" }],
+    "bob-navigation-hotkeys:delete-current-file": [{ modifiers: ["Ctrl", "Shift"], key: "D" }],
   };
   fs.writeFileSync(path.join(source, ".obsidian", "hotkeys.json"), JSON.stringify(sourceHotkeys));
   fs.writeFileSync(path.join(source, ".obsidian", "app.json"), JSON.stringify({ path: `${source}/notes/daily.md` }));
@@ -76,6 +77,7 @@ test("Obsidian config copies only enabled plugins and rewrites source vault path
     ...sourceHotkeys,
     "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }],
     "task-status-cycler:toggle-task-open-done": [{ modifiers: ["Ctrl"], key: "Enter" }],
+    "bob-navigation-hotkeys:delete-current-file": [],
     "bob-navigation-hotkeys:edit-task-dependencies": [{ modifiers: ["Ctrl", "Shift"], key: "D" }],
   });
   assert.deepEqual(result.fixtureOverrides, {
@@ -83,6 +85,7 @@ test("Obsidian config copies only enabled plugins and rewrites source vault path
     hotkeys: {
       "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }],
       "task-status-cycler:toggle-task-open-done": [{ modifiers: ["Ctrl"], key: "Enter" }],
+      "bob-navigation-hotkeys:delete-current-file": [],
       "bob-navigation-hotkeys:edit-task-dependencies": [{ modifiers: ["Ctrl", "Shift"], key: "D" }],
     },
   });
