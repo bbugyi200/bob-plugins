@@ -128,7 +128,10 @@ copy of that same Markdown and configuration snapshot. The runner sets
 `prettyRenderInlineFieldsInLivePreview=true` and records the source-input, effective
 configuration, and fixture fingerprints. It gives the scratch-only `switcher:open`
 command a Ctrl+O binding, records that under `fixtureOverrides.hotkeys`, and preserves
-the remaining source hotkeys. It rejects source or frozen-input drift.
+the remaining source hotkeys. The source vault is mounted read-only inside the sandbox,
+and the run refuses to start if it is writable. Concurrent edits to the live vault, such
+as git sync commits during a long run, never reach the frozen copy; the report records
+them as `input.sourceChangedDuringProfile`. Drift in the frozen input fails the profile.
 
 Each supported operation records one first-use sample, then the warmup
 count, then the measured repetitions. Shared operations across all three

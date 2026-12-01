@@ -171,6 +171,26 @@ function inputFingerprint(vault) {
   return support.hashFiles(vault, (relative) => /\.md$/iu.test(relative) || relative.startsWith(`.obsidian${path.sep}`));
 }
 
+// The sandbox read-only binds the source vault, so the profiler cannot write it. A
+// live vault still changes underneath a long run (git sync commits roughly every
+// minute while another device is active). Those concurrent edits do not reach the
+// frozen copy every scenario measures, so they are recorded rather than treated as
+// profiler modification; drift in the frozen input itself still fails the profile.
+function assertSourceReadOnly(sourceVault, access = fs.accessSync) {
+  try {
+    access(sourceVault, fs.constants.W_OK);
+  } catch (error) {
+    if (error && (error.code === "EROFS" || error.code === "EACCES" || error.code === "EPERM")) return;
+    throw new Error("source vault write protection could not be verified");
+  }
+  throw new Error("source vault is writable inside the profiler sandbox; refusing to profile");
+}
+
+function sourceVaultIntegrity(before, after) {
+  const unchanged = before.sha256 === after.sha256 && before.fileCount === after.fileCount;
+  return { sourceUnchanged: unchanged, sourceChangedDuringProfile: !unchanged };
+}
+
 function configurationFingerprint(vault) {
   const hash = crypto.createHash("sha256");
   const root = path.resolve(vault);
@@ -2145,6 +2165,7 @@ async function runProfile(args, root) {
   const explicitFixtureDate = Boolean(args.fixtureDate);
   const assertProfileDay = () => assertEffectiveDay(effectiveDay, explicitFixtureDate ? new Date(`${effectiveDay}T12:00:00`) : new Date());
   assertProfileDay();
+  if (process.env.BOB_OBSIDIAN_PERF_SANDBOXED) assertSourceReadOnly(sourceVault);
   const sourceBefore = inputFingerprint(sourceVault);
   const configBefore = configurationFingerprint(sourceVault);
   const sourceMarkdown = support.fixtureSummary(sourceVault);
@@ -2167,8 +2188,7 @@ async function runProfile(args, root) {
     scenarios.push(scenario);
   }
   assertProfileDay();
-  const sourceAfter = inputFingerprint(sourceVault);
-  if (sourceBefore.sha256 !== sourceAfter.sha256 || sourceBefore.fileCount !== sourceAfter.fileCount) throw new Error("source vault content changed during profiling");
+  const sourceIntegrity = sourceVaultIntegrity(sourceBefore, inputFingerprint(sourceVault));
   const profileInputAfter = inputFingerprint(frozen.vault);
   if (profileInputBefore.sha256 !== profileInputAfter.sha256 || profileInputBefore.fileCount !== profileInputAfter.fileCount) throw new Error("frozen comparison input changed during profiling");
   const bobVersionResult = spawnSync(process.env.BOB_OBSIDIAN_PERF_BOB_SOURCE, ["--version"], {
@@ -2212,7 +2232,9 @@ async function runProfile(args, root) {
         otherNoteAdded: frozen.notes.otherNoteAdded,
       },
       privateCopy: true,
-      sourceUnchanged: true,
+      sourceAccess: "read-only bind mount inside the profiler sandbox",
+      sourceUnchanged: sourceIntegrity.sourceUnchanged,
+      sourceChangedDuringProfile: sourceIntegrity.sourceChangedDuringProfile,
     },
     configuration: {
       measurementRuns: args.runs,
@@ -2318,6 +2340,7 @@ module.exports = {
   STARTUP_TIMEOUT_MS,
   assertEffectiveDay,
   assertFreshSaveBoundary,
+  assertSourceReadOnly,
   chromeProfileSocketPath,
   cleanupOwnedRoot,
   closeLineSnapshot,
@@ -2349,6 +2372,7 @@ module.exports = {
   readManagedPlugins,
   sendKey,
   sourceDirty,
+  sourceVaultIntegrity,
   sandboxArguments,
   startObsidian,
   stopOwnedProcess,

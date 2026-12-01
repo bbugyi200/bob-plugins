@@ -292,6 +292,17 @@ test("source dirtiness probe is read-only, distinguishes dirty state, and report
   assert.deepEqual(perf.sourceDirty(() => ({ status: 128, stdout: "" })), { ok: false, error: "git-status-exit-128" });
 });
 
+test("source vault must be write-protected and concurrent source edits are recorded, not fatal", () => {
+  const denied = (code) => () => { const error = new Error(code); error.code = code; throw error; };
+  for (const code of ["EROFS", "EACCES", "EPERM"]) assert.doesNotThrow(() => perf.assertSourceReadOnly("/vault", denied(code)));
+  assert.throws(() => perf.assertSourceReadOnly("/vault", () => {}), /source vault is writable inside the profiler sandbox/u);
+  assert.throws(() => perf.assertSourceReadOnly("/vault", denied("EIO")), /write protection could not be verified/u);
+  const before = { sha256: "a", fileCount: 2, bytes: 10 };
+  assert.deepEqual(perf.sourceVaultIntegrity(before, { sha256: "a", fileCount: 2, bytes: 10 }), { sourceUnchanged: true, sourceChangedDuringProfile: false });
+  assert.deepEqual(perf.sourceVaultIntegrity(before, { sha256: "b", fileCount: 2, bytes: 11 }), { sourceUnchanged: false, sourceChangedDuringProfile: true });
+  assert.deepEqual(perf.sourceVaultIntegrity(before, { sha256: "a", fileCount: 3, bytes: 10 }), { sourceUnchanged: false, sourceChangedDuringProfile: true });
+});
+
 test("nearest-rank min, median, and p95 remain distinct for repeated samples", () => {
   assert.deepEqual(support.percentileSummary([10, 1, 9, 2, 8, 3, 7, 4, 6, 5]), {
     count: 10,
@@ -768,6 +779,9 @@ test("sandbox arguments provide a writable /dev and keep the private network nam
   assert.equal(args.includes("/dev/shm"), true);
   assert.equal(args.includes("/tmp/bob-obsidian-perf-root/xdg/runtime/Xauthority"), true);
   assert.equal(args.includes("BOB_OBSIDIAN_PERF_KEY_DIAG"), false);
+  const sourceBind = args.findIndex((value, index) => value === "/tmp/source-vault" && args[index - 1] === "--ro-bind");
+  assert.ok(sourceBind > 0, "source vault must be read-only bound into the sandbox");
+  assert.equal(args.some((value, index) => value === "/tmp/source-vault" && args[index - 1] === "--bind"), false);
   const diagnosticArgs = perf.sandboxArguments(...inputs, true);
   assert.equal(diagnosticArgs[diagnosticArgs.indexOf("BOB_OBSIDIAN_PERF_KEY_DIAG") + 1], "1");
 });
