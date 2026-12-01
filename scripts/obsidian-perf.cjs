@@ -1081,14 +1081,25 @@ async function quickSwitcherGesture(client, notePath) {
   await waitFor(client, quickSwitcherInputExpression(), "quick-switcher-input");
   const query = path.basename(notePath).replace(/\.md$/iu, "");
   await typeText(client, query);
-  await waitFor(client, `(() => { const item=${quickSwitcherSelectionExpression()}; return item!==null; })()`, "quick-switcher-result");
-  const selected = await evaluate(client, quickSwitcherSelectionExpression());
-  if (!quickSwitcherSelectionMatches(notePath, selected)) throw new Error("quick switcher selected a different note than the requested target");
+  await waitForQuickSwitcherSelection(client, notePath);
   await sendKey(client, "Enter", "Enter");
   await waitFor(client, `(() => { const w=window.app&&window.app.workspace; const f=w&&w.getActiveFile&&w.getActiveFile(); return Boolean(f&&f.path===${JSON.stringify(notePath)}&&${editorFocusedExpression()}); })()`, "quick-switcher-target-and-focus");
   const after = await editorSelection(client);
   if (!after || after.path !== notePath || !after.focused) throw new Error("quick switcher did not leave the exact target focused");
   return after;
+}
+
+async function waitForQuickSwitcherSelection(client, notePath, timeout = GESTURE_TIMEOUT_MS) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (interrupted) throw new Error(`profile interrupted by ${interrupted}`);
+    try {
+      const selected = await evaluate(client, quickSwitcherSelectionExpression(), Math.min(3000, Math.max(500, deadline - Date.now())));
+      if (quickSwitcherSelectionMatches(notePath, selected)) return selected;
+    } catch {}
+    await sleep(Math.min(100, Math.max(1, deadline - Date.now())));
+  }
+  throw new Error("quick switcher did not settle on the requested target");
 }
 
 async function clickMarker(client, marker) {
@@ -2174,6 +2185,7 @@ module.exports = {
   publicNoteOpenSnapshot,
   publicSelectionIdentity,
   quickSwitcherSelectionMatches,
+  waitForQuickSwitcherSelection,
   readInstalledObsidianVersion,
   rewriteCloseTargetDone,
   rewriteCloseTargetOpen,

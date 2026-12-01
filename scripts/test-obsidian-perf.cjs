@@ -505,6 +505,7 @@ test("note-open treats a markdown leaf with the target file as open and omits pa
   const quickSwitcher = source.slice(source.indexOf("async function quickSwitcherGesture("), source.indexOf("async function clickMarker("));
   assert.match(quickSwitcher, /chord\(client, "o", "KeyO", \{ ctrl: true \}\)/);
   assert.match(quickSwitcher, /await typeText\(client, query\)/);
+  assert.match(quickSwitcher, /await waitForQuickSwitcherSelection\(client, notePath\)/);
   assert.match(quickSwitcher, /quickSwitcherSelectionMatches\(notePath, selected\)/);
   assert.match(quickSwitcher, /quick-switcher-target-and-focus/u);
   assert.equal(/executeCommandById/.test(quickSwitcher), false);
@@ -515,6 +516,18 @@ test("quick-switcher postcondition requires the exact target note", () => {
   assert.equal(perf.quickSwitcherSelectionMatches("2026/20261130.md", { text: "20261130" }), true);
   assert.equal(perf.quickSwitcherSelectionMatches("2026/20261130.md", { path: "2026/20261129.md", text: "20261130" }), false);
   assert.equal(perf.quickSwitcherSelectionMatches("2026/20261130.md", { text: "Other note" }), false);
+});
+
+test("quick switcher waits past a stale selected row until the requested target settles", async () => {
+  const wrong = { path: "2026/20261129.md", text: "20261129" };
+  const target = { path: "2026/20261130.md", text: "20261130" };
+  let reads = 0;
+  const client = { evaluate: async () => (++reads === 1 ? wrong : target) };
+  assert.deepEqual(await perf.waitForQuickSwitcherSelection(client, "2026/20261130.md", 500), target);
+  assert.equal(reads, 2);
+
+  const staleClient = { evaluate: async () => wrong };
+  await assert.rejects(perf.waitForQuickSwitcherSelection(staleClient, "2026/20261130.md", 50), /did not settle/u);
 });
 
 test("walk samples send three real ]s gestures and await the settled product landing", () => {
