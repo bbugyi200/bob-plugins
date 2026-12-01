@@ -1,0 +1,108 @@
+---
+title: "Editor update paths and shared facts"
+description: "Inventory production editor extensions, their refresh inputs, and the phases that own their update cost."
+---
+
+This inventory covers hand-maintained source fragments and plugins without source
+fragments. Generated `main.js` bundles are excluded. Refresh the entry when an editor
+extension or update listener is added, removed, or changes its update predicate.
+
+## Shared facts contract
+
+`plugins/bob-ledger-tools/src/015-editor-facts.js` caches immutable line source facts by
+CodeMirror document identity. It materializes full text only when a caller explicitly
+asks, normalizes folded and disjoint visible ranges to whole lines, and shares line
+tokens across requesting providers. Per-view selections, source paths, visible spans,
+and syntax-tree results stay on the view/update side of the cache. Each provider keeps
+its own grammar and decoration precedence.
+
+Consumers use `editorVisibleLineFacts(view, update, lineNumbers?)`. Selection-sensitive
+providers use `editorSelectionDirtyLineNumbers(update)` to include every old and new
+selection range and its extent. Edit handlers use `editorChangedLineNumbers(update)`;
+unchanged decorations map through the transaction `ChangeSet` before
+`mapAndReplaceEditorDecorations` replaces dirty line spans. Fenced-code edits refresh
+the visible context because they can change syntax exclusions below the edit.
+
+Trigger codes below: **D** document change, **V** viewport change, **S** selection
+change, **E** editor effect or explicit refresh, **M** metadata/config/time event,
+**F** focus change. “Visible” means work is limited to current visible rows after any
+document-level context index is obtained. “Document” means a full-note read or index is
+still involved and is a migration target unless the row calls out a structural reason.
+
+## Production update inventory
+
+| Source path | Trigger | Source work and selection dependency | Owner / disposition |
+| --- | --- | --- | --- |
+| `plugins/block-id-prompt/src/100-plugin-lifecycle.js` | D | Updates prompt state from the changed document; no decoration set or selection repaint. | Separate prompt feature; retain its document-change guard. |
+| `plugins/bob-articles/src/030-plugin.js` | D | Reads the current editor text for article state; selection independent. | Card-hosts (`bob-cli-s9.15.1.7`); classify as a full-text reader or cache it. |
+| `plugins/bob-articles/src/035-plugin-look.js` | D/V | Builds visible article look decorations from document text; selection independent. | Card-hosts; preserve the layout and look model. |
+| `plugins/bob-chips/src/010-load.js` | setup | Registers the plugin's editor extensions; no per-update scan itself. | Chips (`bob-cli-s9.15.1.6`); registration owner only. |
+| `plugins/bob-chips/src/050-live-preview.js` | D/V/S/E | Splits the note before iterating visible chip lines; selection can change chip ranges. | Chips; cache fence/frontmatter context and update only affected lines/spans. |
+| `plugins/bob-chips/src/077-command-keymap.js` | D/V/S/F | Schedules command feedback and focus-owned chips; command feedback legitimately follows selection/focus. | Chips; preserve command feedback behavior while bounding copy-chip updates. |
+| `plugins/bob-ledger-tools/src/139h-task-settle-pending.js` | S | Tracks pending task-settle intent at the active selection; behavioral listener, not a mark renderer. | Separate task-settle behavior; retain selection tracking. |
+| `plugins/bob-ledger-tools/src/142f-block-marks-editor.js` | D/V/E | Builds blocked-reason marks over visible lines; selection is intentionally ignored. | Link-marks (`bob-cli-s9.15.1.5`); keep selection-independent refresh. |
+| `plugins/bob-ledger-tools/src/170-plugin-lifecycle.js` | D/E | Schedules relation-index overlay refresh after document edits; no per-cursor rebuild. | Link-marks / lifecycle; keep explicit index refresh fan-out. |
+| `plugins/bob-ledger-tools/src/220-plugin-heading-and-review.js` | D/V | Reads document text and line offsets for heading/review structure; selection independent. | Card-hosts; preserve heading ownership and structural layout. |
+| `plugins/bob-ledger-tools/src/240d-plugin-property-card-host-editor.js` | D/V/M | Coordinates property-card editor decorations and host state; card geometry can be structural. | Card-hosts; document each layout/reveal dependency before narrowing refreshes. |
+| `plugins/bob-ledger-tools/src/240e-plugin-property-card-title-slot.js` | editor state | Maintains the title slot's editor decoration/ownership state; selection is not a render input. | Card-hosts; preserve title placement and source ownership. |
+| `plugins/bob-ledger-tools/src/240q-plugin-property-card-frontmatter-ownership.js` | D/M | Updates frontmatter ownership and title ranges; full source structure is relevant. | Card-hosts; preserve Find reveal and frontmatter boundaries. |
+| `plugins/bob-ledger-tools/src/241ae-plugin-projects-catalog.js` | D/M | Reads full note text, then resolves visible catalog rows. | Card-hosts; keep stored catalogs byte-identical and cabinet fallback working. |
+| `plugins/bob-ledger-tools/src/241aj-plugin-areas-catalog.js` | D/M | Reads full note text, then resolves visible catalog rows. | Card-hosts; keep stored catalogs byte-identical and cabinet fallback working. |
+| `plugins/bob-ledger-tools/src/241d-plugin-notebook-catalog.js` | D/V/M | Uses full note text plus line-indexed catalog regions; selection independent. | Card-hosts; retain layout-producing catalog state. |
+| `plugins/bob-ledger-tools/src/241g-plugin-notebook-header-live.js` | D/V/M | Reads full note context and resolves header anchors; selection independent. | Card-hosts; preserve header ownership and live metadata refresh. |
+| `plugins/bob-ledger-tools/src/241hg-plugin-bank-subscription-header.js` | D/V/M | Reads note text to place subscription headers and line anchors; selection independent. | Card-hosts; retain structural header placement. |
+| `plugins/bob-ledger-tools/src/241p-plugin-bank-marks.js` | D/V/S/M | Uses bank note context and visible transaction rows; selection reveals bank marks. | Task-structure (`bob-cli-s9.15.1.3`); cache by document and path with indexed visible rows. |
+| `plugins/bob-ledger-tools/src/241q-plugin-album-catalog.js` | D/M | Reads full note text and resolves catalog rows; selection independent. | Card-hosts; retain catalog order and ownership. |
+| `plugins/bob-ledger-tools/src/241t-plugin-album-records.js` | D/M | Rebuilds the record-card decoration after model or note changes; selection independent. | Card-hosts; preserve layout-producing record rows. |
+| `plugins/bob-ledger-tools/src/249db-plugin-home-card-vim-navigation.js` | key/focus | Reads card title and line structure for navigation commands; no decoration rebuild. | Card-hosts audit; command-only reads are not editor-renderer work. |
+| `plugins/bob-ledger-tools/src/250-plugin-freshness-mark-model.js` | E/M | Supplies freshness snapshots and mark state to its renderer; selection is not the model input. | Task-marks (`bob-cli-s9.15.1.4`); preserve clock/snapshot effects. |
+| `plugins/bob-ledger-tools/src/264b-plugin-no-reply-pills.js` | D/V/S | Scans visible mail task rows for no-reply pills. | Daily-context (`bob-cli-s9.15.1.2`); retain pill output and mail refresh inputs. |
+| `plugins/bob-ledger-tools/src/264-plugin-task-anatomy-marks.js` | D/V/S | Reads visible lines against the cached anatomy forest; syntax exclusions apply. | Task-structure; reuse the forest and line index. |
+| `plugins/bob-ledger-tools/src/264-plugin-task-drawer-marks.js` | D/V/S | Reads visible drawer rows against task structure; selection reveals the authored source. | Task-structure; preserve bold drawer names and ordinary ALL-CAPS bullets. |
+| `plugins/bob-ledger-tools/src/264-plugin-task-reqs.js` | D/V/S | Builds a document requirement forest, then paints visible lines; owner rows can be offscreen. | Task-structure; cache the forest and preserve requirement ownership/state. |
+| `plugins/bob-ledger-tools/src/264-plugin-task-tag-marks.js` | D/V/S | Scans visible task rows and syntax exclusions. | Task-marks; migrate shared line tokens without changing task grammar. |
+| `plugins/bob-ledger-tools/src/265-plugin-priority-marks.js` | D/V/S/E/M | Uses shared visible line facts; updates dirty selection/edit/viewport spans and maps retained decorations. | Editor-core (`bob-cli-s9.15.1.1`); representative migrated provider. |
+| `plugins/bob-ledger-tools/src/266-plugin-date-marks.js` | D/V/S | Scans visible date/task lines; selection controls source reveal. | Task-marks; keep date and syntax rules authoritative. |
+| `plugins/bob-ledger-tools/src/268-plugin-ledger-type-marks.js` | D/V/S/M | Builds a document link index and paints visible catalog targets; selection refreshes current output. | Daily-context; cache target lookup and keep metadata/config separate. |
+| `plugins/bob-ledger-tools/src/268-plugin-progress-marks.js` | D/V | Uses task progress/link context and visible rows; selection is deliberately ignored. | Task-marks; preserve selection-independent progress output. |
+| `plugins/bob-ledger-tools/src/270-plugin-dependency-model.js` | D/V/S/E | Scans visible task lines using dependency context; selection can reveal the token. | Link-marks; keep dependency grammar and staging behavior unchanged. |
+| `plugins/bob-ledger-tools/src/271b-plugin-frees-marks.js` | D/V/M | Reads full source to find candidate links, then paints visible candidates; selection independent. | Link-marks; cache document candidates and keep time/memo inputs separate. |
+| `plugins/bob-ledger-tools/src/271c-plugin-off-clock-link-chips.js` | D/V | Splits the full note, then paints visible links; selection independent. | Link-marks; use shared source rows while preserving cross-note lookup. |
+| `plugins/bob-ledger-tools/src/271e-plugin-mail-link-marks.js` | D/V/M | Splits the full note and paints visible mail receipts; selection independent. | Daily-context; retain task-child context and the mail refresh TTL/relevance gate. |
+| `plugins/bob-ledger-tools/src/271g-plugin-keep-moving-marks.js` | D/V/M | Reads full note candidates and paints visible rows; selection independent. | Link-marks; keep rings/pills selection independent. |
+| `plugins/bob-ledger-tools/src/271i-plugin-gmail-open-hint.js` | D/V/S/M | Materializes note lines to resolve cursor-owned hints and same-note targets. | Daily-context; update old/new cursor lines and preserve target/highlights refresh. |
+| `plugins/bob-ledger-tools/src/271-plugin-unblocked-glyph.js` | D/V/E | Reads task/link context and paints visible rows; selection is deliberately ignored. | Task-marks; preserve no-selection-refresh behavior. |
+| `plugins/bob-ledger-tools/src/272d-plugin-block-mark-folds.js` | D/V/S | Scans visible block rows and selection-sensitive folds. | Link-marks; retain folds and editable source reveal. |
+| `plugins/bob-ledger-tools/src/272-plugin-blocks-model.js` | D/V/S/E | Scans visible block-chip rows with indexed task/block context. | Link-marks; preserve widget ordering, targets, and metadata refresh. |
+| `plugins/bob-ledger-tools/src/273-plugin-pomodoro-home-chips.js` | D/V/M | Reads full daily-note text, then places visible home chips. | Daily-context; cache section boundaries and row indexes. |
+| `plugins/bob-ledger-tools/src/275-plugin-today-marks.js` | D/V/E/M | Uses cached Today rows and visible lines; selection is deliberately ignored. | Task-marks; preserve current-day refresh and no-selection-refresh behavior. |
+| `plugins/bob-ledger-tools/src/277a-plugin-snooze-marks.js` | D/V/E/M | Uses snooze context and visible rows; selection is deliberately ignored. | Task-marks; keep clock/snapshot updates distinct from document facts. |
+| `plugins/bob-ledger-tools/src/278a-plugin-snooze-row-paint.js` | D/V/E/M | Reads full note structure for section/day context, then paints visible rows; selection independent. | Task-marks; cache heading context and indexed rows. |
+| `plugins/bob-ledger-tools/src/278-plugin-relation-model.js` | D/V/S/E | Scans visible relation/task lines using the relation index. | Link-marks; preserve relation grammar and refresh effects. |
+| `plugins/bob-ledger-tools/src/279-plugin-pomodoro-theme-chips.js` | D/V/S/M | Reads daily-note context and cursor-line theme state; only relevant cursor movement changes output. | Daily-context; preserve configured/unconfigured hue and clock inputs. |
+| `plugins/bob-ledger-tools/src/279-plugin-root-marks.js` | D/V/S | Scans visible task root marks. | Task-marks; share line tokens and preserve root semantics. |
+| `plugins/bob-ledger-tools/src/279-plugin-task-theme-editor.js` | D/V/S/M | Scans visible task-theme rows; some selection transitions reveal field text. | Task-marks; preserve theme/catalog inputs and the single hue resolver. |
+| `plugins/bob-ledger-tools/src/284-plugin-task-link-marks.js` | D/V/E/M | Reads the full note model for same-note task targets, then paints visible links; selection-independent. | Link-marks; index same-note targets and retain cross-note refresh behavior. |
+| `plugins/bob-ledger-tools/src/291e-plugin-event-link-times.js` | D/V/E/M | Reads full event/link context and paints visible time pills; selection-independent. | Daily-context / link-marks; retain event-time refresh and click targets. |
+| `plugins/bob-ledger-tools/src/291h-plugin-snooze-woken-pills.js` | D/V/E/M | Splits note context and paints visible woken rows; selection-independent. | Daily-context; keep clock refresh separate from parsing. |
+| `plugins/bob-ledger-tools/src/291-plugin-gcal-events.js` | D/V/S/E/M | Splits the daily note for event ownership and paints visible event rows; effects include minute/day refresh. | Daily-context; cache section/fence/block lookup and keep clock refresh distinct. |
+| `plugins/bob-mail/src/055-plugin-archive-banner.js` | D/V/M | Reads note lines and visible mail rows; selection independent. | Card-hosts audit; preserve banner placement and mail metadata refresh. |
+| `plugins/bob-navigation-hotkeys/src/490-plugin-lifecycle.js` | S/F/E | Selection and focus drive navigation/action state, not selection-independent marks. | Separate navigation behavior; retain task identity and gesture semantics. |
+
+## Structural and behavioral exceptions
+
+- `Today`, snooze, progress, unblocked, task-link, event-time, and block-mark
+  decorations are selection independent. Their update predicates must not grow a
+  selection-only rebuild during later migrations.
+- A document-wide lookup is justified only when offscreen context can change visible
+  output: task ownership forests, section/fence boundaries, same-note block/task targets,
+  or layout-producing card ownership. Cache it once per document and index row access;
+  do not rebuild it once per provider call.
+- View-specific file paths, selection ranges, visible spans, source/Live Preview mode,
+  metadata, config, theme, and clock state are not document facts. Keep each scoped to
+  its current owner and refresh through its existing effect or event.
+- Card replacements, cabinet absorption, folds, title/frontmatter ownership, Find
+  reveal, and rails can change layout. Their owner must demonstrate stable geometry and
+  reveal behavior before changing a structural refresh.
+- This inventory is a migration map, not permission to change a renderer's grammar,
+  appearance, refresh contract, or note bytes for speed.

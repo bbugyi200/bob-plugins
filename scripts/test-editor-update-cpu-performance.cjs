@@ -2,9 +2,9 @@
 //
 // Executes production registered editor extensions from bob-ledger-tools and
 // bob-chips on a deterministic synthetic daily note plus a bank month note,
-// dispatching realistic update objects. Typing (docChanged) and cursor
-// (selectionSet + viewport across the boundary) are gated separately with
-// best-of-batch CPU budgets; min/median/p95 are reported as diagnostics.
+// dispatching updates over persistent CodeMirror Text documents and real
+// ChangeSets. Typing and cursor-plus-viewport retain the historical CPU gates;
+// pure selection and viewport-only transitions are reported separately.
 //
 // Coverage: nine ledger hotspot ViewPlugins (block, task-req, bank, type,
 // mail-link, gmail-hint, pomodoro-theme, calendar-event, event-link-times),
@@ -18,6 +18,8 @@ const Module = require("node:module");
 const os = require("node:os");
 const test = require("node:test");
 const { performance } = require("node:perf_hooks");
+const { ChangeSet, Text } = require("@codemirror/state");
+const { Decoration: RealDecoration, WidgetType: RealWidgetType } = require("@codemirror/view");
 const {
   cpuBudgetDiagnostic,
   cpuClockSource,
@@ -83,16 +85,47 @@ class StubRangeSetBuilder {
     this.adds.push({ from, to, value });
   }
   finish() {
-    return { adds: this.adds.slice() };
+    return new StubDecorationSet(this.adds.slice());
   }
+}
+
+class StubDecorationSet {
+  constructor(adds = []) {
+    this.adds = adds.slice().sort((a, b) => a.from - b.from || a.to - b.to);
+  }
+
+  map(changes) {
+    if (!changes || typeof changes.mapPos !== "function") return this;
+    return new StubDecorationSet(this.adds.map((range) => ({
+      ...range,
+      from: changes.mapPos(range.from, -1),
+      to: changes.mapPos(range.to, 1),
+    })));
+  }
+
+  update({ filterFrom = 0, filterTo = Number.MAX_SAFE_INTEGER, filter, add = [] } = {}) {
+    const keep = this.adds.filter((range) => {
+      const examined = range.from <= filterTo && range.to >= filterFrom;
+      return !examined || typeof filter !== "function" || filter(range.from, range.to, range.value);
+    });
+    return new StubDecorationSet([...keep, ...add]);
+  }
+}
+
+function stubDecoration(kind, spec) {
+  return {
+    [`_decoration${kind}`]: true,
+    ...spec,
+    range(from, to) { return { from, to, value: this }; },
+  };
 }
 
 const StubDecoration = {
   none: { _decorationNone: true },
-  line: (spec) => ({ _decorationLine: true, ...spec }),
-  mark: (spec) => ({ _decorationMark: true, ...spec }),
-  replace: (spec) => ({ _decorationReplace: true, ...spec }),
-  widget: (spec) => ({ _decorationWidget: true, ...spec }),
+  line: (spec) => stubDecoration("Line", spec),
+  mark: (spec) => stubDecoration("Mark", spec),
+  replace: (spec) => stubDecoration("Replace", spec),
+  widget: (spec) => stubDecoration("Widget", spec),
 };
 
 const StubViewPlugin = {
@@ -147,7 +180,17 @@ Module._load = function loadSyntheticEditorStubs(request, parent, isMain) {
     };
   }
   if (request === "@codemirror/language") {
-    return { syntaxTree: () => ({ resolveInner: () => null }) };
+    return {
+      syntaxTree: (state) => ({
+        resolveInner(position) {
+          const spans = Array.isArray(state && state._codeSpans) ? state._codeSpans : [];
+          if (spans.some((span) => position >= span.from && position <= span.to)) {
+            return { name: "inline-code", parent: { name: "Document", parent: null } };
+          }
+          return null;
+        },
+      }),
+    };
   }
   return originalLoad.call(this, request, parent, isMain);
 };
@@ -219,40 +262,7 @@ function buildBankLines() {
 }
 
 function makeDoc(lines) {
-  const source = lines.join("\n");
-  const starts = [];
-  let offset = 0;
-  for (const line of lines) {
-    starts.push(offset);
-    offset += line.length + 1;
-  }
-  return {
-    length: source.length,
-    sliceString(from = 0, to = source.length) {
-      return source.slice(Math.max(0, from), Math.min(source.length, to));
-    },
-    toString: () => source,
-    lineAt(pos) {
-      const point = Math.max(0, Math.min(Number(pos) || 0, source.length));
-      let low = 0;
-      let high = starts.length - 1;
-      let index = 0;
-      while (low <= high) {
-        const middle = (low + high) >> 1;
-        if (starts[middle] <= point) {
-          index = middle;
-          low = middle + 1;
-        } else {
-          high = middle - 1;
-        }
-      }
-      return { text: lines[index], from: starts[index], to: starts[index] + lines[index].length, number: index + 1 };
-    },
-    line(number) {
-      const index = Math.max(0, Math.min(lines.length - 1, Number(number) - 1));
-      return { text: lines[index], from: starts[index], to: starts[index] + lines[index].length, number: index + 1 };
-    },
-  };
+  return Text.of(lines);
 }
 
 function lineOffset(lines, lineIndex) {
@@ -261,16 +271,18 @@ function lineOffset(lines, lineIndex) {
   return offset;
 }
 
-function stateFor(doc, { live = true, path = "2026/20261130.md", cursor = 0 } = {}) {
+function stateFor(doc, { live = true, path = "2026/20261130.md", cursor = 0, selectionRanges = null, codeSpans = [] } = {}) {
   const range = { from: cursor, to: cursor, head: cursor, anchor: cursor };
+  const ranges = Array.isArray(selectionRanges) ? selectionRanges : [range];
   return {
     doc,
+    _codeSpans: codeSpans,
     field(field) {
       if (field === editorLivePreviewField) return live;
       if (field === editorInfoField) return { file: { path } };
       throw new Error("Unknown state field");
     },
-    selection: { ranges: [range], main: range },
+    selection: { ranges, main: ranges[0] || range },
   };
 }
 
@@ -292,6 +304,125 @@ function makeView(lines, { fromLine = VISIBLE_FROM_LINE, toLine = VISIBLE_TO_LIN
     dispatch() {},
   };
 }
+
+test("shared document facts normalize disjoint ranges and scan each source line once", () => {
+  const { helpers } = LedgerToolsPlugin;
+  const lines = [
+    "one [[first]]",
+    "two - [ ] #task [priority:: high]",
+    "three prose",
+    "four [type:: BUILD] [[last]]",
+    "five EOF",
+  ];
+  const doc = makeDoc(lines);
+  const line2 = doc.line(2);
+  const line3 = doc.line(3);
+  const line4 = doc.line(4);
+  const viewA = {
+    state: stateFor(doc, { path: "a.md" }),
+    visibleRanges: [
+      { from: 0, to: line2.to },
+      { from: 0, to: line2.to },
+      { from: line4.from, to: doc.length },
+    ],
+  };
+  const viewB = {
+    state: stateFor(doc, { path: "b.md" }),
+    visibleRanges: [{ from: line2.from, to: line3.to }],
+  };
+  const update = {};
+  helpers.editorFactsTestCountersReset();
+  const spans = helpers.editorVisibleLineSpans(doc, viewA.visibleRanges);
+  assert.deepEqual(spans.map(({ fromLine, toLine }) => [fromLine, toLine]), [[1, 2], [4, 5]]);
+  const factsA = helpers.editorVisibleLineFacts(viewA, update);
+  const factsASecondProvider = helpers.editorVisibleLineFacts(viewA, update);
+  const factsB = helpers.editorVisibleLineFacts(viewB, update);
+  assert.deepEqual(factsA.lineNumbers, [1, 2, 4, 5]);
+  assert.deepEqual(factsB.lineNumbers, [2, 3]);
+  assert.equal(factsA.getLine(2), factsASecondProvider.getLine(2), "providers on one view/update share common line scans");
+  assert.equal(factsA.getLine(2), factsB.getLine(2), "two views share immutable source facts");
+  assert.equal(factsA.getLine(2).taskCheckboxes.length, 1);
+  assert.equal(factsA.getLine(2).inlineFieldMarkers.length, 1);
+  assert.equal(factsA.getLine(4).wikiLinks.length, 1);
+  assert.deepEqual(helpers.editorFactsTestCountersSnapshot(), {
+    fullTextMaterializations: 0,
+    commonLineScans: 5,
+    providerEvaluations: 3,
+  });
+
+  const oldState = stateFor(doc, {
+    selectionRanges: [
+      { from: doc.line(1).from + 1, to: line2.to },
+      { from: line4.from, to: line4.from },
+    ],
+  });
+  const newState = stateFor(doc, {
+    selectionRanges: [{ from: doc.line(5).from, to: doc.length }],
+  });
+  const selectionUpdate = {
+    docChanged: false,
+    changes: ChangeSet.of([], doc.length),
+    startState: oldState,
+    state: newState,
+  };
+  assert.deepEqual(helpers.editorSelectionDirtyLineNumbers(selectionUpdate), [1, 2, 4, 5]);
+  assert.equal(helpers.editorDocumentFacts(doc).text(), doc.toString());
+  assert.equal(helpers.editorDocumentFacts(doc).text(), doc.toString());
+  assert.equal(helpers.editorFactsTestCountersSnapshot().fullTextMaterializations, 1);
+});
+
+test("CodeMirror ChangeSets map and replace real decoration ranges", () => {
+  const { helpers } = LedgerToolsPlugin;
+  class TestWidget extends RealWidgetType {}
+  const oldDoc = Text.of([
+    "first [priority:: high]",
+    "second [priority:: low]",
+    "tail",
+  ]);
+  const first = RealDecoration.replace({ widget: new TestWidget() });
+  const second = RealDecoration.replace({ widget: new TestWidget() });
+  const oldLine1 = oldDoc.line(1);
+  const oldLine2 = oldDoc.line(2);
+  const oldSet = RealDecoration.set([
+    first.range(oldLine1.from + 6, oldLine1.to),
+    second.range(oldLine2.from + 7, oldLine2.to),
+  ], true);
+  const batched = ChangeSet.of([
+    { from: 0, to: 0, insert: "header\n" },
+    { from: oldDoc.line(3).from, to: oldDoc.line(3).from + 1, insert: "T" },
+  ], oldDoc.length);
+  const newDoc = batched.apply(oldDoc);
+  const mapped = helpers.mapAndReplaceEditorDecorations(oldSet, batched, [], []);
+  const mappedRows = [];
+  mapped.between(0, newDoc.length, (from, to, value) => {
+    mappedRows.push({ line: newDoc.lineAt(from).number, from, to, value });
+  });
+  assert.deepEqual(mappedRows.map((entry) => entry.line), [2, 3]);
+  assert.equal(mappedRows[0].value, first);
+  assert.equal(mappedRows[1].value, second);
+
+  const replacementLine = newDoc.line(2);
+  const replacement = RealDecoration.replace({ widget: new TestWidget() });
+  const replacementSpans = helpers.editorLineSpansForNumbers(newDoc, [2]);
+  const replaced = helpers.mapAndReplaceEditorDecorations(mapped, null, replacementSpans, [
+    replacement.range(replacementLine.from + 6, replacementLine.to),
+  ]);
+  const result = [];
+  replaced.between(0, newDoc.length, (from, to, value) => {
+    result.push({ line: newDoc.lineAt(from).number, value });
+  });
+  assert.deepEqual(result.map((entry) => entry.line), [2, 3]);
+  assert.equal(result[0].value, replacement);
+  assert.equal(result[1].value, second, "replacement keeps the unaffected decoration object");
+
+  const undone = batched.invert(oldDoc);
+  const restoredDoc = undone.apply(newDoc);
+  assert.equal(restoredDoc.toString(), oldDoc.toString());
+  const restored = helpers.mapAndReplaceEditorDecorations(mapped, undone, [], []);
+  const restoredLines = [];
+  restored.between(0, restoredDoc.length, (from) => restoredLines.push(restoredDoc.lineAt(from).number));
+  assert.deepEqual(restoredLines, [1, 2], "undo maps decorations back through real ChangeSet semantics");
+});
 
 // ---------------------------------------------------------------------------
 // Production extension workload.
@@ -414,6 +545,172 @@ function buildWorkload(dailyLines, bankLines) {
   return { ledger, chips, registered, viewPlugins, updateListeners, settleChips };
 }
 
+test("priority marks reuse shared facts and update only changed visible lines", () => {
+  const lines = [
+    "# Facts",
+    "- [ ] #task First [priority:: high] ^first",
+    "plain note",
+    "- [ ] #task Second [priority:: low] ^second",
+    "tail",
+  ];
+  const doc = makeDoc(lines);
+  const ledger = new LedgerToolsPlugin(fakeApp());
+  ledger.priorityLadderSnapshot = () => ({ ladder: null });
+  ledger.setupPriorityMarks();
+  const extension = ledger.extensions.find((entry) => entry && entry._syntheticViewPlugin);
+  assert.ok(extension, "priority marks register through setupPriorityMarks");
+
+  const makeSmallView = (state, visibleRanges = [{ from: 0, to: state.doc.length }]) => ({
+    state,
+    visibleRanges,
+    dom: { addEventListener() {}, removeEventListener() {} },
+    dispatch() {},
+  });
+  const view = makeSmallView(stateFor(doc, { path: "one.md" }));
+  const secondView = makeSmallView(stateFor(doc, { path: "two.md" }));
+  const helpers = LedgerToolsPlugin.helpers;
+  helpers.editorFactsTestCountersReset();
+  const instance = new extension.cls(view);
+  const isolated = new extension.cls(secondView);
+  assert.equal(decorationSize(instance.decorations), 2);
+  assert.equal(decorationSize(isolated.decorations), 2);
+  const retainedWidget = instance.decorations.adds.find((range) => range.from >= doc.line(4).from).value;
+
+  const firstSource = helpers.priorityMarkSource(lines[1]);
+  const firstFrom = doc.line(2).from + firstSource.fieldStart;
+  const selectedState = stateFor(doc, {
+    path: "one.md",
+    selectionRanges: [{ from: firstFrom, to: firstFrom }],
+  });
+  view.state = selectedState;
+  const emptyChanges = ChangeSet.of([], doc.length);
+  const selectFirst = {
+    docChanged: false,
+    viewportChanged: false,
+    selectionSet: true,
+    view,
+    state: selectedState,
+    startState: instance._lastState || stateFor(doc, { path: "one.md" }),
+    changes: emptyChanges,
+    transactions: [{ effects: [], changes: emptyChanges }],
+  };
+  instance.update(selectFirst);
+  assert.equal(decorationSize(instance.decorations), 1);
+  assert.equal(instance.decorations.adds[0].value, retainedWidget);
+  assert.equal(decorationSize(isolated.decorations), 2, "another view keeps its independent selection and decoration set");
+  const selectionCounters = helpers.editorFactsTestCountersSnapshot();
+  assert.equal(selectionCounters.fullTextMaterializations, 0);
+  assert.equal(selectionCounters.commonLineScans, lines.length, "selection movement reuses already-scanned document facts");
+
+  const multipleState = stateFor(doc, {
+    path: "one.md",
+    selectionRanges: [
+      { from: firstFrom, to: firstFrom },
+      { from: doc.line(4).from + 3, to: doc.line(4).to },
+    ],
+  });
+  view.state = multipleState;
+  instance.update({
+    docChanged: false,
+    viewportChanged: false,
+    selectionSet: true,
+    view,
+    state: multipleState,
+    startState: selectedState,
+    changes: emptyChanges,
+    transactions: [{ effects: [], changes: emptyChanges }],
+  });
+  assert.equal(decorationSize(instance.decorations), 0, "every range and selection extent can reveal its own marker");
+
+  const clearedState = stateFor(doc, { path: "one.md", selectionRanges: [] });
+  view.state = clearedState;
+  instance.update({
+    docChanged: false,
+    viewportChanged: false,
+    selectionSet: true,
+    view,
+    state: clearedState,
+    startState: multipleState,
+    changes: emptyChanges,
+    transactions: [{ effects: [], changes: emptyChanges }],
+  });
+  assert.equal(decorationSize(instance.decorations), 2, "leaving selection restores both marks");
+
+  const beforeInsert = view.state;
+  const insertLine = ChangeSet.of([{ from: doc.line(1).to, to: doc.line(1).to, insert: "\n" }], doc.length);
+  const editedDoc = insertLine.apply(doc);
+  const editedState = stateFor(editedDoc, { path: "one.md" });
+  view.state = editedState;
+  view.visibleRanges = [{ from: 0, to: editedDoc.length }];
+  const editUpdate = {
+    docChanged: true,
+    viewportChanged: false,
+    selectionSet: false,
+    view,
+    state: editedState,
+    startState: beforeInsert,
+    changes: insertLine,
+    transactions: [{ effects: [], changes: insertLine }],
+  };
+  instance.update(editUpdate);
+  const editedRows = [];
+  instance.decorations.adds.forEach((range) => editedRows.push(editedDoc.lineAt(range.from).number));
+  assert.deepEqual(editedRows, [3, 5], "newline insertion maps prior ranges and rebuilds changed visible lines");
+
+  const syntaxSource = helpers.priorityMarkSource(editedDoc.line(3).text);
+  const syntaxFrom = editedDoc.line(3).from + syntaxSource.fieldStart;
+  const syntaxState = stateFor(editedDoc, {
+    path: "one.md",
+    codeSpans: [{ from: syntaxFrom, to: syntaxFrom + syntaxSource.fieldEnd - syntaxSource.fieldStart }],
+  });
+  view.state = syntaxState;
+  instance.update({
+    docChanged: false,
+    viewportChanged: true,
+    selectionSet: false,
+    view,
+    state: syntaxState,
+    startState: editedState,
+    changes: ChangeSet.of([], editedDoc.length),
+    transactions: [],
+  });
+  const syntaxRows = [];
+  instance.decorations.adds.forEach((range) => syntaxRows.push(editedDoc.lineAt(range.from).number));
+  assert.deepEqual(syntaxRows, [5], "syntax-tree progress rechecks visible code exclusions without text edits");
+
+  const pathState = stateFor(editedDoc, { path: "renamed.md" });
+  view.state = pathState;
+  instance.update({
+    docChanged: false,
+    viewportChanged: false,
+    selectionSet: false,
+    view,
+    state: pathState,
+    startState: syntaxState,
+    changes: ChangeSet.of([], editedDoc.length),
+    transactions: [],
+  });
+  assert.equal(decorationSize(instance.decorations), 2, "same-document path changes still refresh source-scoped provider state");
+
+  const liveState = stateFor(editedDoc, { path: "renamed.md", live: false });
+  view.state = liveState;
+  instance.update({
+    docChanged: false,
+    viewportChanged: false,
+    selectionSet: false,
+    view,
+    state: liveState,
+    startState: pathState,
+    changes: ChangeSet.of([], editedDoc.length),
+    transactions: [],
+  });
+  assert.equal(decorationSize(instance.decorations), 0, "Live Preview to reading/source transitions retain their existing guard");
+
+  const counters = helpers.editorFactsTestCountersSnapshot();
+  assert.equal(counters.fullTextMaterializations, 0, "priority updates never stringify an unchanged document");
+  assert.equal(counters.commonLineScans, lines.length + editedDoc.lines, "each document identity is scanned once across both views");
+});
+
 function decorationSize(decorations) {
   if (!decorations) return 0;
   if (Array.isArray(decorations.adds)) return decorations.adds.length;
@@ -439,15 +736,19 @@ function dispatchTyping(instances, updateListeners, view) {
     ? `${line.slice(0, at)}${line.slice(at + 1)}`
     : `${line.slice(0, at)}x${line.slice(at)}`;
   if (view._typingToggle) assert.equal(line[at], "x", "the prior insert must be removed from the document");
+  const from = lineOffset(view._lines, view._typingLine) + at;
+  const changes = ChangeSet.of([
+    { from, to: view._typingToggle ? from + 1 : from, insert: view._typingToggle ? "" : "x" },
+  ], startState.doc.length);
   view._typingToggle = !view._typingToggle;
   view._lines = view._lines.slice();
   view._lines[view._typingLine] = nextLine;
-  const doc = makeDoc(view._lines);
+  const doc = changes.apply(startState.doc);
   const cursor = lineOffset(view._lines, view._typingLine) + at + (view._typingToggle ? 1 : 0);
   const state = stateFor(doc, { path: startState.field(editorInfoField).file.path, cursor });
   view.state = state;
-  const transaction = { startState, state, docChanged: true, selectionSet: true, effects: [], changes: { empty: false } };
-  const update = { docChanged: true, viewportChanged: false, selectionSet: true, view, state, startState, transactions: [transaction] };
+  const transaction = { startState, state, docChanged: true, selectionSet: true, effects: [], changes };
+  const update = { docChanged: true, viewportChanged: false, selectionSet: true, view, state, startState, changes, transactions: [transaction] };
   for (const entry of instances) {
     entry.instance.update(update);
     entry.updateCalls += 1;
@@ -473,8 +774,44 @@ function dispatchCursor(instances, updateListeners, view) {
     from: lineOffset(view._lines, fromLine),
     to: lineOffset(view._lines, toLine) + view._lines[toLine].length,
   }];
-  const transaction = { startState, state, docChanged: false, selectionSet: true, effects: [], changes: { empty: true } };
-  const update = { docChanged: false, viewportChanged: true, selectionSet: true, view, state, startState, transactions: [transaction] };
+  const changes = ChangeSet.of([], startState.doc.length);
+  const transaction = { startState, state, docChanged: false, selectionSet: true, effects: [], changes };
+  const update = { docChanged: false, viewportChanged: true, selectionSet: true, view, state, startState, changes, transactions: [transaction] };
+  for (const entry of instances) {
+    entry.instance.update(update);
+    entry.updateCalls += 1;
+  }
+  for (const { listener } of updateListeners) listener(update);
+}
+
+function dispatchSelection(instances, updateListeners, view) {
+  const startState = view.state;
+  view._cursorFar = !view._cursorFar;
+  const lineNumber = view._cursorFar ? Math.min(40, view._lines.length - 1) : Math.min(4, view._lines.length - 1);
+  const cursor = lineOffset(view._lines, lineNumber) + Math.min(3, view._lines[lineNumber].length);
+  const state = stateFor(startState.doc, { path: startState.field(editorInfoField).file.path, cursor });
+  view.state = state;
+  const changes = ChangeSet.of([], startState.doc.length);
+  const transaction = { startState, state, docChanged: false, selectionSet: true, effects: [], changes };
+  const update = { docChanged: false, viewportChanged: false, selectionSet: true, view, state, startState, changes, transactions: [transaction] };
+  for (const entry of instances) {
+    entry.instance.update(update);
+    entry.updateCalls += 1;
+  }
+  for (const { listener } of updateListeners) listener(update);
+}
+
+function dispatchViewport(instances, updateListeners, view) {
+  const state = view.state;
+  const fromLine = view._cursorFar ? VISIBLE_FROM_LINE : CURSOR_FAR_FROM_LINE;
+  const toLine = view._cursorFar ? VISIBLE_TO_LINE : Math.min(CURSOR_FAR_TO_LINE, view._lines.length - 1);
+  view._cursorFar = !view._cursorFar;
+  view.visibleRanges = [{
+    from: lineOffset(view._lines, fromLine),
+    to: lineOffset(view._lines, toLine) + view._lines[toLine].length,
+  }];
+  const changes = ChangeSet.of([], state.doc.length);
+  const update = { docChanged: false, viewportChanged: true, selectionSet: false, view, state, startState: state, changes, transactions: [] };
   for (const entry of instances) {
     entry.instance.update(update);
     entry.updateCalls += 1;
@@ -604,6 +941,34 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
   const cursorMedian = cursorSorted[Math.floor(cursorSorted.length / 2)];
   const cursorP95 = cursorSorted[Math.min(cursorSorted.length - 1, Math.ceil(0.95 * cursorSorted.length) - 1)];
 
+  // Keep the historical cursor-plus-scroll workload comparable while
+  // measuring selection-only and viewport-only transitions independently.
+  const selectionDaily = makeView(dailyLines);
+  const selectionSets = [{ view: selectionDaily, instances: instantiateAll(workload.viewPlugins, selectionDaily) }];
+  const selectionOnly = sampleCpuWork(() => () => {
+    for (let i = 0; i < BATCH_OPS; i += 1) {
+      const set = selectionSets[i % selectionSets.length];
+      dispatchSelection(set.instances, workload.updateListeners, set.view);
+    }
+  }, { warmups: 3, samples: 7 });
+  const selectionPerOp = selectionOnly.cpuSamples.map((sample) => sample / BATCH_OPS);
+  const selectionSorted = selectionPerOp.slice().sort((a, b) => a - b);
+  const selectionMedian = selectionSorted[Math.floor(selectionSorted.length / 2)];
+  const selectionP95 = selectionSorted[Math.min(selectionSorted.length - 1, Math.ceil(0.95 * selectionSorted.length) - 1)];
+
+  const viewportDaily = makeView(dailyLines);
+  const viewportSets = [{ view: viewportDaily, instances: instantiateAll(workload.viewPlugins, viewportDaily) }];
+  const viewportOnly = sampleCpuWork(() => () => {
+    for (let i = 0; i < BATCH_OPS; i += 1) {
+      const set = viewportSets[i % viewportSets.length];
+      dispatchViewport(set.instances, workload.updateListeners, set.view);
+    }
+  }, { warmups: 3, samples: 7 });
+  const viewportPerOp = viewportOnly.cpuSamples.map((sample) => sample / BATCH_OPS);
+  const viewportSorted = viewportPerOp.slice().sort((a, b) => a - b);
+  const viewportMedian = viewportSorted[Math.floor(viewportSorted.length / 2)];
+  const viewportP95 = viewportSorted[Math.min(viewportSorted.length - 1, Math.ceil(0.95 * viewportSorted.length) - 1)];
+
   const sha = require("node:child_process")
     .execSync("git rev-parse HEAD", { encoding: "utf8", cwd: require("node:path").resolve(__dirname, "..") })
     .trim();
@@ -612,6 +977,8 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
     `(budget ${TYPING_BUDGET_MS} ms; batch ${BATCH_OPS} ops x${typing.cpuSamples.length}; per-op [${typingPerOp.map((v) => v.toFixed(2)).join(", ")}]); ` +
     `cursor best ${cursorBest.toFixed(2)} median ${cursorMedian.toFixed(2)} p95 ${cursorP95.toFixed(2)} ms/op ` +
     `(budget ${CURSOR_BUDGET_MS} ms; batch ${BATCH_OPS} ops x${cursorPerOp.length}; per-op [${cursorPerOp.map((v) => v.toFixed(2)).join(", ")}]); ` +
+    `selection-only median/p95 ${selectionMedian.toFixed(2)}/${selectionP95.toFixed(2)} ms/op; ` +
+    `viewport-only median/p95 ${viewportMedian.toFixed(2)}/${viewportP95.toFixed(2)} ms/op; ` +
     `first-use ${firstUseMs.toFixed(2)} ms total for all target extensions and one daily-note update; ` +
     `coverage ${JSON.stringify(coverage)}; fixture ${DAILY_LINES} daily lines (${chips} chips) + ${bankLines.length} bank lines; ` +
     `visible ${VISIBLE_FROM_LINE}-${VISIBLE_TO_LINE} then ${CURSOR_FAR_FROM_LINE}-${CURSOR_FAR_TO_LINE}; ` +

@@ -4,6 +4,19 @@ try {
     Object.assign(module.exports.helpers, {
       isBareDateCommandValue,
       bobSpawnWithoutBareDateCommand,
+      editorDocumentFacts,
+      editorVisibleLineSpans,
+      editorVisibleLineFacts,
+      editorSyntaxTree,
+      editorPositionExcludedBySyntax,
+      editorLineSpansForNumbers,
+      editorSelectionDirtyLineNumbers,
+      editorChangedLineNumbers,
+      editorMapLineSpans,
+      editorDecorationRange,
+      mapAndReplaceEditorDecorations,
+      editorFactsTestCountersReset,
+      editorFactsTestCountersSnapshot,
     });
   }
 } catch (error) {

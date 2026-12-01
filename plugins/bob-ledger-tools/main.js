@@ -351,6 +351,434 @@ const LEGACY_STOPWATCH_DURATION_RE =
   /\u23f1\ufe0f?\s*((?:(?:\d+\s*h)\s*)?(?:\d+\s*m)|(?:\d+\s*h))/i;
 const LEGACY_STOPWATCH_DURATION_GLOBAL_RE =
   /\u23f1\ufe0f?\s*((?:(?:\d+\s*h)\s*)?(?:\d+\s*m)|(?:\d+\s*h))/gi;
+// ---- src/015-editor-facts.js ----
+// Shared CodeMirror document and visible-line facts for editor renderers.
+// Document facts are keyed by immutable Text identity; mutable viewport,
+// selection, and syntax-tree state is scoped to one view update.
+const editorDocumentFactsCache = new WeakMap();
+const editorUpdateFactsCache = new WeakMap();
+const editorFactsCounters = {
+  fullTextMaterializations: 0,
+  commonLineScans: 0,
+  providerEvaluations: 0,
+};
+
+function editorFactsObject(value) {
+  return Boolean(value && (typeof value === "object" || typeof value === "function"));
+}
+
+function editorLineSourceFact(line, number) {
+  const text = line && typeof line.text === "string" ? line.text : "";
+  const from = line && Number.isFinite(line.from) ? line.from : 0;
+  const to = line && Number.isFinite(line.to) ? line.to : from + text.length;
+  const taskCheckboxes = [];
+  const checkboxPattern = /\[[ xX?*-]\]/g;
+  let match;
+  while ((match = checkboxPattern.exec(text)) !== null) {
+    taskCheckboxes.push(Object.freeze({ from: match.index, to: match.index + match[0].length }));
+  }
+  const wikiLinks = [];
+  const wikiPattern = /\[\[[^\]\n]+\]\]/g;
+  while ((match = wikiPattern.exec(text)) !== null) {
+    wikiLinks.push(Object.freeze({ from: match.index, to: match.index + match[0].length }));
+  }
+  const inlineFieldMarkers = [];
+  let markerAt = text.indexOf("::");
+  while (markerAt !== -1) {
+    inlineFieldMarkers.push(markerAt);
+    markerAt = text.indexOf("::", markerAt + 2);
+  }
+  editorFactsCounters.commonLineScans += 1;
+  return Object.freeze({
+    number,
+    from,
+    to,
+    text,
+    taskCheckboxes: Object.freeze(taskCheckboxes),
+    wikiLinks: Object.freeze(wikiLinks),
+    inlineFieldMarkers: Object.freeze(inlineFieldMarkers),
+  });
+}
+
+function editorDocumentFacts(doc) {
+  try {
+    if (!editorFactsObject(doc)) return null;
+    let facts = editorDocumentFactsCache.get(doc);
+    if (facts) return facts;
+    const lines = new Map();
+    let textMaterialized = false;
+    let text = null;
+    facts = Object.freeze({
+      doc,
+      lineCount: Number.isFinite(doc.lines) ? doc.lines : null,
+      line(number) {
+        try {
+          const index = Number(number);
+          if (!Number.isInteger(index) || index < 1) return null;
+          if (lines.has(index)) return lines.get(index);
+          let raw = null;
+          if (typeof doc.line === "function") {
+            raw = doc.line(index);
+          } else if (index === 1 && typeof doc.lineAt === "function") {
+            raw = doc.lineAt(0);
+          } else {
+            return null;
+          }
+          const lineFact = editorLineSourceFact(raw, index);
+          lines.set(index, lineFact);
+          return lineFact;
+        } catch (error) {
+          return null;
+        }
+      },
+      text() {
+        try {
+          if (!textMaterialized) {
+            text = typeof doc.toString === "function" ? String(doc.toString()) : "";
+            textMaterialized = true;
+            editorFactsCounters.fullTextMaterializations += 1;
+          }
+          return text;
+        } catch (error) {
+          textMaterialized = true;
+          text = "";
+          return text;
+        }
+      },
+    });
+    editorDocumentFactsCache.set(doc, facts);
+    return facts;
+  } catch (error) {
+    return null;
+  }
+}
+
+function editorLineAt(doc, position) {
+  try {
+    if (!doc || typeof doc.lineAt !== "function") return null;
+    const length = Number.isFinite(doc.length) ? doc.length : 0;
+    return doc.lineAt(Math.max(0, Math.min(Number(position) || 0, length)));
+  } catch (error) {
+    return null;
+  }
+}
+
+function editorVisibleLineSpans(doc, ranges) {
+  try {
+    if (!doc || typeof doc.lineAt !== "function") return [];
+    const length = Number.isFinite(doc.length) ? doc.length : 0;
+    const spans = [];
+    for (const range of Array.isArray(ranges) ? ranges : []) {
+      try {
+        if (!range || !Number.isFinite(range.from)) continue;
+        const from = Math.max(0, Math.min(range.from, length));
+        const to = Math.max(from, Math.min(Number.isFinite(range.to) ? range.to : from, length));
+        const first = editorLineAt(doc, from);
+        const last = editorLineAt(doc, to);
+        if (!first || !last || !Number.isFinite(first.number) || !Number.isFinite(last.number)) continue;
+        spans.push({
+          fromLine: first.number,
+          toLine: last.number,
+          from: first.from,
+          to: last.to,
+        });
+      } catch (error) {
+        continue;
+      }
+    }
+    spans.sort((left, right) => left.fromLine - right.fromLine || left.toLine - right.toLine);
+    const merged = [];
+    for (const span of spans) {
+      const previous = merged[merged.length - 1];
+      if (previous && span.fromLine <= previous.toLine + 1) {
+        previous.toLine = Math.max(previous.toLine, span.toLine);
+        previous.to = Math.max(previous.to, span.to);
+      } else {
+        merged.push({ ...span });
+      }
+    }
+    return merged.map((span) => Object.freeze(span));
+  } catch (error) {
+    return [];
+  }
+}
+
+function editorSpanLineNumbers(spans) {
+  const numbers = [];
+  const seen = new Set();
+  for (const span of Array.isArray(spans) ? spans : []) {
+    if (!span) continue;
+    for (let number = span.fromLine; number <= span.toLine; number += 1) {
+      if (!seen.has(number)) {
+        seen.add(number);
+        numbers.push(number);
+      }
+    }
+  }
+  return numbers;
+}
+
+function editorUpdateFacts(view, updateToken) {
+  try {
+    const state = view && view.state;
+    const doc = state && state.doc;
+    const document = editorDocumentFacts(doc);
+    if (!document) return null;
+    const token = editorFactsObject(updateToken) ? updateToken : state;
+    let views = editorFactsObject(token) ? editorUpdateFactsCache.get(token) : null;
+    if (!views && editorFactsObject(token)) {
+      views = new WeakMap();
+      editorUpdateFactsCache.set(token, views);
+    }
+    let context = views && editorFactsObject(view) ? views.get(view) : null;
+    if (!context || context.doc !== doc || context.state !== state) {
+      context = {
+        doc,
+        state,
+        document,
+        spans: editorVisibleLineSpans(doc, view.visibleRanges),
+        syntaxTreeReady: false,
+        syntaxTreeValue: null,
+        syntaxPositions: new Map(),
+      };
+      if (views && editorFactsObject(view)) views.set(view, context);
+    }
+    return context;
+  } catch (error) {
+    return null;
+  }
+}
+
+function editorVisibleLineFacts(view, updateToken, requestedLineNumbers) {
+  try {
+    editorFactsCounters.providerEvaluations += 1;
+    const context = editorUpdateFacts(view, updateToken);
+    if (!context) return null;
+    const lineNumbers = Array.isArray(requestedLineNumbers)
+      ? Array.from(new Set(requestedLineNumbers.filter((value) => Number.isInteger(value) && value > 0))).sort((a, b) => a - b)
+      : editorSpanLineNumbers(context.spans);
+    const lines = [];
+    const byNumber = new Map();
+    for (const number of lineNumbers) {
+      const line = context.document.line(number);
+      if (!line) continue;
+      lines.push(line);
+      byNumber.set(number, line);
+    }
+    return Object.freeze({
+      doc: context.doc,
+      document: context.document,
+      spans: context.spans,
+      lines: Object.freeze(lines),
+      lineNumbers: Object.freeze(lines.map((line) => line.number)),
+      getLine(number) {
+        return byNumber.get(number) || context.document.line(number);
+      },
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+function editorSyntaxTree(view, updateToken) {
+  try {
+    const context = editorUpdateFacts(view, updateToken);
+    if (!context) return null;
+    if (!context.syntaxTreeReady) {
+      context.syntaxTreeReady = true;
+      try {
+        context.syntaxTreeValue = typeof syntaxTree === "function" ? syntaxTree(context.state) : null;
+      } catch (error) {
+        context.syntaxTreeValue = null;
+      }
+    }
+    return context.syntaxTreeValue;
+  } catch (error) {
+    return null;
+  }
+}
+
+function editorPositionExcludedBySyntax(view, updateToken, position) {
+  try {
+    const context = editorUpdateFacts(view, updateToken);
+    if (!context) return false;
+    const at = Number(position);
+    if (!Number.isFinite(at)) return false;
+    if (context.syntaxPositions.has(at)) return context.syntaxPositions.get(at);
+    const tree = editorSyntaxTree(view, updateToken);
+    let excluded = false;
+    try {
+      if (tree && typeof freshnessMarkPosInCode === "function") {
+        excluded = Boolean(freshnessMarkPosInCode(tree, at));
+      } else if (tree && typeof tree.resolveInner === "function") {
+        let node = tree.resolveInner(at, 1);
+        let guard = 0;
+        while (node && guard < 32) {
+          guard += 1;
+          const name = String(node.name || "").toLowerCase();
+          if (name.indexOf("code") !== -1) {
+            excluded = true;
+            break;
+          }
+          node = node.parent || null;
+        }
+      }
+    } catch (error) {
+      excluded = false;
+    }
+    context.syntaxPositions.set(at, excluded);
+    return excluded;
+  } catch (error) {
+    return false;
+  }
+}
+
+function editorLineSpansForNumbers(doc, lineNumbers) {
+  try {
+    const facts = editorDocumentFacts(doc);
+    if (!facts) return [];
+    const numbers = Array.from(new Set((Array.isArray(lineNumbers) ? lineNumbers : [])
+      .filter((number) => Number.isInteger(number) && number > 0))).sort((a, b) => a - b);
+    const spans = [];
+    for (const number of numbers) {
+      const line = facts.line(number);
+      if (line) spans.push({ fromLine: number, toLine: number, from: line.from, to: line.to });
+    }
+    const merged = [];
+    for (const span of spans) {
+      const previous = merged[merged.length - 1];
+      if (previous && span.fromLine <= previous.toLine + 1) {
+        previous.toLine = span.toLine;
+        previous.to = span.to;
+      } else {
+        merged.push({ ...span });
+      }
+    }
+    return merged.map((span) => Object.freeze(span));
+  } catch (error) {
+    return [];
+  }
+}
+
+function editorSelectionDirtyLineNumbers(update) {
+  try {
+    const result = new Set();
+    const changes = update && update.changes;
+    const currentDoc = update && update.state && update.state.doc;
+    const collect = (state, mapPositions) => {
+      const doc = state && state.doc;
+      const ranges = state && state.selection && state.selection.ranges;
+      for (const range of Array.isArray(ranges) ? ranges : []) {
+        if (!range || !Number.isFinite(range.from) || !Number.isFinite(range.to)) continue;
+        let from = Math.min(range.from, range.to);
+        let to = Math.max(range.from, range.to);
+        if (mapPositions && changes && typeof changes.mapPos === "function") {
+          from = changes.mapPos(from, -1);
+          to = changes.mapPos(to, 1);
+        }
+        const targetDoc = currentDoc || doc;
+        const first = editorLineAt(targetDoc, from);
+        const last = editorLineAt(targetDoc, to);
+        if (!first || !last) continue;
+        for (let number = first.number; number <= last.number; number += 1) result.add(number);
+      }
+    };
+    collect(update && update.startState, Boolean(update && update.docChanged));
+    collect(update && update.state, false);
+    return Array.from(result).sort((a, b) => a - b);
+  } catch (error) {
+    return [];
+  }
+}
+
+function editorChangedLineNumbers(update, includeNeighbors = true) {
+  try {
+    const result = new Set();
+    const changes = update && update.changes;
+    const oldDoc = update && update.startState && update.startState.doc;
+    const newDoc = update && update.state && update.state.doc;
+    if (!changes || typeof changes.iterChangedRanges !== "function" || !newDoc) {
+      return editorSelectionDirtyLineNumbers(update);
+    }
+    const collect = (doc, from, to, neighbor) => {
+      if (!doc) return;
+      const first = editorLineAt(doc, from);
+      const last = editorLineAt(doc, to);
+      if (!first || !last) return;
+      const count = Number.isFinite(doc.lines) ? doc.lines : last.number;
+      const start = Math.max(1, first.number - (neighbor ? 1 : 0));
+      const end = Math.min(count, last.number + (neighbor ? 1 : 0));
+      for (let number = start; number <= end; number += 1) result.add(number);
+    };
+    changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+      collect(oldDoc, fromA, toA, includeNeighbors);
+      collect(newDoc, fromB, toB, includeNeighbors);
+    });
+    return Array.from(result).sort((a, b) => a - b);
+  } catch (error) {
+    return [];
+  }
+}
+
+function editorMapLineSpans(spans, changes, doc) {
+  try {
+    const mapped = [];
+    for (const span of Array.isArray(spans) ? spans : []) {
+      let from = span.from;
+      let to = span.to;
+      if (changes && typeof changes.mapPos === "function") {
+        from = changes.mapPos(from, -1);
+        to = changes.mapPos(to, 1);
+      }
+      const first = editorLineAt(doc, from);
+      const last = editorLineAt(doc, to);
+      if (first && last) mapped.push({ from, to, fromLine: first.number, toLine: last.number });
+    }
+    return editorVisibleLineSpans(doc, mapped);
+  } catch (error) {
+    return [];
+  }
+}
+
+function editorDecorationRange(decoration, from, to) {
+  try {
+    if (decoration && typeof decoration.range === "function") return decoration.range(from, to);
+  } catch (error) {
+    return null;
+  }
+  return null;
+}
+
+function mapAndReplaceEditorDecorations(decorations, changes, replacementSpans, additions) {
+  try {
+    let mapped = decorations;
+    if (changes && mapped && typeof mapped.map === "function") mapped = mapped.map(changes);
+    if (!mapped || typeof mapped.update !== "function") return mapped;
+    const spans = Array.isArray(replacementSpans) ? replacementSpans.filter(Boolean) : [];
+    if (spans.length === 0) return mapped;
+    const from = Math.min(...spans.map((span) => span.from));
+    const to = Math.max(...spans.map((span) => span.to));
+    return mapped.update({
+      filterFrom: from,
+      filterTo: to,
+      filter: (rangeFrom, rangeTo) => !spans.some((span) => rangeFrom <= span.to && rangeTo >= span.from),
+      add: Array.isArray(additions) ? additions.filter(Boolean) : [],
+      sort: true,
+    });
+  } catch (error) {
+    return decorations;
+  }
+}
+
+function editorFactsTestCountersReset() {
+  editorFactsCounters.fullTextMaterializations = 0;
+  editorFactsCounters.commonLineScans = 0;
+  editorFactsCounters.providerEvaluations = 0;
+}
+
+function editorFactsTestCountersSnapshot() {
+  return Object.freeze({ ...editorFactsCounters });
+}
 // ---- src/020-time-and-pomodoro.js ----
 
 function parseEmDashTrigger(text) {
@@ -158744,6 +159172,8 @@ class BobLedgerToolsPriorityMarksMixin {
         constructor(view) {
           try {
             this.decorations = plugin.buildPriorityMarkDecorations(view);
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
+            this.syntaxTree = editorSyntaxTree(view, view.state);
           } catch (error) {
             try {
               this.decorations = Decoration.none;
@@ -158756,8 +159186,12 @@ class BobLedgerToolsPriorityMarksMixin {
         update(u) {
           try {
             if (plugin.priorityMarkShouldRebuild(u)) {
-              this.decorations =
-                plugin.buildPriorityMarkDecorations(u.view);
+              this.decorations = updatePriorityMarkDecorations(
+                plugin,
+                this.decorations,
+                u,
+                this,
+              );
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -158982,7 +159416,7 @@ class BobLedgerToolsPriorityMarksMixin {
     }
   }
 
-  buildPriorityMarkDecorations(view) {
+  buildPriorityMarkDecorations(view, options = {}) {
     try {
       if (!this.priorityMarksEnabled) {
         return Decoration.none;
@@ -159021,7 +159455,13 @@ class BobLedgerToolsPriorityMarksMixin {
       } catch (error) {
         ladder = null;
       }
-      const ranges = (view && view.visibleRanges) || [];
+      const updateToken = options && options.updateToken;
+      const lineFacts = editorVisibleLineFacts(
+        view,
+        updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      if (!lineFacts) return Decoration.none;
       let selectionRanges = [];
       try {
         selectionRanges =
@@ -159029,115 +159469,48 @@ class BobLedgerToolsPriorityMarksMixin {
       } catch (error) {
         selectionRanges = [];
       }
-      let tree = null;
-      try {
-        if (syntaxTree && typeof syntaxTree === "function" && view.state) {
-          tree = syntaxTree(view.state);
-        } else if (
-          syntaxTree &&
-          typeof syntaxTree.resolveInner === "function"
-        ) {
-          tree = syntaxTree;
-        }
-      } catch (error) {
-        tree = null;
-      }
       const builder = new RangeSetBuilder();
-      const doc = view.state.doc;
-      if (!doc || typeof doc.lineAt !== "function") {
-        return builder.finish();
-      }
-      const docLength =
-        typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      for (const range of ranges) {
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
+      for (const line of lineFacts.lines) {
         try {
-          if (!range || typeof range.from !== "number") {
-            continue;
-          }
-          let pos = Math.max(0, range.from);
-          const end = Math.min(
-            typeof range.to === "number" ? range.to : docLength,
-            docLength,
-          );
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            let line = null;
-            try {
-              line = doc.lineAt(pos);
-            } catch (error) {
-              break;
-            }
-            if (!line || typeof line.text !== "string") {
-              break;
-            }
-            try {
-              if (line.text.indexOf("priority::") !== -1) {
-                const source = priorityMarkSource(line.text);
-                if (source) {
-                  const absFrom = line.from + source.fieldStart;
-                  const absTo = line.from + source.fieldEnd;
-                  let revealed = false;
-                  for (const selection of selectionRanges) {
-                    try {
-                      if (
-                        selection &&
-                        typeof selection.from === "number" &&
-                        typeof selection.to === "number" &&
-                        selection.from <= absTo &&
-                        selection.to >= absFrom
-                      ) {
-                        revealed = true;
-                        break;
-                      }
-                    } catch (error) {
-                      continue;
-                    }
+          if (line.inlineFieldMarkers.length > 0) {
+            const source = priorityMarkSource(line.text);
+            if (source) {
+              const absFrom = line.from + source.fieldStart;
+              const absTo = line.from + source.fieldEnd;
+              let revealed = false;
+              for (const selection of selectionRanges) {
+                try {
+                  if (
+                    selection &&
+                    typeof selection.from === "number" &&
+                    typeof selection.to === "number" &&
+                    selection.from <= absTo &&
+                    selection.to >= absFrom
+                  ) {
+                    revealed = true;
+                    break;
                   }
-                  if (!revealed) {
-                    let inCode = false;
-                    try {
-                      if (tree) {
-                        inCode = freshnessMarkPosInCode(tree, absFrom);
-                      }
-                    } catch (error) {
-                      inCode = false;
-                    }
-                    if (!inCode) {
-                      const model = priorityMarkModel(source.value, ladder);
-                      if (model) {
-                        const from =
-                          line.from +
-                          source.fieldStart -
-                          (source.foldSpace ? 1 : 0);
-                        builder.add(
-                          from,
-                          absTo,
-                          Decoration.replace({
-                            widget: new PriorityMarkWidget(
-                              model,
-                              source.foldSpace,
-                            ),
-                          }),
-                        );
-                      }
-                    }
-                  }
+                } catch (error) {
+                  continue;
                 }
               }
-            } catch (error) {
-              // One bad line never breaks the build.
+              if (!revealed && !editorPositionExcludedBySyntax(view, updateToken, absFrom)) {
+                const model = priorityMarkModel(source.value, ladder);
+                if (model) {
+                  const from = line.from + source.fieldStart - (source.foldSpace ? 1 : 0);
+                  const decoration = Decoration.replace({
+                    widget: new PriorityMarkWidget(model, source.foldSpace),
+                  });
+                  builder.add(from, absTo, decoration);
+                  const range = editorDecorationRange(decoration, from, absTo);
+                  if (range && additions) additions.push(range);
+                }
+              }
             }
-            if (typeof line.to !== "number" || line.to >= end) {
-              break;
-            }
-            if (line.to < pos) {
-              break;
-            }
-            pos = line.to + 1;
           }
         } catch (error) {
-          continue;
+          // One bad line never breaks the build.
         }
       }
       return builder.finish();
@@ -159616,6 +159989,121 @@ class BobLedgerToolsPriorityMarksMixin {
         render: () => null,
       });
     }
+  }
+}
+// ---- src/265a-priority-marks-incremental.js ----
+// Incremental update policy for the priority-mark provider. Kept outside the
+// mixin fragment so its hand-edited source remains below the fragment limit.
+function priorityMarkUpdateNeedsFullRender(update) {
+  try {
+    if (!update || typeof update !== "object") return false;
+    const refresh = ensurePriorityMarksRefresh();
+    for (const transaction of update.transactions || []) {
+      const effects = transaction && transaction.effects;
+      for (const effect of Array.isArray(effects) ? effects : effects ? [effects] : []) {
+        if (effect === refresh || (refresh && typeof effect?.is === "function" && effect.is(refresh))) return true;
+      }
+    }
+    for (const field of [editorLivePreviewField, editorInfoField]) {
+      if (!field || !update.startState || !update.state) continue;
+      let before = null;
+      let after = null;
+      try { before = update.startState.field(field); } catch (error) { before = null; }
+      try { after = update.state.field(field); } catch (error) { after = null; }
+      if (field === editorLivePreviewField) {
+        if (before !== after) return true;
+      } else {
+        const beforePath = before && before.file ? before.file.path : null;
+        const afterPath = after && after.file ? after.file.path : null;
+        if (beforePath !== afterPath) return true;
+      }
+    }
+    return false;
+  } catch (error) {
+    return false;
+  }
+}
+
+function priorityMarkChangeTouchesFence(update) {
+  try {
+    const changes = update && update.changes;
+    if (!changes || typeof changes.iterChangedRanges !== "function") return false;
+    const oldDoc = update.startState && update.startState.doc;
+    const newDoc = update.state && update.state.doc;
+    let touchesFence = false;
+    const isFence = (doc, from, to) => {
+      if (!doc) return false;
+      const first = editorLineAt(doc, from);
+      const last = editorLineAt(doc, to);
+      if (!first || !last) return false;
+      for (let number = first.number; number <= last.number; number += 1) {
+        const line = typeof doc.line === "function" ? doc.line(number) : editorLineAt(doc, first.from);
+        if (line && /^\s{0,3}(?:`{3,}|~{3,})/.test(line.text || "")) return true;
+      }
+      return false;
+    };
+    changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+      if (isFence(oldDoc, fromA, toA) || isFence(newDoc, fromB, toB)) touchesFence = true;
+    });
+    return touchesFence;
+  } catch (error) {
+    return false;
+  }
+}
+
+function updatePriorityMarkDecorations(plugin, previous, update, instance) {
+  try {
+    const view = update && update.view;
+    const doc = view && view.state && view.state.doc;
+    if (!view || !doc || !instance) return plugin.buildPriorityMarkDecorations(view);
+
+    const currentSpans = editorVisibleLineSpans(doc, view.visibleRanges);
+    const currentLines = editorSpanLineNumbers(currentSpans);
+    const currentSet = new Set(currentLines);
+    const changes = update.docChanged ? update.changes : null;
+    const oldSpans = update.docChanged
+      ? editorMapLineSpans(instance.visibleSpans, changes, doc)
+      : (instance.visibleSpans || []);
+    const oldSet = new Set(editorSpanLineNumbers(oldSpans));
+    const dirty = new Set();
+
+    if (priorityMarkUpdateNeedsFullRender(update)) {
+      for (const number of [...oldSet, ...currentSet]) dirty.add(number);
+    } else if (update.docChanged) {
+      for (const number of editorChangedLineNumbers(update, true)) dirty.add(number);
+      for (const number of editorSelectionDirtyLineNumbers(update)) dirty.add(number);
+      for (const number of oldSet) if (!currentSet.has(number)) dirty.add(number);
+      for (const number of currentSet) if (!oldSet.has(number)) dirty.add(number);
+      if (priorityMarkChangeTouchesFence(update)) {
+        for (const number of [...oldSet, ...currentSet]) dirty.add(number);
+      }
+    } else if (update.viewportChanged) {
+      for (const number of oldSet) if (!currentSet.has(number)) dirty.add(number);
+      for (const number of currentSet) if (!oldSet.has(number)) dirty.add(number);
+      const nextTree = editorSyntaxTree(view, update);
+      if (nextTree !== instance.syntaxTree) {
+        for (const number of currentSet) dirty.add(number);
+      }
+      instance.syntaxTree = nextTree;
+    } else if (update.selectionSet) {
+      for (const number of editorSelectionDirtyLineNumbers(update)) dirty.add(number);
+    }
+
+    const dirtyLines = Array.from(dirty).sort((a, b) => a - b);
+    const replacementSpans = editorLineSpansForNumbers(doc, dirtyLines);
+    const recomputeLines = dirtyLines.filter((number) => currentSet.has(number));
+    const additions = [];
+    plugin.buildPriorityMarkDecorations(view, {
+      updateToken: update,
+      lineNumbers: recomputeLines,
+      additions,
+    });
+    const next = mapAndReplaceEditorDecorations(previous, changes, replacementSpans, additions);
+    instance.visibleSpans = currentSpans;
+    if (!update.docChanged && update.viewportChanged) instance.syntaxTree = editorSyntaxTree(view, update);
+    return next;
+  } catch (error) {
+    return previous;
   }
 }
 // ---- src/266-plugin-mark-gate-mirror.js ----
@@ -228266,6 +228754,19 @@ try {
     Object.assign(module.exports.helpers, {
       isBareDateCommandValue,
       bobSpawnWithoutBareDateCommand,
+      editorDocumentFacts,
+      editorVisibleLineSpans,
+      editorVisibleLineFacts,
+      editorSyntaxTree,
+      editorPositionExcludedBySyntax,
+      editorLineSpansForNumbers,
+      editorSelectionDirtyLineNumbers,
+      editorChangedLineNumbers,
+      editorMapLineSpans,
+      editorDecorationRange,
+      mapAndReplaceEditorDecorations,
+      editorFactsTestCountersReset,
+      editorFactsTestCountersSnapshot,
     });
   }
 } catch (error) {

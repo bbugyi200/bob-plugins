@@ -1,5 +1,7 @@
 - title: Architecture
   path: architecture.md
+- title: Editor performance
+  path: editor-performance.md
 - title: Validation
   path: validation.md
 - title: Cross-plugin APIs

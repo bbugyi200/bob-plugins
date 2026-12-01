@@ -21,5 +21,9 @@
     "smoke:obsidian": "node scripts/obsidian-startup-smoke.cjs",
     "test:e2e:cabinets": "xvfb-run -a node scripts/obsidian-cabinets-e2e.cjs",
     "benchmark:dependency-gestures": "node scripts/dependency-gestures-incremental-benchmark.cjs"
+  },
+  "devDependencies": {
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2"
   }
 }

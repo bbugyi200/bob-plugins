@@ -93,6 +93,8 @@ class BobLedgerToolsPriorityMarksMixin {
         constructor(view) {
           try {
             this.decorations = plugin.buildPriorityMarkDecorations(view);
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
+            this.syntaxTree = editorSyntaxTree(view, view.state);
           } catch (error) {
             try {
               this.decorations = Decoration.none;
@@ -105,8 +107,12 @@ class BobLedgerToolsPriorityMarksMixin {
         update(u) {
           try {
             if (plugin.priorityMarkShouldRebuild(u)) {
-              this.decorations =
-                plugin.buildPriorityMarkDecorations(u.view);
+              this.decorations = updatePriorityMarkDecorations(
+                plugin,
+                this.decorations,
+                u,
+                this,
+              );
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -331,7 +337,7 @@ class BobLedgerToolsPriorityMarksMixin {
     }
   }
 
-  buildPriorityMarkDecorations(view) {
+  buildPriorityMarkDecorations(view, options = {}) {
     try {
       if (!this.priorityMarksEnabled) {
         return Decoration.none;
@@ -370,7 +376,13 @@ class BobLedgerToolsPriorityMarksMixin {
       } catch (error) {
         ladder = null;
       }
-      const ranges = (view && view.visibleRanges) || [];
+      const updateToken = options && options.updateToken;
+      const lineFacts = editorVisibleLineFacts(
+        view,
+        updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      if (!lineFacts) return Decoration.none;
       let selectionRanges = [];
       try {
         selectionRanges =
@@ -378,115 +390,48 @@ class BobLedgerToolsPriorityMarksMixin {
       } catch (error) {
         selectionRanges = [];
       }
-      let tree = null;
-      try {
-        if (syntaxTree && typeof syntaxTree === "function" && view.state) {
-          tree = syntaxTree(view.state);
-        } else if (
-          syntaxTree &&
-          typeof syntaxTree.resolveInner === "function"
-        ) {
-          tree = syntaxTree;
-        }
-      } catch (error) {
-        tree = null;
-      }
       const builder = new RangeSetBuilder();
-      const doc = view.state.doc;
-      if (!doc || typeof doc.lineAt !== "function") {
-        return builder.finish();
-      }
-      const docLength =
-        typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      for (const range of ranges) {
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
+      for (const line of lineFacts.lines) {
         try {
-          if (!range || typeof range.from !== "number") {
-            continue;
-          }
-          let pos = Math.max(0, range.from);
-          const end = Math.min(
-            typeof range.to === "number" ? range.to : docLength,
-            docLength,
-          );
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            let line = null;
-            try {
-              line = doc.lineAt(pos);
-            } catch (error) {
-              break;
-            }
-            if (!line || typeof line.text !== "string") {
-              break;
-            }
-            try {
-              if (line.text.indexOf("priority::") !== -1) {
-                const source = priorityMarkSource(line.text);
-                if (source) {
-                  const absFrom = line.from + source.fieldStart;
-                  const absTo = line.from + source.fieldEnd;
-                  let revealed = false;
-                  for (const selection of selectionRanges) {
-                    try {
-                      if (
-                        selection &&
-                        typeof selection.from === "number" &&
-                        typeof selection.to === "number" &&
-                        selection.from <= absTo &&
-                        selection.to >= absFrom
-                      ) {
-                        revealed = true;
-                        break;
-                      }
-                    } catch (error) {
-                      continue;
-                    }
+          if (line.inlineFieldMarkers.length > 0) {
+            const source = priorityMarkSource(line.text);
+            if (source) {
+              const absFrom = line.from + source.fieldStart;
+              const absTo = line.from + source.fieldEnd;
+              let revealed = false;
+              for (const selection of selectionRanges) {
+                try {
+                  if (
+                    selection &&
+                    typeof selection.from === "number" &&
+                    typeof selection.to === "number" &&
+                    selection.from <= absTo &&
+                    selection.to >= absFrom
+                  ) {
+                    revealed = true;
+                    break;
                   }
-                  if (!revealed) {
-                    let inCode = false;
-                    try {
-                      if (tree) {
-                        inCode = freshnessMarkPosInCode(tree, absFrom);
-                      }
-                    } catch (error) {
-                      inCode = false;
-                    }
-                    if (!inCode) {
-                      const model = priorityMarkModel(source.value, ladder);
-                      if (model) {
-                        const from =
-                          line.from +
-                          source.fieldStart -
-                          (source.foldSpace ? 1 : 0);
-                        builder.add(
-                          from,
-                          absTo,
-                          Decoration.replace({
-                            widget: new PriorityMarkWidget(
-                              model,
-                              source.foldSpace,
-                            ),
-                          }),
-                        );
-                      }
-                    }
-                  }
+                } catch (error) {
+                  continue;
                 }
               }
-            } catch (error) {
-              // One bad line never breaks the build.
+              if (!revealed && !editorPositionExcludedBySyntax(view, updateToken, absFrom)) {
+                const model = priorityMarkModel(source.value, ladder);
+                if (model) {
+                  const from = line.from + source.fieldStart - (source.foldSpace ? 1 : 0);
+                  const decoration = Decoration.replace({
+                    widget: new PriorityMarkWidget(model, source.foldSpace),
+                  });
+                  builder.add(from, absTo, decoration);
+                  const range = editorDecorationRange(decoration, from, absTo);
+                  if (range && additions) additions.push(range);
+                }
+              }
             }
-            if (typeof line.to !== "number" || line.to >= end) {
-              break;
-            }
-            if (line.to < pos) {
-              break;
-            }
-            pos = line.to + 1;
           }
         } catch (error) {
-          continue;
+          // One bad line never breaks the build.
         }
       }
       return builder.finish();
