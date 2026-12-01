@@ -126,7 +126,9 @@ The input snapshot and effective fixture date are frozen once per profile. An ex
 fails if the local day changes during profiling. Each scenario starts from an independent
 copy of that same Markdown and configuration snapshot. The runner sets
 `prettyRenderInlineFieldsInLivePreview=true` and records the source-input, effective
-configuration, and fixture fingerprints. It rejects source or frozen-input drift.
+configuration, and fixture fingerprints. It gives the scratch-only `switcher:open`
+command a Ctrl+O binding, records that under `fixtureOverrides.hotkeys`, and preserves
+the remaining source hotkeys. It rejects source or frozen-input drift.
 
 Each supported operation records one first-use sample, then the warmup
 count, then the measured repetitions. Shared operations across all three

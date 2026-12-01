@@ -56,6 +56,11 @@ test("Obsidian config copies only enabled plugins and rewrites source vault path
   fs.mkdirSync(path.join(source, ".obsidian"), { recursive: true });
   fs.writeFileSync(path.join(source, ".obsidian", "community-plugins.json"), JSON.stringify(["third-party", "obsidian-git"]));
   fs.writeFileSync(path.join(source, ".obsidian", "core-plugins.json"), JSON.stringify(["daily-notes", "sync"]));
+  const sourceHotkeys = {
+    "switcher:open": [],
+    "task-status-cycler:cycle-task-status-forward": [{ modifiers: ["Alt"], key: "]" }],
+  };
+  fs.writeFileSync(path.join(source, ".obsidian", "hotkeys.json"), JSON.stringify(sourceHotkeys));
   fs.writeFileSync(path.join(source, ".obsidian", "app.json"), JSON.stringify({ path: `${source}/notes/daily.md` }));
   fs.writeFileSync(path.join(plugin, "manifest.json"), JSON.stringify({ id: "third-party", version: "1.2.3" }));
   fs.writeFileSync(path.join(plugin, "main.js"), "module.exports = true;\n");
@@ -67,6 +72,14 @@ test("Obsidian config copies only enabled plugins and rewrites source vault path
   assert.deepEqual(result.enabledAfterSuppressions, ["third-party"]);
   assert.deepEqual(result.suppressions.corePlugins, ["sync"]);
   assert.deepEqual(result.suppressions.communityPlugins, ["obsidian-git"]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "hotkeys.json"), "utf8")), {
+    ...sourceHotkeys,
+    "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }],
+  });
+  assert.deepEqual(result.fixtureOverrides, {
+    hotkeys: { "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }] },
+  });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(source, ".obsidian", "hotkeys.json"), "utf8")), sourceHotkeys);
   assert.equal(JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "core-plugins.json"), "utf8")).includes("sync"), false);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), ["third-party"]);
   assert.equal(JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "app.json"), "utf8")).path, `${target}/notes/daily.md`);

@@ -217,12 +217,21 @@ function copyObsidianConfig(sourceVault, targetVault, options = {}) {
     communityPlugins: sourceEnabled.filter((id) => AUTO_SYNC_PLUGIN_IDS.includes(id)),
     environment: ["external-network", "external-launches"],
   };
+  const fixtureOverrides = {
+    hotkeys: {
+      "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }],
+    },
+  };
   for (const name of CORE_CONFIG_FILES) {
     const sourceFile = path.join(sourceConfig, name);
-    if (!isRegularFileNoFollow(sourceFile)) continue;
-    let value = readJson(sourceFile, null);
+    if (!isRegularFileNoFollow(sourceFile) && name !== "hotkeys.json") continue;
+    let value = readJson(sourceFile, name === "hotkeys.json" ? {} : null);
     if (name === "core-plugins.json") value = safeCore;
     if (name === "community-plugins.json") value = sourceEnabled.filter((id) => !AUTO_SYNC_PLUGIN_IDS.includes(id));
+    if (name === "hotkeys.json") {
+      value = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+      value["switcher:open"] = fixtureOverrides.hotkeys["switcher:open"];
+    }
     if (value == null) continue;
     value = rewritePathValues(value, source, target);
     fs.writeFileSync(path.join(targetConfig, name), JSON.stringify(value, null, 2), { mode: 0o600 });
@@ -234,7 +243,7 @@ function copyObsidianConfig(sourceVault, targetVault, options = {}) {
     if (!/^[a-z0-9-]+$/iu.test(id)) continue;
     copyPluginDirectory(path.join(sourcePluginDir, id), path.join(targetPluginDir, id), source, target);
   }
-  return { sourceEnabled, enabledAfterSuppressions, suppressions };
+  return { sourceEnabled, enabledAfterSuppressions, suppressions, fixtureOverrides };
 }
 
 function installManagedPlugins(vaultRoot, pluginRepoRoot, managedPlugins) {

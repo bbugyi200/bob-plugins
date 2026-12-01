@@ -2024,6 +2024,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
       instrumentation: census,
       scratchFixture: { ...fixture, copiedMarkdownFiles: copiedNotes.length, probeRowsAdded: notes.rowsAdded, sourceDailyNoteFound: notes.sourceDailyNoteFound },
       integrationSuppressions: config.suppressions,
+      fixtureOverrides: config.fixtureOverrides,
     };
   } catch (error) {
     const extras = [app && app.exitInfo, app && app.stderrTail && app.stderrTail.trim()].filter(Boolean);
