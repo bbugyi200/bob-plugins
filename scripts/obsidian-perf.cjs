@@ -1624,10 +1624,23 @@ async function installCloseKeyDiagnostic(client) {
       const app=window.app;
       const commandId="task-status-cycler:toggle-task-open-done";
       let commandRegistered=false;
+      let hotkeyManagerApiAvailable=false;
       let hotkeys=null;
+      let hasCtrlEnter=null;
       try { commandRegistered=Boolean(app&&app.commands&&app.commands.findCommand&&app.commands.findCommand(commandId)); } catch {}
-      try { hotkeys=app&&app.hotkeyManager&&app.hotkeyManager.getHotkeys&&app.hotkeyManager.getHotkeys(commandId); } catch {}
-      return {events,cyclerLoaded:Boolean(cycler),commandRegistered,hotkeys, vimMappingsRegistered:Boolean(cycler&&cycler.vimMappingsRegistered),hasVimToggle:Boolean(cycler&&typeof cycler.handleVimTaskToggleOpenDone==="function"),vim:Boolean(document.querySelector(".cm-editor.cm-vimMode")||document.body.classList.contains("is-vim-mode"))};
+      try {
+        const manager=app&&app.hotkeyManager;
+        hotkeyManagerApiAvailable=Boolean(manager&&typeof manager.getHotkeys==="function");
+        const values=hotkeyManagerApiAvailable?manager.getHotkeys(commandId):null;
+        if(Array.isArray(values)) {
+          hotkeys=values.slice(0,6).map((item)=>({
+            key:String(item&&item.key||"").slice(0,20),
+            modifiers:Array.isArray(item&&item.modifiers)?item.modifiers.filter((value)=>["Ctrl","Control","Meta","Mod","Alt","Shift"].includes(value)):[],
+          }));
+          hasCtrlEnter=hotkeys.some((item)=>item.key==="Enter"&&item.modifiers.some((value)=>value==="Ctrl"||value==="Control"));
+        }
+      } catch {}
+      return {events,cyclerLoaded:Boolean(cycler),commandRegistered,hotkeyManagerApiAvailable,hotkeys,hasCtrlEnter,vimMappingsRegistered:Boolean(cycler&&cycler.vimMappingsRegistered),hasVimToggle:Boolean(cycler&&typeof cycler.handleVimTaskToggleOpenDone==="function"),vim:Boolean(document.querySelector(".cm-editor.cm-vimMode")||document.body.classList.contains("is-vim-mode"))};
     };
     return true;
   })()`);

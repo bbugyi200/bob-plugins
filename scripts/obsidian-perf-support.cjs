@@ -225,6 +225,7 @@ function copyObsidianConfig(sourceVault, targetVault, options = {}) {
     },
     hotkeys: {
       "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }],
+      "task-status-cycler:toggle-task-open-done": [{ modifiers: ["Ctrl"], key: "Enter" }],
     },
   };
   for (const name of CORE_CONFIG_FILES) {
@@ -235,7 +236,7 @@ function copyObsidianConfig(sourceVault, targetVault, options = {}) {
     if (name === "community-plugins.json") value = sourceEnabled.filter((id) => !AUTO_SYNC_PLUGIN_IDS.includes(id));
     if (name === "hotkeys.json") {
       value = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-      value["switcher:open"] = fixtureOverrides.hotkeys["switcher:open"];
+      Object.assign(value, fixtureOverrides.hotkeys);
     }
     if (value == null) continue;
     value = rewritePathValues(value, source, target);

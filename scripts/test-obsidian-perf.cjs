@@ -75,10 +75,14 @@ test("Obsidian config copies only enabled plugins and rewrites source vault path
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "hotkeys.json"), "utf8")), {
     ...sourceHotkeys,
     "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }],
+    "task-status-cycler:toggle-task-open-done": [{ modifiers: ["Ctrl"], key: "Enter" }],
   });
   assert.deepEqual(result.fixtureOverrides, {
     corePlugins: { switcher: { enabled: true, added: true } },
-    hotkeys: { "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }] },
+    hotkeys: {
+      "switcher:open": [{ modifiers: ["Ctrl"], key: "O" }],
+      "task-status-cycler:toggle-task-open-done": [{ modifiers: ["Ctrl"], key: "Enter" }],
+    },
   });
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(source, ".obsidian", "hotkeys.json"), "utf8")), sourceHotkeys);
   const targetCorePlugins = JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "core-plugins.json"), "utf8"));
@@ -692,6 +696,15 @@ test("CDP sends virtual key codes for named keys used in Obsidian chords", async
     ["Input.dispatchKeyEvent", "rawKeyDown", "End", "End", 2, 35, 35],
     ["Input.dispatchKeyEvent", "keyUp", "End", "End", 2, 35, 35],
   ]);
+});
+
+test("close-key diagnostics expose only the effective task Ctrl+Enter binding", () => {
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  const diagnostic = source.slice(source.indexOf("async function installCloseKeyDiagnostic("), source.indexOf("async function closeGesture("));
+  assert.match(diagnostic, /hotkeyManagerApiAvailable/);
+  assert.match(diagnostic, /hasCtrlEnter/);
+  assert.match(diagnostic, /getHotkeys\(commandId\)/);
+  assert.match(diagnostic, /task-status-cycler:toggle-task-open-done/);
 });
 
 test("save gesture isolates a fresh edit and verifies adapter persistence after Ctrl+S", () => {
