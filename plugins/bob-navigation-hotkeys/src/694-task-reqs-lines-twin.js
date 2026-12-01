@@ -53,6 +53,7 @@ const TASK_REQ_LINKED_FROM_LABELS = ["LINKED FROM", "BACKLINKS"];
 const TASK_REQ_SCHEDULE_LOG_EMOJI = "\u{1f5d3}️";
 const TASK_REQ_WORK_LOG_EMOJI = "\u{1f6e0}️";
 const TASK_REQ_ROTTEN_LOG_EMOJI = "\u{1f940}";
+const TASK_REQ_REOPEN_LOG_EMOJI = "\u{1f4ec}";
 const TASK_REQ_MANAGED_LOG_LABELS = [
   ["SCHEDULE LOG", "schedule"],
   ["Schedule log", "schedule"],
@@ -60,7 +61,13 @@ const TASK_REQ_MANAGED_LOG_LABELS = [
   ["Work log", "work"],
   ["ROTTEN LOG", "rotten"],
   ["Rotten log", "rotten"],
+  ["REOPEN LOG", "reopen"],
+  ["Reopen log", "reopen"],
 ];
+// `gmail::config::DEFAULT_FOLDER`: the mail-note folder the pure wire rule
+// matches under. Threaded through `taskReqOptions` like bob-cli's
+// `NoteTaskSettings::gmail_folder`.
+const TASK_REQ_DEFAULT_GMAIL_FOLDER = "mail";
 
 // --- Text primitives ------------------------------------------------------
 
@@ -354,8 +361,9 @@ function taskReqStripLogEmoji(rest, emoji, optionalVariation) {
   return gap > 0 ? after.slice(gap) : null;
 }
 
-// `capture::parse_managed_task_log_marker`: `schedule`, `work`, `rotten`, or
-// null. A present emoji must agree with the label. Cancel Log is separate.
+// `capture::parse_managed_task_log_marker`: `schedule`, `work`, `rotten`,
+// `reopen`, or null. A present emoji must agree with the label. Cancel Log
+// is separate.
 function taskReqManagedLogKind(line) {
   const rest = taskReqListItemBody(line);
   if (rest === null) return null;
@@ -363,6 +371,7 @@ function taskReqManagedLogKind(line) {
     [TASK_REQ_SCHEDULE_LOG_EMOJI, "schedule", false],
     [TASK_REQ_WORK_LOG_EMOJI, "work", false],
     [TASK_REQ_ROTTEN_LOG_EMOJI, "rotten", true],
+    [TASK_REQ_REOPEN_LOG_EMOJI, "reopen", false],
   ];
   for (const [emoji, expected, optionalVariation] of pairs) {
     const after = taskReqStripLogEmoji(rest, emoji, optionalVariation);
@@ -372,6 +381,55 @@ function taskReqManagedLogKind(line) {
     }
   }
   return taskReqManagedLogLabel(rest);
+}
+
+// The configured Gmail folder, defaulting to `gmail::config::DEFAULT_FOLDER`.
+// An empty folder reaches `taskReqIsGmailWireBullet` as-is and never matches.
+function taskReqGmailFolder(value) {
+  return typeof value === "string" ? value : TASK_REQ_DEFAULT_GMAIL_FOLDER;
+}
+
+// `gmail::sync::scan::link_only_bullet`: the inner text of a bullet that
+// holds exactly one wikilink. Only `-`, `*`, `+` bullets count, and the
+// marker must be followed by a space or tab.
+function taskReqLinkOnlyBullet(line) {
+  const text = String(line == null ? "" : line);
+  const trimmed = taskReqTrimStart(text);
+  const marker = trimmed[0];
+  if (marker !== "-" && marker !== "*" && marker !== "+") return null;
+  const after = trimmed.slice(1);
+  if (after === "" || (after[0] !== " " && after[0] !== "\t")) return null;
+  const content = taskReqTrim(after);
+  if (!content.startsWith("[[") || !content.endsWith("]]")) return null;
+  const inner = content.slice(2, -2);
+  return !inner.includes("[[") && !inner.includes("]]") ? inner : null;
+}
+
+// `gmail::sync::scan::link_target`: the note a wikilink's inner text points
+// at. The alias, any `#heading` or `#^block` subpath, a table-escaped pipe,
+// and a vault-root `/` are dropped. Same-note links name no other note.
+function taskReqWikilinkTarget(inner) {
+  const beforePipe = String(inner).split("|")[0];
+  const unescaped = beforePipe.endsWith("\\") ? beforePipe.slice(0, -1) : beforePipe;
+  const beforeHash = unescaped.split("#")[0];
+  const trimmed = taskReqTrim(beforeHash);
+  const rooted = trimmed.startsWith("/") ? trimmed.slice(1) : trimmed;
+  const target = taskReqTrim(rooted);
+  return target === "" ? null : target;
+}
+
+// `task_children::is_gmail_wire_bullet_in_folder`: a direct link-only child
+// whose single wikilink target sits under the Gmail folder. The pure rule
+// knows the canonical writer form; a hand-written basename link the folder
+// cannot see stays an honest note.
+function taskReqIsGmailWireBullet(line, gmailFolder) {
+  const folder = typeof gmailFolder === "string" ? gmailFolder : TASK_REQ_DEFAULT_GMAIL_FOLDER;
+  if (folder === "") return false;
+  const inner = taskReqLinkOnlyBullet(line);
+  if (inner === null) return false;
+  const target = taskReqWikilinkTarget(inner);
+  if (target === null) return false;
+  return target.startsWith(`${folder}/`);
 }
 
 // Body-shape compatibility name; context-aware readers call the shared
@@ -385,15 +443,16 @@ function taskReqDrawerKey(title) {
   return drawer_key(title);
 }
 
-// Lines that can never be a req or a req parent by shape: drawer titles and
-// managed link/log lines.
-function taskReqIsStructuralContainer(line) {
+// Lines that can never be a req or a req parent by shape: drawer titles,
+// managed link/log lines, and Gmail wire bullets.
+function taskReqIsStructuralContainer(line, gmailFolder) {
   const body = taskReqListItemBody(line);
   if (body !== null && taskReqIsDrawerTitle(taskReqTrim(body))) return true;
   return taskReqIsSubprojectsLine(line)
     || taskReqIsManagedLinkLine(line)
     || taskReqIsCancelLog(line)
-    || taskReqManagedLogKind(line) !== null;
+    || taskReqManagedLogKind(line) !== null
+    || taskReqIsGmailWireBullet(line, gmailFolder);
 }
 
 // --- Note document and task scan --------------------------------------------
@@ -402,7 +461,7 @@ function taskReqOptions(options) {
   const source = options && typeof options === "object" ? options : {};
   const globalFilter = typeof source.globalFilter === "string" ? source.globalFilter : TASK_REQ_GLOBAL_FILTER;
   const statusTypes = Object.assign({}, TASK_REQ_DEFAULT_STATUS_TYPES, source.statusTypes || {});
-  return { globalFilter, statusTypes };
+  return { globalFilter, statusTypes, gmailFolder: taskReqGmailFolder(source.gmailFolder) };
 }
 
 function taskReqStatusType(statusSymbol, options) {

@@ -101,7 +101,7 @@ function taskBlockLongestIncreasingRun(values) {
 // increasing run.
 function taskBlockReorder(contents, task, options) {
   const doc = taskReqDocument(contents);
-  const block = taskBlockReadIn(doc, task, options.globalFilter);
+  const block = taskBlockReadIn(doc, task, options.globalFilter, options.gmailFolder);
   const order = taskBlockDesiredOrder(block);
   if (order.every((index, slot) => index === slot)) return null;
   if (!block.children.length) return null;
@@ -171,7 +171,7 @@ function taskBlockScoopLooseNotes(contents, taskLine, options) {
   const task = taskBlockFindTask(contents, taskLine, resolved);
   if (!task) return null;
   const doc = taskReqDocument(contents);
-  const block = taskBlockReadIn(doc, task, resolved.globalFilter);
+  const block = taskBlockReadIn(doc, task, resolved.globalFilter, resolved.gmailFolder);
   const ranges = block.children
     .filter((child) => taskBlockIsLooseNote(child))
     .map((child) => [child.lineIndex, taskBlockContentEnd(doc, child)]);

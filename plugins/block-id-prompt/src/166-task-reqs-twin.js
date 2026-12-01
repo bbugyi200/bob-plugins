@@ -115,13 +115,13 @@ function taskReqChainReaches(doc, tasksByLine, fenced, lineIndex, target) {
   }
 }
 
-function taskReqChainCrossesContainer(doc, fenced, lineIndex, target) {
+function taskReqChainCrossesContainer(doc, fenced, lineIndex, target, gmailFolder) {
   let cursor = lineIndex;
   for (;;) {
     if (cursor === target || fenced.has(cursor)) return false;
     const parent = taskReqDocParent(doc, cursor);
     if (parent === null) return false;
-    if (parent !== target && taskReqIsStructuralContainer(doc.texts[parent])) return true;
+    if (parent !== target && taskReqIsStructuralContainer(doc.texts[parent], gmailFolder)) return true;
     cursor = parent;
   }
 }
@@ -176,9 +176,9 @@ function taskReqForestIn(doc, options) {
         || tasksByLine.has(lineIndex)) continue;
       const line = doc.texts[lineIndex];
       const head = taskReqHeadMark(line, options.globalFilter);
-      if (!head || taskReqIsStructuralContainer(line)) continue;
+      if (!head || taskReqIsStructuralContainer(line, options.gmailFolder)) continue;
       const parentLine = taskReqDocParent(doc, lineIndex);
-      if (parentLine === null || fenced.has(parentLine) || taskReqIsStructuralContainer(doc.texts[parentLine])) continue;
+      if (parentLine === null || fenced.has(parentLine) || taskReqIsStructuralContainer(doc.texts[parentLine], options.gmailFolder)) continue;
       let depth;
       let parentIndex;
       if (parentLine === owner.lineIndex) {
@@ -292,8 +292,8 @@ function taskReqForestIn(doc, options) {
         // req but are never its notes.
         if (!nodeByLine.has(cursor)
           && isList
-          && !taskReqIsStructuralContainer(text)
-          && !taskReqChainCrossesContainer(doc, fenced, cursor, node.lineIndex)
+          && !taskReqIsStructuralContainer(text, options.gmailFolder)
+          && !taskReqChainCrossesContainer(doc, fenced, cursor, node.lineIndex, options.gmailFolder)
           && taskReqHeadMark(text, options.globalFilter) === null) {
           noteLines.push(cursor);
         }

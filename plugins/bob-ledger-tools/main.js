@@ -21536,7 +21536,7 @@ function clearTaskTagTypeAttrs(el) {
 // Marker for the bold-only reader contract: bob-task-drawer-bold-only-v1
 
 const DRAWER_RESERVED_KEYS = new Set([
-  "SCHEDULE LOG", "WORK LOG", "ROTTEN LOG", "CANCEL LOG",
+  "SCHEDULE LOG", "WORK LOG", "ROTTEN LOG", "REOPEN LOG", "CANCEL LOG",
   "DEPENDS ON", "BLOCKS", "LINKS", "LINKS TO", "LINKED FROM", "BACKLINKS",
   "TASKS", "NEXT & IN PROGRESS", "BLOCKED", "DONE & CANCELED",
   "POMODOROS", "EVENTS", "HIGHLIGHTS", "AREAS", "NOTEBOOKS", "ALBUMS", "PROJECTS",
@@ -21713,8 +21713,8 @@ function drawer_is_managed_line(line, body) {
   if (/^(?:⛓️|🧱|🔗|🪢)\s*\*\*(?:DEPENDS ON|BLOCKS|LINKS|LINKS TO|LINKED FROM|BACKLINKS)(?::)?\*\*/iu.test(text)
     || /^\*\*(?:DEPENDS ON|BLOCKS|LINKS|LINKS TO|LINKED FROM|BACKLINKS)(?::)?\*\*/iu.test(text)) return true;
   if (text.startsWith("❌") && text.includes("CANCEL LOG")) return true;
-  if (/^(?:🗓️?\s*|🛠️\s*|🥀\uFE0F?\s*)?\*\*(?:SCHEDULE|WORK|ROTTEN) LOG(?::)?\*\*/u.test(text)) return true;
-  return /\*\*(?:SCHEDULE|WORK|ROTTEN) LOG(?::)?\*\*$/u.test(text);
+  if (/^(?:🗓️?\s*|🛠️\s*|🥀\uFE0F?\s*|📬\s*)?\*\*(?:SCHEDULE|WORK|ROTTEN|REOPEN) LOG(?::)?\*\*/u.test(text)) return true;
+  return /\*\*(?:SCHEDULE|WORK|ROTTEN|REOPEN) LOG(?::)?\*\*$/u.test(text);
 }
 
 function drawer_is_task_line(line) {

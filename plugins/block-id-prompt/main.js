@@ -22828,7 +22828,7 @@ installBlockIdPromptMixins(BlockIdPromptPlugin, [
 // Marker for the bold-only reader contract: bob-task-drawer-bold-only-v1
 
 const DRAWER_RESERVED_KEYS = new Set([
-  "SCHEDULE LOG", "WORK LOG", "ROTTEN LOG", "CANCEL LOG",
+  "SCHEDULE LOG", "WORK LOG", "ROTTEN LOG", "REOPEN LOG", "CANCEL LOG",
   "DEPENDS ON", "BLOCKS", "LINKS", "LINKS TO", "LINKED FROM", "BACKLINKS",
   "TASKS", "NEXT & IN PROGRESS", "BLOCKED", "DONE & CANCELED",
   "POMODOROS", "EVENTS", "HIGHLIGHTS", "AREAS", "NOTEBOOKS", "ALBUMS", "PROJECTS",
@@ -23005,8 +23005,8 @@ function drawer_is_managed_line(line, body) {
   if (/^(?:⛓️|🧱|🔗|🪢)\s*\*\*(?:DEPENDS ON|BLOCKS|LINKS|LINKS TO|LINKED FROM|BACKLINKS)(?::)?\*\*/iu.test(text)
     || /^\*\*(?:DEPENDS ON|BLOCKS|LINKS|LINKS TO|LINKED FROM|BACKLINKS)(?::)?\*\*/iu.test(text)) return true;
   if (text.startsWith("❌") && text.includes("CANCEL LOG")) return true;
-  if (/^(?:🗓️?\s*|🛠️\s*|🥀\uFE0F?\s*)?\*\*(?:SCHEDULE|WORK|ROTTEN) LOG(?::)?\*\*/u.test(text)) return true;
-  return /\*\*(?:SCHEDULE|WORK|ROTTEN) LOG(?::)?\*\*$/u.test(text);
+  if (/^(?:🗓️?\s*|🛠️\s*|🥀\uFE0F?\s*|📬\s*)?\*\*(?:SCHEDULE|WORK|ROTTEN|REOPEN) LOG(?::)?\*\*/u.test(text)) return true;
+  return /\*\*(?:SCHEDULE|WORK|ROTTEN|REOPEN) LOG(?::)?\*\*$/u.test(text);
 }
 
 function drawer_is_task_line(line) {
@@ -23112,6 +23112,7 @@ const TASK_REQ_LINKED_FROM_LABELS = ["LINKED FROM", "BACKLINKS"];
 const TASK_REQ_SCHEDULE_LOG_EMOJI = "\u{1f5d3}️";
 const TASK_REQ_WORK_LOG_EMOJI = "\u{1f6e0}️";
 const TASK_REQ_ROTTEN_LOG_EMOJI = "\u{1f940}";
+const TASK_REQ_REOPEN_LOG_EMOJI = "\u{1f4ec}";
 const TASK_REQ_MANAGED_LOG_LABELS = [
   ["SCHEDULE LOG", "schedule"],
   ["Schedule log", "schedule"],
@@ -23119,7 +23120,13 @@ const TASK_REQ_MANAGED_LOG_LABELS = [
   ["Work log", "work"],
   ["ROTTEN LOG", "rotten"],
   ["Rotten log", "rotten"],
+  ["REOPEN LOG", "reopen"],
+  ["Reopen log", "reopen"],
 ];
+// `gmail::config::DEFAULT_FOLDER`: the mail-note folder the pure wire rule
+// matches under. Threaded through `taskReqOptions` like bob-cli's
+// `NoteTaskSettings::gmail_folder`.
+const TASK_REQ_DEFAULT_GMAIL_FOLDER = "mail";
 
 // --- Text primitives ------------------------------------------------------
 
@@ -23413,8 +23420,9 @@ function taskReqStripLogEmoji(rest, emoji, optionalVariation) {
   return gap > 0 ? after.slice(gap) : null;
 }
 
-// `capture::parse_managed_task_log_marker`: `schedule`, `work`, `rotten`, or
-// null. A present emoji must agree with the label. Cancel Log is separate.
+// `capture::parse_managed_task_log_marker`: `schedule`, `work`, `rotten`,
+// `reopen`, or null. A present emoji must agree with the label. Cancel Log
+// is separate.
 function taskReqManagedLogKind(line) {
   const rest = taskReqListItemBody(line);
   if (rest === null) return null;
@@ -23422,6 +23430,7 @@ function taskReqManagedLogKind(line) {
     [TASK_REQ_SCHEDULE_LOG_EMOJI, "schedule", false],
     [TASK_REQ_WORK_LOG_EMOJI, "work", false],
     [TASK_REQ_ROTTEN_LOG_EMOJI, "rotten", true],
+    [TASK_REQ_REOPEN_LOG_EMOJI, "reopen", false],
   ];
   for (const [emoji, expected, optionalVariation] of pairs) {
     const after = taskReqStripLogEmoji(rest, emoji, optionalVariation);
@@ -23431,6 +23440,55 @@ function taskReqManagedLogKind(line) {
     }
   }
   return taskReqManagedLogLabel(rest);
+}
+
+// The configured Gmail folder, defaulting to `gmail::config::DEFAULT_FOLDER`.
+// An empty folder reaches `taskReqIsGmailWireBullet` as-is and never matches.
+function taskReqGmailFolder(value) {
+  return typeof value === "string" ? value : TASK_REQ_DEFAULT_GMAIL_FOLDER;
+}
+
+// `gmail::sync::scan::link_only_bullet`: the inner text of a bullet that
+// holds exactly one wikilink. Only `-`, `*`, `+` bullets count, and the
+// marker must be followed by a space or tab.
+function taskReqLinkOnlyBullet(line) {
+  const text = String(line == null ? "" : line);
+  const trimmed = taskReqTrimStart(text);
+  const marker = trimmed[0];
+  if (marker !== "-" && marker !== "*" && marker !== "+") return null;
+  const after = trimmed.slice(1);
+  if (after === "" || (after[0] !== " " && after[0] !== "\t")) return null;
+  const content = taskReqTrim(after);
+  if (!content.startsWith("[[") || !content.endsWith("]]")) return null;
+  const inner = content.slice(2, -2);
+  return !inner.includes("[[") && !inner.includes("]]") ? inner : null;
+}
+
+// `gmail::sync::scan::link_target`: the note a wikilink's inner text points
+// at. The alias, any `#heading` or `#^block` subpath, a table-escaped pipe,
+// and a vault-root `/` are dropped. Same-note links name no other note.
+function taskReqWikilinkTarget(inner) {
+  const beforePipe = String(inner).split("|")[0];
+  const unescaped = beforePipe.endsWith("\\") ? beforePipe.slice(0, -1) : beforePipe;
+  const beforeHash = unescaped.split("#")[0];
+  const trimmed = taskReqTrim(beforeHash);
+  const rooted = trimmed.startsWith("/") ? trimmed.slice(1) : trimmed;
+  const target = taskReqTrim(rooted);
+  return target === "" ? null : target;
+}
+
+// `task_children::is_gmail_wire_bullet_in_folder`: a direct link-only child
+// whose single wikilink target sits under the Gmail folder. The pure rule
+// knows the canonical writer form; a hand-written basename link the folder
+// cannot see stays an honest note.
+function taskReqIsGmailWireBullet(line, gmailFolder) {
+  const folder = typeof gmailFolder === "string" ? gmailFolder : TASK_REQ_DEFAULT_GMAIL_FOLDER;
+  if (folder === "") return false;
+  const inner = taskReqLinkOnlyBullet(line);
+  if (inner === null) return false;
+  const target = taskReqWikilinkTarget(inner);
+  if (target === null) return false;
+  return target.startsWith(`${folder}/`);
 }
 
 // Body-shape compatibility name; context-aware readers call the shared
@@ -23444,15 +23502,16 @@ function taskReqDrawerKey(title) {
   return drawer_key(title);
 }
 
-// Lines that can never be a req or a req parent by shape: drawer titles and
-// managed link/log lines.
-function taskReqIsStructuralContainer(line) {
+// Lines that can never be a req or a req parent by shape: drawer titles,
+// managed link/log lines, and Gmail wire bullets.
+function taskReqIsStructuralContainer(line, gmailFolder) {
   const body = taskReqListItemBody(line);
   if (body !== null && taskReqIsDrawerTitle(taskReqTrim(body))) return true;
   return taskReqIsSubprojectsLine(line)
     || taskReqIsManagedLinkLine(line)
     || taskReqIsCancelLog(line)
-    || taskReqManagedLogKind(line) !== null;
+    || taskReqManagedLogKind(line) !== null
+    || taskReqIsGmailWireBullet(line, gmailFolder);
 }
 
 // --- Note document and task scan --------------------------------------------
@@ -23461,7 +23520,7 @@ function taskReqOptions(options) {
   const source = options && typeof options === "object" ? options : {};
   const globalFilter = typeof source.globalFilter === "string" ? source.globalFilter : TASK_REQ_GLOBAL_FILTER;
   const statusTypes = Object.assign({}, TASK_REQ_DEFAULT_STATUS_TYPES, source.statusTypes || {});
-  return { globalFilter, statusTypes };
+  return { globalFilter, statusTypes, gmailFolder: taskReqGmailFolder(source.gmailFolder) };
 }
 
 function taskReqStatusType(statusSymbol, options) {
@@ -23741,13 +23800,13 @@ function taskReqChainReaches(doc, tasksByLine, fenced, lineIndex, target) {
   }
 }
 
-function taskReqChainCrossesContainer(doc, fenced, lineIndex, target) {
+function taskReqChainCrossesContainer(doc, fenced, lineIndex, target, gmailFolder) {
   let cursor = lineIndex;
   for (;;) {
     if (cursor === target || fenced.has(cursor)) return false;
     const parent = taskReqDocParent(doc, cursor);
     if (parent === null) return false;
-    if (parent !== target && taskReqIsStructuralContainer(doc.texts[parent])) return true;
+    if (parent !== target && taskReqIsStructuralContainer(doc.texts[parent], gmailFolder)) return true;
     cursor = parent;
   }
 }
@@ -23802,9 +23861,9 @@ function taskReqForestIn(doc, options) {
         || tasksByLine.has(lineIndex)) continue;
       const line = doc.texts[lineIndex];
       const head = taskReqHeadMark(line, options.globalFilter);
-      if (!head || taskReqIsStructuralContainer(line)) continue;
+      if (!head || taskReqIsStructuralContainer(line, options.gmailFolder)) continue;
       const parentLine = taskReqDocParent(doc, lineIndex);
-      if (parentLine === null || fenced.has(parentLine) || taskReqIsStructuralContainer(doc.texts[parentLine])) continue;
+      if (parentLine === null || fenced.has(parentLine) || taskReqIsStructuralContainer(doc.texts[parentLine], options.gmailFolder)) continue;
       let depth;
       let parentIndex;
       if (parentLine === owner.lineIndex) {
@@ -23918,8 +23977,8 @@ function taskReqForestIn(doc, options) {
         // req but are never its notes.
         if (!nodeByLine.has(cursor)
           && isList
-          && !taskReqIsStructuralContainer(text)
-          && !taskReqChainCrossesContainer(doc, fenced, cursor, node.lineIndex)
+          && !taskReqIsStructuralContainer(text, options.gmailFolder)
+          && !taskReqChainCrossesContainer(doc, fenced, cursor, node.lineIndex, options.gmailFolder)
           && taskReqHeadMark(text, options.globalFilter) === null) {
           noteLines.push(cursor);
         }

@@ -310,7 +310,7 @@ function taskReqWriteNoteToReq(contents, target, forest, options) {
   const doc = taskReqDocument(contents);
   const lineIndex = target.lineIndex;
   const text = doc.texts[lineIndex];
-  const kind = taskBlockClassifyChild(text, true, options.globalFilter);
+  const kind = taskBlockClassifyChild(text, true, options.globalFilter, options.gmailFolder);
   const item = taskReqListItem(text);
   if (!item) return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
   // A checkbox that is no req by structure is an ordinary checklist.
@@ -365,7 +365,7 @@ function taskReqWriteNoteToReq(contents, target, forest, options) {
   // Depth 1: the note and its subtree move to the end of the reqs zone.
   const owner = taskBlockFindTask(contents, ownerLine, options);
   if (!owner) return taskReqWriteParentRefusal();
-  const block = taskBlockReadIn(doc, owner, options.globalFilter);
+  const block = taskBlockReadIn(doc, owner, options.globalFilter, options.gmailFolder);
   const hadReqs = taskBlockOwnsReqs(block);
   const child = block.children.find((entry) => entry.lineIndex === lineIndex);
   if (!child) return taskReqWriteParentRefusal();
@@ -430,7 +430,7 @@ function taskReqWriteLiftDrawerNote(contents, target, task, drawer, sourceEmptyB
   if (!item) return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
   const converted = `${doc.texts[lineIndex].slice(0, item.bodyFrom)}[ ] ${item.body}`;
   const entryEnd = taskReqWriteDrawerEntryContentEnd(doc, lineIndex);
-  const block = taskBlockReadIn(doc, task, resolved.globalFilter);
+  const block = taskBlockReadIn(doc, task, resolved.globalFilter, resolved.gmailFolder);
   const hadReqs = taskBlockOwnsReqs(block);
   const ownerLine = task.lineIndex;
   const sourceKey = drawer.key;
@@ -526,7 +526,7 @@ function taskReqInsert(contents, target, blocks, options) {
   }
 
   const doc = taskReqDocument(text);
-  const hadReqs = taskBlockOwnsReqs(taskBlockReadIn(doc, task, resolved.globalFilter));
+  const hadReqs = taskBlockOwnsReqs(taskBlockReadIn(doc, task, resolved.globalFilter, resolved.gmailFolder));
   const slot = taskBlockInsertionSlotIn(doc, task, "req", resolved);
   const lines = list
     .flatMap((block) => block.split("\n"))

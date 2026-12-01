@@ -32,6 +32,7 @@ const TASK_BLOCK_CHILD_KINDS = Object.freeze([
   "drawer",
   "notes-drawer",
   "log",
+  "wire",
 ]);
 
 function taskBlockZoneRank(zone) {
@@ -46,9 +47,10 @@ function taskBlockCarriesTaskFilter(line, globalFilter) {
 // `task_children::classify_task_child_with_filter`. `nestedTaskOpen` is the
 // scanner's answer for a nested `#task` (null when the caller has no note
 // context). Kinds: `{type: "managed-link", link}`, `{type: "managed-log",
-// log}`, `{type: "nested-task", open}`, `{type: "requirement", mark}`,
-// `{type: "drawer", title}`, `{type: "authored"}`.
-function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter) {
+// log}`, `{type: "wire"}`, `{type: "nested-task", open}`,
+// `{type: "requirement", mark}`, `{type: "drawer", title}`,
+// `{type: "authored"}`.
+function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter, gmailFolder) {
   const filter = typeof globalFilter === "string" ? globalFilter : TASK_REQ_GLOBAL_FILTER;
   const text = String(line == null ? "" : line);
   if (taskReqIsSubprojectsLine(text)) return { type: "managed-link", link: "sub-projects" };
@@ -67,6 +69,7 @@ function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter) {
   if (taskReqIsCancelLog(text)) return { type: "managed-log", log: "cancel" };
   const log = taskReqManagedLogKind(text);
   if (log !== null) return { type: "managed-log", log };
+  if (taskReqIsGmailWireBullet(text, gmailFolder)) return { type: "wire" };
   if (nestedTaskOpen === true || nestedTaskOpen === false) {
     if (taskBlockCarriesTaskFilter(text, filter)) return { type: "nested-task", open: nestedTaskOpen };
   } else if (taskBlockCarriesTaskFilter(text, filter)) {
@@ -88,7 +91,9 @@ function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter) {
   return { type: "authored" };
 }
 
-// `task_block_layout::zone_of`.
+// `task_block_layout::zone_of`. A Gmail wire is managed for scoop and merge
+// but keeps its authored direct-child slot, so it shares the authored zone
+// and never counts as a loose note.
 function taskBlockZoneOf(kind) {
   if (kind.type === "managed-log") return kind.log === "cancel" ? "cancel-log" : "logs";
   if (kind.type === "managed-link") return "managed-links";
@@ -99,7 +104,7 @@ function taskBlockZoneOf(kind) {
 
 // `task_children::classify_direct_children_by_filter`: every list-item
 // direct child in document order; a nested `#task` reports open.
-function taskBlockDirectChildrenIn(doc, task, globalFilter) {
+function taskBlockDirectChildrenIn(doc, task, globalFilter, gmailFolder) {
   const children = [];
   if (task.lineIndex >= doc.texts.length) return children;
   const fenced = taskReqDocListFenced(doc);
@@ -109,7 +114,7 @@ function taskBlockDirectChildrenIn(doc, task, globalFilter) {
       || doc.blank[lineIndex]
       || doc.bodies[lineIndex] === null
       || taskReqDocParent(doc, lineIndex) !== task.lineIndex) continue;
-    children.push({ lineIndex, kind: taskBlockClassifyChild(doc.texts[lineIndex], true, globalFilter) });
+    children.push({ lineIndex, kind: taskBlockClassifyChild(doc.texts[lineIndex], true, globalFilter, gmailFolder) });
   }
   return children;
 }
@@ -128,9 +133,9 @@ function taskBlockLastLineIn(doc, task) {
 
 // `TaskBlock::read`: the task's direct children with their extents (up to
 // the next sibling, so trailing blank lines travel with their child).
-function taskBlockReadIn(doc, task, globalFilter) {
+function taskBlockReadIn(doc, task, globalFilter, gmailFolder) {
   const lastLineIndex = taskBlockLastLineIn(doc, task);
-  const classified = taskBlockDirectChildrenIn(doc, task, globalFilter);
+  const classified = taskBlockDirectChildrenIn(doc, task, globalFilter, gmailFolder);
   return {
     taskLineIndex: task.lineIndex,
     lastLineIndex,
@@ -144,7 +149,8 @@ function taskBlockReadIn(doc, task, globalFilter) {
 }
 
 function taskBlockRead(contents, task, options) {
-  return taskBlockReadIn(taskReqDocument(contents), task, taskReqOptions(options).globalFilter);
+  const resolved = taskReqOptions(options);
+  return taskBlockReadIn(taskReqDocument(contents), task, resolved.globalFilter, resolved.gmailFolder);
 }
 
 // The last nonblank line of a child's extent.
@@ -256,7 +262,7 @@ function taskBlockSlotLine(doc, block, kind) {
 // `{lineIndex, offset, indent}`, inserting before `lineIndex` (the line
 // count appends).
 function taskBlockInsertionSlotIn(doc, task, kind, options) {
-  const block = taskBlockReadIn(doc, task, options.globalFilter);
+  const block = taskBlockReadIn(doc, task, options.globalFilter, options.gmailFolder);
   const lineIndex = taskBlockSlotLine(doc, block, kind);
   return { lineIndex, offset: taskBlockLineOffset(doc, lineIndex), indent: taskBlockChildIndentIn(doc, task) };
 }
@@ -513,7 +519,7 @@ function taskBlockEnsureNotesDrawer(contents, task) {
 function taskBlockNoteHome(contents, task, options) {
   const resolved = taskReqOptions(options);
   const doc = taskReqDocument(contents);
-  const block = taskBlockReadIn(doc, task, resolved.globalFilter);
+  const block = taskBlockReadIn(doc, task, resolved.globalFilter, resolved.gmailFolder);
   // The project's `^prj` task always files notes in the project `## Notes`
   // section, including before it owns its first requirement.
   if (taskBlockIsPrjParent(contents, task)) {
@@ -539,15 +545,19 @@ function taskBlockCompareKeys(left, right) {
 }
 
 // Child positions in canonical order: a stable sort, so authored order
-// survives inside each zone.
+// survives inside each zone. Gmail wires keep their existing direct-child
+// slot and do not participate in zone order.
 function taskBlockDesiredOrder(block) {
   const ownsReqs = taskBlockOwnsReqs(block);
-  return block.children
+  const movable = block.children
     .map((_, index) => index)
+    .filter((index) => block.children[index].kind.type !== "wire")
     .sort((left, right) => taskBlockCompareKeys(
       taskBlockSortKey(block.children[left], ownsReqs),
       taskBlockSortKey(block.children[right], ownsReqs),
     ));
+  let next = 0;
+  return block.children.map((child, index) => (child.kind.type === "wire" ? index : movable[next++]));
 }
 
 // `task_block_layout::layout_violations`: `{lineIndex, kind, zone}` with
@@ -559,6 +569,9 @@ function taskBlockLayoutViolations(contents, task, options) {
   const violations = [];
   let highest = null;
   for (const child of block.children) {
+    // A wire's authored slot is pinned; it neither violates nor raises the
+    // bar for the children around it.
+    if (child.kind.type === "wire") continue;
     const key = taskBlockSortKey(child, ownsReqs);
     if (highest !== null && taskBlockCompareKeys(key, highest) < 0) {
       const notesNotFirst = child.zone === "drawers" && taskBlockIsNotesDrawer(child);
