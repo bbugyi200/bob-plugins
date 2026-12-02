@@ -84,6 +84,7 @@ class BobCommandModePlugin extends Plugin {
     this.commandModeStartStatusChip();
     void this.commandModeRefreshCatalog("load");
     this.commandModeRunner.adoptUnfinished();
+    this.commandModeSyncStatusChip();
   }
 
   onunload() {
@@ -98,8 +99,7 @@ class BobCommandModePlugin extends Plugin {
       this.commandModeSheet = null;
     }
     if (this.commandModeRunner) this.commandModeRunner.dispose();
-    if (this.commandModeStatusTimer) clearInterval(this.commandModeStatusTimer);
-    this.commandModeStatusTimer = null;
+    this.commandModeClearStatusChipHandles();
     for (const notice of this.commandModeStickyNotices.values()) {
       try { if (notice && typeof notice.hide === "function") notice.hide(); }
       catch (error) { /* Best effort during unload. */ }
@@ -306,15 +306,150 @@ class BobCommandModePlugin extends Plugin {
         const target = this.commandModeChipRunId;
         if (target) void this.commandModeOpenOutput(target);
       });
-      this.commandModeRefreshStatusChip();
-      this.commandModeStatusTimer = setInterval(() => this.commandModeRefreshStatusChip(), 250);
-      if (this.commandModeStatusTimer && typeof this.commandModeStatusTimer.unref === "function") this.commandModeStatusTimer.unref();
+      this.commandModeSyncStatusChip();
     } catch (error) {
       this.commandModeStatusEl = null;
     }
   }
 
-  commandModeRefreshStatusChip(nowMs = Date.now()) {
+  commandModeChipTimerHost() {
+    const injected = this.commandModeChipTimers;
+    const fallbackNow = () => Date.now();
+    const fallback = {
+      setInterval: typeof setInterval === "function" ? setInterval : null,
+      clearInterval: typeof clearInterval === "function" ? clearInterval : () => {},
+      setTimeout: typeof setTimeout === "function" ? setTimeout : null,
+      clearTimeout: typeof clearTimeout === "function" ? clearTimeout : () => {},
+      now: fallbackNow,
+    };
+    if (!injected || typeof injected !== "object") return fallback;
+    return {
+      setInterval: typeof injected.setInterval === "function" ? injected.setInterval.bind(injected) : fallback.setInterval,
+      clearInterval: typeof injected.clearInterval === "function" ? injected.clearInterval.bind(injected) : fallback.clearInterval,
+      setTimeout: typeof injected.setTimeout === "function" ? injected.setTimeout.bind(injected) : fallback.setTimeout,
+      clearTimeout: typeof injected.clearTimeout === "function" ? injected.clearTimeout.bind(injected) : fallback.clearTimeout,
+      now: typeof injected.now === "function" ? injected.now.bind(injected) : fallback.now,
+    };
+  }
+
+  commandModeChipNowMs(nowMs) {
+    if (typeof nowMs === "number") return nowMs;
+    try {
+      const host = this.commandModeChipTimerHost();
+      if (host && typeof host.now === "function") {
+        const value = host.now();
+        if (typeof value === "number") return value;
+      }
+    } catch (error) {
+      // Fall through to wall time.
+    }
+    return Date.now();
+  }
+
+  commandModeUnrefHandle(handle) {
+    try {
+      if (handle && typeof handle.unref === "function") handle.unref();
+    } catch (error) {
+      // Node-only; browser timers have no unref.
+    }
+  }
+
+  commandModeClearStatusChipPoll() {
+    const timer = this.commandModeStatusTimer;
+    this.commandModeStatusTimer = null;
+    if (!timer) return;
+    try {
+      this.commandModeChipTimerHost().clearInterval(timer);
+    } catch (error) {
+      // Best effort during unload.
+    }
+  }
+
+  commandModeClearStatusChipTimeout() {
+    const timer = this.commandModeStatusTimeout;
+    this.commandModeStatusTimeout = null;
+    if (!timer) return;
+    try {
+      this.commandModeChipTimerHost().clearTimeout(timer);
+    } catch (error) {
+      // Best effort during unload.
+    }
+  }
+
+  commandModeClearStatusChipHandles() {
+    this.commandModeClearStatusChipPoll();
+    this.commandModeClearStatusChipTimeout();
+  }
+
+  commandModeArmStatusChipInterval() {
+    if (this.commandModeStatusTimer) return;
+    const host = this.commandModeChipTimerHost();
+    if (!host || typeof host.setInterval !== "function") return;
+    this.commandModeStatusTimer = host.setInterval(() => {
+      this.commandModeSyncStatusChip();
+    }, cmChipPollMs());
+    this.commandModeUnrefHandle(this.commandModeStatusTimer);
+  }
+
+  commandModeArmStatusChipTimeout(delayMs) {
+    const delay = Math.max(0, Number(delayMs) || 0);
+    if (this.commandModeStatusTimeout && this.commandModeStatusTimeoutMs === delay) return;
+    this.commandModeClearStatusChipTimeout();
+    const host = this.commandModeChipTimerHost();
+    if (!host || typeof host.setTimeout !== "function") return;
+    this.commandModeStatusTimeoutMs = delay;
+    this.commandModeStatusTimeout = host.setTimeout(() => {
+      this.commandModeStatusTimeout = null;
+      this.commandModeStatusTimeoutMs = null;
+      this.commandModeSyncStatusChip();
+    }, delay);
+    this.commandModeUnrefHandle(this.commandModeStatusTimeout);
+  }
+
+  commandModeStatusChipSchedule(result, nowMs) {
+    const runner = this.commandModeRunner;
+    const active = runner && typeof runner.activeRecords === "function" ? runner.activeRecords() : [];
+    const sequences = typeof this.commandModeSequenceSnapshots === "function"
+      ? this.commandModeSequenceSnapshots()
+      : [];
+    const live = (Array.isArray(active) ? active : []).filter(
+      (record) => record && (record.outcome === "running" || record.outcome === "queued"),
+    );
+    const liveSequences = Array.isArray(sequences) ? sequences.filter((item) => item && item.id) : [];
+    if (result && result.visible && (live.length || liveSequences.length)) {
+      return { interval: true };
+    }
+    const revealDelay = cmChipNextRevealDelayMs(live, liveSequences, nowMs);
+    if (revealDelay !== null && (live.length || liveSequences.length)) {
+      return { timeout: revealDelay };
+    }
+    const settle = this.commandModeChipState().settle;
+    const settleDelay = cmChipSettleDelayMs(settle, nowMs);
+    if (settleDelay !== null) return { timeout: settleDelay };
+    return { idle: true };
+  }
+
+  commandModeSyncStatusChip(nowMs) {
+    if (this.commandModeUnloaded || !this.commandModeStatusEl) {
+      this.commandModeClearStatusChipHandles();
+      return { visible: false, runs: 0 };
+    }
+    const now = this.commandModeChipNowMs(nowMs);
+    const result = this.commandModeRefreshStatusChip(now);
+    const plan = this.commandModeStatusChipSchedule(result, now);
+    if (plan.interval) {
+      this.commandModeClearStatusChipTimeout();
+      this.commandModeArmStatusChipInterval();
+    } else if (plan.timeout !== undefined) {
+      this.commandModeClearStatusChipPoll();
+      this.commandModeArmStatusChipTimeout(plan.timeout);
+    } else {
+      this.commandModeClearStatusChipHandles();
+    }
+    return result;
+  }
+
+  commandModeRefreshStatusChip(nowMs = this.commandModeChipNowMs()) {
     const runner = this.commandModeRunner;
     if (!runner || !this.commandModeStatusEl) return { visible: false, runs: 0 };
     const chipState = this.commandModeChipState();
@@ -554,6 +689,13 @@ class BobCommandModePlugin extends Plugin {
     } catch (error) {
       // Event delivery must never break finalization.
     }
+    try {
+      if (name === CM_RUN_STARTED_EVENT || name === CM_RUN_STATE_EVENT || name === CM_RUN_FINISHED_EVENT) {
+        this.commandModeSyncStatusChip();
+      }
+    } catch (error) {
+      // Chip polling must never break finalization.
+    }
   }
 
   commandModeRecordChipSettle(payload) {
@@ -582,12 +724,12 @@ class BobCommandModePlugin extends Plugin {
         durationMs = 0;
       }
     }
-    const nowMs = Date.now();
+    const nowMs = this.commandModeChipNowMs();
     chipState.settle = { runId, title: String(title), outcome, durationMs, atMs: nowMs };
     try {
-      if (this.commandModeStatusEl) this.commandModeRefreshStatusChip(nowMs);
+      if (this.commandModeStatusEl) this.commandModeSyncStatusChip(nowMs);
     } catch (error) {
-      // Paint is best effort here; the timer repaints within 250 ms.
+      // Paint is best effort here; the settle timeout repaints once.
     }
   }
 

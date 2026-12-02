@@ -416,6 +416,7 @@ test("plugin status-chip path paints an HTMLCollection-like status item", () => 
   const plugin = new BobCommandModePlugin(app);
   const chip = new DomLikeElement("status-bar-item");
   const now = Date.now();
+  const timers = installChipTimers(plugin, now);
   base.runner.activeRecords = () => [{
     ...run("plugin-run", 5000),
     started_at: new Date(now - 5000).toISOString(),
@@ -429,8 +430,279 @@ test("plugin status-chip path paints an HTMLCollection-like status item", () => 
     assert.equal(result.visible, true);
     assert.equal(chip.style.display, "");
     assert.equal(chip.children.length, 3);
+    assert.equal(timers.intervals.length, 1);
   } finally {
     plugin.onunload();
+    restore();
+  }
+});
+
+function installChipTimers(plugin, nowMs) {
+  const intervals = [];
+  const timeouts = [];
+  let now = nowMs;
+  let nextId = 1;
+  const host = {
+    now: () => now,
+    setInterval(fn, ms) {
+      const handle = { id: nextId++, fn, ms, kind: "interval" };
+      intervals.push(handle);
+      return handle;
+    },
+    clearInterval(handle) {
+      const index = intervals.indexOf(handle);
+      if (index >= 0) intervals.splice(index, 1);
+    },
+    setTimeout(fn, ms) {
+      const handle = { id: nextId++, fn, ms, due: now + ms, kind: "timeout" };
+      timeouts.push(handle);
+      return handle;
+    },
+    clearTimeout(handle) {
+      const index = timeouts.indexOf(handle);
+      if (index >= 0) timeouts.splice(index, 1);
+    },
+  };
+  plugin.commandModeChipTimers = host;
+  return {
+    host,
+    intervals,
+    timeouts,
+    get now() { return now; },
+    set now(value) { now = value; },
+    wakeups() {
+      return intervals.length + timeouts.length;
+    },
+    fireDueTimeouts() {
+      for (const handle of [...timeouts]) {
+        if (handle.due <= now) {
+          host.clearTimeout(handle);
+          handle.fn();
+        }
+      }
+    },
+    tickIntervals() {
+      for (const handle of [...intervals]) handle.fn();
+    },
+    advance(ms) {
+      now += ms;
+      this.fireDueTimeouts();
+    },
+  };
+}
+
+function startChipPlugin(options = {}) {
+  const app = options.app || makeApp();
+  const plugin = new BobCommandModePlugin(app);
+  const chip = options.chip || new DomLikeElement("status-bar-item");
+  const now = options.now || NOW;
+  const timers = installChipTimers(plugin, now);
+  const live = options.live || [];
+  plugin.commandModeRunner = {
+    activeRecords: () => live.slice(),
+    dispose() { plugin.commandModeRunner.disposed = true; },
+    disposed: false,
+  };
+  if (options.sequences) {
+    plugin.commandModeSequenceSnapshots = () => options.sequences.slice();
+  }
+  plugin.commandModeStickyNotices = new Map();
+  plugin.addStatusBarItem = () => chip;
+  plugin.commandModeStartStatusChip();
+  return { app, plugin, chip, timers, live };
+}
+
+test("an inactive plugin produces zero status-chip timer wakeups over simulated minutes", () => {
+  const restore = installDomLikeDocument();
+  try {
+    const { plugin, timers } = startChipPlugin();
+    assert.equal(plugin.commandModeStatusTimer, null);
+    assert.equal(plugin.commandModeStatusTimeout, null);
+    assert.equal(timers.wakeups(), 0);
+    timers.advance(5 * 60 * 1000);
+    assert.equal(timers.wakeups(), 0);
+    plugin.onunload();
+  } finally {
+    restore();
+  }
+});
+
+test("first run arms a reveal timeout, then polls once the chip is visible", () => {
+  const restore = installDomLikeDocument();
+  try {
+    const live = [];
+    const { plugin, chip, timers } = startChipPlugin({ live, now: NOW });
+    live.push({
+      ...run("first", 0),
+      started_at: new Date(NOW).toISOString(),
+    });
+    plugin.commandModeFireEvent(helpers.CM_RUN_STARTED_EVENT, { runId: "first", outcome: "queued" });
+    assert.equal(chip.style.display, "none");
+    assert.equal(plugin.commandModeStatusTimer, null);
+    assert.equal(timers.timeouts.length, 1);
+    assert.equal(timers.timeouts[0].ms, helpers.CM_CHIP_REVEAL_MS);
+    timers.advance(helpers.CM_CHIP_REVEAL_MS);
+    assert.equal(chip.style.display, "");
+    assert.equal(timers.intervals.length, 1);
+    assert.equal(timers.timeouts.length, 0);
+    assert.equal(timers.intervals[0].ms, helpers.CM_CHIP_POLL_MS);
+    plugin.onunload();
+  } finally {
+    restore();
+  }
+});
+
+test("adopted unfinished writers light the chip with no sheet open", () => {
+  const restore = installDomLikeDocument();
+  try {
+    const live = [{
+      ...run("adopted", 5000, { adopted: true, title: "Vault sync" }),
+      started_at: new Date(NOW - 5000).toISOString(),
+    }];
+    const { plugin, chip, timers } = startChipPlugin({ live, now: NOW });
+    assert.equal(plugin.commandModeSheet, undefined);
+    assert.equal(chip.style.display, "");
+    assert.match(chip.getAttribute("aria-label") || "", /adopted after reload/);
+    assert.equal(timers.intervals.length, 1);
+    plugin.onunload();
+  } finally {
+    restore();
+  }
+});
+
+test("progress polling rereads the output tail while a run is visible", () => {
+  const restore = installDomLikeDocument();
+  try {
+    const live = [{
+      ...run("progress", 5000),
+      started_at: new Date(NOW - 5000).toISOString(),
+    }];
+    const { plugin, timers } = startChipPlugin({ live, now: NOW });
+    const progress = [];
+    plugin.commandModeProgressText = (runId) => {
+      progress.push(runId);
+      return "scanned " + progress.length;
+    };
+    timers.tickIntervals();
+    timers.now += helpers.CM_CHIP_POLL_MS;
+    timers.tickIntervals();
+    assert.ok(progress.length >= 2);
+    assert.ok(progress.every((id) => id === "progress"));
+    plugin.onunload();
+  } finally {
+    restore();
+  }
+});
+
+test("overlapping runs keep polling until the last one settles", () => {
+  const restore = installDomLikeDocument();
+  try {
+    const live = [
+      { ...run("one", 5000), started_at: new Date(NOW - 5000).toISOString() },
+      { ...run("two", 800), started_at: new Date(NOW - 800).toISOString() },
+    ];
+    const { plugin, timers } = startChipPlugin({ live, now: NOW });
+    plugin.commandModeChipState().shown.add("one");
+    plugin.commandModeChipState().shown.add("two");
+    assert.equal(timers.intervals.length, 1);
+    live.splice(0, 1);
+    plugin.commandModeFireEvent(helpers.CM_RUN_FINISHED_EVENT, { runId: "one", outcome: "completed" });
+    assert.equal(timers.intervals.length, 1);
+    assert.equal(timers.timeouts.length, 0);
+    live.length = 0;
+    plugin.commandModeFireEvent(helpers.CM_RUN_FINISHED_EVENT, { runId: "two", outcome: "completed" });
+    assert.equal(timers.intervals.length, 0);
+    assert.equal(timers.timeouts.length, 1);
+    plugin.onunload();
+  } finally {
+    restore();
+  }
+});
+
+test("sequence transitions keep the chip live without a sheet", () => {
+  const restore = installDomLikeDocument();
+  try {
+    const sequences = [{
+      id: "seq-one",
+      total: 2,
+      index: 1,
+      startedAtMs: NOW - 800,
+      steps: [{ title: "Today's plan" }, { title: "Ready lanes" }],
+      results: [],
+    }];
+    const live = [{
+      ...run("step-1", 800, { title: "Today's plan" }),
+      started_at: new Date(NOW - 800).toISOString(),
+      sequence: { id: "seq-one", index: 1 },
+    }];
+    const { plugin, chip, timers } = startChipPlugin({ live, sequences, now: NOW });
+    assert.equal(plugin.commandModeSheet, undefined);
+    plugin.commandModeFireEvent(helpers.CM_RUN_STATE_EVENT, { runId: "step-1", state: "running" });
+    assert.equal(chip.style.display, "");
+    assert.match(chip.getAttribute("aria-label") || "", /sequence 1 of 2/);
+    assert.equal(timers.intervals.length, 1);
+    live.length = 0;
+    sequences[0].index = 2;
+    sequences[0].results = [{ index: 1, runId: "step-1", outcome: "completed" }];
+    plugin.commandModeFireEvent(helpers.CM_RUN_FINISHED_EVENT, { runId: "step-1", outcome: "completed" });
+    assert.equal(chip.style.display, "");
+    assert.equal(timers.intervals.length, 1);
+    plugin.onunload();
+  } finally {
+    restore();
+  }
+});
+
+test("terminal settle uses a one-shot expiry and then clears every handle", () => {
+  const restore = installDomLikeDocument();
+  try {
+    const live = [{
+      ...run("done", 5000, { title: "Vault sync" }),
+      started_at: new Date(NOW - 5000).toISOString(),
+    }];
+    const { plugin, chip, timers } = startChipPlugin({ live, now: NOW });
+    plugin.commandModeChipState().shown.add("done");
+    live.length = 0;
+    plugin.commandModeFireEvent(helpers.CM_RUN_FINISHED_EVENT, { runId: "done", outcome: "completed" });
+    assert.equal(chip.style.display, "");
+    assert.ok(chip.classList.contains("is-settled"));
+    assert.equal(timers.intervals.length, 0);
+    assert.equal(timers.timeouts.length, 1);
+    const leaveAt = helpers.CM_CHIP_SETTLE_MS - helpers.CM_CHIP_LEAVE_MS;
+    timers.advance(leaveAt);
+    assert.ok(chip.classList.contains("is-leaving"));
+    timers.advance(helpers.CM_CHIP_LEAVE_MS);
+    assert.equal(chip.style.display, "none");
+    assert.equal(timers.wakeups(), 0);
+    assert.equal(plugin.commandModeStatusTimer, null);
+    assert.equal(plugin.commandModeStatusTimeout, null);
+    plugin.onunload();
+  } finally {
+    restore();
+  }
+});
+
+test("unload clears chip handles without disposing into a process kill", () => {
+  const restore = installDomLikeDocument();
+  try {
+    const live = [{
+      ...run("live", 5000),
+      started_at: new Date(NOW - 5000).toISOString(),
+    }];
+    const killed = [];
+    const { plugin, timers } = startChipPlugin({ live, now: NOW });
+    plugin.commandModeRunner.kill = (signal) => killed.push(signal);
+    assert.equal(timers.intervals.length, 1);
+    plugin.onunload();
+    assert.equal(plugin.commandModeStatusTimer, null);
+    assert.equal(plugin.commandModeStatusTimeout, null);
+    assert.equal(timers.wakeups(), 0);
+    assert.equal(plugin.commandModeRunner, null);
+    assert.deepEqual(killed, []);
+    const reloaded = startChipPlugin({ now: NOW });
+    assert.equal(reloaded.timers.wakeups(), 0);
+    reloaded.plugin.onunload();
+  } finally {
     restore();
   }
 });

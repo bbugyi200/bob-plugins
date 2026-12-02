@@ -68,6 +68,8 @@ BobCommandModePlugin.prototype.commandModeRunSequence = async function commandMo
     signature,
   };
   this.commandModeSequenceMap().set(id, live);
+  try { this.commandModeSyncStatusChip(); }
+  catch (error) { /* Chip polling must never block a sequence. */ }
   let summary;
   try {
     summary = await cmRunSequence(runner, stored, {
@@ -82,12 +84,16 @@ BobCommandModePlugin.prototype.commandModeRunSequence = async function commandMo
       cancelled: () => Boolean(this.commandModeUnloaded) || (typeof opts.cancelled === "function" && opts.cancelled()),
       onStepStart: (index, step) => {
         live.index = index + 1;
+        try { this.commandModeSyncStatusChip(); }
+        catch (error) { /* Chip polling must never block a sequence. */ }
         cmSequenceCallHook(opts.onStepStart, index, step);
       },
       onStepFinish: (index, result) => {
         live.results = Array.isArray(live.results) ? live.results : [];
         live.results[index] = result;
         live.index = Math.min(index + 2, stored.length);
+        try { this.commandModeSyncStatusChip(); }
+        catch (error) { /* Chip polling must never block a sequence. */ }
         cmSequenceCallHook(opts.onStepFinish, index, result);
       },
     });
@@ -119,7 +125,7 @@ BobCommandModePlugin.prototype.commandModeSequenceFinished = function commandMod
       title: String(step.title || cmSequenceStepTitle(step, catalog) || "bob"),
       outcome: model.outcome,
       durationMs: model.durationMs,
-      atMs: Date.now(),
+      atMs: this.commandModeChipNowMs(),
       sequence: {
         id: model.id,
         step: index + "/" + model.total,
@@ -128,9 +134,9 @@ BobCommandModePlugin.prototype.commandModeSequenceFinished = function commandMod
       },
     };
     try {
-      if (this.commandModeStatusEl) this.commandModeRefreshStatusChip(chipState.settle.atMs);
+      if (this.commandModeStatusEl) this.commandModeSyncStatusChip(chipState.settle.atMs);
     } catch (error) {
-      // Paint is best effort here; the timer repaints within 250 ms.
+      // Paint is best effort here; the settle timeout repaints once.
     }
   }
 

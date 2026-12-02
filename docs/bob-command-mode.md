@@ -107,7 +107,10 @@ unknown cards remain until dismissed. The status-bar chip appears after a run
 has lasted 400 ms. It shows a spinning ring, `bob`, and the longest run's
 clock (with `×N` when several runs are active); a queued-only indicator shows a
 dashed ring, an overdue writer turns amber and slows its spin, and a finished
-run briefly shows its outcome glyph before fading. A running sequence replaces
+run briefly shows its outcome glyph before fading. Run-state and sequence
+transitions paint it immediately; it polls only while a visible run, sequence,
+or settle is showing, using a one-shot timer for the settle fade, and sleeps
+when idle. Background commands still light the chip without opening the sheet. A running sequence replaces
 that anatomy with `N/M`, the current step title, and the sequence wall clock.
 Hovering lists each run with
 its command, progress, and queued, overdue, or adopted state; clicking (or

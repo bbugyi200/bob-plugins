@@ -14,6 +14,38 @@ function cmChipLeaveMs() {
   return typeof CM_CHIP_LEAVE_MS === "number" ? CM_CHIP_LEAVE_MS : 300;
 }
 
+function cmChipPollMs() {
+  return typeof CM_CHIP_POLL_MS === "number" ? CM_CHIP_POLL_MS : 250;
+}
+
+// Remaining ms until a live run or sequence crosses the reveal threshold.
+function cmChipNextRevealDelayMs(records, sequences, nowMs) {
+  const now = typeof nowMs === "number" ? nowMs : Date.now();
+  const revealMs = cmChipRevealMs();
+  let next = Infinity;
+  for (const record of Array.isArray(records) ? records : []) {
+    const age = cmChipRecordAge(record, now);
+    if (age < revealMs) next = Math.min(next, revealMs - age);
+  }
+  for (const sequence of Array.isArray(sequences) ? sequences : []) {
+    const age = cmChipSequenceAge(sequence, now);
+    if (age < revealMs) next = Math.min(next, revealMs - age);
+  }
+  return Number.isFinite(next) ? next : null;
+}
+
+// Remaining ms until the next settle paint (leave class, then hide).
+function cmChipSettleDelayMs(settle, nowMs) {
+  if (!settle || typeof settle.atMs !== "number") return null;
+  const now = typeof nowMs === "number" ? nowMs : Date.now();
+  const settleMs = cmChipSettleMs();
+  const leaveMs = cmChipLeaveMs();
+  const elapsed = now - settle.atMs;
+  if (elapsed < settleMs - leaveMs) return (settleMs - leaveMs) - elapsed;
+  if (elapsed < settleMs) return settleMs - elapsed;
+  return null;
+}
+
 function cmChipToastMeta() {
   if (typeof CM_TOAST_META !== "undefined" && CM_TOAST_META) return CM_TOAST_META;
   return {

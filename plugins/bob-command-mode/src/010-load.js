@@ -45,10 +45,11 @@ const CM_RUN_STATE_EVENT = "bob-command-mode:run-state";
 const CM_CATALOG_CHANGED_EVENT = "bob-command-mode:catalog-changed";
 // Directory (under the state root) holding per-run files.
 const CM_RUNS_DIRNAME = "command-mode/runs";
-// Status-bar run indicator timing.
+// Status-bar run indicator timing. Poll only while a chip is live.
 const CM_CHIP_REVEAL_MS = 400;
 const CM_CHIP_SETTLE_MS = 1600;
 const CM_CHIP_LEAVE_MS = 300;
+const CM_CHIP_POLL_MS = 250;
 
 // Lazily loaded Node modules. Direct require calls keep the fragments working
 // under Obsidian and under plain Node tests; tests may inject fakes instead.
