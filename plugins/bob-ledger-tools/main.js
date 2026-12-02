@@ -141819,6 +141819,39 @@ function recordSheetSlotSkipsUpdate(update, plugin) {
   return true;
 }
 
+// Pure-selection gate for the record sheet. The sheet's only
+// selection-sensitive output is the walk-line reveal: a selection touching
+// the walk line hides the rail so the authored source stays editable.
+// Every other cursor move reuses the cached decorations without
+// materializing the document or rebuilding the card model. Returns true
+// when a selection update must rebuild (no usable cache, a new path, or
+// the reveal boundary was crossed); false means the host may skip the
+// rebuild. Document, viewport, path, and refresh-effect changes rebuild
+// through their own predicates, never through this gate.
+function recordSheetSelectionNeedsRebuild(view, update, plugin) {
+  try {
+    if (!update || update.selectionSet !== true) return false;
+    if (update.docChanged === true || update.viewportChanged === true) return false;
+    const target = (update && update.view) || view || null;
+    let currentPath = null;
+    try {
+      currentPath = plugin && typeof plugin.recordSheetLivePath === "function"
+        ? plugin.recordSheetLivePath(target)
+        : null;
+    } catch (_) {
+      currentPath = null;
+    }
+    const previous = plugin?.recordSheetEditorCache?.get?.(target);
+    if (!previous || previous.path !== currentPath) return true;
+    if (previous.walkFrom == null || previous.walkTo == null) return false;
+    const line = { from: previous.walkFrom, to: previous.walkTo };
+    const touched = recordWalkSelectionTouches(target?.state, line);
+    return touched !== previous.reveal;
+  } catch (_) {
+    return true;
+  }
+}
+
 function recordSheetSlotIsLive(view, path) {
   try {
     const adopted = propertyCardAdoptedEntry(view?.dom);
@@ -142047,7 +142080,7 @@ class BobLedgerToolsRecordWalkRailMixin {
           return element;
         }
       }();
-      const cacheAndFinish = (rows, signature, hideModel, slotted) => {
+      const cacheAndFinish = (rows, signature, hideModel, slotted, boundary) => {
         const previous = this.recordSheetEditorCache?.get?.(view);
         if (previous?.path === path && previous.signature === signature && previous.anchor === at
           && previous.slotted === Boolean(slotted)) {
@@ -142060,6 +142093,9 @@ class BobLedgerToolsRecordWalkRailMixin {
         this.recordSheetSetEditorHide(view, hideModel);
         this.recordSheetEditorCache?.set?.(view, {
           path, signature, anchor: at, decorations, albumPath, slotted: Boolean(slotted),
+          walkFrom: boundary != null ? boundary.from : null,
+          walkTo: boundary != null ? boundary.to : null,
+          reveal: boundary != null ? Boolean(boundary.reveal) : false,
         });
         this.recordSheetEditors?.add(view);
         this.recordSheetNotifyOwnership();
@@ -142077,7 +142113,8 @@ class BobLedgerToolsRecordWalkRailMixin {
         // No card, no foot: release the path's mounts so a demoted note
         // cannot toggle a stale drawer.
         try { this.recordSheetTrackFoot(view.dom, path, null); } catch (_) {}
-        return cacheAndFinish(rows, signature, null, false);
+        return cacheAndFinish(rows, signature, null, false,
+          line ? { from: line.from, to: line.to, reveal } : null);
       }
 
       const footExtra = this.recordSheetFootExtra(path, card);
@@ -142136,7 +142173,8 @@ class BobLedgerToolsRecordWalkRailMixin {
         this.recordSheetOwnMountedFrontmatter?.(
           view.dom, view, path, header, text, () => this.recordSheetLivePath(view) || propertyCardLiveCurrentPath(view) || "",
         );
-        return cacheAndFinish(rows, slotSignature, card.body || null, true);
+        return cacheAndFinish(rows, slotSignature, card.body || null, true,
+          line ? { from: line.from, to: line.to, reveal } : null);
       }
 
       const signature = JSON.stringify([cardSignature, recordSheetWalkSignature(walk), Boolean(reveal), line?.from, line?.to]);
@@ -142154,7 +142192,8 @@ class BobLedgerToolsRecordWalkRailMixin {
         if (header) rows.push({ from: at, to: at, decoration: Decoration.widget({ widget: widgetFor(header, "sheet", signature), side: docks ? -1 : 1 }) });
         if (rail) rows.push({ from: line.from, to: line.to, decoration: Decoration.replace({ widget: widgetFor(rail, "walk", signature) }) });
       }
-      return cacheAndFinish(rows, signature, card.body || null, false);
+      return cacheAndFinish(rows, signature, card.body || null, false,
+        line ? { from: line.from, to: line.to, reveal } : null);
       } finally {
         this._recordSheetDecorating = false;
       }
@@ -144132,7 +144171,12 @@ class BobLedgerToolsRecordSheetMixin {
             }
           })()
           : false;
-        return liveChanged || update.selectionSet === true;
+        // Pure cursor motion rebuilds only when it crosses the walk-line
+        // reveal boundary; anything else reuses the cached decorations.
+        // Document, viewport, path, and refresh-effect changes rebuild
+        // through the shared host predicate, never through this gate.
+        if (liveChanged) return true;
+        return recordSheetSelectionNeedsRebuild(update?.view, update, plugin);
       },
       editorAttributes: (view) => plugin.recordSheetEditorAttributes(view),
       cleanEditor: (view) => plugin.recordSheetCleanEditor(view),
@@ -231233,6 +231277,7 @@ try {
       recordSheetCardFrom,
       recordSheetCardSignature,
       recordSheetWalkSignature,
+      recordSheetSelectionNeedsRebuild,
       recordSheetTitleRecognizer,
       recordSheetBuildEl,
       recordSheetAppendSubscriptionBand,

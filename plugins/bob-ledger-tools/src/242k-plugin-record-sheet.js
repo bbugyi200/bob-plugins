@@ -64,7 +64,12 @@ class BobLedgerToolsRecordSheetMixin {
             }
           })()
           : false;
-        return liveChanged || update.selectionSet === true;
+        // Pure cursor motion rebuilds only when it crosses the walk-line
+        // reveal boundary; anything else reuses the cached decorations.
+        // Document, viewport, path, and refresh-effect changes rebuild
+        // through the shared host predicate, never through this gate.
+        if (liveChanged) return true;
+        return recordSheetSelectionNeedsRebuild(update?.view, update, plugin);
       },
       editorAttributes: (view) => plugin.recordSheetEditorAttributes(view),
       cleanEditor: (view) => plugin.recordSheetCleanEditor(view),

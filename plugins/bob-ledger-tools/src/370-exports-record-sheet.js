@@ -43,6 +43,7 @@ try {
       recordSheetCardFrom,
       recordSheetCardSignature,
       recordSheetWalkSignature,
+      recordSheetSelectionNeedsRebuild,
       recordSheetTitleRecognizer,
       recordSheetBuildEl,
       recordSheetAppendSubscriptionBand,
