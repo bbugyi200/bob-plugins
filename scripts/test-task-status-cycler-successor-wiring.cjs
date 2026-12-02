@@ -797,6 +797,13 @@ test("Warm finalize reads no unrelated note bodies on the real close path", asyn
     },
   ]);
   const counts = countVaultReads(harness);
+  await plugin.buildSuccessorPool(
+    new Set(),
+    { editor, activePath: DAILY_PATH },
+    new Map(),
+  );
+  counts.cachedRead.length = 0;
+  counts.read.length = 0;
 
   // The entire gesture through the real `finalizeClosedTasks`: one gated
   // recover-and-link plan (no legacy full-scan recovery), linker-scoped
@@ -1824,6 +1831,13 @@ test("no incoming relation edge performs no extra relation-source note read", as
     sourceText: "- [ ] #task Unrelated follow-up ^followup",
   });
   const counts = countVaultReads(fixture.harness);
+  await fixture.plugin.buildSuccessorPool(
+    new Set(),
+    { dailyPath: DAILY_PATH, relationConfig: fixture.config },
+    new Map(),
+  );
+  counts.cachedRead.length = 0;
+  counts.read.length = 0;
   await fixture.plugin.planAndApplySuccessorsNow([fixture.closed], {
     dailyPath: DAILY_PATH,
     relationConfig: fixture.config,

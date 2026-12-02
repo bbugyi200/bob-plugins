@@ -25645,6 +25645,58 @@ class TaskStatusCyclerSuccessorOfferCloseIntegrationMixin {
       noteTexts,
       cardNoteTexts: options.cardNoteTexts,
     });
+    // A picked offer can itself unblock another layer of dependents. The
+    // parent gesture's pool only contains notes linked to its original
+    // closes, so discover the selected closes' dependents as well before
+    // the joint recovery pass. Reuse the verified inventory when warm and
+    // retain the full content fallback when it is not.
+    const closedTaskIds = new Set();
+    for (const close of closes) {
+      const key = String(close && close.key || "");
+      const offer = relocatedOffers.find((entry) => String(entry && entry.key || "") === key)
+        || cardOffers.get(key)
+        || null;
+      const task = offer && offer.task && typeof offer.task === "object"
+        ? offer.task
+        : {};
+      const lineText = typeof task.rawLine === "string"
+        ? task.rawLine
+        : typeof offer?.text === "string" ? offer.text : "";
+      const taskId = successorOfferCloseTaskIdFor(task, lineText);
+      if (taskId) closedTaskIds.add(String(taskId));
+    }
+    if (closedTaskIds.size > 0) {
+      let pool = null;
+      try {
+        if (typeof this.buildSuccessorPool === "function") {
+          pool = await this.buildSuccessorPool(closedTaskIds, active, cache);
+        }
+      } catch (_error) {
+        pool = null;
+      }
+      if (pool && pool.warm === true && pool.noteTexts instanceof Map) {
+        for (const [path, text] of pool.noteTexts) {
+          if (!noteTexts.has(path) && typeof text === "string") {
+            noteTexts.set(path, text);
+          }
+        }
+      } else {
+        try {
+          if (typeof this.readSuccessorColdDocuments === "function") {
+            const cold = await this.readSuccessorColdDocuments(active, cache);
+            for (const document of cold && Array.isArray(cold.documents) ? cold.documents : []) {
+              if (document && typeof document.path === "string" &&
+                  typeof document.text === "string" && !noteTexts.has(document.path)) {
+                noteTexts.set(document.path, document.text);
+              }
+            }
+          }
+        } catch (_error) {
+          // The close itself remains best effort; the ordinary API will
+          // report any recoveries it can safely apply from the available set.
+        }
+      }
+    }
     const expectedLines = successorOfferCloseExpectedLines(
       closes,
       cardOffers,
@@ -25674,7 +25726,7 @@ class TaskStatusCyclerSuccessorOfferCloseIntegrationMixin {
         expectedLines,
         noteTexts,
         context,
-        cache: new Map(),
+        cache,
         capabilities,
       });
     } catch (_error) {
