@@ -65,6 +65,7 @@ class BobLedgerToolsBlockMarkFoldsMixin {
       const FoldPluginClass = class {
         constructor(view) {
           try {
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
             this.decorations = plugin.buildBlockMarkFoldDecorations(view);
           } catch (error) {
             this.decorations = Decoration.none;
@@ -74,7 +75,22 @@ class BobLedgerToolsBlockMarkFoldsMixin {
         update(update) {
           try {
             if (plugin.blockMarkFoldShouldRebuild(update)) {
-              this.decorations = plugin.buildBlockMarkFoldDecorations(update.view);
+              const force = !update.docChanged && !update.viewportChanged && !update.selectionSet;
+              const plan = editorDecorationUpdatePlan(update, this.visibleSpans, {
+                selectionSensitive: true,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildBlockMarkFoldDecorations(update.view);
+                this.visibleSpans = editorVisibleLineSpans(update.view.state.doc, update.view.visibleRanges);
+              } else {
+                const additions = plugin.buildBlockMarkFoldDecorations(update.view, plan.lineNumbers);
+                this.decorations = editorMapAndReplaceDecorationSet(
+                  this.decorations, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(update.docChanged),
+                );
+                this.visibleSpans = plan.currentSpans;
+              }
             }
           } catch (error) {
             // Keep the previous valid decorations on a failed rebuild.
@@ -105,7 +121,7 @@ class BobLedgerToolsBlockMarkFoldsMixin {
     }
   }
 
-  buildBlockMarkFoldDecorations(view) {
+  buildBlockMarkFoldDecorations(view, requestedLineNumbers) {
     try {
       if (
         this.blockMarksEnabled === false ||
@@ -134,19 +150,11 @@ class BobLedgerToolsBlockMarkFoldsMixin {
           : "";
       if (!live || !path) return Decoration.none;
 
-      let tree = null;
-      try {
-        if (typeof syntaxTree === "function") tree = syntaxTree(view.state);
-        else if (syntaxTree && typeof syntaxTree.resolveInner === "function") {
-          tree = syntaxTree;
-        }
-      } catch (error) {
-        tree = null;
-      }
+      const tree = editorSyntaxTree(view, view.state);
       const doc = view.state.doc;
       if (!doc || typeof doc.lineAt !== "function") return Decoration.none;
-      const docLength =
-        typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
+      if (!lineFacts) return Decoration.none;
       let selectionRanges = [];
       try {
         selectionRanges =
@@ -155,25 +163,9 @@ class BobLedgerToolsBlockMarkFoldsMixin {
         selectionRanges = [];
       }
       const builder = new RangeSetBuilder();
-      for (const range of view.visibleRanges || []) {
+      for (const line of lineFacts.lines) {
         try {
-          if (!range || typeof range.from !== "number") continue;
-          let pos = Math.max(0, range.from);
-          const end = Math.min(
-            typeof range.to === "number" ? range.to : docLength,
-            docLength,
-          );
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            let line = null;
-            try {
-              line = doc.lineAt(pos);
-            } catch (error) {
-              break;
-            }
-            if (!line || typeof line.text !== "string") break;
-            try {
+          if (typeof line.text === "string") {
               const model =
                 typeof this.blockMarkModelForEditorLine === "function"
                   ? this.blockMarkModelForEditorLine(path, line, tree)
@@ -205,9 +197,7 @@ class BobLedgerToolsBlockMarkFoldsMixin {
                   if (!revealed) {
                     let inCode = false;
                     try {
-                      if (tree && typeof freshnessMarkPosInCode === "function") {
-                        inCode = freshnessMarkPosInCode(tree, absFrom);
-                      }
+                      if (tree) inCode = editorPositionExcludedBySyntax(view, view.state, absFrom);
                     } catch (error) {
                       inCode = false;
                     }
@@ -226,15 +216,9 @@ class BobLedgerToolsBlockMarkFoldsMixin {
                   }
                 }
               }
-            } catch (error) {
-              // One bad line never breaks the build.
-            }
-            if (typeof line.to !== "number" || line.to >= end) break;
-            if (line.to < pos) break;
-            pos = line.to + 1;
           }
         } catch (error) {
-          continue;
+          // One bad line never breaks the build.
         }
       }
       return builder.finish();

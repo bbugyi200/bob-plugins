@@ -62,16 +62,8 @@ function dailyContextDocState(doc) {
     if (cached) return cached;
     let lines = null;
     const facts = typeof editorDocumentFacts === "function" ? editorDocumentFacts(doc) : null;
-    if (facts && Number.isInteger(facts.lineCount) && facts.lineCount !== null && typeof doc.line === "function") {
-      lines = [];
-      for (let number = 1; number <= facts.lineCount; number += 1) {
-        try {
-          const line = facts.line(number);
-          lines.push(line && typeof line.text === "string" ? line.text : "");
-        } catch (error) {
-          lines.push("");
-        }
-      }
+    if (facts && Number.isInteger(facts.lineCount) && facts.lineCount !== null && typeof facts.lines === "function") {
+      lines = Array.from(facts.lines());
     } else if (
       typeof doc.toString === "function" &&
       doc.toString !== Object.prototype.toString

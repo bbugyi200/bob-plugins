@@ -248,6 +248,13 @@ function dependencyChipLineOwnedByTaskAtDoc(doc, lineNumber) {
     if (!dependencyChipHasMarker(candidate)) {
       return false;
     }
+    const shared = editorDocumentFacts(doc);
+    if (shared && typeof shared.previousIndentedLine === "function") {
+      const cachedParent = shared.previousIndentedLine(lineNumber);
+      if (!cachedParent) return false;
+      if (!dependencyChipHasMarker(cachedParent.text)) return false;
+      return dependencyChipIsTaskLine(cachedParent.text);
+    }
     const candidateWidth = dependencyChipIndentWidth(candidate);
     let parent = -1;
     let parentText = "";

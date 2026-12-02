@@ -733,7 +733,9 @@ function keepMovingMarkCandidateLinks(content, memo, today, options = {}) {
     ctx.today = String(today || memo.dateText || "");
     ctx.dailyPath = options.dailyPath || ctx.dailyPath || "";
     ctx.dayText = String(content || "");
-    const links = typeof progressMarkLinks === "function" ? progressMarkLinks(content) : [];
+    const links = Array.isArray(options.links)
+      ? options.links
+      : (typeof progressMarkLinks === "function" ? progressMarkLinks(content) : []);
     if (!links.length) return [];
     const index = typeof unblockedGlyphIndex === "function" ? unblockedGlyphIndex(memo.tasks) : null;
     const resolutionCache = new Map();

@@ -24,6 +24,7 @@ class BobLedgerToolsBlockMarksEditorMixin {
       const MarkPluginClass = class {
         constructor(view) {
           this.view = view;
+          this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
           this.onMouseOver = (event) => plugin.handleBlockMarkMouseOver(view, event);
           try {
             if (view && view.dom && typeof view.dom.addEventListener === "function") {
@@ -53,7 +54,22 @@ class BobLedgerToolsBlockMarksEditorMixin {
         update(update) {
           try {
             if (plugin.blockMarkShouldRebuild(update)) {
-              this.decorations = plugin.buildBlockMarkDecorations(update.view);
+              const force = !update.docChanged && !update.viewportChanged;
+              const plan = editorDecorationUpdatePlan(update, this.visibleSpans, {
+                selectionSensitive: false,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildBlockMarkDecorations(update.view);
+                this.visibleSpans = editorVisibleLineSpans(update.view.state.doc, update.view.visibleRanges);
+              } else {
+                const additions = plugin.buildBlockMarkDecorations(update.view, plan.lineNumbers);
+                this.decorations = editorMapAndReplaceDecorationSet(
+                  this.decorations, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(update.docChanged),
+                );
+                this.visibleSpans = plan.currentSpans;
+              }
               plugin.refreshBlockMarkTooltipsForView(update.view);
               plugin.scheduleBlockMarkTooltipMeasure(update.view);
             }
@@ -157,7 +173,7 @@ class BobLedgerToolsBlockMarksEditorMixin {
     }
   }
 
-  buildBlockMarkDecorations(view) {
+  buildBlockMarkDecorations(view, requestedLineNumbers) {
     try {
       if (!this.blockMarksEnabled || !view || !view.state || !Decoration ||
           typeof Decoration.line !== "function" || !RangeSetBuilder ||
@@ -173,41 +189,20 @@ class BobLedgerToolsBlockMarksEditorMixin {
       const path = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
       if (!live || !path) return Decoration.none;
 
-      let tree = null;
-      try {
-        if (typeof syntaxTree === "function") tree = syntaxTree(view.state);
-        else if (syntaxTree && typeof syntaxTree.resolveInner === "function") tree = syntaxTree;
-      } catch (error) {
-        tree = null;
-      }
+      const tree = editorSyntaxTree(view, view.state);
       const doc = view.state.doc;
       if (!doc || typeof doc.lineAt !== "function") return Decoration.none;
-      const docLength = typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
+      if (!lineFacts) return Decoration.none;
       const marks = new Map();
-      for (const range of view.visibleRanges || []) {
+      for (const line of lineFacts.lines) {
         try {
-          if (!range || typeof range.from !== "number") continue;
-          let pos = Math.max(0, range.from);
-          const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            let line = null;
-            try {
-              line = doc.lineAt(pos);
-            } catch (error) {
-              break;
-            }
-            if (!line || typeof line.text !== "string") break;
-            if (!marks.has(line.from)) {
+          if (typeof line.text === "string" && !marks.has(line.from)) {
               const model = this.blockMarkModelForEditorLine(path, line, tree);
               if (model) marks.set(line.from, model);
-            }
-            if (line.to >= end || line.to < pos) break;
-            pos = line.to + 1;
           }
         } catch (error) {
-          continue;
+          // Ignore a single source line.
         }
       }
 

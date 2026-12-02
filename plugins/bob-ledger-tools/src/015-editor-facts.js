@@ -3,47 +3,83 @@
 // selection, and syntax-tree state is scoped to one view update.
 const editorDocumentFactsCache = new WeakMap();
 const editorUpdateFactsCache = new WeakMap();
+const editorLineTokenFacts = new WeakMap();
+const editorEmptyTokenFacts = Object.freeze([]);
 const editorFactsCounters = {
   fullTextMaterializations: 0,
   commonLineScans: 0,
   providerEvaluations: 0,
+  unaffectedDecorationReuses: 0,
 };
 
 function editorFactsObject(value) {
   return Boolean(value && (typeof value === "object" || typeof value === "function"));
 }
 
+function editorDocumentLineCount(doc) {
+  try {
+    if (Number.isFinite(doc && doc.lines)) return doc.lines;
+  } catch (error) {
+    // Lightweight test documents may expose a guarded line-count accessor.
+  }
+  try {
+    if (doc && typeof doc.toString === "function" && doc.toString !== Object.prototype.toString) {
+      return String(doc.toString()).split("\n").length;
+    }
+  } catch (error) {
+    // Unknown document shape.
+  }
+  return null;
+}
+
+function editorLineTokens(fact, kind) {
+  const data = editorLineTokenFacts.get(fact);
+  if (!data) return editorEmptyTokenFacts;
+  if (data[kind]) return data[kind];
+  const { text } = data;
+  if (kind === "inlineFieldMarkers") {
+    const markers = [];
+    let markerAt = text.indexOf("::");
+    while (markerAt !== -1) {
+      markers.push(markerAt);
+      markerAt = text.indexOf("::", markerAt + 2);
+    }
+    data[kind] = markers.length ? Object.freeze(markers) : editorEmptyTokenFacts;
+    return data[kind];
+  }
+  if (kind === "taskCheckboxes" || kind === "wikiLinks") {
+    const tokens = [];
+    const pattern = kind === "taskCheckboxes" ? /\[[ xX?*-]\]/g : /\[\[[^\]\n]+\]\]/g;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      tokens.push(Object.freeze({ from: match.index, to: match.index + match[0].length }));
+    }
+    data[kind] = tokens.length ? Object.freeze(tokens) : editorEmptyTokenFacts;
+    return data[kind];
+  }
+  return editorEmptyTokenFacts;
+}
+
+const editorLineFactsPrototype = Object.freeze({
+  get taskCheckboxes() { return editorLineTokens(this, "taskCheckboxes"); },
+  get wikiLinks() { return editorLineTokens(this, "wikiLinks"); },
+  get inlineFieldMarkers() { return editorLineTokens(this, "inlineFieldMarkers"); },
+});
+
 function editorLineSourceFact(line, number) {
   const text = line && typeof line.text === "string" ? line.text : "";
   const from = line && Number.isFinite(line.from) ? line.from : 0;
   const to = line && Number.isFinite(line.to) ? line.to : from + text.length;
-  const taskCheckboxes = [];
-  const checkboxPattern = /\[[ xX?*-]\]/g;
-  let match;
-  while ((match = checkboxPattern.exec(text)) !== null) {
-    taskCheckboxes.push(Object.freeze({ from: match.index, to: match.index + match[0].length }));
-  }
-  const wikiLinks = [];
-  const wikiPattern = /\[\[[^\]\n]+\]\]/g;
-  while ((match = wikiPattern.exec(text)) !== null) {
-    wikiLinks.push(Object.freeze({ from: match.index, to: match.index + match[0].length }));
-  }
-  const inlineFieldMarkers = [];
-  let markerAt = text.indexOf("::");
-  while (markerAt !== -1) {
-    inlineFieldMarkers.push(markerAt);
-    markerAt = text.indexOf("::", markerAt + 2);
-  }
   editorFactsCounters.commonLineScans += 1;
-  return Object.freeze({
+  const fact = Object.assign(Object.create(editorLineFactsPrototype), {
     number,
     from,
     to,
     text,
-    taskCheckboxes: Object.freeze(taskCheckboxes),
-    wikiLinks: Object.freeze(wikiLinks),
-    inlineFieldMarkers: Object.freeze(inlineFieldMarkers),
+    hasText: Boolean(line && typeof line.text === "string"),
   });
+  editorLineTokenFacts.set(fact, { text, taskCheckboxes: null, wikiLinks: null, inlineFieldMarkers: null });
+  return Object.freeze(fact);
 }
 
 function editorDocumentFacts(doc) {
@@ -52,11 +88,15 @@ function editorDocumentFacts(doc) {
     let facts = editorDocumentFactsCache.get(doc);
     if (facts) return facts;
     const lines = new Map();
+    let lineList = null;
+    const listItemParents = new Map();
+    const previousContentLines = new Map();
+    let progressLinks = null;
     let textMaterialized = false;
     let text = null;
     facts = Object.freeze({
       doc,
-      lineCount: Number.isFinite(doc.lines) ? doc.lines : null,
+      lineCount: editorDocumentLineCount(doc),
       line(number) {
         try {
           const index = Number(number);
@@ -96,6 +136,88 @@ function editorDocumentFacts(doc) {
           return lineFact;
         } catch (error) {
           return null;
+        }
+      },
+      lines() {
+        try {
+          if (lineList) return lineList;
+          const count = this.lineCount;
+          if (!Number.isInteger(count) || count < 0) return Object.freeze([]);
+          const result = [];
+          let fallbackLines = null;
+          for (let number = 1; number <= count; number += 1) {
+            const line = this.line(number);
+            if (line && line.hasText) {
+              result.push(line.text);
+            } else {
+              if (!fallbackLines) fallbackLines = this.text().split("\n");
+              result.push(fallbackLines[number - 1] || "");
+            }
+          }
+          lineList = Object.freeze(result);
+          return lineList;
+        } catch (error) {
+          return Object.freeze([]);
+        }
+      },
+      listItemParent(number) {
+        try {
+          const target = Number(number);
+          if (!Number.isInteger(target) || target < 1 || (Number.isFinite(this.lineCount) && target > this.lineCount)) return null;
+          if (listItemParents.has(target)) return listItemParents.get(target);
+          const child = this.line(target);
+          if (!child) return null;
+          const childIndent = /^\s*/.exec(child.text)[0].replace(/\t/g, "    ").length;
+          let parent = null;
+          for (let current = target - 1; current >= 1; current -= 1) {
+            const line = this.line(current);
+            if (!line || !/^\s*(?:[-*+]|\d+[.)])\s+/.test(line.text)) continue;
+            const indent = /^\s*/.exec(line.text)[0].replace(/\t/g, "    ").length;
+            if (indent < childIndent) {
+              parent = line;
+              break;
+            }
+          }
+          listItemParents.set(target, parent);
+          return parent;
+        } catch (error) {
+          return null;
+        }
+      },
+      previousIndentedLine(number) {
+        try {
+          const target = Number(number);
+          if (!Number.isInteger(target) || target < 1 || (Number.isFinite(this.lineCount) && target > this.lineCount)) return null;
+          if (previousContentLines.has(target)) return previousContentLines.get(target);
+          const child = this.line(target);
+          if (!child) return null;
+          const childIndent = /^\s*/.exec(child.text)[0].length;
+          let parent = null;
+          for (let current = target - 1; current >= 1; current -= 1) {
+            const line = this.line(current);
+            if (!line || !line.text.trim()) continue;
+            if (/^\s*/.exec(line.text)[0].length < childIndent) {
+              parent = line;
+              break;
+            }
+          }
+          previousContentLines.set(target, parent);
+          return parent;
+        } catch (error) {
+          return null;
+        }
+      },
+      linksForProgressMarks() {
+        try {
+          if (progressLinks) return progressLinks;
+          const source = this.text();
+          progressLinks = Object.freeze(
+            typeof progressMarkLinks === "function" ? progressMarkLinks(source).map((link) => Object.freeze(link)) : [],
+          );
+          return progressLinks;
+        } catch (error) {
+          progressLinks = Object.freeze([]);
+          return progressLinks;
         }
       },
       text() {
@@ -141,7 +263,11 @@ function editorLineAt(doc, position) {
 
 function editorVisibleLineSpans(doc, ranges) {
   try {
-    if (!doc || typeof doc.lineAt !== "function") return [];
+    if (!doc) return [];
+    if (typeof doc.lineAt !== "function") {
+      const count = editorDocumentLineCount(doc) || 0;
+      return count > 0 ? editorLineSpansForNumbers(doc, Array.from({ length: count }, (_, index) => index + 1)) : [];
+    }
     const length = Number.isFinite(doc.length) ? doc.length : 0;
     const spans = [];
     for (const range of Array.isArray(ranges) ? ranges : []) {
@@ -194,6 +320,22 @@ function editorSpanLineNumbers(spans) {
   return numbers;
 }
 
+function editorVisibleRangesSnapshot(ranges) {
+  return Array.isArray(ranges)
+    ? ranges.map((range) => ({ from: range && range.from, to: range && range.to }))
+    : null;
+}
+
+function editorVisibleRangesMatch(snapshot, ranges) {
+  if (!Array.isArray(snapshot) || !Array.isArray(ranges) || snapshot.length !== ranges.length) return false;
+  for (let index = 0; index < snapshot.length; index += 1) {
+    const left = snapshot[index];
+    const right = ranges[index];
+    if (left.from !== (right && right.from) || left.to !== (right && right.to)) return false;
+  }
+  return true;
+}
+
 function editorUpdateFacts(view, updateToken) {
   try {
     const state = view && view.state;
@@ -213,11 +355,23 @@ function editorUpdateFacts(view, updateToken) {
         state,
         document,
         spans: editorVisibleLineSpans(doc, view.visibleRanges),
+        lineNumbers: null,
+        visibleRanges: editorVisibleRangesSnapshot(view.visibleRanges),
         syntaxTreeReady: false,
         syntaxTreeValue: null,
         syntaxPositions: new Map(),
       };
+      context.lineNumbers = Object.freeze(editorSpanLineNumbers(context.spans));
       if (views && editorFactsObject(view)) views.set(view, context);
+    } else {
+      // Viewport ranges can change while CodeMirror keeps the exact same
+      // EditorState object (scroll-only updates). Document facts remain
+      // shared, but the per-update visible rows must follow the live view.
+      if (!editorVisibleRangesMatch(context.visibleRanges, view.visibleRanges)) {
+        context.spans = editorVisibleLineSpans(doc, view.visibleRanges);
+        context.lineNumbers = Object.freeze(editorSpanLineNumbers(context.spans));
+        context.visibleRanges = editorVisibleRangesSnapshot(view.visibleRanges);
+      }
     }
     return context;
   } catch (error) {
@@ -230,9 +384,9 @@ function editorVisibleLineFacts(view, updateToken, requestedLineNumbers) {
     editorFactsCounters.providerEvaluations += 1;
     const context = editorUpdateFacts(view, updateToken);
     if (!context) return null;
-    const lineNumbers = Array.isArray(requestedLineNumbers)
-      ? Array.from(new Set(requestedLineNumbers.filter((value) => Number.isInteger(value) && value > 0))).sort((a, b) => a - b)
-      : editorSpanLineNumbers(context.spans);
+    const lineNumbers = requestedLineNumbers === context.lineNumbers || !Array.isArray(requestedLineNumbers)
+      ? context.lineNumbers
+      : Array.from(new Set(requestedLineNumbers.filter((value) => Number.isInteger(value) && value > 0))).sort((a, b) => a - b);
     const lines = [];
     const byNumber = new Map();
     for (const number of lineNumbers) {
@@ -336,6 +490,116 @@ function editorLineSpansForNumbers(doc, lineNumbers) {
   }
 }
 
+function editorChangedLineSpans(update, includeNeighbors = true) {
+  try {
+    const changes = update && update.changes;
+    const oldDoc = update && update.startState && update.startState.doc;
+    const newDoc = update && update.state && update.state.doc;
+    if (!changes || typeof changes.iterChangedRanges !== "function" || !newDoc) return [];
+    const oldNumbers = new Set();
+    const newNumbers = new Set();
+    const collect = (doc, from, to, target) => {
+      if (!doc) return;
+      if (typeof doc.lineAt !== "function") {
+        const count = editorDocumentLineCount(doc) || 0;
+        for (let number = 1; number <= count; number += 1) target.add(number);
+        return;
+      }
+      const first = editorLineAt(doc, from);
+      const last = editorLineAt(doc, to);
+      if (!first || !last) return;
+      const count = Number.isFinite(doc.lines) ? doc.lines : last.number;
+      const start = Math.max(1, first.number - (includeNeighbors ? 1 : 0));
+      const end = Math.min(count, last.number + (includeNeighbors ? 1 : 0));
+      for (let number = start; number <= end; number += 1) target.add(number);
+    };
+    changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+      collect(oldDoc, fromA, toA, oldNumbers);
+      collect(newDoc, fromB, toB, newNumbers);
+    });
+    const oldSpans = editorLineSpansForNumbers(oldDoc, Array.from(oldNumbers));
+    const mappedOld = editorMapLineSpans(oldSpans, changes, newDoc);
+    const newSpans = editorLineSpansForNumbers(newDoc, Array.from(newNumbers));
+    return editorVisibleLineSpans(newDoc, [...mappedOld, ...newSpans]);
+  } catch (error) {
+    return [];
+  }
+}
+
+function editorLineNumberSet(spans) {
+  return new Set(editorSpanLineNumbers(spans));
+}
+
+// Computes the current-document line rows whose output must be replaced.
+// Previous visible spans belong to this view only; document facts remain
+// shared across views.
+function editorDecorationUpdatePlan(update, previousSpans, options = {}) {
+  try {
+    const view = update && update.view;
+    const doc = view && view.state && view.state.doc;
+    if (!view || !doc) return null;
+    const currentFacts = editorUpdateFacts(view, view.state);
+    const currentSpans = currentFacts ? currentFacts.spans : editorVisibleLineSpans(doc, view.visibleRanges);
+    const mappedPrevious = update.docChanged
+      ? editorMapLineSpans(previousSpans || [], update.changes, doc)
+      : (Array.isArray(previousSpans) ? previousSpans : []);
+    const full = Boolean(options.full || (!previousSpans && currentSpans.length));
+    if (!full && update.docChanged && options.fullOnDocChange) {
+      const replacementSpans = editorVisibleLineSpans(doc, [...currentSpans, ...mappedPrevious]);
+      return Object.freeze({
+        doc,
+        currentSpans,
+        replacementSpans,
+        lineNumbers: currentFacts ? currentFacts.lineNumbers : Object.freeze(editorSpanLineNumbers(currentSpans)),
+        changes: update.changes,
+      });
+    }
+    const currentSet = editorLineNumberSet(currentSpans);
+    const previousSet = editorLineNumberSet(mappedPrevious);
+    const dirty = new Set();
+    const addSet = (set) => { for (const number of set) dirty.add(number); };
+    if (full) {
+      addSet(currentSet);
+      addSet(previousSet);
+    } else {
+      if (update.docChanged) {
+        if (options.fullOnDocChange) {
+          addSet(currentSet);
+          addSet(previousSet);
+        } else {
+          for (const span of editorChangedLineSpans(update, options.includeNeighbors !== false)) {
+            for (let number = span.fromLine; number <= span.toLine; number += 1) dirty.add(number);
+          }
+          if (options.selectionSensitive) addSet(new Set(editorSelectionDirtyLineNumbers(update)));
+        }
+      }
+      if (update.viewportChanged) {
+        for (const number of currentSet) if (!previousSet.has(number)) dirty.add(number);
+        for (const number of previousSet) if (!currentSet.has(number)) dirty.add(number);
+      }
+      if (update.selectionSet && options.selectionSensitive) {
+        const selected = new Set(editorSelectionDirtyLineNumbers(update));
+        for (const number of selected) if (currentSet.has(number) || previousSet.has(number)) dirty.add(number);
+      }
+      if (options.force) {
+        addSet(currentSet);
+        addSet(previousSet);
+      }
+    }
+    const replacementSpans = editorLineSpansForNumbers(doc, Array.from(dirty));
+    const currentLineNumbers = editorSpanLineNumbers(replacementSpans).filter((number) => currentSet.has(number));
+    return Object.freeze({
+      doc,
+      currentSpans,
+      replacementSpans,
+      lineNumbers: Object.freeze(currentLineNumbers),
+      changes: update.docChanged ? update.changes : null,
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
 function editorSelectionDirtyLineNumbers(update) {
   try {
     const result = new Set();
@@ -398,6 +662,10 @@ function editorChangedLineNumbers(update, includeNeighbors = true) {
 
 function editorMapLineSpans(spans, changes, doc) {
   try {
+    if (doc && typeof doc.lineAt !== "function") {
+      const count = editorDocumentLineCount(doc) || 0;
+      return count > 0 ? editorLineSpansForNumbers(doc, Array.from({ length: count }, (_, index) => index + 1)) : [];
+    }
     const mapped = [];
     for (const span of Array.isArray(spans) ? spans : []) {
       let from = span.from;
@@ -446,10 +714,40 @@ function mapAndReplaceEditorDecorations(decorations, changes, replacementSpans, 
   }
 }
 
+function editorMapAndReplaceDecorationSet(decorations, changes, replacementSpans, additions, docLength, replaceAll = false) {
+  try {
+    if (replaceAll) return additions || Decoration.none;
+    const mapped = changes && decorations && typeof decorations.map === "function"
+      ? decorations.map(changes)
+      : decorations;
+    if (!mapped || typeof mapped.between !== "function") return additions || mapped;
+    const spans = Array.isArray(replacementSpans) ? replacementSpans.filter(Boolean) : [];
+    const ranges = [];
+    const intersectsReplacement = (from, to) => spans.some((span) => from <= span.to && to >= span.from);
+    const end = Number.isFinite(docLength) ? docLength : Number.MAX_SAFE_INTEGER;
+    mapped.between(0, end, (from, to, value) => {
+      if (intersectsReplacement(from, to)) return;
+      ranges.push({ from, to, value });
+      editorFactsCounters.unaffectedDecorationReuses += 1;
+    });
+    if (additions && typeof additions.between === "function") {
+      additions.between(0, end, (from, to, value) => ranges.push({ from, to, value }));
+    }
+    ranges.sort((left, right) => left.from - right.from || left.to - right.to);
+    if (!RangeSetBuilder) return additions || mapped;
+    const builder = new RangeSetBuilder();
+    for (const range of ranges) builder.add(range.from, range.to, range.value);
+    return builder.finish();
+  } catch (error) {
+    return additions || decorations;
+  }
+}
+
 function editorFactsTestCountersReset() {
   editorFactsCounters.fullTextMaterializations = 0;
   editorFactsCounters.commonLineScans = 0;
   editorFactsCounters.providerEvaluations = 0;
+  editorFactsCounters.unaffectedDecorationReuses = 0;
 }
 
 function editorFactsTestCountersSnapshot() {

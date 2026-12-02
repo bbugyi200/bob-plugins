@@ -182,6 +182,7 @@ class BobLedgerToolsTaskLinkMarksMixin {
       const MarkPluginClass = class {
         constructor(view) {
           this.view = view;
+          this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
           try {
             plugin.taskLinkMarkViews.add(view);
           } catch (error) {
@@ -202,7 +203,26 @@ class BobLedgerToolsTaskLinkMarksMixin {
           try {
             const reason = plugin.taskLinkMarkRebuildReason(u);
             if (reason) {
-              this.decorations = plugin.buildTaskLinkMarkDecorations(u.view, reason);
+              if (!u.view || !u.view.state || !u.view.state.doc || typeof u.view.state.doc.lineAt !== "function") {
+                this.decorations = plugin.buildTaskLinkMarkDecorations(u.view, reason);
+                return;
+              }
+              const force = reason !== "viewport" && !u.docChanged;
+              const plan = editorDecorationUpdatePlan(u, this.visibleSpans, {
+                selectionSensitive: false,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildTaskLinkMarkDecorations(u.view, reason);
+                this.visibleSpans = editorVisibleLineSpans(u.view.state.doc, u.view.visibleRanges);
+                return;
+              }
+              const additions = plugin.buildTaskLinkMarkDecorations(u.view, reason, plan.lineNumbers);
+              this.decorations = editorMapAndReplaceDecorationSet(
+                this.decorations, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(u.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -359,7 +379,8 @@ class BobLedgerToolsTaskLinkMarksMixin {
       if (known && known.path === path) {
         return known.model;
       }
-      const model = taskLinkMarkLiveDocModel(doc.toString(), path);
+      const facts = editorDocumentFacts(doc);
+      const model = taskLinkMarkLiveDocModel(facts ? facts.text() : doc.toString(), path);
       TASK_LINK_MARK_DOC_MEMO.set(doc, { path, model });
       return model;
     } catch (error) {
@@ -371,7 +392,7 @@ class BobLedgerToolsTaskLinkMarksMixin {
   // `reason` is `taskLinkMarkRebuildReason`'s verdict (or `init`); only
   // `refresh` and `doc` rebuilds may start the swap animation. Never
   // throws.
-  buildTaskLinkMarkDecorations(view, reason) {
+  buildTaskLinkMarkDecorations(view, reason, requestedLineNumbers) {
     try {
       if (!this.taskLinkMarksEnabled) {
         return Decoration.none;
@@ -402,6 +423,7 @@ class BobLedgerToolsTaskLinkMarksMixin {
       if (!doc || typeof doc.toString !== "function") {
         return Decoration.none;
       }
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
       if (!(this.taskLinkMarkTargets instanceof Set)) {
         this.taskLinkMarkTargets = new Set();
       }
@@ -441,19 +463,33 @@ class BobLedgerToolsTaskLinkMarksMixin {
         return entry;
       };
       const builder = new RangeSetBuilder();
-      const ranges = Array.isArray(view.visibleRanges)
-        ? view.visibleRanges.slice().sort((a, b) => a.from - b.from)
-        : [];
-      let lastLine = -1;
-      for (const range of ranges) {
-        if (!range || typeof range.from !== "number" || typeof range.to !== "number") {
-          continue;
+      const visibleLines = [];
+      if (lineFacts && typeof doc.lineAt === "function") {
+        for (const line of lineFacts.lines) visibleLines.push({ index: line.number - 1, text: line.text, from: line.from });
+      } else {
+        const wanted = Array.isArray(requestedLineNumbers) ? new Set(requestedLineNumbers) : null;
+        const ranges = Array.isArray(view.visibleRanges)
+          ? view.visibleRanges.slice().sort((a, b) => a.from - b.from)
+          : [];
+        const seen = new Set();
+        let lastLine = -1;
+        for (const range of ranges) {
+          if (!range || typeof range.from !== "number" || typeof range.to !== "number") continue;
+          const first = Math.max(taskLinkMarkLineIndexAt(model, range.from), lastLine + 1);
+          const last = taskLinkMarkLineIndexAt(model, range.to);
+          for (let index = first; index <= last && index < model.lines.length; index += 1) {
+            lastLine = index;
+            if (wanted && !wanted.has(index + 1)) continue;
+            if (seen.has(index)) continue;
+            seen.add(index);
+            visibleLines.push({ index, text: model.lines[index], from: model.starts[index] });
+          }
         }
-        const first = Math.max(taskLinkMarkLineIndexAt(model, range.from), lastLine + 1);
-        const last = taskLinkMarkLineIndexAt(model, range.to);
-        for (let index = first; index <= last && index < model.lines.length; index += 1) {
-          lastLine = index;
-          const text = model.lines[index];
+      }
+      for (const line of visibleLines) {
+        const index = line.index;
+        try {
+          const text = line.text;
           if (!TASK_LINK_MARK_LINE_PREFILTER.test(text)) {
             continue;
           }
@@ -467,7 +503,7 @@ class BobLedgerToolsTaskLinkMarksMixin {
               if (!entry) {
                 continue;
               }
-              const pos = model.starts[index] + span.at;
+              const pos = line.from + span.at;
               builder.add(
                 pos,
                 pos,
@@ -493,6 +529,8 @@ class BobLedgerToolsTaskLinkMarksMixin {
               continue;
             }
           }
+        } catch (error) {
+          continue;
         }
       }
       return builder.finish();

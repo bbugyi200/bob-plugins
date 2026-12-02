@@ -156,6 +156,7 @@ class BobLedgerToolsFreesMarksMixin {
       const FreesMarksPluginClass = class {
         constructor(view) {
           try {
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
             this.decorations = plugin.buildFreesMarkDecorations(view);
           } catch (error) {
             this.decorations = Decoration.none;
@@ -165,10 +166,36 @@ class BobLedgerToolsFreesMarksMixin {
         update(update) {
           try {
             if (plugin.freesMarkShouldRebuild(update)) {
-              this.decorations = plugin.buildFreesMarkDecorations(
+              const force = !update.docChanged && !update.viewportChanged;
+              const plan = editorDecorationUpdatePlan(update, this.visibleSpans, {
+                selectionSensitive: false,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildFreesMarkDecorations(update.view, {
+                  suppressMotion: Boolean(update.viewportChanged && !update.docChanged),
+                });
+                this.visibleSpans = editorVisibleLineSpans(update.view.state.doc, update.view.visibleRanges);
+                return;
+              }
+              const previous = this.decorations;
+              const additions = plugin.buildFreesMarkDecorations(
                 update.view,
-                { suppressMotion: Boolean(update.viewportChanged && !update.docChanged) },
+                {
+                  suppressMotion: Boolean(update.viewportChanged && !update.docChanged),
+                  requestedLineNumbers: plan.lineNumbers,
+                },
               );
+              this.decorations = editorMapAndReplaceDecorationSet(
+                previous,
+                plan.changes,
+                plan.replacementSpans,
+                additions,
+                plan.doc.length,
+                Boolean(update.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep the last good decoration set.
@@ -323,15 +350,22 @@ class BobLedgerToolsFreesMarksMixin {
       if (!doc || typeof doc.toString !== "function" || typeof doc.line !== "function") {
         return Decoration.none;
       }
+      const facts = editorDocumentFacts(doc);
+      const lineFacts = editorVisibleLineFacts(view, view.state, options && options.requestedLineNumbers);
+      if (!facts || !lineFacts) return Decoration.none;
+      const requestedLines = new Set(lineFacts.lineNumbers);
       const memo = this.freshnessEnsureMemo();
       if (!memo || !Array.isArray(memo.tasks) || memo.tasks.length === 0) {
         return Decoration.none;
       }
       const ranges = view.visibleRanges || [];
-      const entries = freesMarkCandidateLinks(doc.toString(), memo, new Date(), {
+      const entries = freesMarkCandidateLinks(facts.text(), memo, new Date(), {
+        links: facts.linksForProgressMarks(),
+        lines: facts.lines(),
         dailyPath,
         isVisible: (lineNumber, ch) => {
           try {
+            if (!requestedLines.has(lineNumber + 1)) return false;
             const line = doc.line(lineNumber + 1);
             if (!line || typeof line.from !== "number") return false;
             const pos = line.from + ch;

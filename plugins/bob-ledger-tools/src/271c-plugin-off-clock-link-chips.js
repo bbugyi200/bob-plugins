@@ -132,13 +132,32 @@ class BobLedgerToolsOffClockLinkChipsMixin {
       const plugin = this;
       const ChipPluginClass = class {
         constructor(view) {
-          try { this.decorations = plugin.buildOffClockLinkChipDecorations(view); }
+          try {
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
+            this.decorations = plugin.buildOffClockLinkChipDecorations(view);
+          }
           catch (error) { this.decorations = Decoration.none; }
         }
         update(update) {
           try {
             if (plugin.offClockLinkChipsShouldRebuild(update)) {
-              this.decorations = plugin.buildOffClockLinkChipDecorations(update.view);
+              const force = !update.docChanged && !update.viewportChanged;
+              const plan = editorDecorationUpdatePlan(update, this.visibleSpans, {
+                selectionSensitive: false,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildOffClockLinkChipDecorations(update.view);
+                this.visibleSpans = editorVisibleLineSpans(update.view.state.doc, update.view.visibleRanges);
+                return;
+              }
+              const previous = this.decorations;
+              const additions = plugin.buildOffClockLinkChipDecorations(update.view, plan.lineNumbers);
+              this.decorations = editorMapAndReplaceDecorationSet(
+                previous, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(update.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep the last good decoration set.
@@ -175,7 +194,7 @@ class BobLedgerToolsOffClockLinkChipsMixin {
     }
   }
 
-  buildOffClockLinkChipDecorations(view) {
+  buildOffClockLinkChipDecorations(view, requestedLineNumbers) {
     try {
       if (!this.offClockLinkChipsEnabled || !Decoration || !RangeSetBuilder || !OffClockLinkChipWidget || !editorInfoField || !editorLivePreviewField) return Decoration.none;
       if (!view || !view.state || !view.state.field(editorLivePreviewField)) return Decoration.none;
@@ -183,18 +202,32 @@ class BobLedgerToolsOffClockLinkChipsMixin {
       const sourcePath = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
       if (!sourcePath || !PLAN_DAILY_PATH_RE.test(sourcePath)) return Decoration.none;
       const doc = view.state.doc;
-      if (!doc || typeof doc.toString !== "function" || typeof doc.line !== "function") return Decoration.none;
-      const lines = doc.toString().split(/\r?\n/);
-      const links = offClockLinkChipLinks(lines, sourcePath);
-      const ranges = view.visibleRanges || [];
+      if (!doc || typeof doc.line !== "function") return Decoration.none;
+      const facts = editorDocumentFacts(doc);
+      if (!facts) return Decoration.none;
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
+      if (!lineFacts) return Decoration.none;
+      const requestedLines = new Set(lineFacts.lineNumbers);
+      const lines = facts.lines();
+      if (!(this.offClockLinkDocumentCache instanceof WeakMap)) this.offClockLinkDocumentCache = new WeakMap();
+      let paths = this.offClockLinkDocumentCache.get(doc);
+      if (!paths) {
+        paths = new Map();
+        this.offClockLinkDocumentCache.set(doc, paths);
+      }
+      let links = paths.get(sourcePath);
+      if (!links) {
+        links = offClockLinkChipLinks(lines, sourcePath);
+        paths.set(sourcePath, links);
+      }
       const builder = new RangeSetBuilder();
       const memo = new Map();
       for (const link of links) {
         try {
           const line = doc.line(link.line + 1);
           if (!line || typeof line.from !== "number") continue;
+          if (!requestedLines.has(link.line + 1)) continue;
           const pos = line.from + link.ch;
-          if (!ranges.some((range) => range && typeof range.from === "number" && typeof range.to === "number" && pos >= range.from && pos <= range.to)) continue;
           const model = this.offClockLinkChipFactModel(lines, link, sourcePath, memo);
           if (!model) continue;
           const linktext = `${link.pathPart ? link.pathPart : ""}#^${link.blockId}`;

@@ -204,6 +204,7 @@ class BobLedgerToolsKeepMovingMarksMixin {
       const KeepMovingMarksPluginClass = class {
         constructor(view) {
           try {
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
             this.decorations = plugin.buildKeepMovingMarkDecorations(view);
           } catch (error) {
             this.decorations = Decoration.none;
@@ -213,10 +214,31 @@ class BobLedgerToolsKeepMovingMarksMixin {
         update(update) {
           try {
             if (plugin.keepMovingMarkShouldRebuild(update)) {
-              this.decorations = plugin.buildKeepMovingMarkDecorations(
+              const force = !update.docChanged && !update.viewportChanged;
+              const plan = editorDecorationUpdatePlan(update, this.visibleSpans, {
+                selectionSensitive: false,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildKeepMovingMarkDecorations(update.view, {
+                  suppressMotion: Boolean(update.viewportChanged && !update.docChanged),
+                });
+                this.visibleSpans = editorVisibleLineSpans(update.view.state.doc, update.view.visibleRanges);
+                return;
+              }
+              const previous = this.decorations;
+              const additions = plugin.buildKeepMovingMarkDecorations(
                 update.view,
-                { suppressMotion: Boolean(update.viewportChanged && !update.docChanged) },
+                {
+                  suppressMotion: Boolean(update.viewportChanged && !update.docChanged),
+                  requestedLineNumbers: plan.lineNumbers,
+                },
               );
+              this.decorations = editorMapAndReplaceDecorationSet(
+                previous, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(update.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep the last good decoration set.
@@ -485,15 +507,20 @@ class BobLedgerToolsKeepMovingMarksMixin {
       if (!doc || typeof doc.toString !== "function" || typeof doc.line !== "function") {
         return Decoration.none;
       }
+      const facts = editorDocumentFacts(doc);
+      const lineFacts = editorVisibleLineFacts(view, view.state, options && options.requestedLineNumbers);
+      if (!facts || !lineFacts) return Decoration.none;
+      const requestedLines = new Set(lineFacts.lineNumbers);
       const memo = this.freshnessEnsureMemo();
       if (!memo || !Array.isArray(memo.tasks) || memo.tasks.length === 0) {
         return Decoration.none;
       }
-      const content = doc.toString();
-      const rows = content.replace(/\r\n/g, "\n").split("\n");
+      const content = facts.text();
+      const rows = facts.lines();
       const ranges = view.visibleRanges || [];
       const isVisible = (lineNumber, ch) => {
         try {
+          if (!requestedLines.has(lineNumber + 1)) return false;
           const line = doc.line(lineNumber + 1);
           if (!line || typeof line.from !== "number") return false;
           const pos = line.from + ch;
@@ -513,6 +540,7 @@ class BobLedgerToolsKeepMovingMarksMixin {
       // the count itself is evaluated once per project per build, and only
       // visible ranges grow widgets.
       const entries = keepMovingMarkCandidateLinks(content, memo, this.keepMovingMarkTodayString(memo), {
+        links: facts.linksForProgressMarks(),
         ...ctx,
         dailyPath,
         isToday: true,

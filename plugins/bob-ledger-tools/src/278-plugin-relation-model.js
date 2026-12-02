@@ -168,6 +168,7 @@ class BobLedgerToolsRelationModelMixin {
       const RelationPluginClass = class {
         constructor(view) {
           try {
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
             this.decorations = plugin.buildRelationChipDecorations(view);
           } catch (error) {
             this.decorations = Decoration.none;
@@ -177,7 +178,22 @@ class BobLedgerToolsRelationModelMixin {
         update(update) {
           try {
             if (plugin.relationChipShouldRebuild(update)) {
-              this.decorations = plugin.buildRelationChipDecorations(update.view);
+              const force = !update.docChanged && !update.viewportChanged && !update.selectionSet;
+              const plan = editorDecorationUpdatePlan(update, this.visibleSpans, {
+                selectionSensitive: true,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildRelationChipDecorations(update.view);
+                this.visibleSpans = editorVisibleLineSpans(update.view.state.doc, update.view.visibleRanges);
+                return;
+              }
+              const additions = plugin.buildRelationChipDecorations(update.view, plan.lineNumbers);
+              this.decorations = editorMapAndReplaceDecorationSet(
+                this.decorations, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(update.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep the previous decorations if a single refresh fails.
@@ -230,7 +246,7 @@ class BobLedgerToolsRelationModelMixin {
     }
   }
 
-  buildRelationChipDecorations(view) {
+  buildRelationChipDecorations(view, requestedLineNumbers) {
     try {
       if (!this.dependencyChipsEnabled || !Decoration || !RangeSetBuilder || !RelationChipWidget || !editorInfoField || !editorLivePreviewField) {
         return Decoration.none;
@@ -251,43 +267,21 @@ class BobLedgerToolsRelationModelMixin {
       if (!doc || typeof doc.lineAt !== "function") {
         return Decoration.none;
       }
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
+      if (!lineFacts) return Decoration.none;
       const builder = new RangeSetBuilder();
-      const ranges = Array.isArray(view.visibleRanges) ? view.visibleRanges : [];
       const selections = (view.state.selection && view.state.selection.ranges) || [];
-      const docLength = typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      let tree = null;
-      try {
-        tree = syntaxTree && typeof syntaxTree === "function" ? syntaxTree(view.state) : syntaxTree;
-      } catch (error) {
-        tree = null;
-      }
-      for (const range of ranges) {
-        if (!range || typeof range.from !== "number") {
-          continue;
-        }
-        let pos = Math.max(0, range.from);
-        const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
-        let guard = 0;
-        while (pos <= end && guard < 10000) {
-          guard += 1;
-          let line = null;
-          try {
-            line = doc.lineAt(pos);
-          } catch (error) {
-            break;
-          }
-          if (!line || typeof line.text !== "string") {
-            break;
-          }
-          try {
-            // Cheap prefilter before the line parser (Rule 9 wiring).
-            if (line.text.indexOf("🪢") !== -1 || line.text.indexOf("LINKS") !== -1 || line.text.indexOf("LINKED FROM") !== -1 || line.text.indexOf("BACKLINKS") !== -1) {
+      const tree = editorSyntaxTree(view, view.state);
+      for (const line of lineFacts.lines) {
+        try {
+          // Cheap prefilter before the line parser (Rule 9 wiring).
+          if (line.text.indexOf("🪢") !== -1 || line.text.indexOf("LINKS") !== -1 || line.text.indexOf("LINKED FROM") !== -1 || line.text.indexOf("BACKLINKS") !== -1) {
               const parsed = parseTaskRelationLine(line.text);
               if (parsed && (parsed.verdict === "accepted" || parsed.verdict === "empty")) {
                 const number = typeof line.number === "number" ? line.number : null;
                 const owner = number !== null ? relationOwnerTaskLineAtDoc(doc, number) : null;
                 const revealed = selections.some((selection) => selection && selection.from <= line.to && selection.to >= line.from);
-                const inCode = tree ? freshnessMarkPosInCode(tree, line.from) : false;
+                const inCode = tree ? editorPositionExcludedBySyntax(view, view.state, line.from) : false;
                 if (owner && !revealed && !inCode) {
                   const model = this.relationChipModelForLine({ path, text: line.text, owner });
                   if (model && model.chips.length > 0) {
@@ -308,14 +302,9 @@ class BobLedgerToolsRelationModelMixin {
                   }
                 }
               }
-            }
-          } catch (error) {
-            // Ignore a single row and continue through the visible range.
           }
-          if (typeof line.to !== "number" || line.to >= end || line.to < pos) {
-            break;
-          }
-          pos = line.to + 1;
+        } catch (error) {
+          // Ignore one malformed row.
         }
       }
       return builder.finish();
@@ -382,6 +371,15 @@ class BobLedgerToolsRelationModelMixin {
 function relationOwnerTaskLineAtDoc(doc, lineNumber) {
   try {
     if (!doc || typeof doc.line !== "function" || !Number.isInteger(lineNumber)) return null;
+    const shared = editorDocumentFacts(doc);
+    if (shared && typeof shared.listItemParent === "function") {
+      const cachedParent = shared.listItemParent(lineNumber);
+      if (!cachedParent) return null;
+      if (!dependencyChipIsTaskLine(cachedParent.text)) return null;
+      const match = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(cachedParent.text);
+      const blockId = match && RELATION_BLOCK_ID_RE.test(match[1]) ? match[1] : null;
+      return { text: cachedParent.text, blockId, line: cachedParent.number };
+    }
     const child = doc.line(lineNumber);
     const childIndent = /^\s*/.exec(child.text)[0].replace(/\t/g, "    ").length;
     for (let current = lineNumber - 1; current >= 1; current -= 1) {

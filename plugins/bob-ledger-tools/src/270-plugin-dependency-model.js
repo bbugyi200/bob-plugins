@@ -183,6 +183,7 @@ class BobLedgerToolsDependencyModelMixin {
       const ChipPluginClass = class {
         constructor(view) {
           try {
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
             this.decorations = plugin.buildDependencyChipDecorations(view);
           } catch (error) {
             try {
@@ -196,7 +197,22 @@ class BobLedgerToolsDependencyModelMixin {
         update(u) {
           try {
             if (plugin.dependencyChipShouldRebuild(u)) {
-              this.decorations = plugin.buildDependencyChipDecorations(u.view);
+              const force = !u.docChanged && !u.viewportChanged && !u.selectionSet;
+              const plan = editorDecorationUpdatePlan(u, this.visibleSpans, {
+                selectionSensitive: true,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildDependencyChipDecorations(u.view);
+                this.visibleSpans = editorVisibleLineSpans(u.view.state.doc, u.view.visibleRanges);
+                return;
+              }
+              const additions = plugin.buildDependencyChipDecorations(u.view, plan.lineNumbers);
+              this.decorations = editorMapAndReplaceDecorationSet(
+                this.decorations, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(u.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -295,7 +311,7 @@ class BobLedgerToolsDependencyModelMixin {
     }
   }
 
-  buildDependencyChipDecorations(view) {
+  buildDependencyChipDecorations(view, requestedLineNumbers) {
     try {
       if (!this.dependencyChipsEnabled) {
         return Decoration.none;
@@ -325,29 +341,18 @@ class BobLedgerToolsDependencyModelMixin {
       if (!filePath) {
         return Decoration.none;
       }
-      const ranges = (view && view.visibleRanges) || [];
+      const doc = view.state.doc;
+      if (!doc || typeof doc.lineAt !== "function") return Decoration.none;
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
+      if (!lineFacts) return Decoration.none;
       let selectionRanges = [];
       try {
         selectionRanges = (view.state.selection && view.state.selection.ranges) || [];
       } catch (error) {
         selectionRanges = [];
       }
-      let tree = null;
-      try {
-        if (syntaxTree && typeof syntaxTree === "function" && view.state) {
-          tree = syntaxTree(view.state);
-        } else if (syntaxTree && typeof syntaxTree.resolveInner === "function") {
-          tree = syntaxTree;
-        }
-      } catch (error) {
-        tree = null;
-      }
+      const tree = editorSyntaxTree(view, view.state);
       const builder = new RangeSetBuilder();
-      const doc = view.state.doc;
-      if (!doc || typeof doc.lineAt !== "function") {
-        return builder.finish();
-      }
-      const docLength = typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
       // Depends-On ownership (DP19/DP20/DP30) walks ancestors with line
       // lookups, touching only visible ranges (contract §7.4) instead of
       // copying every document line. When line access is unavailable the
@@ -363,26 +368,9 @@ class BobLedgerToolsDependencyModelMixin {
         }
       };
       const interactive = Boolean(this.dependencyNavApi());
-      for (const range of ranges) {
+      for (const line of lineFacts.lines) {
         try {
-          if (!range || typeof range.from !== "number") {
-            continue;
-          }
-          let pos = Math.max(0, range.from);
-          const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            let line = null;
-            try {
-              line = doc.lineAt(pos);
-            } catch (error) {
-              break;
-            }
-            if (!line || typeof line.text !== "string") {
-              break;
-            }
-            try {
+            if (typeof line.text === "string") {
               if (line.text.indexOf("DEPENDS ON") !== -1 || line.text.indexOf("DEPENDENCIES") !== -1) {
                 const parsed = parseDependencyLine(line.text);
                 if (parsed && (parsed.verdict === "accept" || parsed.verdict === "empty")) {
@@ -414,9 +402,7 @@ class BobLedgerToolsDependencyModelMixin {
                   if (!revealed) {
                     let inCode = false;
                     try {
-                      if (tree) {
-                        inCode = freshnessMarkPosInCode(tree, line.from);
-                      }
+                      if (tree) inCode = editorPositionExcludedBySyntax(view, view.state, line.from);
                     } catch (error) {
                       inCode = false;
                     }
@@ -434,19 +420,9 @@ class BobLedgerToolsDependencyModelMixin {
                   }
                 }
               }
-            } catch (error) {
-              // One bad line never breaks the build.
             }
-            if (typeof line.to !== "number" || line.to >= end) {
-              break;
-            }
-            if (line.to < pos) {
-              break;
-            }
-            pos = line.to + 1;
-          }
         } catch (error) {
-          continue;
+          // One bad line never breaks the build.
         }
       }
       return builder.finish();

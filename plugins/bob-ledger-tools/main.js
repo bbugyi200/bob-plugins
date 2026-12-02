@@ -357,47 +357,83 @@ const LEGACY_STOPWATCH_DURATION_GLOBAL_RE =
 // selection, and syntax-tree state is scoped to one view update.
 const editorDocumentFactsCache = new WeakMap();
 const editorUpdateFactsCache = new WeakMap();
+const editorLineTokenFacts = new WeakMap();
+const editorEmptyTokenFacts = Object.freeze([]);
 const editorFactsCounters = {
   fullTextMaterializations: 0,
   commonLineScans: 0,
   providerEvaluations: 0,
+  unaffectedDecorationReuses: 0,
 };
 
 function editorFactsObject(value) {
   return Boolean(value && (typeof value === "object" || typeof value === "function"));
 }
 
+function editorDocumentLineCount(doc) {
+  try {
+    if (Number.isFinite(doc && doc.lines)) return doc.lines;
+  } catch (error) {
+    // Lightweight test documents may expose a guarded line-count accessor.
+  }
+  try {
+    if (doc && typeof doc.toString === "function" && doc.toString !== Object.prototype.toString) {
+      return String(doc.toString()).split("\n").length;
+    }
+  } catch (error) {
+    // Unknown document shape.
+  }
+  return null;
+}
+
+function editorLineTokens(fact, kind) {
+  const data = editorLineTokenFacts.get(fact);
+  if (!data) return editorEmptyTokenFacts;
+  if (data[kind]) return data[kind];
+  const { text } = data;
+  if (kind === "inlineFieldMarkers") {
+    const markers = [];
+    let markerAt = text.indexOf("::");
+    while (markerAt !== -1) {
+      markers.push(markerAt);
+      markerAt = text.indexOf("::", markerAt + 2);
+    }
+    data[kind] = markers.length ? Object.freeze(markers) : editorEmptyTokenFacts;
+    return data[kind];
+  }
+  if (kind === "taskCheckboxes" || kind === "wikiLinks") {
+    const tokens = [];
+    const pattern = kind === "taskCheckboxes" ? /\[[ xX?*-]\]/g : /\[\[[^\]\n]+\]\]/g;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      tokens.push(Object.freeze({ from: match.index, to: match.index + match[0].length }));
+    }
+    data[kind] = tokens.length ? Object.freeze(tokens) : editorEmptyTokenFacts;
+    return data[kind];
+  }
+  return editorEmptyTokenFacts;
+}
+
+const editorLineFactsPrototype = Object.freeze({
+  get taskCheckboxes() { return editorLineTokens(this, "taskCheckboxes"); },
+  get wikiLinks() { return editorLineTokens(this, "wikiLinks"); },
+  get inlineFieldMarkers() { return editorLineTokens(this, "inlineFieldMarkers"); },
+});
+
 function editorLineSourceFact(line, number) {
   const text = line && typeof line.text === "string" ? line.text : "";
   const from = line && Number.isFinite(line.from) ? line.from : 0;
   const to = line && Number.isFinite(line.to) ? line.to : from + text.length;
-  const taskCheckboxes = [];
-  const checkboxPattern = /\[[ xX?*-]\]/g;
-  let match;
-  while ((match = checkboxPattern.exec(text)) !== null) {
-    taskCheckboxes.push(Object.freeze({ from: match.index, to: match.index + match[0].length }));
-  }
-  const wikiLinks = [];
-  const wikiPattern = /\[\[[^\]\n]+\]\]/g;
-  while ((match = wikiPattern.exec(text)) !== null) {
-    wikiLinks.push(Object.freeze({ from: match.index, to: match.index + match[0].length }));
-  }
-  const inlineFieldMarkers = [];
-  let markerAt = text.indexOf("::");
-  while (markerAt !== -1) {
-    inlineFieldMarkers.push(markerAt);
-    markerAt = text.indexOf("::", markerAt + 2);
-  }
   editorFactsCounters.commonLineScans += 1;
-  return Object.freeze({
+  const fact = Object.assign(Object.create(editorLineFactsPrototype), {
     number,
     from,
     to,
     text,
-    taskCheckboxes: Object.freeze(taskCheckboxes),
-    wikiLinks: Object.freeze(wikiLinks),
-    inlineFieldMarkers: Object.freeze(inlineFieldMarkers),
+    hasText: Boolean(line && typeof line.text === "string"),
   });
+  editorLineTokenFacts.set(fact, { text, taskCheckboxes: null, wikiLinks: null, inlineFieldMarkers: null });
+  return Object.freeze(fact);
 }
 
 function editorDocumentFacts(doc) {
@@ -406,11 +442,15 @@ function editorDocumentFacts(doc) {
     let facts = editorDocumentFactsCache.get(doc);
     if (facts) return facts;
     const lines = new Map();
+    let lineList = null;
+    const listItemParents = new Map();
+    const previousContentLines = new Map();
+    let progressLinks = null;
     let textMaterialized = false;
     let text = null;
     facts = Object.freeze({
       doc,
-      lineCount: Number.isFinite(doc.lines) ? doc.lines : null,
+      lineCount: editorDocumentLineCount(doc),
       line(number) {
         try {
           const index = Number(number);
@@ -450,6 +490,88 @@ function editorDocumentFacts(doc) {
           return lineFact;
         } catch (error) {
           return null;
+        }
+      },
+      lines() {
+        try {
+          if (lineList) return lineList;
+          const count = this.lineCount;
+          if (!Number.isInteger(count) || count < 0) return Object.freeze([]);
+          const result = [];
+          let fallbackLines = null;
+          for (let number = 1; number <= count; number += 1) {
+            const line = this.line(number);
+            if (line && line.hasText) {
+              result.push(line.text);
+            } else {
+              if (!fallbackLines) fallbackLines = this.text().split("\n");
+              result.push(fallbackLines[number - 1] || "");
+            }
+          }
+          lineList = Object.freeze(result);
+          return lineList;
+        } catch (error) {
+          return Object.freeze([]);
+        }
+      },
+      listItemParent(number) {
+        try {
+          const target = Number(number);
+          if (!Number.isInteger(target) || target < 1 || (Number.isFinite(this.lineCount) && target > this.lineCount)) return null;
+          if (listItemParents.has(target)) return listItemParents.get(target);
+          const child = this.line(target);
+          if (!child) return null;
+          const childIndent = /^\s*/.exec(child.text)[0].replace(/\t/g, "    ").length;
+          let parent = null;
+          for (let current = target - 1; current >= 1; current -= 1) {
+            const line = this.line(current);
+            if (!line || !/^\s*(?:[-*+]|\d+[.)])\s+/.test(line.text)) continue;
+            const indent = /^\s*/.exec(line.text)[0].replace(/\t/g, "    ").length;
+            if (indent < childIndent) {
+              parent = line;
+              break;
+            }
+          }
+          listItemParents.set(target, parent);
+          return parent;
+        } catch (error) {
+          return null;
+        }
+      },
+      previousIndentedLine(number) {
+        try {
+          const target = Number(number);
+          if (!Number.isInteger(target) || target < 1 || (Number.isFinite(this.lineCount) && target > this.lineCount)) return null;
+          if (previousContentLines.has(target)) return previousContentLines.get(target);
+          const child = this.line(target);
+          if (!child) return null;
+          const childIndent = /^\s*/.exec(child.text)[0].length;
+          let parent = null;
+          for (let current = target - 1; current >= 1; current -= 1) {
+            const line = this.line(current);
+            if (!line || !line.text.trim()) continue;
+            if (/^\s*/.exec(line.text)[0].length < childIndent) {
+              parent = line;
+              break;
+            }
+          }
+          previousContentLines.set(target, parent);
+          return parent;
+        } catch (error) {
+          return null;
+        }
+      },
+      linksForProgressMarks() {
+        try {
+          if (progressLinks) return progressLinks;
+          const source = this.text();
+          progressLinks = Object.freeze(
+            typeof progressMarkLinks === "function" ? progressMarkLinks(source).map((link) => Object.freeze(link)) : [],
+          );
+          return progressLinks;
+        } catch (error) {
+          progressLinks = Object.freeze([]);
+          return progressLinks;
         }
       },
       text() {
@@ -495,7 +617,11 @@ function editorLineAt(doc, position) {
 
 function editorVisibleLineSpans(doc, ranges) {
   try {
-    if (!doc || typeof doc.lineAt !== "function") return [];
+    if (!doc) return [];
+    if (typeof doc.lineAt !== "function") {
+      const count = editorDocumentLineCount(doc) || 0;
+      return count > 0 ? editorLineSpansForNumbers(doc, Array.from({ length: count }, (_, index) => index + 1)) : [];
+    }
     const length = Number.isFinite(doc.length) ? doc.length : 0;
     const spans = [];
     for (const range of Array.isArray(ranges) ? ranges : []) {
@@ -548,6 +674,22 @@ function editorSpanLineNumbers(spans) {
   return numbers;
 }
 
+function editorVisibleRangesSnapshot(ranges) {
+  return Array.isArray(ranges)
+    ? ranges.map((range) => ({ from: range && range.from, to: range && range.to }))
+    : null;
+}
+
+function editorVisibleRangesMatch(snapshot, ranges) {
+  if (!Array.isArray(snapshot) || !Array.isArray(ranges) || snapshot.length !== ranges.length) return false;
+  for (let index = 0; index < snapshot.length; index += 1) {
+    const left = snapshot[index];
+    const right = ranges[index];
+    if (left.from !== (right && right.from) || left.to !== (right && right.to)) return false;
+  }
+  return true;
+}
+
 function editorUpdateFacts(view, updateToken) {
   try {
     const state = view && view.state;
@@ -567,11 +709,23 @@ function editorUpdateFacts(view, updateToken) {
         state,
         document,
         spans: editorVisibleLineSpans(doc, view.visibleRanges),
+        lineNumbers: null,
+        visibleRanges: editorVisibleRangesSnapshot(view.visibleRanges),
         syntaxTreeReady: false,
         syntaxTreeValue: null,
         syntaxPositions: new Map(),
       };
+      context.lineNumbers = Object.freeze(editorSpanLineNumbers(context.spans));
       if (views && editorFactsObject(view)) views.set(view, context);
+    } else {
+      // Viewport ranges can change while CodeMirror keeps the exact same
+      // EditorState object (scroll-only updates). Document facts remain
+      // shared, but the per-update visible rows must follow the live view.
+      if (!editorVisibleRangesMatch(context.visibleRanges, view.visibleRanges)) {
+        context.spans = editorVisibleLineSpans(doc, view.visibleRanges);
+        context.lineNumbers = Object.freeze(editorSpanLineNumbers(context.spans));
+        context.visibleRanges = editorVisibleRangesSnapshot(view.visibleRanges);
+      }
     }
     return context;
   } catch (error) {
@@ -584,9 +738,9 @@ function editorVisibleLineFacts(view, updateToken, requestedLineNumbers) {
     editorFactsCounters.providerEvaluations += 1;
     const context = editorUpdateFacts(view, updateToken);
     if (!context) return null;
-    const lineNumbers = Array.isArray(requestedLineNumbers)
-      ? Array.from(new Set(requestedLineNumbers.filter((value) => Number.isInteger(value) && value > 0))).sort((a, b) => a - b)
-      : editorSpanLineNumbers(context.spans);
+    const lineNumbers = requestedLineNumbers === context.lineNumbers || !Array.isArray(requestedLineNumbers)
+      ? context.lineNumbers
+      : Array.from(new Set(requestedLineNumbers.filter((value) => Number.isInteger(value) && value > 0))).sort((a, b) => a - b);
     const lines = [];
     const byNumber = new Map();
     for (const number of lineNumbers) {
@@ -690,6 +844,116 @@ function editorLineSpansForNumbers(doc, lineNumbers) {
   }
 }
 
+function editorChangedLineSpans(update, includeNeighbors = true) {
+  try {
+    const changes = update && update.changes;
+    const oldDoc = update && update.startState && update.startState.doc;
+    const newDoc = update && update.state && update.state.doc;
+    if (!changes || typeof changes.iterChangedRanges !== "function" || !newDoc) return [];
+    const oldNumbers = new Set();
+    const newNumbers = new Set();
+    const collect = (doc, from, to, target) => {
+      if (!doc) return;
+      if (typeof doc.lineAt !== "function") {
+        const count = editorDocumentLineCount(doc) || 0;
+        for (let number = 1; number <= count; number += 1) target.add(number);
+        return;
+      }
+      const first = editorLineAt(doc, from);
+      const last = editorLineAt(doc, to);
+      if (!first || !last) return;
+      const count = Number.isFinite(doc.lines) ? doc.lines : last.number;
+      const start = Math.max(1, first.number - (includeNeighbors ? 1 : 0));
+      const end = Math.min(count, last.number + (includeNeighbors ? 1 : 0));
+      for (let number = start; number <= end; number += 1) target.add(number);
+    };
+    changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+      collect(oldDoc, fromA, toA, oldNumbers);
+      collect(newDoc, fromB, toB, newNumbers);
+    });
+    const oldSpans = editorLineSpansForNumbers(oldDoc, Array.from(oldNumbers));
+    const mappedOld = editorMapLineSpans(oldSpans, changes, newDoc);
+    const newSpans = editorLineSpansForNumbers(newDoc, Array.from(newNumbers));
+    return editorVisibleLineSpans(newDoc, [...mappedOld, ...newSpans]);
+  } catch (error) {
+    return [];
+  }
+}
+
+function editorLineNumberSet(spans) {
+  return new Set(editorSpanLineNumbers(spans));
+}
+
+// Computes the current-document line rows whose output must be replaced.
+// Previous visible spans belong to this view only; document facts remain
+// shared across views.
+function editorDecorationUpdatePlan(update, previousSpans, options = {}) {
+  try {
+    const view = update && update.view;
+    const doc = view && view.state && view.state.doc;
+    if (!view || !doc) return null;
+    const currentFacts = editorUpdateFacts(view, view.state);
+    const currentSpans = currentFacts ? currentFacts.spans : editorVisibleLineSpans(doc, view.visibleRanges);
+    const mappedPrevious = update.docChanged
+      ? editorMapLineSpans(previousSpans || [], update.changes, doc)
+      : (Array.isArray(previousSpans) ? previousSpans : []);
+    const full = Boolean(options.full || (!previousSpans && currentSpans.length));
+    if (!full && update.docChanged && options.fullOnDocChange) {
+      const replacementSpans = editorVisibleLineSpans(doc, [...currentSpans, ...mappedPrevious]);
+      return Object.freeze({
+        doc,
+        currentSpans,
+        replacementSpans,
+        lineNumbers: currentFacts ? currentFacts.lineNumbers : Object.freeze(editorSpanLineNumbers(currentSpans)),
+        changes: update.changes,
+      });
+    }
+    const currentSet = editorLineNumberSet(currentSpans);
+    const previousSet = editorLineNumberSet(mappedPrevious);
+    const dirty = new Set();
+    const addSet = (set) => { for (const number of set) dirty.add(number); };
+    if (full) {
+      addSet(currentSet);
+      addSet(previousSet);
+    } else {
+      if (update.docChanged) {
+        if (options.fullOnDocChange) {
+          addSet(currentSet);
+          addSet(previousSet);
+        } else {
+          for (const span of editorChangedLineSpans(update, options.includeNeighbors !== false)) {
+            for (let number = span.fromLine; number <= span.toLine; number += 1) dirty.add(number);
+          }
+          if (options.selectionSensitive) addSet(new Set(editorSelectionDirtyLineNumbers(update)));
+        }
+      }
+      if (update.viewportChanged) {
+        for (const number of currentSet) if (!previousSet.has(number)) dirty.add(number);
+        for (const number of previousSet) if (!currentSet.has(number)) dirty.add(number);
+      }
+      if (update.selectionSet && options.selectionSensitive) {
+        const selected = new Set(editorSelectionDirtyLineNumbers(update));
+        for (const number of selected) if (currentSet.has(number) || previousSet.has(number)) dirty.add(number);
+      }
+      if (options.force) {
+        addSet(currentSet);
+        addSet(previousSet);
+      }
+    }
+    const replacementSpans = editorLineSpansForNumbers(doc, Array.from(dirty));
+    const currentLineNumbers = editorSpanLineNumbers(replacementSpans).filter((number) => currentSet.has(number));
+    return Object.freeze({
+      doc,
+      currentSpans,
+      replacementSpans,
+      lineNumbers: Object.freeze(currentLineNumbers),
+      changes: update.docChanged ? update.changes : null,
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
 function editorSelectionDirtyLineNumbers(update) {
   try {
     const result = new Set();
@@ -752,6 +1016,10 @@ function editorChangedLineNumbers(update, includeNeighbors = true) {
 
 function editorMapLineSpans(spans, changes, doc) {
   try {
+    if (doc && typeof doc.lineAt !== "function") {
+      const count = editorDocumentLineCount(doc) || 0;
+      return count > 0 ? editorLineSpansForNumbers(doc, Array.from({ length: count }, (_, index) => index + 1)) : [];
+    }
     const mapped = [];
     for (const span of Array.isArray(spans) ? spans : []) {
       let from = span.from;
@@ -800,10 +1068,40 @@ function mapAndReplaceEditorDecorations(decorations, changes, replacementSpans, 
   }
 }
 
+function editorMapAndReplaceDecorationSet(decorations, changes, replacementSpans, additions, docLength, replaceAll = false) {
+  try {
+    if (replaceAll) return additions || Decoration.none;
+    const mapped = changes && decorations && typeof decorations.map === "function"
+      ? decorations.map(changes)
+      : decorations;
+    if (!mapped || typeof mapped.between !== "function") return additions || mapped;
+    const spans = Array.isArray(replacementSpans) ? replacementSpans.filter(Boolean) : [];
+    const ranges = [];
+    const intersectsReplacement = (from, to) => spans.some((span) => from <= span.to && to >= span.from);
+    const end = Number.isFinite(docLength) ? docLength : Number.MAX_SAFE_INTEGER;
+    mapped.between(0, end, (from, to, value) => {
+      if (intersectsReplacement(from, to)) return;
+      ranges.push({ from, to, value });
+      editorFactsCounters.unaffectedDecorationReuses += 1;
+    });
+    if (additions && typeof additions.between === "function") {
+      additions.between(0, end, (from, to, value) => ranges.push({ from, to, value }));
+    }
+    ranges.sort((left, right) => left.from - right.from || left.to - right.to);
+    if (!RangeSetBuilder) return additions || mapped;
+    const builder = new RangeSetBuilder();
+    for (const range of ranges) builder.add(range.from, range.to, range.value);
+    return builder.finish();
+  } catch (error) {
+    return additions || decorations;
+  }
+}
+
 function editorFactsTestCountersReset() {
   editorFactsCounters.fullTextMaterializations = 0;
   editorFactsCounters.commonLineScans = 0;
   editorFactsCounters.providerEvaluations = 0;
+  editorFactsCounters.unaffectedDecorationReuses = 0;
 }
 
 function editorFactsTestCountersSnapshot() {
@@ -1082,16 +1380,8 @@ function dailyContextDocState(doc) {
     if (cached) return cached;
     let lines = null;
     const facts = typeof editorDocumentFacts === "function" ? editorDocumentFacts(doc) : null;
-    if (facts && Number.isInteger(facts.lineCount) && facts.lineCount !== null && typeof doc.line === "function") {
-      lines = [];
-      for (let number = 1; number <= facts.lineCount; number += 1) {
-        try {
-          const line = facts.line(number);
-          lines.push(line && typeof line.text === "string" ? line.text : "");
-        } catch (error) {
-          lines.push("");
-        }
-      }
+    if (facts && Number.isInteger(facts.lineCount) && facts.lineCount !== null && typeof facts.lines === "function") {
+      lines = Array.from(facts.lines());
     } else if (
       typeof doc.toString === "function" &&
       doc.toString !== Object.prototype.toString
@@ -27586,6 +27876,13 @@ function dependencyChipLineOwnedByTaskAtDoc(doc, lineNumber) {
     if (!dependencyChipHasMarker(candidate)) {
       return false;
     }
+    const shared = editorDocumentFacts(doc);
+    if (shared && typeof shared.previousIndentedLine === "function") {
+      const cachedParent = shared.previousIndentedLine(lineNumber);
+      if (!cachedParent) return false;
+      if (!dependencyChipHasMarker(cachedParent.text)) return false;
+      return dependencyChipIsTaskLine(cachedParent.text);
+    }
     const candidateWidth = dependencyChipIndentWidth(candidate);
     let parent = -1;
     let parentText = "";
@@ -29280,12 +29577,16 @@ function freesMarkCandidateLinks(lines, memo, today, options) {
       options && typeof options.dailyPath === "string"
         ? options.dailyPath
         : null;
-    const links = progressMarkLinks(content);
+    const links = options && Array.isArray(options.links)
+      ? options.links
+      : progressMarkLinks(content);
     if (links.length === 0) {
       return [];
     }
     const index = unblockedGlyphIndex(memo.tasks);
-    const rows = content.replace(/\r\n/g, "\n").split("\n");
+    const rows = options && Array.isArray(options.lines)
+      ? options.lines
+      : content.replace(/\r\n/g, "\n").split("\n");
     // These caches live for one build only. They collapse repeated ledger
     // targets and aliases to one owner count without surviving a Tasks memo
     // replacement or freshness generation.
@@ -30480,7 +30781,9 @@ function keepMovingMarkCandidateLinks(content, memo, today, options = {}) {
     ctx.today = String(today || memo.dateText || "");
     ctx.dailyPath = options.dailyPath || ctx.dailyPath || "";
     ctx.dayText = String(content || "");
-    const links = typeof progressMarkLinks === "function" ? progressMarkLinks(content) : [];
+    const links = Array.isArray(options.links)
+      ? options.links
+      : (typeof progressMarkLinks === "function" ? progressMarkLinks(content) : []);
     if (!links.length) return [];
     const index = typeof unblockedGlyphIndex === "function" ? unblockedGlyphIndex(memo.tasks) : null;
     const resolutionCache = new Map();
@@ -32916,6 +33219,7 @@ class BobLedgerToolsBlockMarksEditorMixin {
       const MarkPluginClass = class {
         constructor(view) {
           this.view = view;
+          this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
           this.onMouseOver = (event) => plugin.handleBlockMarkMouseOver(view, event);
           try {
             if (view && view.dom && typeof view.dom.addEventListener === "function") {
@@ -32945,7 +33249,22 @@ class BobLedgerToolsBlockMarksEditorMixin {
         update(update) {
           try {
             if (plugin.blockMarkShouldRebuild(update)) {
-              this.decorations = plugin.buildBlockMarkDecorations(update.view);
+              const force = !update.docChanged && !update.viewportChanged;
+              const plan = editorDecorationUpdatePlan(update, this.visibleSpans, {
+                selectionSensitive: false,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildBlockMarkDecorations(update.view);
+                this.visibleSpans = editorVisibleLineSpans(update.view.state.doc, update.view.visibleRanges);
+              } else {
+                const additions = plugin.buildBlockMarkDecorations(update.view, plan.lineNumbers);
+                this.decorations = editorMapAndReplaceDecorationSet(
+                  this.decorations, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(update.docChanged),
+                );
+                this.visibleSpans = plan.currentSpans;
+              }
               plugin.refreshBlockMarkTooltipsForView(update.view);
               plugin.scheduleBlockMarkTooltipMeasure(update.view);
             }
@@ -33049,7 +33368,7 @@ class BobLedgerToolsBlockMarksEditorMixin {
     }
   }
 
-  buildBlockMarkDecorations(view) {
+  buildBlockMarkDecorations(view, requestedLineNumbers) {
     try {
       if (!this.blockMarksEnabled || !view || !view.state || !Decoration ||
           typeof Decoration.line !== "function" || !RangeSetBuilder ||
@@ -33065,41 +33384,20 @@ class BobLedgerToolsBlockMarksEditorMixin {
       const path = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
       if (!live || !path) return Decoration.none;
 
-      let tree = null;
-      try {
-        if (typeof syntaxTree === "function") tree = syntaxTree(view.state);
-        else if (syntaxTree && typeof syntaxTree.resolveInner === "function") tree = syntaxTree;
-      } catch (error) {
-        tree = null;
-      }
+      const tree = editorSyntaxTree(view, view.state);
       const doc = view.state.doc;
       if (!doc || typeof doc.lineAt !== "function") return Decoration.none;
-      const docLength = typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
+      if (!lineFacts) return Decoration.none;
       const marks = new Map();
-      for (const range of view.visibleRanges || []) {
+      for (const line of lineFacts.lines) {
         try {
-          if (!range || typeof range.from !== "number") continue;
-          let pos = Math.max(0, range.from);
-          const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            let line = null;
-            try {
-              line = doc.lineAt(pos);
-            } catch (error) {
-              break;
-            }
-            if (!line || typeof line.text !== "string") break;
-            if (!marks.has(line.from)) {
+          if (typeof line.text === "string" && !marks.has(line.from)) {
               const model = this.blockMarkModelForEditorLine(path, line, tree);
               if (model) marks.set(line.from, model);
-            }
-            if (line.to >= end || line.to < pos) break;
-            pos = line.to + 1;
           }
         } catch (error) {
-          continue;
+          // Ignore a single source line.
         }
       }
 
@@ -164937,6 +165235,7 @@ class BobLedgerToolsDependencyModelMixin {
       const ChipPluginClass = class {
         constructor(view) {
           try {
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
             this.decorations = plugin.buildDependencyChipDecorations(view);
           } catch (error) {
             try {
@@ -164950,7 +165249,22 @@ class BobLedgerToolsDependencyModelMixin {
         update(u) {
           try {
             if (plugin.dependencyChipShouldRebuild(u)) {
-              this.decorations = plugin.buildDependencyChipDecorations(u.view);
+              const force = !u.docChanged && !u.viewportChanged && !u.selectionSet;
+              const plan = editorDecorationUpdatePlan(u, this.visibleSpans, {
+                selectionSensitive: true,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildDependencyChipDecorations(u.view);
+                this.visibleSpans = editorVisibleLineSpans(u.view.state.doc, u.view.visibleRanges);
+                return;
+              }
+              const additions = plugin.buildDependencyChipDecorations(u.view, plan.lineNumbers);
+              this.decorations = editorMapAndReplaceDecorationSet(
+                this.decorations, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(u.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -165049,7 +165363,7 @@ class BobLedgerToolsDependencyModelMixin {
     }
   }
 
-  buildDependencyChipDecorations(view) {
+  buildDependencyChipDecorations(view, requestedLineNumbers) {
     try {
       if (!this.dependencyChipsEnabled) {
         return Decoration.none;
@@ -165079,29 +165393,18 @@ class BobLedgerToolsDependencyModelMixin {
       if (!filePath) {
         return Decoration.none;
       }
-      const ranges = (view && view.visibleRanges) || [];
+      const doc = view.state.doc;
+      if (!doc || typeof doc.lineAt !== "function") return Decoration.none;
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
+      if (!lineFacts) return Decoration.none;
       let selectionRanges = [];
       try {
         selectionRanges = (view.state.selection && view.state.selection.ranges) || [];
       } catch (error) {
         selectionRanges = [];
       }
-      let tree = null;
-      try {
-        if (syntaxTree && typeof syntaxTree === "function" && view.state) {
-          tree = syntaxTree(view.state);
-        } else if (syntaxTree && typeof syntaxTree.resolveInner === "function") {
-          tree = syntaxTree;
-        }
-      } catch (error) {
-        tree = null;
-      }
+      const tree = editorSyntaxTree(view, view.state);
       const builder = new RangeSetBuilder();
-      const doc = view.state.doc;
-      if (!doc || typeof doc.lineAt !== "function") {
-        return builder.finish();
-      }
-      const docLength = typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
       // Depends-On ownership (DP19/DP20/DP30) walks ancestors with line
       // lookups, touching only visible ranges (contract §7.4) instead of
       // copying every document line. When line access is unavailable the
@@ -165117,26 +165420,9 @@ class BobLedgerToolsDependencyModelMixin {
         }
       };
       const interactive = Boolean(this.dependencyNavApi());
-      for (const range of ranges) {
+      for (const line of lineFacts.lines) {
         try {
-          if (!range || typeof range.from !== "number") {
-            continue;
-          }
-          let pos = Math.max(0, range.from);
-          const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            let line = null;
-            try {
-              line = doc.lineAt(pos);
-            } catch (error) {
-              break;
-            }
-            if (!line || typeof line.text !== "string") {
-              break;
-            }
-            try {
+            if (typeof line.text === "string") {
               if (line.text.indexOf("DEPENDS ON") !== -1 || line.text.indexOf("DEPENDENCIES") !== -1) {
                 const parsed = parseDependencyLine(line.text);
                 if (parsed && (parsed.verdict === "accept" || parsed.verdict === "empty")) {
@@ -165168,9 +165454,7 @@ class BobLedgerToolsDependencyModelMixin {
                   if (!revealed) {
                     let inCode = false;
                     try {
-                      if (tree) {
-                        inCode = freshnessMarkPosInCode(tree, line.from);
-                      }
+                      if (tree) inCode = editorPositionExcludedBySyntax(view, view.state, line.from);
                     } catch (error) {
                       inCode = false;
                     }
@@ -165188,19 +165472,9 @@ class BobLedgerToolsDependencyModelMixin {
                   }
                 }
               }
-            } catch (error) {
-              // One bad line never breaks the build.
             }
-            if (typeof line.to !== "number" || line.to >= end) {
-              break;
-            }
-            if (line.to < pos) {
-              break;
-            }
-            pos = line.to + 1;
-          }
         } catch (error) {
-          continue;
+          // One bad line never breaks the build.
         }
       }
       return builder.finish();
@@ -165353,6 +165627,7 @@ class BobLedgerToolsBlocksModelMixin {
       const BlocksPluginClass = class {
         constructor(view) {
           try {
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
             this.decorations = plugin.buildBlocksChipDecorations(view);
           } catch (error) {
             this.decorations = Decoration.none;
@@ -165362,7 +165637,22 @@ class BobLedgerToolsBlocksModelMixin {
         update(update) {
           try {
             if (plugin.blocksChipShouldRebuild(update)) {
-              this.decorations = plugin.buildBlocksChipDecorations(update.view);
+              const force = !update.docChanged && !update.viewportChanged && !update.selectionSet;
+              const plan = editorDecorationUpdatePlan(update, this.visibleSpans, {
+                selectionSensitive: true,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildBlocksChipDecorations(update.view);
+                this.visibleSpans = editorVisibleLineSpans(update.view.state.doc, update.view.visibleRanges);
+                return;
+              }
+              const additions = plugin.buildBlocksChipDecorations(update.view, plan.lineNumbers);
+              this.decorations = editorMapAndReplaceDecorationSet(
+                this.decorations, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(update.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep the previous decorations if a single refresh fails.
@@ -165419,7 +165709,7 @@ class BobLedgerToolsBlocksModelMixin {
     }
   }
 
-  buildBlocksChipDecorations(view) {
+  buildBlocksChipDecorations(view, requestedLineNumbers) {
     try {
       if (!this.dependencyChipsEnabled || !Decoration || !RangeSetBuilder || !BlocksChipWidget || !editorInfoField || !editorLivePreviewField) {
         return Decoration.none;
@@ -165437,43 +165727,21 @@ class BobLedgerToolsBlocksModelMixin {
       if (!doc || typeof doc.lineAt !== "function") {
         return Decoration.none;
       }
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
+      if (!lineFacts) return Decoration.none;
       const builder = new RangeSetBuilder();
-      const ranges = Array.isArray(view.visibleRanges) ? view.visibleRanges : [];
       const selections = view.state.selection && view.state.selection.ranges || [];
-      const docLength = typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      let tree = null;
-      try {
-        tree = syntaxTree && typeof syntaxTree === "function" ? syntaxTree(view.state) : syntaxTree;
-      } catch (error) {
-        tree = null;
-      }
-      for (const range of ranges) {
-        if (!range || typeof range.from !== "number") {
-          continue;
-        }
-        let pos = Math.max(0, range.from);
-        const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
-        let guard = 0;
-        while (pos <= end && guard < 10000) {
-          guard += 1;
-          let line = null;
-          try {
-            line = doc.lineAt(pos);
-          } catch (error) {
-            break;
-          }
-          if (!line || typeof line.text !== "string") {
-            break;
-          }
-          try {
-            if (line.text.indexOf("BLOCKS") !== -1 || line.text.indexOf("BLOCKING") !== -1 || line.text.indexOf("MOVED") !== -1) {
+      const tree = editorSyntaxTree(view, view.state);
+      for (const line of lineFacts.lines) {
+        try {
+          if (line.text.indexOf("BLOCKS") !== -1 || line.text.indexOf("BLOCKING") !== -1 || line.text.indexOf("MOVED") !== -1) {
               const parsed = parseBlocksLine(line.text);
               const moved = parseMovedLine(line.text, { isDirectChild: true });
               if ((parsed && (parsed.verdict === "accept" || parsed.verdict === "empty")) || moved.verdict === "accepted") {
                 const number = typeof line.number === "number" ? line.number : null;
                 const owned = number !== null && dependencyChipLineOwnedByTaskAtDoc(doc, number);
                 const revealed = selections.some((selection) => selection && selection.from <= line.to && selection.to >= line.from);
-                const inCode = tree ? freshnessMarkPosInCode(tree, line.from) : false;
+                const inCode = tree ? editorPositionExcludedBySyntax(view, view.state, line.from) : false;
                 if (owned && !revealed && !inCode) {
                   const ownerLine = blocksOwnerTaskLineAtDoc(doc, number);
                   const id = blocksMarkdownBlockId(ownerLine && ownerLine.text);
@@ -165490,14 +165758,9 @@ class BobLedgerToolsBlocksModelMixin {
                   }
                 }
               }
-            }
-          } catch (error) {
-            // Ignore a single row and continue through the visible range.
           }
-          if (typeof line.to !== "number" || line.to >= end || line.to < pos) {
-            break;
-          }
-          pos = line.to + 1;
+        } catch (error) {
+          // Ignore a single row and continue through visible facts.
         }
       }
       return builder.finish();
@@ -165521,6 +165784,11 @@ function blocksOwnerTaskLineAtDoc(doc, lineNumber) {
   try {
     if (!doc || typeof doc.line !== "function" || !Number.isInteger(lineNumber)) {
       return null;
+    }
+    const shared = editorDocumentFacts(doc);
+    if (shared && typeof shared.listItemParent === "function") {
+      const cachedParent = shared.listItemParent(lineNumber);
+      return cachedParent && /#task(?![A-Za-z0-9_/-])/.test(cachedParent.text) ? cachedParent : null;
     }
     const child = doc.line(lineNumber);
     const childIndent = /^\s*/.exec(child.text)[0].replace(/\t/g, "    ").length;
@@ -165820,6 +166088,7 @@ class BobLedgerToolsBlockMarkFoldsMixin {
       const FoldPluginClass = class {
         constructor(view) {
           try {
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
             this.decorations = plugin.buildBlockMarkFoldDecorations(view);
           } catch (error) {
             this.decorations = Decoration.none;
@@ -165829,7 +166098,22 @@ class BobLedgerToolsBlockMarkFoldsMixin {
         update(update) {
           try {
             if (plugin.blockMarkFoldShouldRebuild(update)) {
-              this.decorations = plugin.buildBlockMarkFoldDecorations(update.view);
+              const force = !update.docChanged && !update.viewportChanged && !update.selectionSet;
+              const plan = editorDecorationUpdatePlan(update, this.visibleSpans, {
+                selectionSensitive: true,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildBlockMarkFoldDecorations(update.view);
+                this.visibleSpans = editorVisibleLineSpans(update.view.state.doc, update.view.visibleRanges);
+              } else {
+                const additions = plugin.buildBlockMarkFoldDecorations(update.view, plan.lineNumbers);
+                this.decorations = editorMapAndReplaceDecorationSet(
+                  this.decorations, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(update.docChanged),
+                );
+                this.visibleSpans = plan.currentSpans;
+              }
             }
           } catch (error) {
             // Keep the previous valid decorations on a failed rebuild.
@@ -165860,7 +166144,7 @@ class BobLedgerToolsBlockMarkFoldsMixin {
     }
   }
 
-  buildBlockMarkFoldDecorations(view) {
+  buildBlockMarkFoldDecorations(view, requestedLineNumbers) {
     try {
       if (
         this.blockMarksEnabled === false ||
@@ -165889,19 +166173,11 @@ class BobLedgerToolsBlockMarkFoldsMixin {
           : "";
       if (!live || !path) return Decoration.none;
 
-      let tree = null;
-      try {
-        if (typeof syntaxTree === "function") tree = syntaxTree(view.state);
-        else if (syntaxTree && typeof syntaxTree.resolveInner === "function") {
-          tree = syntaxTree;
-        }
-      } catch (error) {
-        tree = null;
-      }
+      const tree = editorSyntaxTree(view, view.state);
       const doc = view.state.doc;
       if (!doc || typeof doc.lineAt !== "function") return Decoration.none;
-      const docLength =
-        typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
+      if (!lineFacts) return Decoration.none;
       let selectionRanges = [];
       try {
         selectionRanges =
@@ -165910,25 +166186,9 @@ class BobLedgerToolsBlockMarkFoldsMixin {
         selectionRanges = [];
       }
       const builder = new RangeSetBuilder();
-      for (const range of view.visibleRanges || []) {
+      for (const line of lineFacts.lines) {
         try {
-          if (!range || typeof range.from !== "number") continue;
-          let pos = Math.max(0, range.from);
-          const end = Math.min(
-            typeof range.to === "number" ? range.to : docLength,
-            docLength,
-          );
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            let line = null;
-            try {
-              line = doc.lineAt(pos);
-            } catch (error) {
-              break;
-            }
-            if (!line || typeof line.text !== "string") break;
-            try {
+          if (typeof line.text === "string") {
               const model =
                 typeof this.blockMarkModelForEditorLine === "function"
                   ? this.blockMarkModelForEditorLine(path, line, tree)
@@ -165960,9 +166220,7 @@ class BobLedgerToolsBlockMarkFoldsMixin {
                   if (!revealed) {
                     let inCode = false;
                     try {
-                      if (tree && typeof freshnessMarkPosInCode === "function") {
-                        inCode = freshnessMarkPosInCode(tree, absFrom);
-                      }
+                      if (tree) inCode = editorPositionExcludedBySyntax(view, view.state, absFrom);
                     } catch (error) {
                       inCode = false;
                     }
@@ -165981,15 +166239,9 @@ class BobLedgerToolsBlockMarkFoldsMixin {
                   }
                 }
               }
-            } catch (error) {
-              // One bad line never breaks the build.
-            }
-            if (typeof line.to !== "number" || line.to >= end) break;
-            if (line.to < pos) break;
-            pos = line.to + 1;
           }
         } catch (error) {
-          continue;
+          // One bad line never breaks the build.
         }
       }
       return builder.finish();
@@ -167087,6 +167339,7 @@ class BobLedgerToolsFreesMarksMixin {
       const FreesMarksPluginClass = class {
         constructor(view) {
           try {
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
             this.decorations = plugin.buildFreesMarkDecorations(view);
           } catch (error) {
             this.decorations = Decoration.none;
@@ -167096,10 +167349,36 @@ class BobLedgerToolsFreesMarksMixin {
         update(update) {
           try {
             if (plugin.freesMarkShouldRebuild(update)) {
-              this.decorations = plugin.buildFreesMarkDecorations(
+              const force = !update.docChanged && !update.viewportChanged;
+              const plan = editorDecorationUpdatePlan(update, this.visibleSpans, {
+                selectionSensitive: false,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildFreesMarkDecorations(update.view, {
+                  suppressMotion: Boolean(update.viewportChanged && !update.docChanged),
+                });
+                this.visibleSpans = editorVisibleLineSpans(update.view.state.doc, update.view.visibleRanges);
+                return;
+              }
+              const previous = this.decorations;
+              const additions = plugin.buildFreesMarkDecorations(
                 update.view,
-                { suppressMotion: Boolean(update.viewportChanged && !update.docChanged) },
+                {
+                  suppressMotion: Boolean(update.viewportChanged && !update.docChanged),
+                  requestedLineNumbers: plan.lineNumbers,
+                },
               );
+              this.decorations = editorMapAndReplaceDecorationSet(
+                previous,
+                plan.changes,
+                plan.replacementSpans,
+                additions,
+                plan.doc.length,
+                Boolean(update.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep the last good decoration set.
@@ -167254,15 +167533,22 @@ class BobLedgerToolsFreesMarksMixin {
       if (!doc || typeof doc.toString !== "function" || typeof doc.line !== "function") {
         return Decoration.none;
       }
+      const facts = editorDocumentFacts(doc);
+      const lineFacts = editorVisibleLineFacts(view, view.state, options && options.requestedLineNumbers);
+      if (!facts || !lineFacts) return Decoration.none;
+      const requestedLines = new Set(lineFacts.lineNumbers);
       const memo = this.freshnessEnsureMemo();
       if (!memo || !Array.isArray(memo.tasks) || memo.tasks.length === 0) {
         return Decoration.none;
       }
       const ranges = view.visibleRanges || [];
-      const entries = freesMarkCandidateLinks(doc.toString(), memo, new Date(), {
+      const entries = freesMarkCandidateLinks(facts.text(), memo, new Date(), {
+        links: facts.linksForProgressMarks(),
+        lines: facts.lines(),
         dailyPath,
         isVisible: (lineNumber, ch) => {
           try {
+            if (!requestedLines.has(lineNumber + 1)) return false;
             const line = doc.line(lineNumber + 1);
             if (!line || typeof line.from !== "number") return false;
             const pos = line.from + ch;
@@ -168015,13 +168301,32 @@ class BobLedgerToolsOffClockLinkChipsMixin {
       const plugin = this;
       const ChipPluginClass = class {
         constructor(view) {
-          try { this.decorations = plugin.buildOffClockLinkChipDecorations(view); }
+          try {
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
+            this.decorations = plugin.buildOffClockLinkChipDecorations(view);
+          }
           catch (error) { this.decorations = Decoration.none; }
         }
         update(update) {
           try {
             if (plugin.offClockLinkChipsShouldRebuild(update)) {
-              this.decorations = plugin.buildOffClockLinkChipDecorations(update.view);
+              const force = !update.docChanged && !update.viewportChanged;
+              const plan = editorDecorationUpdatePlan(update, this.visibleSpans, {
+                selectionSensitive: false,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildOffClockLinkChipDecorations(update.view);
+                this.visibleSpans = editorVisibleLineSpans(update.view.state.doc, update.view.visibleRanges);
+                return;
+              }
+              const previous = this.decorations;
+              const additions = plugin.buildOffClockLinkChipDecorations(update.view, plan.lineNumbers);
+              this.decorations = editorMapAndReplaceDecorationSet(
+                previous, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(update.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep the last good decoration set.
@@ -168058,7 +168363,7 @@ class BobLedgerToolsOffClockLinkChipsMixin {
     }
   }
 
-  buildOffClockLinkChipDecorations(view) {
+  buildOffClockLinkChipDecorations(view, requestedLineNumbers) {
     try {
       if (!this.offClockLinkChipsEnabled || !Decoration || !RangeSetBuilder || !OffClockLinkChipWidget || !editorInfoField || !editorLivePreviewField) return Decoration.none;
       if (!view || !view.state || !view.state.field(editorLivePreviewField)) return Decoration.none;
@@ -168066,18 +168371,32 @@ class BobLedgerToolsOffClockLinkChipsMixin {
       const sourcePath = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
       if (!sourcePath || !PLAN_DAILY_PATH_RE.test(sourcePath)) return Decoration.none;
       const doc = view.state.doc;
-      if (!doc || typeof doc.toString !== "function" || typeof doc.line !== "function") return Decoration.none;
-      const lines = doc.toString().split(/\r?\n/);
-      const links = offClockLinkChipLinks(lines, sourcePath);
-      const ranges = view.visibleRanges || [];
+      if (!doc || typeof doc.line !== "function") return Decoration.none;
+      const facts = editorDocumentFacts(doc);
+      if (!facts) return Decoration.none;
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
+      if (!lineFacts) return Decoration.none;
+      const requestedLines = new Set(lineFacts.lineNumbers);
+      const lines = facts.lines();
+      if (!(this.offClockLinkDocumentCache instanceof WeakMap)) this.offClockLinkDocumentCache = new WeakMap();
+      let paths = this.offClockLinkDocumentCache.get(doc);
+      if (!paths) {
+        paths = new Map();
+        this.offClockLinkDocumentCache.set(doc, paths);
+      }
+      let links = paths.get(sourcePath);
+      if (!links) {
+        links = offClockLinkChipLinks(lines, sourcePath);
+        paths.set(sourcePath, links);
+      }
       const builder = new RangeSetBuilder();
       const memo = new Map();
       for (const link of links) {
         try {
           const line = doc.line(link.line + 1);
           if (!line || typeof line.from !== "number") continue;
+          if (!requestedLines.has(link.line + 1)) continue;
           const pos = line.from + link.ch;
-          if (!ranges.some((range) => range && typeof range.from === "number" && typeof range.to === "number" && pos >= range.from && pos <= range.to)) continue;
           const model = this.offClockLinkChipFactModel(lines, link, sourcePath, memo);
           if (!model) continue;
           const linktext = `${link.pathPart ? link.pathPart : ""}#^${link.blockId}`;
@@ -169970,6 +170289,7 @@ class BobLedgerToolsKeepMovingMarksMixin {
       const KeepMovingMarksPluginClass = class {
         constructor(view) {
           try {
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
             this.decorations = plugin.buildKeepMovingMarkDecorations(view);
           } catch (error) {
             this.decorations = Decoration.none;
@@ -169979,10 +170299,31 @@ class BobLedgerToolsKeepMovingMarksMixin {
         update(update) {
           try {
             if (plugin.keepMovingMarkShouldRebuild(update)) {
-              this.decorations = plugin.buildKeepMovingMarkDecorations(
+              const force = !update.docChanged && !update.viewportChanged;
+              const plan = editorDecorationUpdatePlan(update, this.visibleSpans, {
+                selectionSensitive: false,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildKeepMovingMarkDecorations(update.view, {
+                  suppressMotion: Boolean(update.viewportChanged && !update.docChanged),
+                });
+                this.visibleSpans = editorVisibleLineSpans(update.view.state.doc, update.view.visibleRanges);
+                return;
+              }
+              const previous = this.decorations;
+              const additions = plugin.buildKeepMovingMarkDecorations(
                 update.view,
-                { suppressMotion: Boolean(update.viewportChanged && !update.docChanged) },
+                {
+                  suppressMotion: Boolean(update.viewportChanged && !update.docChanged),
+                  requestedLineNumbers: plan.lineNumbers,
+                },
               );
+              this.decorations = editorMapAndReplaceDecorationSet(
+                previous, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(update.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep the last good decoration set.
@@ -170251,15 +170592,20 @@ class BobLedgerToolsKeepMovingMarksMixin {
       if (!doc || typeof doc.toString !== "function" || typeof doc.line !== "function") {
         return Decoration.none;
       }
+      const facts = editorDocumentFacts(doc);
+      const lineFacts = editorVisibleLineFacts(view, view.state, options && options.requestedLineNumbers);
+      if (!facts || !lineFacts) return Decoration.none;
+      const requestedLines = new Set(lineFacts.lineNumbers);
       const memo = this.freshnessEnsureMemo();
       if (!memo || !Array.isArray(memo.tasks) || memo.tasks.length === 0) {
         return Decoration.none;
       }
-      const content = doc.toString();
-      const rows = content.replace(/\r\n/g, "\n").split("\n");
+      const content = facts.text();
+      const rows = facts.lines();
       const ranges = view.visibleRanges || [];
       const isVisible = (lineNumber, ch) => {
         try {
+          if (!requestedLines.has(lineNumber + 1)) return false;
           const line = doc.line(lineNumber + 1);
           if (!line || typeof line.from !== "number") return false;
           const pos = line.from + ch;
@@ -170279,6 +170625,7 @@ class BobLedgerToolsKeepMovingMarksMixin {
       // the count itself is evaluated once per project per build, and only
       // visible ranges grow widgets.
       const entries = keepMovingMarkCandidateLinks(content, memo, this.keepMovingMarkTodayString(memo), {
+        links: facts.linksForProgressMarks(),
         ...ctx,
         dailyPath,
         isToday: true,
@@ -187705,6 +188052,7 @@ class BobLedgerToolsRelationModelMixin {
       const RelationPluginClass = class {
         constructor(view) {
           try {
+            this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
             this.decorations = plugin.buildRelationChipDecorations(view);
           } catch (error) {
             this.decorations = Decoration.none;
@@ -187714,7 +188062,22 @@ class BobLedgerToolsRelationModelMixin {
         update(update) {
           try {
             if (plugin.relationChipShouldRebuild(update)) {
-              this.decorations = plugin.buildRelationChipDecorations(update.view);
+              const force = !update.docChanged && !update.viewportChanged && !update.selectionSet;
+              const plan = editorDecorationUpdatePlan(update, this.visibleSpans, {
+                selectionSensitive: true,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildRelationChipDecorations(update.view);
+                this.visibleSpans = editorVisibleLineSpans(update.view.state.doc, update.view.visibleRanges);
+                return;
+              }
+              const additions = plugin.buildRelationChipDecorations(update.view, plan.lineNumbers);
+              this.decorations = editorMapAndReplaceDecorationSet(
+                this.decorations, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(update.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep the previous decorations if a single refresh fails.
@@ -187767,7 +188130,7 @@ class BobLedgerToolsRelationModelMixin {
     }
   }
 
-  buildRelationChipDecorations(view) {
+  buildRelationChipDecorations(view, requestedLineNumbers) {
     try {
       if (!this.dependencyChipsEnabled || !Decoration || !RangeSetBuilder || !RelationChipWidget || !editorInfoField || !editorLivePreviewField) {
         return Decoration.none;
@@ -187788,43 +188151,21 @@ class BobLedgerToolsRelationModelMixin {
       if (!doc || typeof doc.lineAt !== "function") {
         return Decoration.none;
       }
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
+      if (!lineFacts) return Decoration.none;
       const builder = new RangeSetBuilder();
-      const ranges = Array.isArray(view.visibleRanges) ? view.visibleRanges : [];
       const selections = (view.state.selection && view.state.selection.ranges) || [];
-      const docLength = typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      let tree = null;
-      try {
-        tree = syntaxTree && typeof syntaxTree === "function" ? syntaxTree(view.state) : syntaxTree;
-      } catch (error) {
-        tree = null;
-      }
-      for (const range of ranges) {
-        if (!range || typeof range.from !== "number") {
-          continue;
-        }
-        let pos = Math.max(0, range.from);
-        const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
-        let guard = 0;
-        while (pos <= end && guard < 10000) {
-          guard += 1;
-          let line = null;
-          try {
-            line = doc.lineAt(pos);
-          } catch (error) {
-            break;
-          }
-          if (!line || typeof line.text !== "string") {
-            break;
-          }
-          try {
-            // Cheap prefilter before the line parser (Rule 9 wiring).
-            if (line.text.indexOf("🪢") !== -1 || line.text.indexOf("LINKS") !== -1 || line.text.indexOf("LINKED FROM") !== -1 || line.text.indexOf("BACKLINKS") !== -1) {
+      const tree = editorSyntaxTree(view, view.state);
+      for (const line of lineFacts.lines) {
+        try {
+          // Cheap prefilter before the line parser (Rule 9 wiring).
+          if (line.text.indexOf("🪢") !== -1 || line.text.indexOf("LINKS") !== -1 || line.text.indexOf("LINKED FROM") !== -1 || line.text.indexOf("BACKLINKS") !== -1) {
               const parsed = parseTaskRelationLine(line.text);
               if (parsed && (parsed.verdict === "accepted" || parsed.verdict === "empty")) {
                 const number = typeof line.number === "number" ? line.number : null;
                 const owner = number !== null ? relationOwnerTaskLineAtDoc(doc, number) : null;
                 const revealed = selections.some((selection) => selection && selection.from <= line.to && selection.to >= line.from);
-                const inCode = tree ? freshnessMarkPosInCode(tree, line.from) : false;
+                const inCode = tree ? editorPositionExcludedBySyntax(view, view.state, line.from) : false;
                 if (owner && !revealed && !inCode) {
                   const model = this.relationChipModelForLine({ path, text: line.text, owner });
                   if (model && model.chips.length > 0) {
@@ -187845,14 +188186,9 @@ class BobLedgerToolsRelationModelMixin {
                   }
                 }
               }
-            }
-          } catch (error) {
-            // Ignore a single row and continue through the visible range.
           }
-          if (typeof line.to !== "number" || line.to >= end || line.to < pos) {
-            break;
-          }
-          pos = line.to + 1;
+        } catch (error) {
+          // Ignore one malformed row.
         }
       }
       return builder.finish();
@@ -187919,6 +188255,15 @@ class BobLedgerToolsRelationModelMixin {
 function relationOwnerTaskLineAtDoc(doc, lineNumber) {
   try {
     if (!doc || typeof doc.line !== "function" || !Number.isInteger(lineNumber)) return null;
+    const shared = editorDocumentFacts(doc);
+    if (shared && typeof shared.listItemParent === "function") {
+      const cachedParent = shared.listItemParent(lineNumber);
+      if (!cachedParent) return null;
+      if (!dependencyChipIsTaskLine(cachedParent.text)) return null;
+      const match = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(cachedParent.text);
+      const blockId = match && RELATION_BLOCK_ID_RE.test(match[1]) ? match[1] : null;
+      return { text: cachedParent.text, blockId, line: cachedParent.number };
+    }
     const child = doc.line(lineNumber);
     const childIndent = /^\s*/.exec(child.text)[0].replace(/\t/g, "    ").length;
     for (let current = lineNumber - 1; current >= 1; current -= 1) {
@@ -190790,6 +191135,7 @@ class BobLedgerToolsTaskLinkMarksMixin {
       const MarkPluginClass = class {
         constructor(view) {
           this.view = view;
+          this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
           try {
             plugin.taskLinkMarkViews.add(view);
           } catch (error) {
@@ -190810,7 +191156,26 @@ class BobLedgerToolsTaskLinkMarksMixin {
           try {
             const reason = plugin.taskLinkMarkRebuildReason(u);
             if (reason) {
-              this.decorations = plugin.buildTaskLinkMarkDecorations(u.view, reason);
+              if (!u.view || !u.view.state || !u.view.state.doc || typeof u.view.state.doc.lineAt !== "function") {
+                this.decorations = plugin.buildTaskLinkMarkDecorations(u.view, reason);
+                return;
+              }
+              const force = reason !== "viewport" && !u.docChanged;
+              const plan = editorDecorationUpdatePlan(u, this.visibleSpans, {
+                selectionSensitive: false,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildTaskLinkMarkDecorations(u.view, reason);
+                this.visibleSpans = editorVisibleLineSpans(u.view.state.doc, u.view.visibleRanges);
+                return;
+              }
+              const additions = plugin.buildTaskLinkMarkDecorations(u.view, reason, plan.lineNumbers);
+              this.decorations = editorMapAndReplaceDecorationSet(
+                this.decorations, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(u.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -190967,7 +191332,8 @@ class BobLedgerToolsTaskLinkMarksMixin {
       if (known && known.path === path) {
         return known.model;
       }
-      const model = taskLinkMarkLiveDocModel(doc.toString(), path);
+      const facts = editorDocumentFacts(doc);
+      const model = taskLinkMarkLiveDocModel(facts ? facts.text() : doc.toString(), path);
       TASK_LINK_MARK_DOC_MEMO.set(doc, { path, model });
       return model;
     } catch (error) {
@@ -190979,7 +191345,7 @@ class BobLedgerToolsTaskLinkMarksMixin {
   // `reason` is `taskLinkMarkRebuildReason`'s verdict (or `init`); only
   // `refresh` and `doc` rebuilds may start the swap animation. Never
   // throws.
-  buildTaskLinkMarkDecorations(view, reason) {
+  buildTaskLinkMarkDecorations(view, reason, requestedLineNumbers) {
     try {
       if (!this.taskLinkMarksEnabled) {
         return Decoration.none;
@@ -191010,6 +191376,7 @@ class BobLedgerToolsTaskLinkMarksMixin {
       if (!doc || typeof doc.toString !== "function") {
         return Decoration.none;
       }
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
       if (!(this.taskLinkMarkTargets instanceof Set)) {
         this.taskLinkMarkTargets = new Set();
       }
@@ -191049,19 +191416,33 @@ class BobLedgerToolsTaskLinkMarksMixin {
         return entry;
       };
       const builder = new RangeSetBuilder();
-      const ranges = Array.isArray(view.visibleRanges)
-        ? view.visibleRanges.slice().sort((a, b) => a.from - b.from)
-        : [];
-      let lastLine = -1;
-      for (const range of ranges) {
-        if (!range || typeof range.from !== "number" || typeof range.to !== "number") {
-          continue;
+      const visibleLines = [];
+      if (lineFacts && typeof doc.lineAt === "function") {
+        for (const line of lineFacts.lines) visibleLines.push({ index: line.number - 1, text: line.text, from: line.from });
+      } else {
+        const wanted = Array.isArray(requestedLineNumbers) ? new Set(requestedLineNumbers) : null;
+        const ranges = Array.isArray(view.visibleRanges)
+          ? view.visibleRanges.slice().sort((a, b) => a.from - b.from)
+          : [];
+        const seen = new Set();
+        let lastLine = -1;
+        for (const range of ranges) {
+          if (!range || typeof range.from !== "number" || typeof range.to !== "number") continue;
+          const first = Math.max(taskLinkMarkLineIndexAt(model, range.from), lastLine + 1);
+          const last = taskLinkMarkLineIndexAt(model, range.to);
+          for (let index = first; index <= last && index < model.lines.length; index += 1) {
+            lastLine = index;
+            if (wanted && !wanted.has(index + 1)) continue;
+            if (seen.has(index)) continue;
+            seen.add(index);
+            visibleLines.push({ index, text: model.lines[index], from: model.starts[index] });
+          }
         }
-        const first = Math.max(taskLinkMarkLineIndexAt(model, range.from), lastLine + 1);
-        const last = taskLinkMarkLineIndexAt(model, range.to);
-        for (let index = first; index <= last && index < model.lines.length; index += 1) {
-          lastLine = index;
-          const text = model.lines[index];
+      }
+      for (const line of visibleLines) {
+        const index = line.index;
+        try {
+          const text = line.text;
           if (!TASK_LINK_MARK_LINE_PREFILTER.test(text)) {
             continue;
           }
@@ -191075,7 +191456,7 @@ class BobLedgerToolsTaskLinkMarksMixin {
               if (!entry) {
                 continue;
               }
-              const pos = model.starts[index] + span.at;
+              const pos = line.from + span.at;
               builder.add(
                 pos,
                 pos,
@@ -191101,6 +191482,8 @@ class BobLedgerToolsTaskLinkMarksMixin {
               continue;
             }
           }
+        } catch (error) {
+          continue;
         }
       }
       return builder.finish();
@@ -196965,7 +197348,7 @@ class BobLedgerToolsEventLinkTimesMixin {
           this.eventLinkTimeViews = null;
         }
       }
-      this.eventLinkTimeScanCache = null;
+      this.eventLinkTimeScanCache = new WeakMap();
       this.eventLinkTimesTimer = null;
       this.applyMarkGateClass("bob-event-link-times", this.eventLinkTimesEnabled);
       this.registerMarkGatePopoutSync("bob-event-link-times", () => this.eventLinkTimesEnabled);
@@ -197040,6 +197423,7 @@ class BobLedgerToolsEventLinkTimesMixin {
       const PillPluginClass = class {
         constructor(view) {
           this.view = view;
+          this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
           try {
             if (plugin.eventLinkTimeViews instanceof Set) plugin.eventLinkTimeViews.add(view);
           } catch (error) {
@@ -197060,7 +197444,24 @@ class BobLedgerToolsEventLinkTimesMixin {
           try {
             const reason = plugin.eventLinkTimeRebuildReason(u);
             if (reason) {
-              this.decorations = plugin.buildEventLinkTimeDecorations(u.view, reason);
+              if (reason === "refresh") plugin.eventLinkTimeScanCache = new WeakMap();
+              const force = reason !== "viewport" && !u.docChanged;
+              const plan = editorDecorationUpdatePlan(u, this.visibleSpans, {
+                selectionSensitive: false,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildEventLinkTimeDecorations(u.view);
+                this.visibleSpans = editorVisibleLineSpans(u.view.state.doc, u.view.visibleRanges);
+                return;
+              }
+              const previous = this.decorations;
+              const additions = plugin.buildEventLinkTimeDecorations(u.view, plan.lineNumbers);
+              this.decorations = editorMapAndReplaceDecorationSet(
+                previous, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(u.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -197161,16 +197562,15 @@ class BobLedgerToolsEventLinkTimesMixin {
     try {
       const doc = view && view.state && view.state.doc ? view.state.doc : null;
       const sourcePath = typeof path === "string" ? path : "";
-      const cache = this.eventLinkTimeScanCache;
-      if (
-        cache &&
-        cache.doc === doc &&
-        cache.path === sourcePath &&
-        cache.isToday === isToday &&
-        cache.nowMinutes === nowMinutes
-      ) {
-        return cache;
+      if (!doc) return { doc: null, path: "", rows: [], byId: new Map(), starts: [], links: null };
+      if (!(this.eventLinkTimeScanCache instanceof WeakMap)) this.eventLinkTimeScanCache = new WeakMap();
+      let paths = this.eventLinkTimeScanCache.get(doc);
+      if (!paths) {
+        paths = new Map();
+        this.eventLinkTimeScanCache.set(doc, paths);
       }
+      const cache = paths.get(sourcePath);
+      if (cache) return cache;
       const rows = eventRunEventRows(Array.isArray(lines) ? lines : []);
       const byId = new Map();
       for (const row of rows) {
@@ -197188,11 +197588,11 @@ class BobLedgerToolsEventLinkTimesMixin {
         starts.push(offset);
         offset += String(line).length + 1;
       }
-      const entry = { doc, path: sourcePath, isToday, nowMinutes, rows, byId, starts };
-      this.eventLinkTimeScanCache = entry;
+      const entry = { doc, path: sourcePath, rows, byId, starts, links: null };
+      paths.set(sourcePath, entry);
       return entry;
     } catch (error) {
-      return { doc: null, path: "", isToday: false, nowMinutes: NaN, rows: [], byId: new Map(), starts: [] };
+      return { doc: null, path: "", rows: [], byId: new Map(), starts: [], links: null };
     }
   }
 
@@ -197241,7 +197641,7 @@ class BobLedgerToolsEventLinkTimesMixin {
   // Builds the pill widgets over the visible ranges of one editor. The
   // link pill needs both toggles: its own, and calendar Event painting
   // whose look it reuses. Never throws.
-  buildEventLinkTimeDecorations(view) {
+  buildEventLinkTimeDecorations(view, requestedLineNumbers) {
     try {
       if (!this.eventLinkTimesEnabled || !this.calendarEventsPaintEnabled) return Decoration.none;
       if (!Decoration || !RangeSetBuilder || !EventLinkTimeWidget || !editorInfoField || !editorLivePreviewField) {
@@ -197270,8 +197670,13 @@ class BobLedgerToolsEventLinkTimesMixin {
         return Decoration.none;
       }
       const doc = view.state.doc;
-      if (!doc || typeof doc.toString !== "function") return Decoration.none;
-      const lines = doc.toString().replace(/\r\n/g, "\n").split("\n");
+      if (!doc) return Decoration.none;
+      const facts = editorDocumentFacts(doc);
+      if (!facts) return Decoration.none;
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
+      if (!lineFacts) return Decoration.none;
+      const requestedLines = new Set(lineFacts.lineNumbers);
+      const lines = facts.lines();
       let today = false;
       try {
         today = isTodayDailyFile(this.app, { path: filePath });
@@ -197301,6 +197706,7 @@ class BobLedgerToolsEventLinkTimesMixin {
       };
       const isVisible = (lineNumber, ch) => {
         try {
+          if (!requestedLines.has(lineNumber + 1)) return false;
           const line = doc.line(lineNumber + 1);
           if (!line || typeof line.from !== "number") return false;
           const pos = line.from + ch;
@@ -197315,7 +197721,10 @@ class BobLedgerToolsEventLinkTimesMixin {
           return false;
         }
       };
-      const links = eventLinkTimeLinks(lines, filePath, { isSameNote, isVisible });
+      if (!Array.isArray(scan.links)) {
+        scan.links = eventLinkTimeLinks(lines, filePath, { isSameNote });
+      }
+      const links = scan.links.filter((link) => isVisible(link.line, link.ch));
       if (links.length === 0) return Decoration.none;
       const builder = new RangeSetBuilder();
       const models = new Map();
@@ -197533,7 +197942,7 @@ class BobLedgerToolsEventLinkTimesMixin {
     try {
       this.cancelEventLinkTimesRefresh();
       this.eventLinkTimeViews = null;
-      this.eventLinkTimeScanCache = null;
+      this.eventLinkTimeScanCache = new WeakMap();
       if (
         typeof document !== "undefined" &&
         document &&
@@ -230097,6 +230506,8 @@ try {
       dailyContextScanStore,
       editorDocumentFacts,
       editorDocumentIndex,
+      editorChangedLineSpans,
+      editorDecorationUpdatePlan,
       editorVisibleLineSpans,
       editorVisibleLineFacts,
       editorLinesForDecorations,
@@ -230109,6 +230520,7 @@ try {
       editorDecorationRange,
       mapAndReplaceEditorDecorations,
       updateIncrementalEditorDecorations,
+      editorMapAndReplaceDecorationSet,
       editorFactsTestCountersReset,
       editorFactsTestCountersSnapshot,
       bankTokensForDoc,

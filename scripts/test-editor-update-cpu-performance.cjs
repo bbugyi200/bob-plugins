@@ -111,6 +111,12 @@ class StubDecorationSet {
     });
     return new StubDecorationSet([...keep, ...add]);
   }
+
+  between(from, to, callback) {
+    for (const range of this.adds) {
+      if (range.from <= to && range.to >= from) callback(range.from, range.to, range.value);
+    }
+  }
 }
 
 function stubDecoration(kind, spec) {
@@ -125,6 +131,7 @@ function stubDecoration(kind, spec) {
 
 const StubDecoration = {
   none: { _decorationNone: true },
+  set: (ranges) => new StubDecorationSet(ranges),
   line: (spec) => stubDecoration("Line", spec),
   mark: (spec) => stubDecoration("Mark", spec),
   replace: (spec) => stubDecoration("Replace", spec),
@@ -368,7 +375,22 @@ test("shared document facts normalize disjoint ranges and scan each source line 
     fullTextMaterializations: 0,
     commonLineScans: 5,
     providerEvaluations: 3,
+    unaffectedDecorationReuses: 0,
   });
+  const sharedLines = helpers.editorDocumentFacts(doc).lines();
+  assert.deepEqual(sharedLines, lines);
+  assert.equal(helpers.editorDocumentFacts(doc).lines(), sharedLines, "document line text is materialized once");
+  const structureDoc = makeDoc([
+    "- [ ] #task Owner ^owner",
+    "  plain indented row",
+    "    - [ ] child",
+    "  - [ ] sibling ^sibling",
+    "      - grandchild",
+  ]);
+  const structure = helpers.editorDocumentFacts(structureDoc);
+  assert.equal(structure.listItemParent(3).number, 1);
+  assert.equal(structure.listItemParent(5).number, 4);
+  assert.equal(structure.previousIndentedLine(3).number, 2);
 
   const oldState = stateFor(doc, {
     selectionRanges: [
@@ -435,6 +457,14 @@ test("CodeMirror ChangeSets map and replace real decoration ranges", () => {
   assert.equal(result[0].value, replacement);
   assert.equal(result[1].value, second, "replacement keeps the unaffected decoration object");
 
+  const additionsSet = RealDecoration.set([
+    RealDecoration.replace({ widget: new TestWidget() }).range(replacementLine.from + 6, replacementLine.to),
+  ], true);
+  const merged = helpers.editorMapAndReplaceDecorationSet(mapped, null, replacementSpans, additionsSet, newDoc.length);
+  assert.ok(Array.isArray(merged.adds), "the editor decoration merge helper produces a sorted CodeMirror range set");
+  assert.equal(merged.adds.length, 2);
+  assert.equal(merged.adds[1].value, second, "selection-like replacement preserves the unaffected decoration object");
+
   const undone = batched.invert(oldDoc);
   const restoredDoc = undone.apply(newDoc);
   assert.equal(restoredDoc.toString(), oldDoc.toString());
@@ -442,6 +472,79 @@ test("CodeMirror ChangeSets map and replace real decoration ranges", () => {
   const restoredLines = [];
   restored.between(0, restoredDoc.length, (from) => restoredLines.push(restoredDoc.lineAt(from).number));
   assert.deepEqual(restoredLines, [1, 2], "undo maps decorations back through real ChangeSet semantics");
+});
+
+test("dependency and relation chip providers share line facts and replace only selected rows", () => {
+  const lines = [
+    "- [ ] #task Owner ^owner",
+    "  - ⛓️ **DEPENDS ON:** [[#^target]]",
+    "  - 🧱 **BLOCKS:** [[#^target]]",
+    "  - 🪢 **LINKS:** [[#^target]]",
+    "- [ ] #task Other ^other",
+    "  - ⛓️ **DEPENDS ON:** [[#^target]]",
+  ];
+  const doc = makeDoc(lines);
+  const ledger = new LedgerToolsPlugin(fakeApp());
+  ledger.dependencyChipsEnabled = true;
+  ledger.dependencyChipModelForLine = ({ text }) => ({ chips: [{ text }], label: text });
+  ledger.dependencyTasksIndex = () => new Map([[
+    "2026/20261130.md\u0000owner",
+    { path: "2026/20261130.md", blockId: "owner", title: "Owner", frozen: false },
+  ]]);
+  ledger.blocksChipModelForLine = ({ text }) => ({ chips: [{ text }], frozen: false });
+  ledger.relationChipModelForLine = ({ text }) => ({ chips: [{ text }], direction: "outgoing" });
+  const factories = [
+    ["dependency", "createDependencyChipExtension"],
+    ["blocks", "createBlocksChipExtension"],
+    ["relation", "createRelationChipExtension"],
+  ];
+  const plugins = factories.map(([label, factory]) => {
+    const extension = ledger[factory]();
+    assert.ok(extension && extension._syntheticViewPlugin, `${factory} is a production ViewPlugin`);
+    return { label, extension };
+  });
+  const makeLineView = (state) => ({
+    state,
+    visibleRanges: [{ from: 0, to: doc.length }],
+    dom: { addEventListener() {}, removeEventListener() {} },
+    dispatch() {},
+  });
+  const viewA = makeLineView(stateFor(doc, { path: "2026/20261130.md" }));
+  const viewB = makeLineView(stateFor(doc, { path: "2026/20261130.md" }));
+  const helpers = LedgerToolsPlugin.helpers;
+  helpers.editorFactsTestCountersReset();
+  const instancesA = plugins.map(({ extension }) => new extension.cls(viewA));
+  const instancesB = plugins.map(({ extension }) => new extension.cls(viewB));
+  const initialSizes = instancesA.map((instance) => decorationSize(instance.decorations));
+  assert.deepEqual(initialSizes, [2, 1, 1], `fixture must retain visible dependency/block/relation output: ${initialSizes}`);
+  const independentB = instancesB.map((instance) => instance.decorations);
+  const scanned = helpers.editorFactsTestCountersSnapshot();
+  assert.equal(scanned.commonLineScans, lines.length, "all three providers share one source scan across two views");
+  assert.equal(scanned.fullTextMaterializations, 0, "visible chip scans do not stringify the document");
+
+  const oldState = viewA.state;
+  const nextState = stateFor(doc, {
+    path: "2026/20261130.md",
+    selectionRanges: [
+      { from: doc.line(2).from + 8, to: doc.line(2).from + 15 },
+      { from: doc.line(3).from + 8, to: doc.line(3).from + 15 },
+    ],
+  });
+  viewA.state = nextState;
+  const selectionUpdate = {
+    docChanged: false,
+    viewportChanged: false,
+    selectionSet: true,
+    view: viewA,
+    state: nextState,
+    startState: oldState,
+    changes: ChangeSet.of([], doc.length),
+    transactions: [],
+  };
+  instancesA.forEach((instance) => instance.update(selectionUpdate));
+  assert.deepEqual(instancesA.map((instance) => decorationSize(instance.decorations)), [1, 0, 1]);
+  assert.ok(helpers.editorFactsTestCountersSnapshot().unaffectedDecorationReuses > 0, "selection refresh retains decorations on unaffected lines");
+  assert.deepEqual(instancesB.map((instance) => instance.decorations), independentB, "a second view keeps its own decorations and selection state");
 });
 
 // ---------------------------------------------------------------------------

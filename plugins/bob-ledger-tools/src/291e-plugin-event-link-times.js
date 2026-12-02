@@ -19,7 +19,7 @@ class BobLedgerToolsEventLinkTimesMixin {
           this.eventLinkTimeViews = null;
         }
       }
-      this.eventLinkTimeScanCache = null;
+      this.eventLinkTimeScanCache = new WeakMap();
       this.eventLinkTimesTimer = null;
       this.applyMarkGateClass("bob-event-link-times", this.eventLinkTimesEnabled);
       this.registerMarkGatePopoutSync("bob-event-link-times", () => this.eventLinkTimesEnabled);
@@ -94,6 +94,7 @@ class BobLedgerToolsEventLinkTimesMixin {
       const PillPluginClass = class {
         constructor(view) {
           this.view = view;
+          this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
           try {
             if (plugin.eventLinkTimeViews instanceof Set) plugin.eventLinkTimeViews.add(view);
           } catch (error) {
@@ -114,7 +115,24 @@ class BobLedgerToolsEventLinkTimesMixin {
           try {
             const reason = plugin.eventLinkTimeRebuildReason(u);
             if (reason) {
-              this.decorations = plugin.buildEventLinkTimeDecorations(u.view, reason);
+              if (reason === "refresh") plugin.eventLinkTimeScanCache = new WeakMap();
+              const force = reason !== "viewport" && !u.docChanged;
+              const plan = editorDecorationUpdatePlan(u, this.visibleSpans, {
+                selectionSensitive: false,
+                fullOnDocChange: true,
+                full: force,
+              });
+              if (!plan) {
+                this.decorations = plugin.buildEventLinkTimeDecorations(u.view);
+                this.visibleSpans = editorVisibleLineSpans(u.view.state.doc, u.view.visibleRanges);
+                return;
+              }
+              const previous = this.decorations;
+              const additions = plugin.buildEventLinkTimeDecorations(u.view, plan.lineNumbers);
+              this.decorations = editorMapAndReplaceDecorationSet(
+                previous, plan.changes, plan.replacementSpans, additions, plan.doc.length, Boolean(u.docChanged),
+              );
+              this.visibleSpans = plan.currentSpans;
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -215,16 +233,15 @@ class BobLedgerToolsEventLinkTimesMixin {
     try {
       const doc = view && view.state && view.state.doc ? view.state.doc : null;
       const sourcePath = typeof path === "string" ? path : "";
-      const cache = this.eventLinkTimeScanCache;
-      if (
-        cache &&
-        cache.doc === doc &&
-        cache.path === sourcePath &&
-        cache.isToday === isToday &&
-        cache.nowMinutes === nowMinutes
-      ) {
-        return cache;
+      if (!doc) return { doc: null, path: "", rows: [], byId: new Map(), starts: [], links: null };
+      if (!(this.eventLinkTimeScanCache instanceof WeakMap)) this.eventLinkTimeScanCache = new WeakMap();
+      let paths = this.eventLinkTimeScanCache.get(doc);
+      if (!paths) {
+        paths = new Map();
+        this.eventLinkTimeScanCache.set(doc, paths);
       }
+      const cache = paths.get(sourcePath);
+      if (cache) return cache;
       const rows = eventRunEventRows(Array.isArray(lines) ? lines : []);
       const byId = new Map();
       for (const row of rows) {
@@ -242,11 +259,11 @@ class BobLedgerToolsEventLinkTimesMixin {
         starts.push(offset);
         offset += String(line).length + 1;
       }
-      const entry = { doc, path: sourcePath, isToday, nowMinutes, rows, byId, starts };
-      this.eventLinkTimeScanCache = entry;
+      const entry = { doc, path: sourcePath, rows, byId, starts, links: null };
+      paths.set(sourcePath, entry);
       return entry;
     } catch (error) {
-      return { doc: null, path: "", isToday: false, nowMinutes: NaN, rows: [], byId: new Map(), starts: [] };
+      return { doc: null, path: "", rows: [], byId: new Map(), starts: [], links: null };
     }
   }
 
@@ -295,7 +312,7 @@ class BobLedgerToolsEventLinkTimesMixin {
   // Builds the pill widgets over the visible ranges of one editor. The
   // link pill needs both toggles: its own, and calendar Event painting
   // whose look it reuses. Never throws.
-  buildEventLinkTimeDecorations(view) {
+  buildEventLinkTimeDecorations(view, requestedLineNumbers) {
     try {
       if (!this.eventLinkTimesEnabled || !this.calendarEventsPaintEnabled) return Decoration.none;
       if (!Decoration || !RangeSetBuilder || !EventLinkTimeWidget || !editorInfoField || !editorLivePreviewField) {
@@ -324,8 +341,13 @@ class BobLedgerToolsEventLinkTimesMixin {
         return Decoration.none;
       }
       const doc = view.state.doc;
-      if (!doc || typeof doc.toString !== "function") return Decoration.none;
-      const lines = doc.toString().replace(/\r\n/g, "\n").split("\n");
+      if (!doc) return Decoration.none;
+      const facts = editorDocumentFacts(doc);
+      if (!facts) return Decoration.none;
+      const lineFacts = editorVisibleLineFacts(view, view.state, requestedLineNumbers);
+      if (!lineFacts) return Decoration.none;
+      const requestedLines = new Set(lineFacts.lineNumbers);
+      const lines = facts.lines();
       let today = false;
       try {
         today = isTodayDailyFile(this.app, { path: filePath });
@@ -355,6 +377,7 @@ class BobLedgerToolsEventLinkTimesMixin {
       };
       const isVisible = (lineNumber, ch) => {
         try {
+          if (!requestedLines.has(lineNumber + 1)) return false;
           const line = doc.line(lineNumber + 1);
           if (!line || typeof line.from !== "number") return false;
           const pos = line.from + ch;
@@ -369,7 +392,10 @@ class BobLedgerToolsEventLinkTimesMixin {
           return false;
         }
       };
-      const links = eventLinkTimeLinks(lines, filePath, { isSameNote, isVisible });
+      if (!Array.isArray(scan.links)) {
+        scan.links = eventLinkTimeLinks(lines, filePath, { isSameNote });
+      }
+      const links = scan.links.filter((link) => isVisible(link.line, link.ch));
       if (links.length === 0) return Decoration.none;
       const builder = new RangeSetBuilder();
       const models = new Map();
@@ -587,7 +613,7 @@ class BobLedgerToolsEventLinkTimesMixin {
     try {
       this.cancelEventLinkTimesRefresh();
       this.eventLinkTimeViews = null;
-      this.eventLinkTimeScanCache = null;
+      this.eventLinkTimeScanCache = new WeakMap();
       if (
         typeof document !== "undefined" &&
         document &&

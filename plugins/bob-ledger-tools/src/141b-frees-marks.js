@@ -232,12 +232,16 @@ function freesMarkCandidateLinks(lines, memo, today, options) {
       options && typeof options.dailyPath === "string"
         ? options.dailyPath
         : null;
-    const links = progressMarkLinks(content);
+    const links = options && Array.isArray(options.links)
+      ? options.links
+      : progressMarkLinks(content);
     if (links.length === 0) {
       return [];
     }
     const index = unblockedGlyphIndex(memo.tasks);
-    const rows = content.replace(/\r\n/g, "\n").split("\n");
+    const rows = options && Array.isArray(options.lines)
+      ? options.lines
+      : content.replace(/\r\n/g, "\n").split("\n");
     // These caches live for one build only. They collapse repeated ledger
     // targets and aliases to one owner count without surviving a Tasks memo
     // replacement or freshness generation.

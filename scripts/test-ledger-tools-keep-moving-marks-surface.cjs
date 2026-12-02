@@ -152,17 +152,20 @@ function makePlugin(day, projectSource, opts = {}) {
 
 function makeView(text) {
   const holder = { text: String(text) };
-  const doc = {
-    toString: () => holder.text,
-    line(number) {
-      const rows = holder.text.split("\n");
-      let from = 0;
-      for (let index = 1; index < number; index += 1) from += rows[index - 1].length + 1;
-      return { from, text: rows[number - 1] };
-    },
+  const makeDoc = () => {
+    const snapshot = holder.text;
+    return {
+      toString: () => snapshot,
+      line(number) {
+        const rows = snapshot.split("\n");
+        let from = 0;
+        for (let index = 1; index < number; index += 1) from += rows[index - 1].length + 1;
+        return { from, text: rows[number - 1] };
+      },
+    };
   };
   const state = {
-    doc,
+    doc: makeDoc(),
     field: (field) => (field === editorLivePreviewField ? true : { file: { path: DAILY } }),
   };
   // One view object per editor: the baton-pass LRU keys counts by view, so a
@@ -172,6 +175,7 @@ function makeView(text) {
     visibleRanges: [{ from: 0, to: holder.text.length }],
     setText(next) {
       holder.text = String(next);
+      state.doc = makeDoc();
       this.visibleRanges = [{ from: 0, to: holder.text.length }];
     },
   };
