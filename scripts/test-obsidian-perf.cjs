@@ -883,6 +883,79 @@ test("dependency target bytes require the identity projection and BLOCKS mirror,
   assert.equal(await check(projected, false), false);
 });
 
+test("gestures wait for a clean metadata index outside every measured window", () => {
+  const evaluateClean = (metadataCache) => new Function("window", `return ${perf.metadataIndexCleanExpression()};`)({ app: { metadataCache } });
+  assert.equal(evaluateClean({ isCacheClean: () => true, inProgressTaskCount: 9 }), true);
+  assert.equal(evaluateClean({ isCacheClean: () => false, inProgressTaskCount: 0 }), false);
+  assert.equal(evaluateClean({ inProgressTaskCount: 0 }), true);
+  assert.equal(evaluateClean({ inProgressTaskCount: 2316 }), false);
+  assert.equal(new Function("window", `return ${perf.metadataIndexCleanExpression()};`)({ app: {} }), false);
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  // The wait runs inside the gesture callback (background-only skips it), before the
+  // first measured window, and its duration is reported for disclosure.
+  assert.match(source, /runGesturePhase\(backgroundOnly, async \(\) => \{\n\s+metadataIndexWaitMs = await waitForMetadataIndex\(client\);\n\s+await markWindow\(client, "between-gestures"\);/u);
+  assert.match(source, /metadataIndexWaitMs,/u);
+  const markdown = perf.makeMarkdown({
+    schemaVersion: 1,
+    profileMode: "gestures",
+    provenance: { host: "athena", pluginSourceSha: "source-sha" },
+    scenarios: [{
+      id: "all-enabled",
+      enablement: { enabledPluginIds: ["ledger-tools"], loadedPluginIds: ["ledger-tools"] },
+      operations: { requested: true, status: "completed", unsupported: [] },
+      measurements: { steadyState: { type: { summary: { count: 1, minMs: 5, medianMs: 5, p95Ms: 5 } } } },
+      startup: { coldProcessLaunchMs: 100, rendererReloadToPluginsReadyMs: 200, idleWindowRequestedMs: 1000, idleWindowActualMs: 1001, metadataIndexWaitMs: 98902 },
+      instrumentation: { incomplete: [] },
+    }],
+  });
+  assert.match(markdown, /Untimed metadata-index wait before the first gesture: 98902\.00 ms\./u);
+  // The table header, separator, and rows stay contiguous so the table renders.
+  assert.match(markdown, /\| --- \| ---: \| ---: \| ---: \| ---: \|\n\| type \| 1 \| 5\.00 \| 5\.00 \| 5\.00 \|/u);
+});
+
+test("dependency setup waits until the Tasks cache holds the canonical target row", () => {
+  const notes = { otherNote: "profiler-other.md", dependencyTargetMarker: support.DEPENDENCY_TARGET_MARKER };
+  const cached = (plugins) => new Function("window", `return ${perf.dependencyTargetCachedExpression(notes)};`)({ app: { plugins: { plugins } } });
+  const canonical = { path: "profiler-other.md", originalMarkdown: support.dependencyTargetLine() };
+  const projected = { path: "profiler-other.md", originalMarkdown: `- [ ] #task ${support.DEPENDENCY_TARGET_MARKER} [id:: profiler-other__${support.DEPENDENCY_TARGET_BLOCK}] ^${support.DEPENDENCY_TARGET_BLOCK}` };
+  const warm = (tasks) => ({ "obsidian-tasks-plugin": { getState: () => "Warm", getTasks: () => tasks } });
+  // Without a Tasks API or a Warm cache, the picker scans the vault itself.
+  assert.equal(cached({}), true);
+  assert.equal(cached({ "obsidian-tasks-plugin": { getState: () => "Cold", getTasks: () => [] } }), true);
+  assert.equal(cached(warm([])), false);
+  assert.equal(cached(warm([{ path: "elsewhere.md", originalMarkdown: support.dependencyTargetLine() }])), false);
+  assert.equal(cached(warm([projected])), false);
+  assert.equal(cached(warm([canonical])), true);
+  assert.equal(cached({ "obsidian-tasks-plugin": { apiV1: { getState: () => "Warm", getTasks: () => [{ taskLocation: { path: "profiler-other.md" }, originalMarkdown: support.dependencyTargetLine() }] } } }), true);
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  const prepare = source.slice(source.indexOf("async function prepareOperationSample("), source.indexOf("async function resetBetweenSamples("));
+  assert.match(prepare, /await resetDependencyProbe\(client, notes\);\n\s+await waitFor\(client, dependencyTargetCachedExpression\(notes\), "dependency-target-cached"/u);
+});
+
+test("dependency stage diagnostics report counts and flags, never row text", () => {
+  const notes = { otherNote: "profiler-other.md", dailyNote: "2026/20261202.md", dependencyTargetMarker: support.DEPENDENCY_TARGET_MARKER, dependencyTargetBlock: support.DEPENDENCY_TARGET_BLOCK };
+  const expression = perf.dependencyStageDiagnosticsExpression(notes);
+  assert.doesNotMatch(expression, /textContent\.slice|innerText|getValue\(\)|originalMarkdown\)\.slice/u);
+  const row = { className: "bob-cnp-row is-selected bob-cnp-dep-row private-class", classList: { contains: (name) => name === "is-selected" }, textContent: "Private vault task" };
+  const document = { querySelectorAll: () => [row], querySelector: () => ({ value: support.DEPENDENCY_TARGET_MARKER }) };
+  const picker = { stage: "value", vaultStage: { cacheReady: true, poolSize: 1, candidates: [{ displayText: "Private vault task", path: "x.md" }] }, visibleItems: [{ displayText: "Private vault task", path: "x.md", blockId: "abc" }] };
+  const window = {
+    app: {
+      plugins: { plugins: { "bob-navigation-hotkeys": { activeBulletPropertyPicker: picker }, "obsidian-tasks-plugin": { getState: () => "Warm", getTasks: () => [] } } },
+      vault: { getAbstractFileByPath: () => ({ stat: { size: 10, mtime: 1 } }) },
+      metadataCache: { getFileCache: () => null, fileCache: {}, metadataCache: {}, inProgressTaskCount: 3 },
+      workspace: { getLeavesOfType: () => [] },
+    },
+  };
+  const result = new Function("window", "document", `return ${expression};`)(window, document);
+  assert.equal(result.queryIsMarker, true);
+  assert.equal(result.candidateHasTarget, false);
+  assert.equal(result.tasksState, "Warm");
+  assert.equal(result.otherCache.inProgress, 3);
+  assert.deepEqual(result.rowClasses, ["bob-cnp-row is-selected bob-cnp-dep-row"]);
+  assert.doesNotMatch(JSON.stringify(result), /Private vault task|private-class|x\.md|abc/u);
+});
+
 test("gesture profiles define only the Depends-On bullet property in the private Bob config", () => {
   assert.equal(support.SCRATCH_BOB_CONFIG, "{}\n");
   assert.equal(support.SCRATCH_GESTURE_BOB_CONFIG, "properties:\n  - name: dependsOn\n    values: local_task_id\n");

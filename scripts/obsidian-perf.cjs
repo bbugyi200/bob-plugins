@@ -1497,6 +1497,34 @@ async function reviewQueueSnapshot(client) {
   }
 }
 
+// A fresh scratch profile indexes the copied vault from scratch, and Obsidian
+// keeps parsing thousands of notes long after the workspace and Tasks report
+// ready. Gestures must not run mid-index: the Depends-on pool would miss
+// unindexed fixture rows, and measured windows would absorb indexing CPU.
+// The wait is untimed, outside every measured window, and its duration is
+// reported so comparisons can disclose it.
+const METADATA_INDEX_TIMEOUT_MS = 20 * 60_000;
+
+function metadataIndexCleanExpression() {
+  return `(() => {
+    const cache=window.app&&window.app.metadataCache;
+    if(!cache) return false;
+    if(typeof cache.isCacheClean==="function") return cache.isCacheClean()===true;
+    return cache.inProgressTaskCount===0;
+  })()`;
+}
+
+async function waitForMetadataIndex(client, timeoutMs = METADATA_INDEX_TIMEOUT_MS) {
+  const started = Date.now();
+  try {
+    await waitFor(client, metadataIndexCleanExpression(), "metadata-index-clean", timeoutMs);
+  } catch (error) {
+    const pending = await evaluate(client, `(() => { const cache=window.app&&window.app.metadataCache; return cache&&typeof cache.inProgressTaskCount==="number"?cache.inProgressTaskCount:null; })()`, 3000).catch(() => null);
+    throw new Error(`${error.message}; metadata files still queued ${JSON.stringify(pending)}`);
+  }
+  return Date.now() - started;
+}
+
 async function waitForReviewQueue(client) {
   const expression = `(() => {
     const plugins=(window.app&&window.app.plugins&&window.app.plugins.plugins)||{};
@@ -1897,6 +1925,7 @@ async function runOperationSample(client, scenario, operation, notes, profiles, 
 async function prepareOperationSample(client, operation, notes) {
   if (operation === "dependency_edit") {
     await resetDependencyProbe(client, notes);
+    await waitFor(client, dependencyTargetCachedExpression(notes), "dependency-target-cached", PLUGIN_TIMEOUT_MS);
     await openNote(client, notes.dailyNote);
     await clickMarker(client, notes.dependencySourceMarker);
     await installDependencyKeyDiagnostic(client);
@@ -2025,6 +2054,23 @@ function dependencyTargetPersistedExpression(notes, projected) {
   })()`;
 }
 
+// Untimed setup: the Depends-on pool reads the Tasks cache when it is Warm, so
+// the reset target row must be re-indexed there before the picker opens. With
+// no Tasks API, or a cache that is not Warm, the picker scans the vault itself.
+function dependencyTargetCachedExpression(notes) {
+  return `(() => {
+    const plugin=window.app&&window.app.plugins&&window.app.plugins.plugins&&window.app.plugins.plugins["obsidian-tasks-plugin"];
+    const api=[plugin&&plugin.apiV1,plugin&&plugin.api,plugin].find((candidate)=>candidate&&typeof candidate.getTasks==="function");
+    if(!api) return true;
+    if(typeof api.getState==="function"&&api.getState()!=="Warm") return true;
+    const tasks=api.getTasks();
+    if(!Array.isArray(tasks)) return true;
+    const target=${JSON.stringify(support.dependencyTargetLine())};
+    const pathOf=(task)=>String(task&&(task.path||(task.taskLocation&&task.taskLocation.path)||(task.file&&task.file.path))||"");
+    return tasks.some((task)=>pathOf(task)===${JSON.stringify(notes.otherNote)}&&String(task&&task.originalMarkdown||"").trim()===target);
+  })()`;
+}
+
 const DEPENDENCY_COMMAND_ID = "bob-navigation-hotkeys:edit-task-dependencies";
 // Fixed plugin notices the picker can raise before opening; anything else is "other".
 const DEPENDENCY_KNOWN_NOTICES = [
@@ -2107,6 +2153,91 @@ async function installDependencyKeyDiagnostic(client) {
   })()`).catch(() => false);
 }
 
+// Sanitized stage diagnostics: counts, booleans, row kinds, and bob-cnp class
+// names only. Vault row text never leaves the renderer; the synthetic target
+// marker is the only string compared.
+function dependencyStageDiagnosticsExpression(notes) {
+  return `(() => {
+    const marker=${JSON.stringify(notes.dependencyTargetMarker)};
+    const rows=[...document.querySelectorAll(".bob-cnp-dep-row")];
+    const input=document.querySelector(".bob-cnp-input");
+    const query=input?String(input.value||""):null;
+    let picker=null;
+    try { picker=window.app.plugins.plugins["bob-navigation-hotkeys"].activeBulletPropertyPicker||null; } catch {}
+    const stage=picker&&picker.vaultStage||null;
+    const items=picker&&Array.isArray(picker.visibleItems)?picker.visibleItems:[];
+    const candidates=stage&&Array.isArray(stage.candidates)?stage.candidates:null;
+    const isTarget=(item)=>String(item&&item.displayText||"").includes(marker);
+    const target=candidates?candidates.find(isTarget)||null:null;
+    const otherPath=${JSON.stringify(notes.otherNote)};
+    let otherNoteInVault=null; let otherListItems=null; let otherOpenInLeaf=null; let otherCache=null;
+    try {
+      const file=window.app.vault.getAbstractFileByPath(otherPath);
+      otherNoteInVault=Boolean(file);
+      const cache=file&&window.app.metadataCache.getFileCache(file);
+      otherListItems=cache&&Array.isArray(cache.listItems)?cache.listItems.length:null;
+      const entry=window.app.metadataCache.fileCache&&window.app.metadataCache.fileCache[otherPath];
+      otherCache={
+        fileCacheNull:cache==null,
+        keys:cache?Object.keys(cache).slice(0,10):null,
+        sections:cache&&Array.isArray(cache.sections)?cache.sections.length:null,
+        blocks:cache&&cache.blocks?Object.keys(cache.blocks).length:null,
+        size:file&&file.stat?file.stat.size:null,
+        entryPresent:Boolean(entry),
+        entryHashed:Boolean(entry&&entry.hash),
+        entryMtimeMatches:Boolean(entry&&file&&file.stat&&entry.mtime===file.stat.mtime),
+        hashCached:Boolean(entry&&entry.hash&&window.app.metadataCache.metadataCache&&window.app.metadataCache.metadataCache[entry.hash]),
+        inProgress:typeof window.app.metadataCache.inProgressTaskCount==="number"?window.app.metadataCache.inProgressTaskCount:null,
+        resolvedFlag:typeof window.app.metadataCache.resolved==="boolean"?window.app.metadataCache.resolved:null
+      };
+      otherOpenInLeaf=window.app.workspace.getLeavesOfType("markdown").some((leaf)=>leaf&&leaf.view&&leaf.view.file&&leaf.view.file.path===otherPath);
+    } catch {}
+    let tasksState=null; let tasksTotal=null; let tasksFromOther=null; let tasksTargetInCache=null;
+    try {
+      const plugin=window.app.plugins.plugins["obsidian-tasks-plugin"];
+      const api=[plugin&&plugin.apiV1,plugin&&plugin.api,plugin].find((candidate)=>candidate&&typeof candidate.getTasks==="function");
+      if(api){
+        tasksState=typeof api.getState==="function"?String(api.getState()).slice(0,16):"no-state";
+        const all=api.getTasks()||[];
+        tasksTotal=all.length;
+        const pathOf=(task)=>String(task&&(task.path||(task.taskLocation&&task.taskLocation.path)||(task.file&&task.file.path))||"");
+        const fromOther=all.filter((task)=>pathOf(task)===otherPath);
+        tasksFromOther=fromOther.length;
+        tasksTargetInCache=fromOther.some((task)=>String(task&&(task.description||task.originalMarkdown)||"").includes(marker));
+      } else tasksState=plugin?"no-api":"no-plugin";
+    } catch { tasksState=tasksState||"error"; }
+    const first=items[0]||null;
+    return {
+      tasksState,tasksTotal,tasksFromOther,tasksTargetInCache,otherListItems,otherOpenInLeaf,otherCache,
+      firstVisibleFromOther:first?String(first.path||"")===otherPath:null,
+      firstVisibleFromDaily:first?String(first.path||"")===${JSON.stringify(notes.dailyNote)}:null,
+      firstVisibleIsTargetBlock:first?String(first.blockId||"")===${JSON.stringify(notes.dependencyTargetBlock)}:null,
+      rowCount:rows.length,
+      selectedIndex:rows.findIndex((row)=>row.classList.contains("is-selected")),
+      targetIndex:rows.findIndex((row)=>row.textContent.includes(marker)),
+      pickerOpen:Boolean(input),
+      queryLength:query===null?null:query.length,
+      queryIsMarker:query===marker,
+      pickerStage:picker?String(picker.stage||"").slice(0,24):null,
+      vaultStage:Boolean(stage),
+      cacheReady:stage?Boolean(stage.cacheReady):null,
+      refreshed:stage?Boolean(stage.refreshOf):null,
+      poolSize:stage&&Number.isFinite(stage.poolSize)?stage.poolSize:null,
+      candidateCount:candidates?candidates.length:null,
+      candidateHasTarget:candidates?Boolean(target):null,
+      targetFromOtherNote:target?String(target.path||"")===${JSON.stringify(notes.otherNote)}:null,
+      targetStatus:target?String(target.status||"").slice(0,12):null,
+      targetHidden:target?Boolean(target.hidden):null,
+      visibleItemCount:items.length,
+      visibleHasTarget:items.some(isTarget),
+      visibleKinds:items.slice(0,3).map((item)=>item&&item.kind?String(item.kind).slice(0,16):"row"),
+      visibleDisabled:items.slice(0,3).map((item)=>Boolean(item&&item.disabled)),
+      rowClasses:rows.slice(0,3).map((row)=>String(row.className||"").split(/\\s+/).filter((name)=>/^(bob-cnp-|is-)/u.test(name)).slice(0,10).join(" ")),
+      otherNoteInVault
+    };
+  })()`;
+}
+
 async function dependencyEditGesture(client, notes) {
   const deadline = stepDeadline();
   await chord(client, "D", "KeyD", { ctrl: true, shift: true }, remainingMs(deadline));
@@ -2120,10 +2251,7 @@ async function dependencyEditGesture(client, notes) {
   try {
     await waitFor(client, `(() => { const row=document.querySelector(".bob-cnp-dep-row.is-selected"); return Boolean(row&&row.textContent.includes(${JSON.stringify(notes.dependencyTargetMarker)})); })()`, "dependency-target-selected", remainingMs(deadline));
   } catch (error) {
-    const rows = await evaluate(client, `(() => {
-      const rows=[...document.querySelectorAll(".bob-cnp-dep-row")];
-      return {rowCount:rows.length,selectedIndex:rows.findIndex((row)=>row.classList.contains("is-selected")),targetIndex:rows.findIndex((row)=>row.textContent.includes(${JSON.stringify(notes.dependencyTargetMarker)})),pickerOpen:Boolean(document.querySelector(".bob-cnp-input"))};
-    })()`, 3000).catch(() => null);
+    const rows = await evaluate(client, dependencyStageDiagnosticsExpression(notes), 3000).catch(() => null);
     throw new Error(`${error.message}; dependency stage diagnostics ${JSON.stringify(rows)}`);
   }
   await sendKey(client, "Enter", "Enter", 0, undefined, remainingMs(deadline));
@@ -2181,13 +2309,14 @@ function makeMarkdown(report) {
     if (scenario.operations.status === "not-requested") {
       lines.push("", "Gesture measurements were not requested.");
     } else {
-      lines.push("", "| Operation | Samples | Min ms | Median ms | p95 ms |", "| --- | ---: | ---: | ---: | ---: |", "");
+      lines.push("", "| Operation | Samples | Min ms | Median ms | p95 ms |", "| --- | ---: | ---: | ---: | ---: |");
       for (const [id, row] of Object.entries(scenario.measurements.steadyState)) {
         const value = row.summary;
         lines.push(`| ${id} | ${value.count} | ${fmt(value.minMs)} | ${fmt(value.medianMs)} | ${fmt(value.p95Ms)} |`);
       }
     }
-    lines.push("", `Startup: ${fmt(scenario.startup.coldProcessLaunchMs)} ms cold process; ${fmt(scenario.startup.rendererReloadToPluginsReadyMs)} ms census reload. Idle window: ${fmt(scenario.startup.idleWindowRequestedMs)} ms requested, ${fmt(scenario.startup.idleWindowActualMs)} ms actual.`, "", `Instrumentation incomplete: ${scenario.instrumentation.incomplete.join(", ") || "none"}.`, "");
+    const indexWait = Number.isFinite(scenario.startup.metadataIndexWaitMs) ? ` Untimed metadata-index wait before the first gesture: ${fmt(scenario.startup.metadataIndexWaitMs)} ms.` : "";
+    lines.push("", `Startup: ${fmt(scenario.startup.coldProcessLaunchMs)} ms cold process; ${fmt(scenario.startup.rendererReloadToPluginsReadyMs)} ms census reload. Idle window: ${fmt(scenario.startup.idleWindowRequestedMs)} ms requested, ${fmt(scenario.startup.idleWindowActualMs)} ms actual.${indexWait}`, "", `Instrumentation incomplete: ${scenario.instrumentation.incomplete.join(", ") || "none"}.`, "");
   }
   return `${lines.join("\n")}\n`;
 }
@@ -2425,7 +2554,9 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
     await sleep(idleMs);
     const idleWindowActualMs = Date.now() - idleWindowStartedAt;
     profiles.push(await cpuProfileStop(client, scenarioId, "idle", { phase: "idle", sampleIndex: 0, knownPluginIds: loadedPluginIds, scriptOwners: instrumentationScriptOwners }));
+    let metadataIndexWaitMs = null;
     const gesturePhase = await runGesturePhase(backgroundOnly, async () => {
+      metadataIndexWaitMs = await waitForMetadataIndex(client);
       await markWindow(client, "between-gestures");
       const measured = await runMeasuredOperations(client, scenario, notes, process.env.BOB_OBSIDIAN_PERF_WARMUPS, process.env.BOB_OBSIDIAN_PERF_RUNS, profiles);
       await markWindow(client, "finished");
@@ -2472,6 +2603,8 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
         coldProcessLaunchMs: coldProcessMs,
         rendererReloadToPluginsReadyMs: reloadMs,
         coldReadinessMilestone: "workspace layout ready",
+        gestureReadinessMilestone: gesturePhase.requested ? "metadata cache clean (untimed, before the first gesture)" : null,
+        metadataIndexWaitMs,
         obsidianVersion: appVersion,
         idleWindowMs: idleMs,
         idleWindowRequestedMs: idleMs,
@@ -2732,11 +2865,14 @@ module.exports = {
   closeTargetIsClosed,
   closeTargetIsOpen,
   dateStamp,
+  dependencyStageDiagnosticsExpression,
+  dependencyTargetCachedExpression,
   dependencyTargetPersistedExpression,
   ensureProbeContent,
   forwardedSourceDirty,
   inStep,
   isValidDateStamp,
+  metadataIndexCleanExpression,
   makeMarkdown,
   noteIsOpenFromState,
   parseArgs,

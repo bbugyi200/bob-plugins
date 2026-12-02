@@ -165,6 +165,14 @@ matrix. For both profile modes, `startup.idleWindowRequestedMs` records the requ
 duration and `startup.idleWindowActualMs` records the elapsed sampling window;
 `startup.idleWindowMs` remains the requested duration for existing consumers.
 
+A fresh scratch profile indexes the copied vault from scratch, and Obsidian keeps
+parsing thousands of notes after the workspace, plugins, and Tasks report ready. Before
+the first gesture, the runner therefore waits (untimed, bounded to 20 minutes) until
+`metadataCache.isCacheClean()` holds, and records the wait as
+`startup.metadataIndexWaitMs` (also in the Markdown summary). Gestures never run
+mid-index: unindexed notes would be missing from task pools, and measured windows would
+absorb indexing CPU. Background-only profiles skip this wait.
+
 Each supported operation records one first-use sample, then the warmup
 count, then the measured repetitions. Shared operations across all three
 scenarios are open-today, type, switch-note, and save. The first two
@@ -183,7 +191,10 @@ synthetic task in `profiler-other.md`, waits until that row is selected, and com
 with Return. It succeeds only after the persisted source note carries the `dependsOn`
 projection and managed Depends-On link and the persisted target note carries its `id`
 projection with the BLOCKS mirror below it. Reset restores both rows and removes the
-mirror before the next sample. Save makes a unique fresh edit in the active daily note, sends
+mirror before the next sample, and untimed setup then waits until the Tasks cache holds
+the canonical target row, because the picker's pool comes from a Warm Tasks cache. A
+selection failure reports sanitized stage diagnostics: query, pool, cache, and index
+counts and flags plus `bob-cnp-` row classes, never row text. Save makes a unique fresh edit in the active daily note, sends
 Ctrl+S, and confirms the new bytes through the vault adapter; Obsidian autosave remains
 enabled. Setup and reset work stay outside each timed gesture. Failed gestures fail the
 profile rather than using an internal helper or checkbox rewrite as a successful sample.
