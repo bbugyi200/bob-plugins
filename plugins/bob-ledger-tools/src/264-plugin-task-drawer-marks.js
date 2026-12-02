@@ -160,11 +160,24 @@ class BobLedgerToolsTaskDrawerMarksMixin {
         constructor(view) {
           this.view = view;
           this.decorations = plugin.buildTaskDrawerDecorations(view);
+          this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
+          this.syntaxTree = editorSyntaxTree(view, view.state);
         }
         update(update) {
           try {
             if (plugin.taskDrawerMarkShouldRebuild(update)) {
-              this.decorations = plugin.buildTaskDrawerDecorations(update.view);
+              this.decorations = updateIncrementalEditorDecorations(
+                plugin,
+                this.decorations,
+                update,
+                this,
+                {
+                  build: plugin.buildTaskDrawerDecorations,
+                  selectionSensitive: false,
+                  rebuildVisibleOnDocChange: true,
+                  refreshEffect: typeof ensureTaskTagMarksRefresh === "function" ? ensureTaskTagMarksRefresh : null,
+                },
+              );
             }
           } catch (error) {
             // Keep the last valid decoration set if a refresh fails.
@@ -182,7 +195,7 @@ class BobLedgerToolsTaskDrawerMarksMixin {
   taskDrawerMarkShouldRebuild(update) {
     try {
       if (!update || typeof update !== "object") return false;
-      if (update.docChanged || update.viewportChanged || update.selectionSet) return true;
+      if (update.docChanged || update.viewportChanged) return true;
       const refresh = typeof ensureTaskTagMarksRefresh === "function" ? ensureTaskTagMarksRefresh() : null;
       for (const transaction of update.transactions || []) {
         const rawEffects = transaction && transaction.effects;
@@ -230,7 +243,7 @@ class BobLedgerToolsTaskDrawerMarksMixin {
     }
   }
 
-  buildTaskDrawerDecorations(view) {
+  buildTaskDrawerDecorations(view, options = {}) {
     try {
       if (!this.taskDrawerMarksActive || !this.taskDrawerMarksEnabled || !view || !view.state || !view.state.doc
         || !Decoration || typeof Decoration.line !== "function" || !RangeSetBuilder
@@ -246,40 +259,37 @@ class BobLedgerToolsTaskDrawerMarksMixin {
       const path = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
       const doc = view.state.doc;
       if (!live || !path || !doc || typeof doc.lineAt !== "function") return Decoration.none;
-      const rows = taskDrawerForestForDoc(doc);
-      if (!rows.length) return Decoration.none;
-      const byLine = new Map(rows.map((row) => [row.lineIndex, row]));
+      const model = taskDrawerModelForDoc(doc);
+      const rows = model.rows;
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
+      if (!rows.length && !additions) return Decoration.none;
+      const byLine = model.byLine;
       const builder = new RangeSetBuilder();
       const seen = new Set();
-      const docLength = typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      for (const range of view.visibleRanges || []) {
+      const lines = editorLinesForDecorations(
+        view,
+        options && options.updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      for (const line of lines) {
         try {
-          if (!range || typeof range.from !== "number") continue;
-          let pos = Math.max(0, range.from);
-          const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            const line = doc.lineAt(pos);
-            if (!line || typeof line.text !== "string") break;
-            const row = byLine.get(line.number - 1);
-            if (row && !seen.has(row.lineIndex)) {
-              seen.add(row.lineIndex);
-              const label = this.taskDrawerLabel(row);
-              builder.add(line.from, line.from, Decoration.line({ attributes: {
-                "data-bob-drawer": "true",
-                "data-bob-drawer-key": row.key,
-                "data-bob-drawer-count": String(row.count),
-                "data-bob-drawer-empty": String(row.empty),
-                "data-bob-drawer-owner-state": row.ownerState,
-                title: label,
-                "aria-label": label,
-                ...this.taskDrawerTypeAttrs(row, path),
-              } }));
-            }
-            if (line.to >= end || line.to < pos) break;
-            pos = line.to + 1;
-          }
+          const row = byLine.get(line.number - 1);
+          if (!row || seen.has(row.lineIndex)) continue;
+          seen.add(row.lineIndex);
+          const label = this.taskDrawerLabel(row);
+          const decoration = Decoration.line({ attributes: {
+            "data-bob-drawer": "true",
+            "data-bob-drawer-key": row.key,
+            "data-bob-drawer-count": String(row.count),
+            "data-bob-drawer-empty": String(row.empty),
+            "data-bob-drawer-owner-state": row.ownerState,
+            title: label,
+            "aria-label": label,
+            ...this.taskDrawerTypeAttrs(row, path),
+          } });
+          builder.add(line.from, line.from, decoration);
+          const range = editorDecorationRange(decoration, line.from, line.from);
+          if (range && additions) additions.push(range);
         } catch (error) {
           continue;
         }

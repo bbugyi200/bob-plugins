@@ -92,16 +92,19 @@ function taskAnatomyLineSpans(contents) {
   const text = String(contents == null ? "" : contents);
   const spans = [];
   let start = 0;
+  let utf8 = 0;
   while (start < text.length) {
     const newline = text.indexOf("\n", start);
     const end = newline < 0 ? text.length : newline + 1;
     let bodyEnd = newline < 0 ? end : newline;
     if (bodyEnd > start && text[bodyEnd - 1] === "\r") bodyEnd -= 1;
+    const rawUtf8 = drawer_utf8_length(text.slice(start, end));
     spans.push({
-      start: drawer_utf8_length(text.slice(0, start)),
-      end: drawer_utf8_length(text.slice(0, end)),
+      start: utf8,
+      end: utf8 + rawUtf8,
       text: text.slice(start, bodyEnd),
     });
+    utf8 += rawUtf8;
     if (newline < 0) break;
     start = newline + 1;
   }
@@ -323,6 +326,7 @@ function taskAnatomyScan(spans, texts, globalFilter) {
             ? "cancelled"
             : "open",
       blockEnd: spans[lastConsumed].end,
+      blockLastLine: lastConsumed,
     });
   }
   return tasks;
@@ -633,10 +637,16 @@ function taskAnatomyDocParent(doc, childIndex) {
 }
 
 function taskAnatomyBlockLastLine(doc, task) {
+  if (Number.isInteger(task.blockLastLine)) return task.blockLastLine;
+  let last = doc.spans.length - 1;
   for (let index = 0; index < doc.spans.length; index += 1) {
-    if (doc.spans[index].end > task.blockEnd) return index - 1;
+    if (doc.spans[index].end > task.blockEnd) {
+      last = index - 1;
+      break;
+    }
   }
-  return doc.spans.length - 1;
+  task.blockLastLine = last;
+  return last;
 }
 
 // Nearest enclosing `#task` whose block contains `lineIndex`, excluding the
@@ -874,28 +884,37 @@ function taskAnatomyForest(contents, options) {
 function taskAnatomyForestForDoc(doc, options) {
   try {
     if (doc === null || doc === undefined) return [];
-    const source =
-      typeof doc === "string"
-        ? doc
-        : typeof doc.toString === "function"
-          ? doc.toString()
-          : "";
     const { globalFilter, gmailFolder } = taskAnatomyOptions(options);
-    if (globalFilter !== "" && !source.includes(globalFilter)) return [];
     const key = `${globalFilter}\n${gmailFolder}`;
+    if (typeof doc === "string") {
+      if (globalFilter !== "" && !doc.includes(globalFilter)) return [];
+      return taskAnatomyForest(doc, { globalFilter, gmailFolder });
+    }
     const canCache =
       (typeof doc === "object" && doc !== null) ||
       typeof doc === "function";
     if (canCache) {
       const cached = TASK_ANATOMY_DOC_MODELS.get(doc);
-      if (cached && cached.key === key && cached.source === source) {
-        return cached.rows;
+      if (cached && cached.key === key) return cached.rows;
+      if (typeof editorDocumentIndex === "function") {
+        const indexed = editorDocumentIndex(doc, `taskAnatomyForest:${key}`, (facts) => {
+          const source = facts && typeof facts.text === "function" ? facts.text() : "";
+          if (globalFilter !== "" && !source.includes(globalFilter)) return [];
+          return taskAnatomyForest(source, { globalFilter, gmailFolder });
+        });
+        if (Array.isArray(indexed)) {
+          TASK_ANATOMY_DOC_MODELS.set(doc, { key, rows: indexed });
+          return indexed;
+        }
       }
     }
-    const rows = taskAnatomyForest(source, { globalFilter, gmailFolder });
-    if (canCache) {
-      TASK_ANATOMY_DOC_MODELS.set(doc, { key, source, rows });
+    const source = typeof doc.toString === "function" ? String(doc.toString()) : "";
+    if (globalFilter !== "" && !source.includes(globalFilter)) {
+      if (canCache) TASK_ANATOMY_DOC_MODELS.set(doc, { key, rows: [] });
+      return [];
     }
+    const rows = taskAnatomyForest(source, { globalFilter, gmailFolder });
+    if (canCache) TASK_ANATOMY_DOC_MODELS.set(doc, { key, rows });
     return rows;
   } catch (error) {
     return [];

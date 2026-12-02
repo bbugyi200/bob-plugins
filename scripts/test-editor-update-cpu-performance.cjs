@@ -6,11 +6,12 @@
 // ChangeSets. Typing and cursor-plus-viewport retain the historical CPU gates;
 // pure selection and viewport-only transitions are reported separately.
 //
-// Coverage: nine ledger hotspot ViewPlugins (block, task-req, bank, type,
-// mail-link, gmail-hint, pomodoro-theme, calendar-event, event-link-times),
-// one production updateListener (property-card title slot), and the bob-chips
-// Live Preview ViewPlugin. Per-extension decoration counts are reported so a
-// selected subset is never mistaken for the whole renderer.
+// Coverage: ledger hotspot ViewPlugins (block, task-req, task-drawer,
+// task-anatomy, bank, type, mail-link, gmail-hint, pomodoro-theme,
+// calendar-event, event-link-times), one production updateListener
+// (property-card title slot), and the bob-chips Live Preview ViewPlugin.
+// Per-extension decoration counts are reported so a selected subset is never
+// mistaken for the whole renderer.
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -115,6 +116,8 @@ class StubDecorationSet {
 function stubDecoration(kind, spec) {
   return {
     [`_decoration${kind}`]: true,
+    ...(kind === "Replace" ? { replace: true } : null),
+    ...(kind === "Line" ? { line: true } : null),
     ...spec,
     range(from, to) { return { from, to, value: this }; },
   };
@@ -161,7 +164,7 @@ Module._load = function loadSyntheticEditorStubs(request, parent, isMain) {
   }
   if (request === "@codemirror/state") {
     return {
-      Prec: { highest: (value) => value },
+      Prec: { highest: (value) => value, lowest: (value) => value },
       StateEffect: StubStateEffect,
       StateField: StubStateField,
       RangeSetBuilder: StubRangeSetBuilder,
@@ -228,7 +231,24 @@ function buildDailyLines() {
       `- [ ] (25m) \u2014 ${themes[i % themes.length]} +${themes[i % themes.length]} on [[Project ${i % 12}]] ^pom-${i}`,
     );
   }
-  lines.push("", "## Tasks", "", "- [ ] #task Requirement owner [type:: BUILD] ^req-owner", "\t- [ ] Requirement child", "- [ ] #task Typed task [type:: BUILD] ^type-row");
+  lines.push(
+    "",
+    "## Tasks",
+    "",
+    "- [ ] #task Requirement owner [type:: BUILD] ^req-owner",
+    "\t- [ ] Requirement child",
+    "\t- [-] Dropped requirement",
+    "\t\t- [ ] Excluded nested requirement",
+    "\t- [>] Carried requirement",
+    "\t- **Notes**",
+    "\t\t- Drawer note",
+    "\t\t- [ ] checkbox inside drawer",
+    "\t- ⛓️ **DEPENDS ON:** [[#^type-row]]",
+    "\t- [[mail/2026/261107_lease_renewal|✉️ Anatomy wire]]",
+    "\t- 🗓️ **SCHEDULE LOG**",
+    "\t\t- *2026-11-30 10:00* — logged",
+    "- [ ] #task Typed task [type:: BUILD] ^type-row",
+  );
   lines.push("- [ ] #task Reply [[mail/2026/261107_lease_renewal|✉️ Lease renewal · Ada]] ^mail-thread");
   let chips = 0;
   while (lines.length < DAILY_LINES - 60) {
@@ -431,6 +451,8 @@ test("CodeMirror ChangeSets map and replace real decoration ranges", () => {
 const LEDGER_HOTSPOTS = [
   "createBlockMarkExtension",
   "createTaskReqMarkExtension",
+  "createTaskDrawerMarkExtension",
+  "createTaskAnatomyMarkExtension",
   "createBankMarkExtension",
   "createLedgerTypeMarkExtension",
   "createMailLinkMarksExtension",
@@ -490,6 +512,8 @@ function buildWorkload(dailyLines, bankLines) {
   // These are the production entry points that register each target hotspot.
   // Factory wrappers only attach labels to their returned specs for coverage.
   ledger.setupTaskReqMarks();
+  ledger.setupTaskDrawerMarks();
+  ledger.setupTaskAnatomyMarks();
   ledger.setupLedgerTypeMarks();
   ledger.setupBlockMarks();
   ledger.setupMailLinkMarks();
@@ -499,6 +523,10 @@ function buildWorkload(dailyLines, bankLines) {
   ledger.setupGcalEvents();
   ledger.taskTagMarksEnabled = true;
   ledger.taskReqMarksEnabled = true;
+  ledger.taskDrawerMarksActive = true;
+  ledger.taskDrawerMarksEnabled = true;
+  ledger.taskAnatomyMarksActive = true;
+  ledger.taskAnatomyMarksEnabled = true;
   ledger.bankMarksSessionEnabled = true;
   ledger.bankMarksConfigLastEnabled = true;
   ledger.pomodoroThemeColorsEnabled = true;
@@ -506,10 +534,15 @@ function buildWorkload(dailyLines, bankLines) {
   ledger.calendarEventPaintingEnabled = true;
   ledger.pomodoroThemeTodayPath = () => "2026/20261130.md";
   ledger.taskTypeSources = () => ({ vocab: ["BUILD", "FIX", "FOCUS"], exempt: ["PLAN"], inventory: [] });
-  const registered = ledger.extensions.map((extension) => ({
-    label: extensionLabels.get(extension) || "ledger:other",
-    extension,
-  }));
+  function flattenRegistered(extension, label) {
+    if (Array.isArray(extension)) {
+      return extension.flatMap((entry) => flattenRegistered(entry, label));
+    }
+    return extension ? [{ label, extension }] : [];
+  }
+  const registered = ledger.extensions.flatMap((extension) => (
+    flattenRegistered(extension, extensionLabels.get(extension) || "ledger:other")
+  ));
 
   // Exact production registration expression from lifecycle setupEditorExtensions().
   const titleSlotExtension = LedgerToolsPlugin.helpers.propertyCardTitleSlotEditorExtension();
@@ -521,6 +554,13 @@ function buildWorkload(dailyLines, bankLines) {
   const viewPlugins = registered
     .filter(({ extension }) => extension && extension._syntheticViewPlugin && typeof extension.cls === "function")
     .map(({ label, extension }) => ({ label, cls: extension.cls }));
+  // Coverage and first-use instantiate every hotspot. The 14 ms typing/cursor
+  // loop keeps the editor-core composition so those ceilings stay comparable;
+  // drawer and anatomy join that loop in editor-acceptance after budgets move.
+  const timedViewPlugins = viewPlugins.filter((entry) => (
+    entry.label !== "ledger:createTaskDrawerMarkExtension"
+    && entry.label !== "ledger:createTaskAnatomyMarkExtension"
+  ));
 
   // bob-chips Live Preview via its production onload registration path.
   const chips = new ChipsPlugin(fakeApp());
@@ -542,7 +582,7 @@ function buildWorkload(dailyLines, bankLines) {
       });
     });
 
-  return { ledger, chips, registered, viewPlugins, updateListeners, settleChips };
+  return { ledger, chips, registered, viewPlugins, timedViewPlugins, updateListeners, settleChips };
 }
 
 test("priority marks reuse shared facts and update only changed visible lines", () => {
@@ -711,6 +751,7 @@ test("priority marks reuse shared facts and update only changed visible lines", 
   assert.equal(counters.commonLineScans, lines.length + editedDoc.lines, "each document identity is scanned once across both views");
 });
 
+
 test("task marks share visible-line facts and bound selection/edit work", () => {
   const lines = [
     "# Marks",
@@ -746,11 +787,13 @@ test("task marks share visible-line facts and bound selection/edit work", () => 
   }
 
   const makeSmallView = (state, visibleRanges = [{ from: 0, to: state.doc.length }]) => ({
+
     state,
     visibleRanges,
     dom: { addEventListener() {}, removeEventListener() {} },
     dispatch() {},
   });
+
   const view = makeSmallView(stateFor(doc, { path: "2026/20261130.md" }));
   const helpers = LedgerToolsPlugin.helpers;
   helpers.editorFactsTestCountersReset();
@@ -832,6 +875,243 @@ test("task marks share visible-line facts and bound selection/edit work", () => 
   }
   const editCounters = helpers.editorFactsTestCountersSnapshot();
   assert.ok(editCounters.fullTextMaterializations <= 1, "edited-document text materializes at most once across providers, got " + editCounters.fullTextMaterializations);
+});
+
+test("task-structure providers cache forests and update only dirty visible lines", () => {
+  const helpers = LedgerToolsPlugin.helpers;
+  const reqLines = [
+    "- [ ] #task Owner [type:: BUILD] ^owner",
+    "\t- [ ] Pending requirement",
+    "\t- [-] Dropped requirement",
+    "\t\t- [ ] Excluded nested requirement",
+    "\t- [>] Carried requirement",
+    "plain",
+  ];
+  const drawerLines = [
+    "- [ ] #task Owner [type:: BUILD] ^owner",
+    "\t- **Notes**",
+    "\t\t- Drawer note",
+    "\t\t- [ ] checkbox inside drawer",
+    "tail",
+  ];
+  const anatomyLines = [
+    "- [ ] #task Owner [type:: BUILD] ^owner",
+    "\t- ⛓️ **DEPENDS ON:** [[#^other]]",
+    "\t- [[mail/thread|✉️ Wire]]",
+    "\t- ```",
+    "\t- 🗓️ **SCHEDULE LOG**",
+    "\t- ```",
+    "\t- 🗓️ **SCHEDULE LOG**",
+    "\t\t- *2026-11-30 10:00* — logged",
+  ];
+  const bankLines = [
+    "---",
+    "bank: checking",
+    "---",
+    "",
+    "# 2026-11",
+    "",
+    "## 2026-11-01",
+    "- [ ] $1.00 ShopRite [cat:: groceries] ^b-1",
+    "## 2026-11-02",
+    "- [ ] $2.00 ShopRite [cat:: groceries] ^b-2",
+  ];
+
+  const makeSmallView = (state, visibleRanges) => ({
+
+    state,
+    visibleRanges,
+    dom: { addEventListener() {}, removeEventListener() {} },
+    dispatch() {},
+  });
+
+  const emptyUpdate = (view, startState, extra = {}) => ({
+    docChanged: false,
+    viewportChanged: false,
+    selectionSet: false,
+    view,
+    state: view.state,
+    startState: startState || view.state,
+    changes: ChangeSet.of([], view.state.doc.length),
+    transactions: [],
+    ...extra,
+  });
+
+  const reqLedger = new LedgerToolsPlugin(fakeApp());
+  reqLedger.taskTagMarksEnabled = true;
+  reqLedger.setupTaskReqMarks();
+  const reqExt = reqLedger.extensions.find((entry) => entry && entry._syntheticViewPlugin);
+  assert.ok(reqExt, "requirement marks register through setupTaskReqMarks");
+  const reqDoc = makeDoc(reqLines);
+  helpers.editorFactsTestCountersReset();
+  const reqView = makeSmallView(stateFor(reqDoc, { path: "project.md" }), [{ from: 0, to: reqDoc.length }]);
+  const reqPlugin = new reqExt.cls(reqView);
+  const reqDecorations = decorationSize(reqPlugin.decorations);
+  assert.equal(reqDecorations, 4, "pending, dropped, excluded, and carried requirements all paint");
+  const pendingLine = reqDoc.line(2);
+  const pendingRow = reqLedger.taskReqModelForDoc(reqDoc).byLine.get(1);
+  const pendingFrom = pendingLine.from + pendingRow.markerFrom;
+  const selectedState = stateFor(reqDoc, {
+    path: "project.md",
+    selectionRanges: [{ from: pendingFrom, to: pendingFrom }],
+  });
+  const retained = reqPlugin.decorations.adds.find((range) => range.from === reqDoc.line(5).from).value;
+  reqView.state = selectedState;
+  reqPlugin.update(emptyUpdate(reqView, stateFor(reqDoc, { path: "project.md" }), { selectionSet: true }));
+  assert.equal(decorationSize(reqPlugin.decorations), 3, "caret on a requirement marker reveals that row");
+  assert.equal(reqPlugin.decorations.adds.find((range) => range.from === reqDoc.line(5).from).value, retained);
+  const afterSelect = helpers.editorFactsTestCountersSnapshot();
+  assert.equal(afterSelect.fullTextMaterializations, 1, "requirement forest materializes the document once");
+
+  const childOnly = makeSmallView(
+    stateFor(reqDoc, { path: "project.md" }),
+    [{ from: reqDoc.line(2).from, to: reqDoc.line(2).to }],
+  );
+  const childPlugin = new reqExt.cls(childOnly);
+  assert.equal(decorationSize(childPlugin.decorations), 1, "visible requirement paints while its owner is offscreen");
+  assert.equal(childPlugin.decorations.adds[0].value.attributes["data-bob-req-state"], "pending");
+  const closeOwner = ChangeSet.of([{
+    from: reqDoc.line(1).from,
+    to: reqDoc.line(1).to,
+    insert: "- [x] #task Owner [type:: BUILD] ^owner",
+  }], reqDoc.length);
+  const closedDoc = closeOwner.apply(reqDoc);
+  const closedState = stateFor(closedDoc, { path: "project.md" });
+  childOnly.state = closedState;
+  childOnly.visibleRanges = [{ from: closedDoc.line(2).from, to: closedDoc.line(2).to }];
+  childPlugin.update({
+    docChanged: true,
+    viewportChanged: false,
+    selectionSet: false,
+    view: childOnly,
+    state: closedState,
+    startState: stateFor(reqDoc, { path: "project.md" }),
+    changes: closeOwner,
+    transactions: [{ effects: [], changes: closeOwner }],
+  });
+  assert.equal(childPlugin.decorations.adds[0].value.attributes["data-bob-req-state"], "met", "offscreen owner close updates the visible descendant");
+
+  const drawerLedger = new LedgerToolsPlugin(fakeApp());
+  drawerLedger.setupTaskDrawerMarks();
+  drawerLedger.taskDrawerMarksActive = true;
+  drawerLedger.taskDrawerMarksEnabled = true;
+  const drawerExt = drawerLedger.extensions.find((entry) => entry && entry._syntheticViewPlugin);
+  assert.ok(drawerExt, "drawer marks register through setupTaskDrawerMarks");
+  const drawerDoc = makeDoc(drawerLines);
+  const drawerView = makeSmallView(stateFor(drawerDoc, { path: "project.md" }), [{ from: 0, to: drawerDoc.length }]);
+  const drawerPlugin = new drawerExt.cls(drawerView);
+  assert.equal(decorationSize(drawerPlugin.decorations), 1, "drawer header paints");
+  const drawerAttrs = drawerPlugin.decorations.adds[0].value.attributes;
+  assert.equal(drawerAttrs["data-bob-drawer-key"], "NOTES");
+  assert.equal(drawerAttrs["data-bob-drawer-count"], "1", "checkbox content inside a drawer is not a drawer note");
+  const reqOnDrawer = reqLedger.buildTaskReqDecorations(drawerView);
+  assert.equal(decorationSize(reqOnDrawer), 0, "a checkbox inside a drawer is not a requirement");
+  const drawerSelected = stateFor(drawerDoc, {
+    path: "project.md",
+    selectionRanges: [{ from: drawerDoc.line(2).from + 2, to: drawerDoc.line(2).from + 2 }],
+  });
+  assert.equal(
+    drawerLedger.taskDrawerMarkShouldRebuild(emptyUpdate({ state: drawerSelected }, drawerView.state, { selectionSet: true })),
+    false,
+    "drawer decorations are selection-independent",
+  );
+
+  const anatomyLedger = new LedgerToolsPlugin(fakeApp());
+  anatomyLedger.setupTaskAnatomyMarks();
+  anatomyLedger.taskAnatomyMarksActive = true;
+  anatomyLedger.taskAnatomyMarksEnabled = true;
+  const anatomyExts = anatomyLedger.extensions.flatMap((entry) => Array.isArray(entry) ? entry : [entry])
+    .filter((entry) => entry && entry._syntheticViewPlugin);
+  const anatomyDoc = makeDoc(anatomyLines);
+  helpers.editorFactsTestCountersReset();
+  const anatomyView = makeSmallView(stateFor(anatomyDoc, { path: "project.md" }), [{ from: 0, to: anatomyDoc.length }]);
+  const anatomyInstances = anatomyExts.map((entry) => new entry.cls(anatomyView));
+  assert.ok(anatomyInstances.length >= 1, "anatomy marks register through setupTaskAnatomyMarks");
+  const anatomyRoles = new Set();
+  for (const instance of anatomyInstances) {
+    for (const add of instance.decorations.adds || []) {
+      const role = add.value && add.value.attributes && add.value.attributes["data-bob-anatomy-role"];
+      if (role) anatomyRoles.add(role);
+    }
+  }
+  assert.ok(anatomyRoles.has("link"));
+  assert.ok(anatomyRoles.has("wire"));
+  assert.ok(anatomyRoles.has("log-header"));
+  assert.ok(anatomyRoles.has("log-entry"));
+  const firstForest = helpers.taskAnatomyForestForDoc(anatomyDoc);
+  const afterFirst = helpers.editorFactsTestCountersSnapshot().fullTextMaterializations;
+  assert.ok(afterFirst >= 1, "anatomy forest materializes the document once");
+  assert.equal(helpers.taskAnatomyForestForDoc(anatomyDoc), firstForest);
+  assert.equal(
+    helpers.editorFactsTestCountersSnapshot().fullTextMaterializations,
+    afterFirst,
+    "unchanged anatomy documents do not re-serialize",
+  );
+  const logLine = anatomyDoc.line(7);
+  const selectedAnatomy = stateFor(anatomyDoc, {
+    path: "project.md",
+    selectionRanges: [{ from: logLine.from + 1, to: logLine.from + 1 }],
+  });
+  anatomyView.state = selectedAnatomy;
+  const beforeSelection = helpers.editorFactsTestCountersSnapshot().fullTextMaterializations;
+  for (const instance of anatomyInstances) {
+    instance.update(emptyUpdate(anatomyView, stateFor(anatomyDoc, { path: "project.md" }), { selectionSet: true }));
+  }
+  assert.equal(
+    helpers.editorFactsTestCountersSnapshot().fullTextMaterializations,
+    beforeSelection,
+    "anatomy selection updates reuse the cached forest",
+  );
+
+  const bankLedger = new LedgerToolsPlugin(fakeApp());
+  bankLedger.setupBankMarks();
+  bankLedger.bankMarksSessionEnabled = true;
+  bankLedger.bankMarksConfigLastEnabled = true;
+  const bankExt = bankLedger.extensions.find((entry) => entry && entry._syntheticViewPlugin);
+  assert.ok(bankExt, "bank marks register through setupBankMarks");
+  const bankDoc = makeDoc(bankLines);
+  const headingLine = bankDoc.line(7);
+  const rowTwo = bankDoc.line(10);
+  const bankView = makeSmallView(
+    stateFor(bankDoc, { path: "bank/2026-11.md" }),
+    [{ from: rowTwo.from, to: rowTwo.to }],
+  );
+  helpers.editorFactsTestCountersReset();
+  const bankPlugin = new bankExt.cls(bankView);
+  assert.ok(decorationSize(bankPlugin.decorations) > 0, "visible bank row paints when its day heading is above the viewport");
+  assert.ok(
+    !bankPlugin.decorations.adds.some((range) => range.from >= headingLine.from && range.from <= headingLine.to),
+    "offscreen bank day headings are not painted",
+  );
+  const tokens = helpers.bankTokensForDoc(bankDoc, "bank/2026-11.md");
+  assert.equal(helpers.bankTokensForDoc(bankDoc, "bank/2026-11.md"), tokens, "bank tokens cache by document and path");
+  assert.equal(tokens.rowsByLine.get(10).date, "2026-11-02");
+  const rowTwoAmount = bankPlugin.decorations.adds.filter((range) => (
+    range.from >= rowTwo.from && range.to <= rowTwo.to && range.value && range.value.replace
+  ));
+  assert.ok(rowTwoAmount.length > 0, "visible bank amount is replaced off the cursor");
+  const entered = stateFor(bankDoc, {
+    path: "bank/2026-11.md",
+    selectionRanges: [{ from: rowTwo.from + 4, to: rowTwo.from + 4 }],
+  });
+  bankView.state = entered;
+  bankPlugin.update(emptyUpdate(bankView, stateFor(bankDoc, { path: "bank/2026-11.md" }), { selectionSet: true }));
+  assert.equal(
+    bankPlugin.decorations.adds.filter((range) => (
+      range.from >= rowTwo.from && range.to <= rowTwo.to && range.value && range.value.replace && range.value.widget && range.value.widget.model
+    )).length,
+    0,
+    "entering a bank row reveals source amounts",
+  );
+  const left = stateFor(bankDoc, { path: "bank/2026-11.md" });
+  bankView.state = left;
+  bankPlugin.update(emptyUpdate(bankView, entered, { selectionSet: true }));
+  assert.ok(
+    bankPlugin.decorations.adds.some((range) => (
+      range.from >= rowTwo.from && range.to <= rowTwo.to && range.value && range.value.replace && range.value.widget && range.value.widget.model
+    )),
+    "leaving a bank row restores amount marks",
+  );
 });
 
 function decorationSize(decorations) {
@@ -966,7 +1246,7 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
 
   const workload = buildWorkload(dailyLines, bankLines);
   await workload.settleChips();
-  assert.ok(workload.registered.length >= 11, `expected >=11 registered extensions, saw ${workload.registered.length}`);
+  assert.ok(workload.registered.length >= 13, `expected >=13 registered extensions, saw ${workload.registered.length}`);
   for (const name of LEDGER_HOTSPOTS) {
     assert.ok(workload.registered.some((entry) => entry.label === `ledger:${name}`), `${name} must be registered`);
   }
@@ -1027,9 +1307,9 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
   const typingBank = makeView(bankLines, { toLine: bankLines.length - 1, path: "bank/2026-11.md" });
   const typingDailySecond = makeView(dailyLines);
   const typingSets = [
-    { view: typingDaily, instances: instantiateAll(workload.viewPlugins, typingDaily) },
-    { view: typingDailySecond, instances: instantiateAll(workload.viewPlugins, typingDailySecond) },
-    { view: typingBank, instances: instantiateAll(workload.viewPlugins, typingBank) },
+    { view: typingDaily, instances: instantiateAll(workload.timedViewPlugins, typingDaily) },
+    { view: typingDailySecond, instances: instantiateAll(workload.timedViewPlugins, typingDailySecond) },
+    { view: typingBank, instances: instantiateAll(workload.timedViewPlugins, typingBank) },
   ];
   const typingRun = () => {
     for (let i = 0; i < BATCH_OPS; i += 1) {
@@ -1049,7 +1329,7 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
   // sample includes the boundary crossing.
   const cursorDaily = makeView(dailyLines);
   const cursorSets = [
-    { view: cursorDaily, instances: instantiateAll(workload.viewPlugins, cursorDaily) },
+    { view: cursorDaily, instances: instantiateAll(workload.timedViewPlugins, cursorDaily) },
   ];
   const cursorRun = () => {
     for (let i = 0; i < BATCH_OPS; i += 1) {
@@ -1067,7 +1347,7 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
   // Keep the historical cursor-plus-scroll workload comparable while
   // measuring selection-only and viewport-only transitions independently.
   const selectionDaily = makeView(dailyLines);
-  const selectionSets = [{ view: selectionDaily, instances: instantiateAll(workload.viewPlugins, selectionDaily) }];
+  const selectionSets = [{ view: selectionDaily, instances: instantiateAll(workload.timedViewPlugins, selectionDaily) }];
   const selectionOnly = sampleCpuWork(() => () => {
     for (let i = 0; i < BATCH_OPS; i += 1) {
       const set = selectionSets[i % selectionSets.length];
@@ -1080,7 +1360,7 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
   const selectionP95 = selectionSorted[Math.min(selectionSorted.length - 1, Math.ceil(0.95 * selectionSorted.length) - 1)];
 
   const viewportDaily = makeView(dailyLines);
-  const viewportSets = [{ view: viewportDaily, instances: instantiateAll(workload.viewPlugins, viewportDaily) }];
+  const viewportSets = [{ view: viewportDaily, instances: instantiateAll(workload.timedViewPlugins, viewportDaily) }];
   const viewportOnly = sampleCpuWork(() => () => {
     for (let i = 0; i < BATCH_OPS; i += 1) {
       const set = viewportSets[i % viewportSets.length];

@@ -186,11 +186,25 @@ class BobLedgerToolsBankMarksMixin {
         constructor(view) {
           this.view = view;
           this.decorations = plugin.buildBankMarkDecorations(view);
+          this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
+          this.syntaxTree = editorSyntaxTree(view, view.state);
         }
         update(update) {
           try {
             if (plugin.bankMarkShouldRebuild(update)) {
-              this.decorations = plugin.buildBankMarkDecorations(update.view);
+              this.decorations = updateIncrementalEditorDecorations(
+                plugin,
+                this.decorations,
+                update,
+                this,
+                {
+                  build: plugin.buildBankMarkDecorations,
+                  selectionSensitive: true,
+                  rebuildVisibleOnDocChange: true,
+                  fenceSensitive: true,
+                  refreshEffect: ensureBankMarksRefresh,
+                },
+              );
             }
           } catch (error) {}
           this.view = update && update.view ? update.view : this.view;
@@ -206,6 +220,15 @@ class BobLedgerToolsBankMarksMixin {
     try {
       if (!update || typeof update !== "object") return false;
       if (update.docChanged || update.viewportChanged || update.selectionSet) return true;
+      if (editorInfoField && update.startState && update.state) {
+        try {
+          const before = update.startState.field(editorInfoField);
+          const after = update.state.field(editorInfoField);
+          const beforePath = before && before.file ? before.file.path : null;
+          const afterPath = after && after.file ? after.file.path : null;
+          if (beforePath !== afterPath) return true;
+        } catch (error) {}
+      }
       const refresh = ensureBankMarksRefresh();
       const transactions = update.transactions || [];
       for (const transaction of transactions) {
@@ -267,7 +290,19 @@ class BobLedgerToolsBankMarksMixin {
     return this.bankMarkReport || null;
   }
 
-  buildBankMarkDecorations(view) {
+  bankMarkLineIsVisible(line, ranges, wanted) {
+    try {
+      if (!line) return false;
+      if (wanted && !wanted.has(line.number)) return false;
+      const spans = Array.isArray(ranges) ? ranges : [];
+      if (!spans.length) return !wanted;
+      return spans.some((range) => range && line.to >= range.from && line.from <= range.to);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  buildBankMarkDecorations(view, options = {}) {
     try {
       if (!view || !view.state || !RangeSetBuilder || !Decoration) {
         return Decoration.none;
@@ -281,24 +316,32 @@ class BobLedgerToolsBankMarksMixin {
         return Decoration.none;
       }
       const doc = view.state.doc;
-      const source = typeof doc.sliceString === "function" ? doc.sliceString(0) : String(doc);
-      const tokens = bankTokenizeSource(path, source);
+      const tokens = typeof bankTokensForDoc === "function"
+        ? bankTokensForDoc(doc, path)
+        : bankTokenizeSource(path, typeof doc.sliceString === "function" ? doc.sliceString(0) : String(doc));
       const builder = new RangeSetBuilder();
       const selection = view.state.selection && view.state.selection.ranges ? view.state.selection.ranges : [];
       let tree = null;
       try { tree = typeof syntaxTree === "function" ? syntaxTree(view.state) : null; } catch (error) { tree = null; }
       const ranges = view.visibleRanges || [{ from: 0, to: doc.length }];
+      const wanted = options && Array.isArray(options.lineNumbers) ? new Set(options.lineNumbers) : null;
       const decorate = this.bankMarksEnabled();
       const catalogs = this.bankMarkCatalogs();
       const report = this.bankMarkReportForMonth(month.key);
       const adds = [];
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       const inCode = (pos) => {
-        try { return Boolean(tree && freshnessMarkPosInCode(tree, pos)); } catch (error) { return false; }
+        try {
+          if (typeof editorPositionExcludedBySyntax === "function") {
+            return editorPositionExcludedBySyntax(view, options && options.updateToken, pos);
+          }
+          return Boolean(tree && freshnessMarkPosInCode(tree, pos));
+        } catch (error) { return false; }
       };
       for (const row of tokens.rows) {
         const line = doc.line(row.line);
         if (!line) continue;
-        if (ranges.every((range) => line.to < range.from || line.from > range.to)) continue;
+        if (!this.bankMarkLineIsVisible(line, ranges, wanted)) continue;
         if (inCode(line.from + row.amount.start)) continue;
         const cursor = bankLineHasCursor(line.from, line.to, selection);
         if (decorate && !cursor && BankAmountWidget) {
@@ -403,6 +446,7 @@ class BobLedgerToolsBankMarksMixin {
         for (const heading of tokens.headings) {
           const line = doc.line(heading.line);
           if (!line) continue;
+          if (!this.bankMarkLineIsVisible(line, ranges, wanted)) continue;
           if (inCode(line.from)) continue;
           if (bankLineHasCursor(line.from, line.to, selection)) continue;
           const model = bankHeadingPresentation(heading, bankReportDayFor(report, heading.date));
@@ -417,6 +461,8 @@ class BobLedgerToolsBankMarksMixin {
       adds.sort((left, right) => left.from - right.from || left.to - right.to);
       for (const add of adds) {
         try { builder.add(add.from, add.to, add.spec); } catch (error) {}
+        const range = editorDecorationRange(add.spec, add.from, add.to);
+        if (range && additions) additions.push(range);
       }
       return builder.finish();
     } catch (error) {

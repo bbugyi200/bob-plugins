@@ -112,13 +112,23 @@ function taskAnatomyMarkModelForDoc(doc) {
   try {
     if (!doc || typeof doc !== "object") return null;
     const cached = TASK_ANATOMY_MARK_DOC_MODELS.get(doc);
-    if (cached) return cached;
-    const rows = taskAnatomyForestForDoc(doc);
-    const marked = rows
-      .filter((row) => row && TASK_ANATOMY_MARK_ROLES.has(row.role))
-      .sort((a, b) => a.lineIndex - b.lineIndex);
-    const model = { rows, marked, counts: taskAnatomyDirectLogCounts(rows) };
-    TASK_ANATOMY_MARK_DOC_MODELS.set(doc, model);
+    if (cached && cached.byLine) return cached;
+    const build = () => {
+      const rows = taskAnatomyForestForDoc(doc);
+      const marked = rows
+        .filter((row) => row && TASK_ANATOMY_MARK_ROLES.has(row.role))
+        .sort((a, b) => a.lineIndex - b.lineIndex);
+      return {
+        rows,
+        marked,
+        counts: taskAnatomyDirectLogCounts(rows),
+        byLine: new Map(rows.map((row) => [row.lineIndex, row])),
+      };
+    };
+    const model = typeof editorDocumentIndex === "function"
+      ? editorDocumentIndex(doc, "taskAnatomyMarks", build)
+      : build();
+    if (model) TASK_ANATOMY_MARK_DOC_MODELS.set(doc, model);
     return model;
   } catch (error) {
     return null;
@@ -237,12 +247,25 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           this.view = view;
           this.revealKey = plugin.taskAnatomyRevealKey(view && view.state);
           this.decorations = build(view);
+          this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
+          this.syntaxTree = editorSyntaxTree(view, view.state);
         }
         update(update) {
           try {
             const key = plugin.taskAnatomyRevealKey(update && update.state);
             if (plugin.taskAnatomyMarkShouldRebuild(update, key !== this.revealKey)) {
-              this.decorations = build(update.view);
+              this.decorations = updateIncrementalEditorDecorations(
+                plugin,
+                this.decorations,
+                update,
+                this,
+                {
+                  build,
+                  selectionSensitive: true,
+                  rebuildVisibleOnDocChange: true,
+                  refreshEffect: typeof ensureTaskTagMarksRefresh === "function" ? ensureTaskTagMarksRefresh : null,
+                },
+              );
             }
             this.revealKey = key;
           } catch (error) {
@@ -252,14 +275,14 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
       };
       // Line attributes and log-header emoji win over everything else.
       const marks = Prec.highest(ViewPlugin.fromClass(
-        makeClass((view) => plugin.buildTaskAnatomyDecorations(view)),
+        makeClass((view, options) => plugin.buildTaskAnatomyDecorations(view, options)),
         { decorations: (value) => value.decorations },
       ));
       // Link and wire emoji hiding sits at the lowest precedence: a chip
       // widget replacing the same line range wins, and the raw-row emoji
       // hides only where no widget owns the row.
       const emoji = Prec.lowest(ViewPlugin.fromClass(
-        makeClass((view) => plugin.buildTaskAnatomyEmojiDecorations(view)),
+        makeClass((view, options) => plugin.buildTaskAnatomyEmojiDecorations(view, options)),
         { decorations: (value) => value.decorations },
       ));
       return [marks, emoji];
@@ -342,7 +365,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
 
   // Visible anatomy rows of the active Live Preview file, or null when
   // marks are off, the view is not Live Preview, or the note is archived.
-  taskAnatomyVisibleRows(view) {
+  taskAnatomyVisibleRows(view, options = {}) {
     if (!this.taskAnatomyMarksActive || !this.taskAnatomyMarksEnabled || !view || !view.state || !view.state.doc
       || !editorInfoField || !editorLivePreviewField) return null;
     let live = false;
@@ -356,26 +379,23 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     const path = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
     const archived = path === "done" || path.startsWith("done/");
     const doc = view.state.doc;
-    if (!live || !path || archived || !doc || typeof doc.lineAt !== "function" || typeof doc.line !== "function") return null;
+    if (!live || !path || archived || !doc || typeof doc.lineAt !== "function") return null;
     const model = taskAnatomyMarkModelForDoc(doc);
     if (!model || !model.marked.length) return null;
     const visible = [];
     const seen = new Set();
-    const docLength = typeof doc.length === "number" ? doc.length : 0;
-    for (const range of view.visibleRanges || []) {
+    const lines = editorLinesForDecorations(
+      view,
+      options && options.updateToken,
+      options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+    );
+    const byLine = model.byLine || new Map(model.rows.map((row) => [row.lineIndex, row]));
+    for (const line of lines) {
       try {
-        if (!range || typeof range.from !== "number") continue;
-        const from = Math.max(0, Math.min(range.from, docLength));
-        const to = Math.max(from, Math.min(typeof range.to === "number" ? range.to : docLength, docLength));
-        const firstLine = doc.lineAt(from).number - 1;
-        const lastLine = doc.lineAt(to).number - 1;
-        for (let index = taskAnatomyFirstMarkedAtOrAfter(model.marked, firstLine);
-          index < model.marked.length && model.marked[index].lineIndex <= lastLine; index += 1) {
-          const row = model.marked[index];
-          if (seen.has(row.lineIndex)) continue;
-          seen.add(row.lineIndex);
-          visible.push({ row, line: doc.line(row.lineIndex + 1) });
-        }
+        const row = byLine.get(line.number - 1);
+        if (!row || !TASK_ANATOMY_MARK_ROLES.has(row.role) || seen.has(row.lineIndex)) continue;
+        seen.add(row.lineIndex);
+        visible.push({ row, line });
       } catch (error) {
         continue;
       }
@@ -383,21 +403,30 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     return { model, visible };
   }
 
-  buildTaskAnatomyDecorations(view) {
+  buildTaskAnatomyDecorations(view, options = {}) {
     try {
       if (!Decoration || !RangeSetBuilder) return null;
-      const model = this.taskAnatomyVisibleRows(view);
+      const model = this.taskAnatomyVisibleRows(view, options);
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       if (!model) return Decoration.none;
       const counts = model.model.counts;
       const builder = new RangeSetBuilder();
       for (const { row, line } of model.visible) {
         try {
-          builder.add(line.from, line.from, Decoration.line({
+          const lineDecoration = Decoration.line({
             attributes: this.taskAnatomyMarkAttributes(row, counts.get(row.lineIndex)),
-          }));
+          });
+          builder.add(line.from, line.from, lineDecoration);
+          const lineRange = editorDecorationRange(lineDecoration, line.from, line.from);
+          if (lineRange && additions) additions.push(lineRange);
           if (row.role === "log-header" && !this.taskAnatomyCaretOnLine(view, line)) {
             const emoji = taskAnatomyEmojiRange(line.text, row.role, row.kind);
-            if (emoji) builder.add(line.from + emoji.from, line.from + emoji.to, Decoration.replace({}));
+            if (emoji) {
+              const replace = Decoration.replace({});
+              builder.add(line.from + emoji.from, line.from + emoji.to, replace);
+              const replaceRange = editorDecorationRange(replace, line.from + emoji.from, line.from + emoji.to);
+              if (replaceRange && additions) additions.push(replaceRange);
+            }
           }
         } catch (error) {
           continue;
@@ -411,17 +440,22 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
 
   // Link-line and wire emoji, hidden at rest. Lowest precedence: a chip
   // widget that replaces the row from the same position wins.
-  buildTaskAnatomyEmojiDecorations(view) {
+  buildTaskAnatomyEmojiDecorations(view, options = {}) {
     try {
       if (!Decoration || !RangeSetBuilder) return null;
-      const model = this.taskAnatomyVisibleRows(view);
+      const model = this.taskAnatomyVisibleRows(view, options);
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       if (!model) return Decoration.none;
       const builder = new RangeSetBuilder();
       for (const { row, line } of model.visible) {
         try {
           if ((row.role !== "link" && row.role !== "wire") || this.taskAnatomyCaretOnLine(view, line)) continue;
           const emoji = taskAnatomyEmojiRange(line.text, row.role, row.kind);
-          if (emoji) builder.add(line.from + emoji.from, line.from + emoji.to, Decoration.replace({}));
+          if (!emoji) continue;
+          const replace = Decoration.replace({});
+          builder.add(line.from + emoji.from, line.from + emoji.to, replace);
+          const replaceRange = editorDecorationRange(replace, line.from + emoji.from, line.from + emoji.to);
+          if (replaceRange && additions) additions.push(replaceRange);
         } catch (error) {
           continue;
         }

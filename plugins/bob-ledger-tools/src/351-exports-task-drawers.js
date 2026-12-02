@@ -7,6 +7,7 @@ try {
       taskDrawerFencedLines,
       taskDrawerForest,
       taskDrawerForestForDoc,
+      taskDrawerModelForDoc,
       TASK_DRAWER_MARK_ATTRS,
       BobLedgerToolsTaskDrawerMarksMixin,
     });

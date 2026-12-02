@@ -65,8 +65,29 @@ function editorDocumentFacts(doc) {
           let raw = null;
           if (typeof doc.line === "function") {
             raw = doc.line(index);
-          } else if (index === 1 && typeof doc.lineAt === "function") {
-            raw = doc.lineAt(0);
+          } else if (typeof doc.lineAt === "function") {
+            let pos = 0;
+            let current = 1;
+            for (let previous = index - 1; previous >= 1; previous -= 1) {
+              const cached = lines.get(previous);
+              if (!cached) continue;
+              pos = cached.to + 1;
+              current = previous + 1;
+              break;
+            }
+            while (current <= index) {
+              const walked = doc.lineAt(pos);
+              if (!walked || typeof walked.text !== "string") return null;
+              const walkedNumber = Number.isFinite(walked.number) ? walked.number : current;
+              if (!lines.has(walkedNumber)) {
+                lines.set(walkedNumber, editorLineSourceFact(walked, walkedNumber));
+              }
+              if (walkedNumber === index) return lines.get(index);
+              if (walked.to < pos) return null;
+              pos = walked.to + 1;
+              current = walkedNumber + 1;
+            }
+            return lines.get(index) || null;
           } else {
             return null;
           }
@@ -80,7 +101,16 @@ function editorDocumentFacts(doc) {
       text() {
         try {
           if (!textMaterialized) {
-            text = typeof doc.toString === "function" ? String(doc.toString()) : "";
+            const ownToString = typeof doc.toString === "function" && doc.toString !== Object.prototype.toString;
+            if (ownToString) {
+              text = String(doc.toString());
+            } else if (typeof doc.sliceString === "function") {
+              text = String(doc.sliceString(0));
+            } else if (typeof doc.toString === "function") {
+              text = String(doc.toString());
+            } else {
+              text = "";
+            }
             textMaterialized = true;
             editorFactsCounters.fullTextMaterializations += 1;
           }

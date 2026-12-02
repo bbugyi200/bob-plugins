@@ -21,47 +21,54 @@ function taskDrawerStripColumns(line, columns) {
   return text.slice(index);
 }
 
-function taskDrawerFenceContext(spans, index) {
-  const line = spans[index] && spans[index].text || "";
-  const item = drawer_list_item(line);
-  if (item) {
-    return {
-      logical: item.body,
-      baseIndent: taskDrawerVisualColumns(line.slice(0, item.bodyFrom)),
-    };
-  }
-  const indent = drawer_indent_columns(line);
-  for (let parentIndex = index - 1; parentIndex >= 0; parentIndex -= 1) {
-    const parentLine = spans[parentIndex] && spans[parentIndex].text || "";
-    const parent = drawer_list_item(parentLine);
-    if (!parent || parent.indentColumns >= indent) continue;
-    const baseIndent = taskDrawerVisualColumns(parentLine.slice(0, parent.bodyFrom));
-    if (indent >= baseIndent) {
-      return { logical: taskDrawerStripColumns(line, baseIndent), baseIndent };
-    }
-  }
-  return { logical: line, baseIndent: 0 };
-}
-
-function taskDrawerFencedLines(contents) {
+function taskDrawerFencedLines(contents, preparedSpans) {
   try {
-    const spans = drawer_line_spans(String(contents == null ? "" : contents));
+    const spans = Array.isArray(preparedSpans)
+      ? preparedSpans
+      : drawer_line_spans(String(contents == null ? "" : contents));
+    const items = spans.map((span) => drawer_list_item(span.text));
     const fenced = new Set();
     let open = null;
+    const stack = [];
     for (let index = 0; index < spans.length; index += 1) {
+      const line = spans[index].text;
+      const item = items[index];
+      let logical;
+      let baseIndent = 0;
+      if (open) {
+        baseIndent = open.baseIndent;
+        logical = taskDrawerStripColumns(line, baseIndent);
+      } else if (item) {
+        baseIndent = taskDrawerVisualColumns(line.slice(0, item.bodyFrom));
+        while (stack.length && stack[stack.length - 1].indent >= item.indentColumns) {
+          stack.pop();
+        }
+        stack.push({ indent: item.indentColumns, baseIndent });
+        logical = item.body;
+      } else {
+        const indent = drawer_indent_columns(line);
+        for (let offset = stack.length - 1; offset >= 0; offset -= 1) {
+          const parent = stack[offset];
+          if (parent.indent >= indent) continue;
+          if (indent >= parent.baseIndent) {
+            baseIndent = parent.baseIndent;
+            logical = taskDrawerStripColumns(line, baseIndent);
+            break;
+          }
+        }
+        if (logical === undefined) logical = line;
+      }
       if (open) {
         fenced.add(index);
-        const logical = taskDrawerStripColumns(spans[index].text, open.baseIndent);
         const marker = drawer_fence_marker(logical);
         if (marker && marker.character === open.character && marker.length >= open.length
           && !logical.trim().slice(marker.length)) open = null;
         continue;
       }
-      const context = taskDrawerFenceContext(spans, index);
-      const marker = drawer_fence_marker(context.logical);
+      const marker = drawer_fence_marker(logical);
       if (!marker) continue;
       fenced.add(index);
-      open = { ...marker, baseIndent: context.baseIndent };
+      open = { ...marker, baseIndent };
     }
     return fenced;
   } catch (error) {
@@ -82,11 +89,34 @@ function taskDrawerOwnerState(line) {
   }
 }
 
-function taskDrawerDirectNoteCount(contents, headerIndex, fenced) {
+function taskDrawerDirectChildIndexes(spans, taskIndex, blockEnd) {
+  if (taskIndex < 0 || taskIndex >= spans.length) return [];
+  const parentIndent = drawer_indent_columns(spans[taskIndex].text);
+  const children = [];
+  for (let lineIndex = taskIndex + 1; lineIndex < spans.length; lineIndex += 1) {
+    if (Number.isFinite(blockEnd) && spans[lineIndex].start >= blockEnd) break;
+    const item = drawer_list_item(spans[lineIndex].text);
+    if (!item) continue;
+    if (item.indentColumns <= parentIndent) break;
+    let parent = null;
+    for (let index = lineIndex - 1; index >= 0; index -= 1) {
+      const previous = drawer_list_item(spans[index].text);
+      if (previous && previous.indentColumns < item.indentColumns) {
+        parent = index;
+        break;
+      }
+    }
+    if (parent === taskIndex) children.push(lineIndex);
+  }
+  return children;
+}
+
+function taskDrawerDirectNoteCount(contents, headerIndex, fenced, preparedSpans) {
   try {
-    const text = String(contents == null ? "" : contents);
-    const spans = drawer_line_spans(text);
-    const children = drawer_direct_child_indexes(text, { lineIndex: headerIndex });
+    const spans = Array.isArray(preparedSpans)
+      ? preparedSpans
+      : drawer_line_spans(String(contents == null ? "" : contents));
+    const children = taskDrawerDirectChildIndexes(spans, headerIndex);
     let count = 0;
     for (const index of children) {
       if (fenced && fenced.has(index)) continue;
@@ -109,7 +139,7 @@ function taskDrawerForest(contents) {
     const spans = drawer_line_spans(text);
     const lines = spans.map((span) => span.text);
     const frontmatterEnd = taskReqFrontmatterEnd(lines);
-    const fenced = taskDrawerFencedLines(text);
+    const fenced = taskDrawerFencedLines(text, spans);
     const rows = [];
     for (let ownerIndex = 0; ownerIndex < lines.length; ownerIndex += 1) {
       if ((frontmatterEnd !== null && ownerIndex <= frontmatterEnd) || fenced.has(ownerIndex)) continue;
@@ -123,11 +153,14 @@ function taskDrawerForest(contents) {
         ownerName: ownerName || "Task",
         ownerState: taskDrawerOwnerState(ownerText) || "open",
       };
-      for (const headerIndex of drawer_direct_child_indexes(text, owner)) {
+      for (const headerIndex of taskDrawerDirectChildIndexes(spans, ownerIndex, owner.blockEnd)) {
         if (fenced.has(headerIndex)) continue;
+        const childLine = lines[headerIndex];
+        const childItem = drawer_list_item(childLine);
+        if (!childItem || !drawer_body_title(childItem.body)) continue;
         const header = recognize_drawer_header(text, owner, headerIndex);
         if (!header) continue;
-        const count = taskDrawerDirectNoteCount(text, headerIndex, fenced);
+        const count = taskDrawerDirectNoteCount(text, headerIndex, fenced, spans);
         rows.push({
           ...header,
           lineIndex: headerIndex,
@@ -147,15 +180,37 @@ function taskDrawerForest(contents) {
   }
 }
 
+function taskDrawerModelForDoc(doc) {
+  try {
+    if (!doc || (typeof doc !== "object" && typeof doc !== "function")) {
+      return { rows: [], byLine: new Map() };
+    }
+    const cached = TASK_DRAWER_DOC_MODELS.get(doc);
+    if (cached && cached.byLine) return cached;
+    if (typeof editorDocumentIndex === "function") {
+      const indexed = editorDocumentIndex(doc, "taskDrawerForest", (facts) => {
+        const source = facts && typeof facts.text === "function" ? facts.text() : "";
+        const rows = taskDrawerForest(source);
+        return { rows, byLine: new Map(rows.map((row) => [row.lineIndex, row])) };
+      });
+      if (indexed && indexed.byLine) {
+        TASK_DRAWER_DOC_MODELS.set(doc, indexed);
+        return indexed;
+      }
+    }
+    const source = typeof doc.toString === "function" ? doc.toString() : "";
+    const rows = Array.isArray(cached) ? cached : taskDrawerForest(source);
+    const model = { rows, byLine: new Map(rows.map((row) => [row.lineIndex, row])) };
+    TASK_DRAWER_DOC_MODELS.set(doc, model);
+    return model;
+  } catch (error) {
+    return { rows: [], byLine: new Map() };
+  }
+}
+
 function taskDrawerForestForDoc(doc) {
   try {
-    if (!doc || (typeof doc !== "object" && typeof doc !== "function")) return [];
-    const cached = TASK_DRAWER_DOC_MODELS.get(doc);
-    if (cached) return cached;
-    const source = typeof doc.toString === "function" ? doc.toString() : "";
-    const rows = taskDrawerForest(source);
-    TASK_DRAWER_DOC_MODELS.set(doc, rows);
-    return rows;
+    return taskDrawerModelForDoc(doc).rows;
   } catch (error) {
     return [];
   }
@@ -169,6 +224,7 @@ try {
       taskDrawerFencedLines,
       taskDrawerForest,
       taskDrawerForestForDoc,
+      taskDrawerModelForDoc,
     });
   }
 } catch (error) {

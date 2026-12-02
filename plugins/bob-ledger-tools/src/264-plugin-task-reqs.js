@@ -68,13 +68,26 @@ class BobLedgerToolsTaskReqMarksMixin {
         constructor(view) {
           this.view = view;
           this.decorations = plugin.buildTaskReqDecorations(view);
+          this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
+          this.syntaxTree = editorSyntaxTree(view, view.state);
           plugin.taskReqScheduleCheckboxInputSync(view);
         }
 
         update(update) {
           try {
             if (plugin.taskReqMarkShouldRebuild(update)) {
-              this.decorations = plugin.buildTaskReqDecorations(update.view);
+              this.decorations = updateIncrementalEditorDecorations(
+                plugin,
+                this.decorations,
+                update,
+                this,
+                {
+                  build: plugin.buildTaskReqDecorations,
+                  selectionSensitive: true,
+                  rebuildVisibleOnDocChange: true,
+                  refreshEffect: ensureTaskTagMarksRefresh,
+                },
+              );
               plugin.taskReqScheduleCheckboxInputSync(update.view);
             }
           } catch (error) {
@@ -134,15 +147,33 @@ class BobLedgerToolsTaskReqMarksMixin {
     }
   }
 
+  taskReqModelForDoc(doc) {
+    try {
+      if (!doc || (typeof doc !== "object" && typeof doc !== "function")) {
+        return { rows: [], byLine: new Map() };
+      }
+      const cached = TASK_REQ_DOC_FORESTS.get(doc);
+      if (cached && cached.byLine) return cached;
+      const build = (facts) => {
+        const source = facts && typeof facts.text === "function"
+          ? facts.text()
+          : typeof doc.toString === "function" ? doc.toString() : "";
+        const rows = taskReqForest(source);
+        return { rows, byLine: new Map(rows.map((row) => [row.lineIndex, row])) };
+      };
+      const model = typeof editorDocumentIndex === "function"
+        ? editorDocumentIndex(doc, "taskReqForest", build)
+        : build(null);
+      if (model && model.byLine) TASK_REQ_DOC_FORESTS.set(doc, model);
+      return model && model.byLine ? model : { rows: [], byLine: new Map() };
+    } catch (error) {
+      return { rows: [], byLine: new Map() };
+    }
+  }
+
   taskReqRowsForDoc(doc) {
     try {
-      if (!doc || (typeof doc !== "object" && typeof doc !== "function")) return [];
-      const cached = TASK_REQ_DOC_FORESTS.get(doc);
-      if (cached) return cached;
-      const source = typeof doc.toString === "function" ? doc.toString() : "";
-      const rows = taskReqForest(source);
-      TASK_REQ_DOC_FORESTS.set(doc, rows);
-      return rows;
+      return this.taskReqModelForDoc(doc).rows;
     } catch (error) {
       return [];
     }
@@ -207,7 +238,7 @@ class BobLedgerToolsTaskReqMarksMixin {
     }
   }
 
-  buildTaskReqDecorations(view) {
+  buildTaskReqDecorations(view, options = {}) {
     try {
       if (
         !this.taskTagMarksEnabled ||
@@ -234,43 +265,39 @@ class BobLedgerToolsTaskReqMarksMixin {
       if (!live || !path) return Decoration.none;
       const doc = view.state.doc;
       if (!doc || typeof doc.lineAt !== "function") return Decoration.none;
-      const rows = this.taskReqRowsForDoc(doc);
-      if (!rows.length) return Decoration.none;
-      const byLine = new Map(rows.map((row) => [row.lineIndex, row]));
+      const model = this.taskReqModelForDoc(doc);
+      const rows = model.rows;
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
+      if (!rows.length && !additions) return Decoration.none;
+      const byLine = model.byLine;
       const selections = view.state.selection && view.state.selection.ranges || [];
       const builder = new RangeSetBuilder();
       const seen = new Set();
-      const docLength = typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      for (const range of view.visibleRanges || []) {
+      const lines = editorLinesForDecorations(
+        view,
+        options && options.updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      for (const line of lines) {
         try {
-          if (!range || typeof range.from !== "number") continue;
-          let pos = Math.max(0, range.from);
-          const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            const line = doc.lineAt(pos);
-            if (!line || typeof line.text !== "string") break;
-            const row = byLine.get(line.number - 1);
-            if (row && !seen.has(row.lineIndex)) {
-              seen.add(row.lineIndex);
-              if (!this.taskReqSelectionTouchesMarker(selections, line.from, row)) {
-                const tooltip = this.taskReqTooltip(row, rows);
-                const identity = this.taskReqOwnerIdentity(row, path);
-                const attributes = {
-                  "data-bob-req": "true",
-                  "data-bob-req-depth": String(row.depth),
-                  "data-bob-req-state": row.state,
-                  "data-bob-req-label": tooltip,
-                  "data-bob-req-notice": this.taskReqClickNotice(row, rows),
-                  ...this.taskReqTypeAttrs(identity),
-                };
-                builder.add(line.from, line.from, Decoration.line({ attributes }));
-              }
-            }
-            if (line.to >= end || line.to < pos) break;
-            pos = line.to + 1;
-          }
+          const row = byLine.get(line.number - 1);
+          if (!row || seen.has(row.lineIndex)) continue;
+          seen.add(row.lineIndex);
+          if (this.taskReqSelectionTouchesMarker(selections, line.from, row)) continue;
+          const tooltip = this.taskReqTooltip(row, rows);
+          const identity = this.taskReqOwnerIdentity(row, path);
+          const attributes = {
+            "data-bob-req": "true",
+            "data-bob-req-depth": String(row.depth),
+            "data-bob-req-state": row.state,
+            "data-bob-req-label": tooltip,
+            "data-bob-req-notice": this.taskReqClickNotice(row, rows),
+            ...this.taskReqTypeAttrs(identity),
+          };
+          const decoration = Decoration.line({ attributes });
+          builder.add(line.from, line.from, decoration);
+          const range = editorDecorationRange(decoration, line.from, line.from);
+          if (range && additions) additions.push(range);
         } catch (error) {
           continue;
         }

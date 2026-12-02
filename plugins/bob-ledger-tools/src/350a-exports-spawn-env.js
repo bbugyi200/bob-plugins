@@ -16,8 +16,10 @@ try {
       dailyContextScanCached,
       dailyContextScanStore,
       editorDocumentFacts,
+      editorDocumentIndex,
       editorVisibleLineSpans,
       editorVisibleLineFacts,
+      editorLinesForDecorations,
       editorSyntaxTree,
       editorPositionExcludedBySyntax,
       editorLineSpansForNumbers,
@@ -26,8 +28,10 @@ try {
       editorMapLineSpans,
       editorDecorationRange,
       mapAndReplaceEditorDecorations,
+      updateIncrementalEditorDecorations,
       editorFactsTestCountersReset,
       editorFactsTestCountersSnapshot,
+      bankTokensForDoc,
     });
   }
 } catch (error) {

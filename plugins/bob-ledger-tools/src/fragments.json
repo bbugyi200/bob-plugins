@@ -2,6 +2,7 @@
   "005-done-archive-path.js",
   "010-load-and-constants.js",
   "015-editor-facts.js",
+  "015a-editor-incremental.js",
   "015b-daily-context-incremental.js",
   "020-time-and-pomodoro.js",
   "030-snippets.js",

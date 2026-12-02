@@ -419,8 +419,29 @@ function editorDocumentFacts(doc) {
           let raw = null;
           if (typeof doc.line === "function") {
             raw = doc.line(index);
-          } else if (index === 1 && typeof doc.lineAt === "function") {
-            raw = doc.lineAt(0);
+          } else if (typeof doc.lineAt === "function") {
+            let pos = 0;
+            let current = 1;
+            for (let previous = index - 1; previous >= 1; previous -= 1) {
+              const cached = lines.get(previous);
+              if (!cached) continue;
+              pos = cached.to + 1;
+              current = previous + 1;
+              break;
+            }
+            while (current <= index) {
+              const walked = doc.lineAt(pos);
+              if (!walked || typeof walked.text !== "string") return null;
+              const walkedNumber = Number.isFinite(walked.number) ? walked.number : current;
+              if (!lines.has(walkedNumber)) {
+                lines.set(walkedNumber, editorLineSourceFact(walked, walkedNumber));
+              }
+              if (walkedNumber === index) return lines.get(index);
+              if (walked.to < pos) return null;
+              pos = walked.to + 1;
+              current = walkedNumber + 1;
+            }
+            return lines.get(index) || null;
           } else {
             return null;
           }
@@ -434,7 +455,16 @@ function editorDocumentFacts(doc) {
       text() {
         try {
           if (!textMaterialized) {
-            text = typeof doc.toString === "function" ? String(doc.toString()) : "";
+            const ownToString = typeof doc.toString === "function" && doc.toString !== Object.prototype.toString;
+            if (ownToString) {
+              text = String(doc.toString());
+            } else if (typeof doc.sliceString === "function") {
+              text = String(doc.sliceString(0));
+            } else if (typeof doc.toString === "function") {
+              text = String(doc.toString());
+            } else {
+              text = "";
+            }
             textMaterialized = true;
             editorFactsCounters.fullTextMaterializations += 1;
           }
@@ -778,6 +808,214 @@ function editorFactsTestCountersReset() {
 
 function editorFactsTestCountersSnapshot() {
   return Object.freeze({ ...editorFactsCounters });
+}
+// ---- src/015a-editor-incremental.js ----
+// Incremental decoration mapping shared by structural editor providers.
+const editorDocumentIndexes = new WeakMap();
+
+function editorDocumentIndex(doc, key, builder) {
+  try {
+    const facts = editorDocumentFacts(doc);
+    if (!facts) {
+      return typeof builder === "function" ? builder(null) : null;
+    }
+    let indexes = editorDocumentIndexes.get(doc);
+    if (!indexes) {
+      indexes = new Map();
+      editorDocumentIndexes.set(doc, indexes);
+    }
+    const cacheKey = String(key || "");
+    if (indexes.has(cacheKey)) return indexes.get(cacheKey);
+    const value = typeof builder === "function" ? builder(facts) : null;
+    indexes.set(cacheKey, value);
+    return value;
+  } catch (error) {
+    return typeof builder === "function" ? builder(null) : null;
+  }
+}
+
+function editorVisibleLinesFallback(doc, ranges, lineNumbers) {
+  try {
+    if (!doc || typeof doc.lineAt !== "function") return [];
+    const wanted = Array.isArray(lineNumbers) ? new Set(lineNumbers) : null;
+    const lines = [];
+    const seen = new Set();
+    const docLength = Number.isFinite(doc.length) ? doc.length : 0;
+    for (const range of Array.isArray(ranges) ? ranges : []) {
+      try {
+        if (!range || typeof range.from !== "number") continue;
+        let pos = Math.max(0, range.from);
+        const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
+        let guard = 0;
+        while (pos <= end && guard < 10000) {
+          guard += 1;
+          const line = doc.lineAt(pos);
+          if (!line || typeof line.text !== "string") break;
+          const number = Number.isFinite(line.number) ? line.number : null;
+          if (number && !seen.has(number) && (!wanted || wanted.has(number))) {
+            seen.add(number);
+            lines.push(Object.freeze({
+              number,
+              from: line.from,
+              to: line.to,
+              text: line.text,
+            }));
+          }
+          if (line.to >= end || line.to < pos) break;
+          pos = line.to + 1;
+        }
+      } catch (error) {
+        continue;
+      }
+    }
+    return lines;
+  } catch (error) {
+    return [];
+  }
+}
+
+function editorLinesForDecorations(view, updateToken, lineNumbers) {
+  try {
+    const facts = editorVisibleLineFacts(view, updateToken, lineNumbers);
+    const fromFacts = facts && Array.isArray(facts.lines) ? facts.lines : null;
+    if (fromFacts && fromFacts.length) return fromFacts;
+    const doc = view && view.state && view.state.doc;
+    const fallback = editorVisibleLinesFallback(doc, view && view.visibleRanges, lineNumbers);
+    if (fallback.length) return fallback;
+    return fromFacts || [];
+  } catch (error) {
+    return [];
+  }
+}
+
+function editorUpdateNeedsFullRender(update, refreshEffect) {
+  try {
+    if (!update || typeof update !== "object") return false;
+    for (const transaction of update.transactions || []) {
+      const effects = transaction && transaction.effects;
+      for (const effect of Array.isArray(effects) ? effects : effects ? [effects] : []) {
+        if (effect === refreshEffect || (refreshEffect && typeof effect?.is === "function" && effect.is(refreshEffect))) {
+          return true;
+        }
+      }
+    }
+    for (const field of [editorLivePreviewField, editorInfoField]) {
+      if (!field || !update.startState || !update.state) continue;
+      let before = null;
+      let after = null;
+      try { before = update.startState.field(field); } catch (error) { before = null; }
+      try { after = update.state.field(field); } catch (error) { after = null; }
+      if (field === editorLivePreviewField) {
+        if (before !== after) return true;
+      } else {
+        const beforePath = before && before.file ? before.file.path : null;
+        const afterPath = after && after.file ? after.file.path : null;
+        if (beforePath !== afterPath) return true;
+      }
+    }
+    return false;
+  } catch (error) {
+    return false;
+  }
+}
+
+function editorUpdateTouchesFence(update) {
+  try {
+    const changes = update && update.changes;
+    if (!changes || typeof changes.iterChangedRanges !== "function") return false;
+    const oldDoc = update.startState && update.startState.doc;
+    const newDoc = update.state && update.state.doc;
+    let touchesFence = false;
+    const isFence = (doc, from, to) => {
+      if (!doc) return false;
+      const first = editorLineAt(doc, from);
+      const last = editorLineAt(doc, to);
+      if (!first || !last) return false;
+      for (let number = first.number; number <= last.number; number += 1) {
+        const line = typeof doc.line === "function" ? doc.line(number) : editorLineAt(doc, first.from);
+        if (line && /^\s{0,3}(?:`{3,}|~{3,})/.test(line.text || "")) return true;
+      }
+      return false;
+    };
+    changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+      if (isFence(oldDoc, fromA, toA) || isFence(newDoc, fromB, toB)) touchesFence = true;
+    });
+    return touchesFence;
+  } catch (error) {
+    return false;
+  }
+}
+
+function updateIncrementalEditorDecorations(plugin, previous, update, instance, spec) {
+  try {
+    const view = update && update.view;
+    const doc = view && view.state && view.state.doc;
+    const build = spec && typeof spec.build === "function" ? spec.build : null;
+    if (!view || !doc || !instance || !build) {
+      return build && plugin ? build.call(plugin, view) : previous;
+    }
+    const currentSpans = editorVisibleLineSpans(doc, view.visibleRanges);
+    const currentSet = new Set(editorSpanLineNumbers(currentSpans));
+    const changes = update.docChanged ? update.changes : null;
+    const oldSpans = update.docChanged
+      ? editorMapLineSpans(instance.visibleSpans, changes, doc)
+      : (instance.visibleSpans || []);
+    const oldSet = new Set(editorSpanLineNumbers(oldSpans));
+    const dirty = new Set();
+    const selectionSensitive = !spec || spec.selectionSensitive !== false;
+    const rebuildVisibleOnDocChange = Boolean(spec && spec.rebuildVisibleOnDocChange);
+    const fenceSensitive = Boolean(spec && spec.fenceSensitive);
+    const refreshEffect = typeof spec.refreshEffect === "function" ? spec.refreshEffect() : spec && spec.refreshEffect;
+    const extraFull = spec && typeof spec.needsFullRender === "function" && spec.needsFullRender(update);
+
+    if (extraFull || editorUpdateNeedsFullRender(update, refreshEffect)) {
+      for (const number of [...oldSet, ...currentSet]) dirty.add(number);
+    } else if (update.docChanged) {
+      if (rebuildVisibleOnDocChange) {
+        for (const number of [...oldSet, ...currentSet]) dirty.add(number);
+      } else {
+        for (const number of editorChangedLineNumbers(update, true)) dirty.add(number);
+        if (selectionSensitive) {
+          for (const number of editorSelectionDirtyLineNumbers(update)) dirty.add(number);
+        }
+        for (const number of oldSet) if (!currentSet.has(number)) dirty.add(number);
+        for (const number of currentSet) if (!oldSet.has(number)) dirty.add(number);
+        if (fenceSensitive && editorUpdateTouchesFence(update)) {
+          for (const number of [...oldSet, ...currentSet]) dirty.add(number);
+        }
+      }
+    } else if (update.viewportChanged) {
+      for (const number of oldSet) if (!currentSet.has(number)) dirty.add(number);
+      for (const number of currentSet) if (!oldSet.has(number)) dirty.add(number);
+      const nextTree = editorSyntaxTree(view, update);
+      if (nextTree !== instance.syntaxTree) {
+        for (const number of currentSet) dirty.add(number);
+      }
+      instance.syntaxTree = nextTree;
+    } else if (update.selectionSet && selectionSensitive) {
+      for (const number of editorSelectionDirtyLineNumbers(update)) dirty.add(number);
+    }
+
+    if (dirty.size === 0) {
+      instance.visibleSpans = currentSpans;
+      return previous;
+    }
+    const dirtyLines = Array.from(dirty).sort((a, b) => a - b);
+    const replacementSpans = editorLineSpansForNumbers(doc, dirtyLines);
+    const recomputeLines = dirtyLines.filter((number) => currentSet.has(number));
+    const additions = [];
+    build.call(plugin, view, {
+      updateToken: update,
+      lineNumbers: recomputeLines,
+      additions,
+    });
+    const next = mapAndReplaceEditorDecorations(previous, changes, replacementSpans, additions);
+    instance.visibleSpans = currentSpans;
+    if (!update.docChanged && update.viewportChanged) instance.syntaxTree = editorSyntaxTree(view, update);
+    return next;
+  } catch (error) {
+    return previous;
+  }
 }
 // ---- src/015b-daily-context-incremental.js ----
 // Shared per-document context and incremental decoration driver for the
@@ -95256,6 +95494,51 @@ function bankTokenizeLine(line) {
   };
 }
 
+function bankTokensForDoc(doc, path) {
+  try {
+    const normalized = typeof bankNormalizePath === "function" ? bankNormalizePath(path) : String(path || "");
+    const empty = () => ({
+      path: normalized,
+      month: null,
+      rows: [],
+      headings: [],
+      dollars: [],
+      rowsByLine: new Map(),
+      headingsByLine: new Map(),
+    });
+    if (!doc) return empty();
+    const assemble = (source) => {
+      const tokens = bankTokenizeSource(normalized, source);
+      return {
+        ...tokens,
+        rowsByLine: new Map((tokens.rows || []).map((row) => [row.line, row])),
+        headingsByLine: new Map((tokens.headings || []).map((heading) => [heading.line, heading])),
+      };
+    };
+    if (typeof editorDocumentIndex === "function") {
+      const indexed = editorDocumentIndex(doc, `bankTokens:${normalized}`, (facts) => {
+        const source = facts && typeof facts.text === "function" ? facts.text() : "";
+        return assemble(source);
+      });
+      if (indexed && indexed.rowsByLine) return indexed;
+    }
+    const source = typeof doc.toString === "function" && doc.toString !== Object.prototype.toString
+      ? String(doc.toString())
+      : typeof doc.sliceString === "function" ? String(doc.sliceString(0)) : "";
+    return assemble(source);
+  } catch (error) {
+    return {
+      path: "",
+      month: null,
+      rows: [],
+      headings: [],
+      dollars: [],
+      rowsByLine: new Map(),
+      headingsByLine: new Map(),
+    };
+  }
+}
+
 function bankTokenizeSource(path, source) {
   const scan = bankScanSource(path, source);
   if (!scan.month) {
@@ -95887,11 +96170,25 @@ class BobLedgerToolsBankMarksMixin {
         constructor(view) {
           this.view = view;
           this.decorations = plugin.buildBankMarkDecorations(view);
+          this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
+          this.syntaxTree = editorSyntaxTree(view, view.state);
         }
         update(update) {
           try {
             if (plugin.bankMarkShouldRebuild(update)) {
-              this.decorations = plugin.buildBankMarkDecorations(update.view);
+              this.decorations = updateIncrementalEditorDecorations(
+                plugin,
+                this.decorations,
+                update,
+                this,
+                {
+                  build: plugin.buildBankMarkDecorations,
+                  selectionSensitive: true,
+                  rebuildVisibleOnDocChange: true,
+                  fenceSensitive: true,
+                  refreshEffect: ensureBankMarksRefresh,
+                },
+              );
             }
           } catch (error) {}
           this.view = update && update.view ? update.view : this.view;
@@ -95907,6 +96204,15 @@ class BobLedgerToolsBankMarksMixin {
     try {
       if (!update || typeof update !== "object") return false;
       if (update.docChanged || update.viewportChanged || update.selectionSet) return true;
+      if (editorInfoField && update.startState && update.state) {
+        try {
+          const before = update.startState.field(editorInfoField);
+          const after = update.state.field(editorInfoField);
+          const beforePath = before && before.file ? before.file.path : null;
+          const afterPath = after && after.file ? after.file.path : null;
+          if (beforePath !== afterPath) return true;
+        } catch (error) {}
+      }
       const refresh = ensureBankMarksRefresh();
       const transactions = update.transactions || [];
       for (const transaction of transactions) {
@@ -95968,7 +96274,19 @@ class BobLedgerToolsBankMarksMixin {
     return this.bankMarkReport || null;
   }
 
-  buildBankMarkDecorations(view) {
+  bankMarkLineIsVisible(line, ranges, wanted) {
+    try {
+      if (!line) return false;
+      if (wanted && !wanted.has(line.number)) return false;
+      const spans = Array.isArray(ranges) ? ranges : [];
+      if (!spans.length) return !wanted;
+      return spans.some((range) => range && line.to >= range.from && line.from <= range.to);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  buildBankMarkDecorations(view, options = {}) {
     try {
       if (!view || !view.state || !RangeSetBuilder || !Decoration) {
         return Decoration.none;
@@ -95982,24 +96300,32 @@ class BobLedgerToolsBankMarksMixin {
         return Decoration.none;
       }
       const doc = view.state.doc;
-      const source = typeof doc.sliceString === "function" ? doc.sliceString(0) : String(doc);
-      const tokens = bankTokenizeSource(path, source);
+      const tokens = typeof bankTokensForDoc === "function"
+        ? bankTokensForDoc(doc, path)
+        : bankTokenizeSource(path, typeof doc.sliceString === "function" ? doc.sliceString(0) : String(doc));
       const builder = new RangeSetBuilder();
       const selection = view.state.selection && view.state.selection.ranges ? view.state.selection.ranges : [];
       let tree = null;
       try { tree = typeof syntaxTree === "function" ? syntaxTree(view.state) : null; } catch (error) { tree = null; }
       const ranges = view.visibleRanges || [{ from: 0, to: doc.length }];
+      const wanted = options && Array.isArray(options.lineNumbers) ? new Set(options.lineNumbers) : null;
       const decorate = this.bankMarksEnabled();
       const catalogs = this.bankMarkCatalogs();
       const report = this.bankMarkReportForMonth(month.key);
       const adds = [];
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       const inCode = (pos) => {
-        try { return Boolean(tree && freshnessMarkPosInCode(tree, pos)); } catch (error) { return false; }
+        try {
+          if (typeof editorPositionExcludedBySyntax === "function") {
+            return editorPositionExcludedBySyntax(view, options && options.updateToken, pos);
+          }
+          return Boolean(tree && freshnessMarkPosInCode(tree, pos));
+        } catch (error) { return false; }
       };
       for (const row of tokens.rows) {
         const line = doc.line(row.line);
         if (!line) continue;
-        if (ranges.every((range) => line.to < range.from || line.from > range.to)) continue;
+        if (!this.bankMarkLineIsVisible(line, ranges, wanted)) continue;
         if (inCode(line.from + row.amount.start)) continue;
         const cursor = bankLineHasCursor(line.from, line.to, selection);
         if (decorate && !cursor && BankAmountWidget) {
@@ -96104,6 +96430,7 @@ class BobLedgerToolsBankMarksMixin {
         for (const heading of tokens.headings) {
           const line = doc.line(heading.line);
           if (!line) continue;
+          if (!this.bankMarkLineIsVisible(line, ranges, wanted)) continue;
           if (inCode(line.from)) continue;
           if (bankLineHasCursor(line.from, line.to, selection)) continue;
           const model = bankHeadingPresentation(heading, bankReportDayFor(report, heading.date));
@@ -96118,6 +96445,8 @@ class BobLedgerToolsBankMarksMixin {
       adds.sort((left, right) => left.from - right.from || left.to - right.to);
       for (const add of adds) {
         try { builder.add(add.from, add.to, add.spec); } catch (error) {}
+        const range = editorDecorationRange(add.spec, add.from, add.to);
+        if (range && additions) additions.push(range);
       }
       return builder.finish();
     } catch (error) {
@@ -155913,13 +156242,26 @@ class BobLedgerToolsTaskReqMarksMixin {
         constructor(view) {
           this.view = view;
           this.decorations = plugin.buildTaskReqDecorations(view);
+          this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
+          this.syntaxTree = editorSyntaxTree(view, view.state);
           plugin.taskReqScheduleCheckboxInputSync(view);
         }
 
         update(update) {
           try {
             if (plugin.taskReqMarkShouldRebuild(update)) {
-              this.decorations = plugin.buildTaskReqDecorations(update.view);
+              this.decorations = updateIncrementalEditorDecorations(
+                plugin,
+                this.decorations,
+                update,
+                this,
+                {
+                  build: plugin.buildTaskReqDecorations,
+                  selectionSensitive: true,
+                  rebuildVisibleOnDocChange: true,
+                  refreshEffect: ensureTaskTagMarksRefresh,
+                },
+              );
               plugin.taskReqScheduleCheckboxInputSync(update.view);
             }
           } catch (error) {
@@ -155979,15 +156321,33 @@ class BobLedgerToolsTaskReqMarksMixin {
     }
   }
 
+  taskReqModelForDoc(doc) {
+    try {
+      if (!doc || (typeof doc !== "object" && typeof doc !== "function")) {
+        return { rows: [], byLine: new Map() };
+      }
+      const cached = TASK_REQ_DOC_FORESTS.get(doc);
+      if (cached && cached.byLine) return cached;
+      const build = (facts) => {
+        const source = facts && typeof facts.text === "function"
+          ? facts.text()
+          : typeof doc.toString === "function" ? doc.toString() : "";
+        const rows = taskReqForest(source);
+        return { rows, byLine: new Map(rows.map((row) => [row.lineIndex, row])) };
+      };
+      const model = typeof editorDocumentIndex === "function"
+        ? editorDocumentIndex(doc, "taskReqForest", build)
+        : build(null);
+      if (model && model.byLine) TASK_REQ_DOC_FORESTS.set(doc, model);
+      return model && model.byLine ? model : { rows: [], byLine: new Map() };
+    } catch (error) {
+      return { rows: [], byLine: new Map() };
+    }
+  }
+
   taskReqRowsForDoc(doc) {
     try {
-      if (!doc || (typeof doc !== "object" && typeof doc !== "function")) return [];
-      const cached = TASK_REQ_DOC_FORESTS.get(doc);
-      if (cached) return cached;
-      const source = typeof doc.toString === "function" ? doc.toString() : "";
-      const rows = taskReqForest(source);
-      TASK_REQ_DOC_FORESTS.set(doc, rows);
-      return rows;
+      return this.taskReqModelForDoc(doc).rows;
     } catch (error) {
       return [];
     }
@@ -156052,7 +156412,7 @@ class BobLedgerToolsTaskReqMarksMixin {
     }
   }
 
-  buildTaskReqDecorations(view) {
+  buildTaskReqDecorations(view, options = {}) {
     try {
       if (
         !this.taskTagMarksEnabled ||
@@ -156079,43 +156439,39 @@ class BobLedgerToolsTaskReqMarksMixin {
       if (!live || !path) return Decoration.none;
       const doc = view.state.doc;
       if (!doc || typeof doc.lineAt !== "function") return Decoration.none;
-      const rows = this.taskReqRowsForDoc(doc);
-      if (!rows.length) return Decoration.none;
-      const byLine = new Map(rows.map((row) => [row.lineIndex, row]));
+      const model = this.taskReqModelForDoc(doc);
+      const rows = model.rows;
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
+      if (!rows.length && !additions) return Decoration.none;
+      const byLine = model.byLine;
       const selections = view.state.selection && view.state.selection.ranges || [];
       const builder = new RangeSetBuilder();
       const seen = new Set();
-      const docLength = typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      for (const range of view.visibleRanges || []) {
+      const lines = editorLinesForDecorations(
+        view,
+        options && options.updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      for (const line of lines) {
         try {
-          if (!range || typeof range.from !== "number") continue;
-          let pos = Math.max(0, range.from);
-          const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            const line = doc.lineAt(pos);
-            if (!line || typeof line.text !== "string") break;
-            const row = byLine.get(line.number - 1);
-            if (row && !seen.has(row.lineIndex)) {
-              seen.add(row.lineIndex);
-              if (!this.taskReqSelectionTouchesMarker(selections, line.from, row)) {
-                const tooltip = this.taskReqTooltip(row, rows);
-                const identity = this.taskReqOwnerIdentity(row, path);
-                const attributes = {
-                  "data-bob-req": "true",
-                  "data-bob-req-depth": String(row.depth),
-                  "data-bob-req-state": row.state,
-                  "data-bob-req-label": tooltip,
-                  "data-bob-req-notice": this.taskReqClickNotice(row, rows),
-                  ...this.taskReqTypeAttrs(identity),
-                };
-                builder.add(line.from, line.from, Decoration.line({ attributes }));
-              }
-            }
-            if (line.to >= end || line.to < pos) break;
-            pos = line.to + 1;
-          }
+          const row = byLine.get(line.number - 1);
+          if (!row || seen.has(row.lineIndex)) continue;
+          seen.add(row.lineIndex);
+          if (this.taskReqSelectionTouchesMarker(selections, line.from, row)) continue;
+          const tooltip = this.taskReqTooltip(row, rows);
+          const identity = this.taskReqOwnerIdentity(row, path);
+          const attributes = {
+            "data-bob-req": "true",
+            "data-bob-req-depth": String(row.depth),
+            "data-bob-req-state": row.state,
+            "data-bob-req-label": tooltip,
+            "data-bob-req-notice": this.taskReqClickNotice(row, rows),
+            ...this.taskReqTypeAttrs(identity),
+          };
+          const decoration = Decoration.line({ attributes });
+          builder.add(line.from, line.from, decoration);
+          const range = editorDecorationRange(decoration, line.from, line.from);
+          if (range && additions) additions.push(range);
         } catch (error) {
           continue;
         }
@@ -156437,47 +156793,54 @@ function taskDrawerStripColumns(line, columns) {
   return text.slice(index);
 }
 
-function taskDrawerFenceContext(spans, index) {
-  const line = spans[index] && spans[index].text || "";
-  const item = drawer_list_item(line);
-  if (item) {
-    return {
-      logical: item.body,
-      baseIndent: taskDrawerVisualColumns(line.slice(0, item.bodyFrom)),
-    };
-  }
-  const indent = drawer_indent_columns(line);
-  for (let parentIndex = index - 1; parentIndex >= 0; parentIndex -= 1) {
-    const parentLine = spans[parentIndex] && spans[parentIndex].text || "";
-    const parent = drawer_list_item(parentLine);
-    if (!parent || parent.indentColumns >= indent) continue;
-    const baseIndent = taskDrawerVisualColumns(parentLine.slice(0, parent.bodyFrom));
-    if (indent >= baseIndent) {
-      return { logical: taskDrawerStripColumns(line, baseIndent), baseIndent };
-    }
-  }
-  return { logical: line, baseIndent: 0 };
-}
-
-function taskDrawerFencedLines(contents) {
+function taskDrawerFencedLines(contents, preparedSpans) {
   try {
-    const spans = drawer_line_spans(String(contents == null ? "" : contents));
+    const spans = Array.isArray(preparedSpans)
+      ? preparedSpans
+      : drawer_line_spans(String(contents == null ? "" : contents));
+    const items = spans.map((span) => drawer_list_item(span.text));
     const fenced = new Set();
     let open = null;
+    const stack = [];
     for (let index = 0; index < spans.length; index += 1) {
+      const line = spans[index].text;
+      const item = items[index];
+      let logical;
+      let baseIndent = 0;
+      if (open) {
+        baseIndent = open.baseIndent;
+        logical = taskDrawerStripColumns(line, baseIndent);
+      } else if (item) {
+        baseIndent = taskDrawerVisualColumns(line.slice(0, item.bodyFrom));
+        while (stack.length && stack[stack.length - 1].indent >= item.indentColumns) {
+          stack.pop();
+        }
+        stack.push({ indent: item.indentColumns, baseIndent });
+        logical = item.body;
+      } else {
+        const indent = drawer_indent_columns(line);
+        for (let offset = stack.length - 1; offset >= 0; offset -= 1) {
+          const parent = stack[offset];
+          if (parent.indent >= indent) continue;
+          if (indent >= parent.baseIndent) {
+            baseIndent = parent.baseIndent;
+            logical = taskDrawerStripColumns(line, baseIndent);
+            break;
+          }
+        }
+        if (logical === undefined) logical = line;
+      }
       if (open) {
         fenced.add(index);
-        const logical = taskDrawerStripColumns(spans[index].text, open.baseIndent);
         const marker = drawer_fence_marker(logical);
         if (marker && marker.character === open.character && marker.length >= open.length
           && !logical.trim().slice(marker.length)) open = null;
         continue;
       }
-      const context = taskDrawerFenceContext(spans, index);
-      const marker = drawer_fence_marker(context.logical);
+      const marker = drawer_fence_marker(logical);
       if (!marker) continue;
       fenced.add(index);
-      open = { ...marker, baseIndent: context.baseIndent };
+      open = { ...marker, baseIndent };
     }
     return fenced;
   } catch (error) {
@@ -156498,11 +156861,34 @@ function taskDrawerOwnerState(line) {
   }
 }
 
-function taskDrawerDirectNoteCount(contents, headerIndex, fenced) {
+function taskDrawerDirectChildIndexes(spans, taskIndex, blockEnd) {
+  if (taskIndex < 0 || taskIndex >= spans.length) return [];
+  const parentIndent = drawer_indent_columns(spans[taskIndex].text);
+  const children = [];
+  for (let lineIndex = taskIndex + 1; lineIndex < spans.length; lineIndex += 1) {
+    if (Number.isFinite(blockEnd) && spans[lineIndex].start >= blockEnd) break;
+    const item = drawer_list_item(spans[lineIndex].text);
+    if (!item) continue;
+    if (item.indentColumns <= parentIndent) break;
+    let parent = null;
+    for (let index = lineIndex - 1; index >= 0; index -= 1) {
+      const previous = drawer_list_item(spans[index].text);
+      if (previous && previous.indentColumns < item.indentColumns) {
+        parent = index;
+        break;
+      }
+    }
+    if (parent === taskIndex) children.push(lineIndex);
+  }
+  return children;
+}
+
+function taskDrawerDirectNoteCount(contents, headerIndex, fenced, preparedSpans) {
   try {
-    const text = String(contents == null ? "" : contents);
-    const spans = drawer_line_spans(text);
-    const children = drawer_direct_child_indexes(text, { lineIndex: headerIndex });
+    const spans = Array.isArray(preparedSpans)
+      ? preparedSpans
+      : drawer_line_spans(String(contents == null ? "" : contents));
+    const children = taskDrawerDirectChildIndexes(spans, headerIndex);
     let count = 0;
     for (const index of children) {
       if (fenced && fenced.has(index)) continue;
@@ -156525,7 +156911,7 @@ function taskDrawerForest(contents) {
     const spans = drawer_line_spans(text);
     const lines = spans.map((span) => span.text);
     const frontmatterEnd = taskReqFrontmatterEnd(lines);
-    const fenced = taskDrawerFencedLines(text);
+    const fenced = taskDrawerFencedLines(text, spans);
     const rows = [];
     for (let ownerIndex = 0; ownerIndex < lines.length; ownerIndex += 1) {
       if ((frontmatterEnd !== null && ownerIndex <= frontmatterEnd) || fenced.has(ownerIndex)) continue;
@@ -156539,11 +156925,14 @@ function taskDrawerForest(contents) {
         ownerName: ownerName || "Task",
         ownerState: taskDrawerOwnerState(ownerText) || "open",
       };
-      for (const headerIndex of drawer_direct_child_indexes(text, owner)) {
+      for (const headerIndex of taskDrawerDirectChildIndexes(spans, ownerIndex, owner.blockEnd)) {
         if (fenced.has(headerIndex)) continue;
+        const childLine = lines[headerIndex];
+        const childItem = drawer_list_item(childLine);
+        if (!childItem || !drawer_body_title(childItem.body)) continue;
         const header = recognize_drawer_header(text, owner, headerIndex);
         if (!header) continue;
-        const count = taskDrawerDirectNoteCount(text, headerIndex, fenced);
+        const count = taskDrawerDirectNoteCount(text, headerIndex, fenced, spans);
         rows.push({
           ...header,
           lineIndex: headerIndex,
@@ -156563,15 +156952,37 @@ function taskDrawerForest(contents) {
   }
 }
 
+function taskDrawerModelForDoc(doc) {
+  try {
+    if (!doc || (typeof doc !== "object" && typeof doc !== "function")) {
+      return { rows: [], byLine: new Map() };
+    }
+    const cached = TASK_DRAWER_DOC_MODELS.get(doc);
+    if (cached && cached.byLine) return cached;
+    if (typeof editorDocumentIndex === "function") {
+      const indexed = editorDocumentIndex(doc, "taskDrawerForest", (facts) => {
+        const source = facts && typeof facts.text === "function" ? facts.text() : "";
+        const rows = taskDrawerForest(source);
+        return { rows, byLine: new Map(rows.map((row) => [row.lineIndex, row])) };
+      });
+      if (indexed && indexed.byLine) {
+        TASK_DRAWER_DOC_MODELS.set(doc, indexed);
+        return indexed;
+      }
+    }
+    const source = typeof doc.toString === "function" ? doc.toString() : "";
+    const rows = Array.isArray(cached) ? cached : taskDrawerForest(source);
+    const model = { rows, byLine: new Map(rows.map((row) => [row.lineIndex, row])) };
+    TASK_DRAWER_DOC_MODELS.set(doc, model);
+    return model;
+  } catch (error) {
+    return { rows: [], byLine: new Map() };
+  }
+}
+
 function taskDrawerForestForDoc(doc) {
   try {
-    if (!doc || (typeof doc !== "object" && typeof doc !== "function")) return [];
-    const cached = TASK_DRAWER_DOC_MODELS.get(doc);
-    if (cached) return cached;
-    const source = typeof doc.toString === "function" ? doc.toString() : "";
-    const rows = taskDrawerForest(source);
-    TASK_DRAWER_DOC_MODELS.set(doc, rows);
-    return rows;
+    return taskDrawerModelForDoc(doc).rows;
   } catch (error) {
     return [];
   }
@@ -156585,6 +156996,7 @@ try {
       taskDrawerFencedLines,
       taskDrawerForest,
       taskDrawerForestForDoc,
+      taskDrawerModelForDoc,
     });
   }
 } catch (error) {
@@ -156685,16 +157097,19 @@ function taskAnatomyLineSpans(contents) {
   const text = String(contents == null ? "" : contents);
   const spans = [];
   let start = 0;
+  let utf8 = 0;
   while (start < text.length) {
     const newline = text.indexOf("\n", start);
     const end = newline < 0 ? text.length : newline + 1;
     let bodyEnd = newline < 0 ? end : newline;
     if (bodyEnd > start && text[bodyEnd - 1] === "\r") bodyEnd -= 1;
+    const rawUtf8 = drawer_utf8_length(text.slice(start, end));
     spans.push({
-      start: drawer_utf8_length(text.slice(0, start)),
-      end: drawer_utf8_length(text.slice(0, end)),
+      start: utf8,
+      end: utf8 + rawUtf8,
       text: text.slice(start, bodyEnd),
     });
+    utf8 += rawUtf8;
     if (newline < 0) break;
     start = newline + 1;
   }
@@ -156916,6 +157331,7 @@ function taskAnatomyScan(spans, texts, globalFilter) {
             ? "cancelled"
             : "open",
       blockEnd: spans[lastConsumed].end,
+      blockLastLine: lastConsumed,
     });
   }
   return tasks;
@@ -157226,10 +157642,16 @@ function taskAnatomyDocParent(doc, childIndex) {
 }
 
 function taskAnatomyBlockLastLine(doc, task) {
+  if (Number.isInteger(task.blockLastLine)) return task.blockLastLine;
+  let last = doc.spans.length - 1;
   for (let index = 0; index < doc.spans.length; index += 1) {
-    if (doc.spans[index].end > task.blockEnd) return index - 1;
+    if (doc.spans[index].end > task.blockEnd) {
+      last = index - 1;
+      break;
+    }
   }
-  return doc.spans.length - 1;
+  task.blockLastLine = last;
+  return last;
 }
 
 // Nearest enclosing `#task` whose block contains `lineIndex`, excluding the
@@ -157467,28 +157889,37 @@ function taskAnatomyForest(contents, options) {
 function taskAnatomyForestForDoc(doc, options) {
   try {
     if (doc === null || doc === undefined) return [];
-    const source =
-      typeof doc === "string"
-        ? doc
-        : typeof doc.toString === "function"
-          ? doc.toString()
-          : "";
     const { globalFilter, gmailFolder } = taskAnatomyOptions(options);
-    if (globalFilter !== "" && !source.includes(globalFilter)) return [];
     const key = `${globalFilter}\n${gmailFolder}`;
+    if (typeof doc === "string") {
+      if (globalFilter !== "" && !doc.includes(globalFilter)) return [];
+      return taskAnatomyForest(doc, { globalFilter, gmailFolder });
+    }
     const canCache =
       (typeof doc === "object" && doc !== null) ||
       typeof doc === "function";
     if (canCache) {
       const cached = TASK_ANATOMY_DOC_MODELS.get(doc);
-      if (cached && cached.key === key && cached.source === source) {
-        return cached.rows;
+      if (cached && cached.key === key) return cached.rows;
+      if (typeof editorDocumentIndex === "function") {
+        const indexed = editorDocumentIndex(doc, `taskAnatomyForest:${key}`, (facts) => {
+          const source = facts && typeof facts.text === "function" ? facts.text() : "";
+          if (globalFilter !== "" && !source.includes(globalFilter)) return [];
+          return taskAnatomyForest(source, { globalFilter, gmailFolder });
+        });
+        if (Array.isArray(indexed)) {
+          TASK_ANATOMY_DOC_MODELS.set(doc, { key, rows: indexed });
+          return indexed;
+        }
       }
     }
-    const rows = taskAnatomyForest(source, { globalFilter, gmailFolder });
-    if (canCache) {
-      TASK_ANATOMY_DOC_MODELS.set(doc, { key, source, rows });
+    const source = typeof doc.toString === "function" ? String(doc.toString()) : "";
+    if (globalFilter !== "" && !source.includes(globalFilter)) {
+      if (canCache) TASK_ANATOMY_DOC_MODELS.set(doc, { key, rows: [] });
+      return [];
     }
+    const rows = taskAnatomyForest(source, { globalFilter, gmailFolder });
+    if (canCache) TASK_ANATOMY_DOC_MODELS.set(doc, { key, rows });
     return rows;
   } catch (error) {
     return [];
@@ -157657,11 +158088,24 @@ class BobLedgerToolsTaskDrawerMarksMixin {
         constructor(view) {
           this.view = view;
           this.decorations = plugin.buildTaskDrawerDecorations(view);
+          this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
+          this.syntaxTree = editorSyntaxTree(view, view.state);
         }
         update(update) {
           try {
             if (plugin.taskDrawerMarkShouldRebuild(update)) {
-              this.decorations = plugin.buildTaskDrawerDecorations(update.view);
+              this.decorations = updateIncrementalEditorDecorations(
+                plugin,
+                this.decorations,
+                update,
+                this,
+                {
+                  build: plugin.buildTaskDrawerDecorations,
+                  selectionSensitive: false,
+                  rebuildVisibleOnDocChange: true,
+                  refreshEffect: typeof ensureTaskTagMarksRefresh === "function" ? ensureTaskTagMarksRefresh : null,
+                },
+              );
             }
           } catch (error) {
             // Keep the last valid decoration set if a refresh fails.
@@ -157679,7 +158123,7 @@ class BobLedgerToolsTaskDrawerMarksMixin {
   taskDrawerMarkShouldRebuild(update) {
     try {
       if (!update || typeof update !== "object") return false;
-      if (update.docChanged || update.viewportChanged || update.selectionSet) return true;
+      if (update.docChanged || update.viewportChanged) return true;
       const refresh = typeof ensureTaskTagMarksRefresh === "function" ? ensureTaskTagMarksRefresh() : null;
       for (const transaction of update.transactions || []) {
         const rawEffects = transaction && transaction.effects;
@@ -157727,7 +158171,7 @@ class BobLedgerToolsTaskDrawerMarksMixin {
     }
   }
 
-  buildTaskDrawerDecorations(view) {
+  buildTaskDrawerDecorations(view, options = {}) {
     try {
       if (!this.taskDrawerMarksActive || !this.taskDrawerMarksEnabled || !view || !view.state || !view.state.doc
         || !Decoration || typeof Decoration.line !== "function" || !RangeSetBuilder
@@ -157743,40 +158187,37 @@ class BobLedgerToolsTaskDrawerMarksMixin {
       const path = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
       const doc = view.state.doc;
       if (!live || !path || !doc || typeof doc.lineAt !== "function") return Decoration.none;
-      const rows = taskDrawerForestForDoc(doc);
-      if (!rows.length) return Decoration.none;
-      const byLine = new Map(rows.map((row) => [row.lineIndex, row]));
+      const model = taskDrawerModelForDoc(doc);
+      const rows = model.rows;
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
+      if (!rows.length && !additions) return Decoration.none;
+      const byLine = model.byLine;
       const builder = new RangeSetBuilder();
       const seen = new Set();
-      const docLength = typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      for (const range of view.visibleRanges || []) {
+      const lines = editorLinesForDecorations(
+        view,
+        options && options.updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      for (const line of lines) {
         try {
-          if (!range || typeof range.from !== "number") continue;
-          let pos = Math.max(0, range.from);
-          const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            const line = doc.lineAt(pos);
-            if (!line || typeof line.text !== "string") break;
-            const row = byLine.get(line.number - 1);
-            if (row && !seen.has(row.lineIndex)) {
-              seen.add(row.lineIndex);
-              const label = this.taskDrawerLabel(row);
-              builder.add(line.from, line.from, Decoration.line({ attributes: {
-                "data-bob-drawer": "true",
-                "data-bob-drawer-key": row.key,
-                "data-bob-drawer-count": String(row.count),
-                "data-bob-drawer-empty": String(row.empty),
-                "data-bob-drawer-owner-state": row.ownerState,
-                title: label,
-                "aria-label": label,
-                ...this.taskDrawerTypeAttrs(row, path),
-              } }));
-            }
-            if (line.to >= end || line.to < pos) break;
-            pos = line.to + 1;
-          }
+          const row = byLine.get(line.number - 1);
+          if (!row || seen.has(row.lineIndex)) continue;
+          seen.add(row.lineIndex);
+          const label = this.taskDrawerLabel(row);
+          const decoration = Decoration.line({ attributes: {
+            "data-bob-drawer": "true",
+            "data-bob-drawer-key": row.key,
+            "data-bob-drawer-count": String(row.count),
+            "data-bob-drawer-empty": String(row.empty),
+            "data-bob-drawer-owner-state": row.ownerState,
+            title: label,
+            "aria-label": label,
+            ...this.taskDrawerTypeAttrs(row, path),
+          } });
+          builder.add(line.from, line.from, decoration);
+          const range = editorDecorationRange(decoration, line.from, line.from);
+          if (range && additions) additions.push(range);
         } catch (error) {
           continue;
         }
@@ -158045,13 +158486,23 @@ function taskAnatomyMarkModelForDoc(doc) {
   try {
     if (!doc || typeof doc !== "object") return null;
     const cached = TASK_ANATOMY_MARK_DOC_MODELS.get(doc);
-    if (cached) return cached;
-    const rows = taskAnatomyForestForDoc(doc);
-    const marked = rows
-      .filter((row) => row && TASK_ANATOMY_MARK_ROLES.has(row.role))
-      .sort((a, b) => a.lineIndex - b.lineIndex);
-    const model = { rows, marked, counts: taskAnatomyDirectLogCounts(rows) };
-    TASK_ANATOMY_MARK_DOC_MODELS.set(doc, model);
+    if (cached && cached.byLine) return cached;
+    const build = () => {
+      const rows = taskAnatomyForestForDoc(doc);
+      const marked = rows
+        .filter((row) => row && TASK_ANATOMY_MARK_ROLES.has(row.role))
+        .sort((a, b) => a.lineIndex - b.lineIndex);
+      return {
+        rows,
+        marked,
+        counts: taskAnatomyDirectLogCounts(rows),
+        byLine: new Map(rows.map((row) => [row.lineIndex, row])),
+      };
+    };
+    const model = typeof editorDocumentIndex === "function"
+      ? editorDocumentIndex(doc, "taskAnatomyMarks", build)
+      : build();
+    if (model) TASK_ANATOMY_MARK_DOC_MODELS.set(doc, model);
     return model;
   } catch (error) {
     return null;
@@ -158170,12 +158621,25 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           this.view = view;
           this.revealKey = plugin.taskAnatomyRevealKey(view && view.state);
           this.decorations = build(view);
+          this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
+          this.syntaxTree = editorSyntaxTree(view, view.state);
         }
         update(update) {
           try {
             const key = plugin.taskAnatomyRevealKey(update && update.state);
             if (plugin.taskAnatomyMarkShouldRebuild(update, key !== this.revealKey)) {
-              this.decorations = build(update.view);
+              this.decorations = updateIncrementalEditorDecorations(
+                plugin,
+                this.decorations,
+                update,
+                this,
+                {
+                  build,
+                  selectionSensitive: true,
+                  rebuildVisibleOnDocChange: true,
+                  refreshEffect: typeof ensureTaskTagMarksRefresh === "function" ? ensureTaskTagMarksRefresh : null,
+                },
+              );
             }
             this.revealKey = key;
           } catch (error) {
@@ -158185,14 +158649,14 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
       };
       // Line attributes and log-header emoji win over everything else.
       const marks = Prec.highest(ViewPlugin.fromClass(
-        makeClass((view) => plugin.buildTaskAnatomyDecorations(view)),
+        makeClass((view, options) => plugin.buildTaskAnatomyDecorations(view, options)),
         { decorations: (value) => value.decorations },
       ));
       // Link and wire emoji hiding sits at the lowest precedence: a chip
       // widget replacing the same line range wins, and the raw-row emoji
       // hides only where no widget owns the row.
       const emoji = Prec.lowest(ViewPlugin.fromClass(
-        makeClass((view) => plugin.buildTaskAnatomyEmojiDecorations(view)),
+        makeClass((view, options) => plugin.buildTaskAnatomyEmojiDecorations(view, options)),
         { decorations: (value) => value.decorations },
       ));
       return [marks, emoji];
@@ -158275,7 +158739,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
 
   // Visible anatomy rows of the active Live Preview file, or null when
   // marks are off, the view is not Live Preview, or the note is archived.
-  taskAnatomyVisibleRows(view) {
+  taskAnatomyVisibleRows(view, options = {}) {
     if (!this.taskAnatomyMarksActive || !this.taskAnatomyMarksEnabled || !view || !view.state || !view.state.doc
       || !editorInfoField || !editorLivePreviewField) return null;
     let live = false;
@@ -158289,26 +158753,23 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     const path = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
     const archived = path === "done" || path.startsWith("done/");
     const doc = view.state.doc;
-    if (!live || !path || archived || !doc || typeof doc.lineAt !== "function" || typeof doc.line !== "function") return null;
+    if (!live || !path || archived || !doc || typeof doc.lineAt !== "function") return null;
     const model = taskAnatomyMarkModelForDoc(doc);
     if (!model || !model.marked.length) return null;
     const visible = [];
     const seen = new Set();
-    const docLength = typeof doc.length === "number" ? doc.length : 0;
-    for (const range of view.visibleRanges || []) {
+    const lines = editorLinesForDecorations(
+      view,
+      options && options.updateToken,
+      options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+    );
+    const byLine = model.byLine || new Map(model.rows.map((row) => [row.lineIndex, row]));
+    for (const line of lines) {
       try {
-        if (!range || typeof range.from !== "number") continue;
-        const from = Math.max(0, Math.min(range.from, docLength));
-        const to = Math.max(from, Math.min(typeof range.to === "number" ? range.to : docLength, docLength));
-        const firstLine = doc.lineAt(from).number - 1;
-        const lastLine = doc.lineAt(to).number - 1;
-        for (let index = taskAnatomyFirstMarkedAtOrAfter(model.marked, firstLine);
-          index < model.marked.length && model.marked[index].lineIndex <= lastLine; index += 1) {
-          const row = model.marked[index];
-          if (seen.has(row.lineIndex)) continue;
-          seen.add(row.lineIndex);
-          visible.push({ row, line: doc.line(row.lineIndex + 1) });
-        }
+        const row = byLine.get(line.number - 1);
+        if (!row || !TASK_ANATOMY_MARK_ROLES.has(row.role) || seen.has(row.lineIndex)) continue;
+        seen.add(row.lineIndex);
+        visible.push({ row, line });
       } catch (error) {
         continue;
       }
@@ -158316,21 +158777,30 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     return { model, visible };
   }
 
-  buildTaskAnatomyDecorations(view) {
+  buildTaskAnatomyDecorations(view, options = {}) {
     try {
       if (!Decoration || !RangeSetBuilder) return null;
-      const model = this.taskAnatomyVisibleRows(view);
+      const model = this.taskAnatomyVisibleRows(view, options);
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       if (!model) return Decoration.none;
       const counts = model.model.counts;
       const builder = new RangeSetBuilder();
       for (const { row, line } of model.visible) {
         try {
-          builder.add(line.from, line.from, Decoration.line({
+          const lineDecoration = Decoration.line({
             attributes: this.taskAnatomyMarkAttributes(row, counts.get(row.lineIndex)),
-          }));
+          });
+          builder.add(line.from, line.from, lineDecoration);
+          const lineRange = editorDecorationRange(lineDecoration, line.from, line.from);
+          if (lineRange && additions) additions.push(lineRange);
           if (row.role === "log-header" && !this.taskAnatomyCaretOnLine(view, line)) {
             const emoji = taskAnatomyEmojiRange(line.text, row.role, row.kind);
-            if (emoji) builder.add(line.from + emoji.from, line.from + emoji.to, Decoration.replace({}));
+            if (emoji) {
+              const replace = Decoration.replace({});
+              builder.add(line.from + emoji.from, line.from + emoji.to, replace);
+              const replaceRange = editorDecorationRange(replace, line.from + emoji.from, line.from + emoji.to);
+              if (replaceRange && additions) additions.push(replaceRange);
+            }
           }
         } catch (error) {
           continue;
@@ -158344,17 +158814,22 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
 
   // Link-line and wire emoji, hidden at rest. Lowest precedence: a chip
   // widget that replaces the row from the same position wins.
-  buildTaskAnatomyEmojiDecorations(view) {
+  buildTaskAnatomyEmojiDecorations(view, options = {}) {
     try {
       if (!Decoration || !RangeSetBuilder) return null;
-      const model = this.taskAnatomyVisibleRows(view);
+      const model = this.taskAnatomyVisibleRows(view, options);
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       if (!model) return Decoration.none;
       const builder = new RangeSetBuilder();
       for (const { row, line } of model.visible) {
         try {
           if ((row.role !== "link" && row.role !== "wire") || this.taskAnatomyCaretOnLine(view, line)) continue;
           const emoji = taskAnatomyEmojiRange(line.text, row.role, row.kind);
-          if (emoji) builder.add(line.from + emoji.from, line.from + emoji.to, Decoration.replace({}));
+          if (!emoji) continue;
+          const replace = Decoration.replace({});
+          builder.add(line.from + emoji.from, line.from + emoji.to, replace);
+          const replaceRange = editorDecorationRange(replace, line.from + emoji.from, line.from + emoji.to);
+          if (replaceRange && additions) additions.push(replaceRange);
         } catch (error) {
           continue;
         }
@@ -229550,8 +230025,10 @@ try {
       dailyContextScanCached,
       dailyContextScanStore,
       editorDocumentFacts,
+      editorDocumentIndex,
       editorVisibleLineSpans,
       editorVisibleLineFacts,
+      editorLinesForDecorations,
       editorSyntaxTree,
       editorPositionExcludedBySyntax,
       editorLineSpansForNumbers,
@@ -229560,8 +230037,10 @@ try {
       editorMapLineSpans,
       editorDecorationRange,
       mapAndReplaceEditorDecorations,
+      updateIncrementalEditorDecorations,
       editorFactsTestCountersReset,
       editorFactsTestCountersSnapshot,
+      bankTokensForDoc,
     });
   }
 } catch (error) {
@@ -229784,6 +230263,7 @@ try {
       taskDrawerFencedLines,
       taskDrawerForest,
       taskDrawerForestForDoc,
+      taskDrawerModelForDoc,
       TASK_DRAWER_MARK_ATTRS,
       BobLedgerToolsTaskDrawerMarksMixin,
     });

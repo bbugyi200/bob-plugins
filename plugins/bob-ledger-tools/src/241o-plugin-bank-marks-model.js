@@ -405,6 +405,51 @@ function bankTokenizeLine(line) {
   };
 }
 
+function bankTokensForDoc(doc, path) {
+  try {
+    const normalized = typeof bankNormalizePath === "function" ? bankNormalizePath(path) : String(path || "");
+    const empty = () => ({
+      path: normalized,
+      month: null,
+      rows: [],
+      headings: [],
+      dollars: [],
+      rowsByLine: new Map(),
+      headingsByLine: new Map(),
+    });
+    if (!doc) return empty();
+    const assemble = (source) => {
+      const tokens = bankTokenizeSource(normalized, source);
+      return {
+        ...tokens,
+        rowsByLine: new Map((tokens.rows || []).map((row) => [row.line, row])),
+        headingsByLine: new Map((tokens.headings || []).map((heading) => [heading.line, heading])),
+      };
+    };
+    if (typeof editorDocumentIndex === "function") {
+      const indexed = editorDocumentIndex(doc, `bankTokens:${normalized}`, (facts) => {
+        const source = facts && typeof facts.text === "function" ? facts.text() : "";
+        return assemble(source);
+      });
+      if (indexed && indexed.rowsByLine) return indexed;
+    }
+    const source = typeof doc.toString === "function" && doc.toString !== Object.prototype.toString
+      ? String(doc.toString())
+      : typeof doc.sliceString === "function" ? String(doc.sliceString(0)) : "";
+    return assemble(source);
+  } catch (error) {
+    return {
+      path: "",
+      month: null,
+      rows: [],
+      headings: [],
+      dollars: [],
+      rowsByLine: new Map(),
+      headingsByLine: new Map(),
+    };
+  }
+}
+
 function bankTokenizeSource(path, source) {
   const scan = bankScanSource(path, source);
   if (!scan.month) {

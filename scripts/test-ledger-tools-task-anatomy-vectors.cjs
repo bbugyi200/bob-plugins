@@ -87,14 +87,20 @@ test("anatomy forest never throws and filters without tasks", () => {
 });
 
 test("anatomy document forest caches per document", () => {
+  let reads = 0;
   const doc = {
-    toString: () => "- [ ] #task Hi ^hi\n\t- note\n",
+    toString() {
+      reads += 1;
+      return "- [ ] #task Hi ^hi\n\t- note\n";
+    },
   };
   const first = helpers.taskAnatomyForestForDoc(doc);
   assert.equal(first.length, 1, "one row under the task");
+  const afterFirst = reads;
   assert.equal(
     helpers.taskAnatomyForestForDoc(doc),
     first,
     "the same document object reuses its forest",
   );
+  assert.equal(reads, afterFirst, "unchanged documents do not re-serialize");
 });
