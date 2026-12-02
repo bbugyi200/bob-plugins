@@ -19,7 +19,9 @@ test("synthetic dependency and freshness benchmark records deterministic work co
       assert.ok(Number.isFinite(sample.timing.p95Ms));
     }
   }
-  assert.equal(report.measurements.navigation.firstAccess.bodyReads.max, 27);
+  // Navigation serves the buffered owner without a disk read (26 of 27
+  // notes); cycler still scans all 27 until its own integration lands.
+  assert.equal(report.measurements.navigation.firstAccess.bodyReads.max, 26);
   assert.equal(report.measurements.cycler.firstAccess.bodyReads.max, 27);
   assert.equal(report.measurements.freshness.firstAccess.rowAdaptations.max, 160);
   assert.equal(report.measurements.freshness.firstAccess.freshnessEvaluations.max, 160);

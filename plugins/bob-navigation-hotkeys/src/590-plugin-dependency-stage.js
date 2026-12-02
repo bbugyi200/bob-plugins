@@ -82,6 +82,21 @@ class BobNavigationHotkeysDependencyStageMixin {
   // recovers from the loaded notes alone.
   async readDependencyRecoveryVaultContents(sourcePath, sourceContent) {
     try {
+      if (
+        typeof this.readDependencyRecoveryVaultContentsFromWarm === "function"
+      ) {
+        const warmed = await this.readDependencyRecoveryVaultContentsFromWarm(
+          sourcePath,
+          sourceContent,
+        );
+        if (warmed instanceof Map) {
+          return warmed;
+        }
+      }
+    } catch (_warmError) {
+      // Fall through to the standalone full scan below.
+    }
+    try {
       const vault = this.app && this.app.vault;
       if (!vault || typeof vault.getMarkdownFiles !== "function") {
         return null;
@@ -685,6 +700,19 @@ class BobNavigationHotkeysDependencyStageMixin {
     try {
       if (!isLive()) {
         return;
+      }
+      if (typeof this.tryRefreshVaultDependencyStageFromWarm === "function") {
+        const handled = await this.tryRefreshVaultDependencyStageFromWarm(
+          modal,
+          stage,
+          isLive,
+        );
+        if (handled === true) {
+          return;
+        }
+        if (!isLive()) {
+          return;
+        }
       }
       const vault = this.app && this.app.vault;
       if (

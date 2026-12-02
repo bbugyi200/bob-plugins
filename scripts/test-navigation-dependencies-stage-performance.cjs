@@ -421,6 +421,15 @@ test("stage cold refresh abandons after dismissal or replacement", async () => {
   }
   const makeHarness = () => {
     const harn = stubPlugin(vaultFiles);
+    // Slow the vault before the opening stage so the automatic background
+    // refresh stays in flight: the explicit refresh under test is the slow
+    // cold scan, even with the warm reader (reset to cold below).
+    const vault = harn.plugin.app.vault;
+    const originalRead = vault.cachedRead;
+    vault.cachedRead = async (file) => {
+      await sleep(15);
+      return originalRead(file);
+    };
     harn.plugin.collectStageBufferNotes = () => new Map([["Tasks.md", owner]]);
     harn.plugin.readStageTasksCache = () => ({ ready: false, tasks: [] });
     const ed = new TransactionEditor(owner, { line: 0, ch: 0 });
@@ -435,12 +444,9 @@ test("stage cold refresh abandons after dismissal or replacement", async () => {
     const { harn, mo } = makeHarness();
     await sleep(10);
     const opening = mo.vaultStage;
-    const vault = harn.plugin.app.vault;
-    const originalRead = vault.cachedRead;
-    vault.cachedRead = async (file) => {
-      await sleep(15);
-      return originalRead(file);
-    };
+    if (typeof harn.plugin.resetNavigationWarmReaderForTests === "function") {
+      harn.plugin.resetNavigationWarmReaderForTests();
+    }
     const pending = harn.plugin.refreshVaultDependencyStage(mo, opening);
     await sleep(10);
     mo.modalEl = { removeClass: () => {} };
@@ -454,12 +460,9 @@ test("stage cold refresh abandons after dismissal or replacement", async () => {
     const { harn, mo } = makeHarness();
     await sleep(10);
     const opening = mo.vaultStage;
-    const vault = harn.plugin.app.vault;
-    const originalRead = vault.cachedRead;
-    vault.cachedRead = async (file) => {
-      await sleep(15);
-      return originalRead(file);
-    };
+    if (typeof harn.plugin.resetNavigationWarmReaderForTests === "function") {
+      harn.plugin.resetNavigationWarmReaderForTests();
+    }
     const first = harn.plugin.refreshVaultDependencyStage(mo, opening);
     await sleep(10);
     mo.showValueStage(mo.selectedPropertyItem);
@@ -472,6 +475,160 @@ test("stage cold refresh abandons after dismissal or replacement", async () => {
     harn.plugin.activeBulletPropertyPicker = mo;
     mo.onClose();
   }
+});
+
+test("stage warm refresh reuses verified inventory with zero body reads", async () => {
+  const owner = "- [ ] #task Owner ^owner\n";
+  const vaultFiles = { "Tasks.md": owner };
+  for (let i = 0; i < 20; i += 1) {
+    vaultFiles[`Note${i}.md`] = `- [ ] #task Vault task ${i} ^vault-${i}\n`;
+  }
+  const { plugin } = stubPlugin(vaultFiles);
+  let reads = 0;
+  const vault = plugin.app.vault;
+  const originalRead = vault.cachedRead;
+  vault.cachedRead = async (file) => {
+    reads += 1;
+    return originalRead(file);
+  };
+  plugin.collectStageBufferNotes = () => new Map([["Tasks.md", owner]]);
+  plugin.readStageTasksCache = () => ({ ready: false, tasks: [] });
+  const editor = new TransactionEditor(owner, { line: 0, ch: 0 });
+  const modal = stubStageModal(plugin, editor, "Tasks.md", 0);
+  modal.selectedPropertyItem = {
+    property: { name: "dependsOn", values: "local_task_id" },
+  };
+  modal.showValueStage(modal.selectedPropertyItem);
+  await sleep(10);
+  const opening = modal.vaultStage;
+  await plugin.refreshVaultDependencyStage(modal, opening);
+  const warmed = modal.vaultStage;
+  assert.ok(warmed && warmed !== opening, "warm refresh paints once");
+  assert.ok(warmed.cacheReady, "warm refresh marks the stage ready");
+  const readsAfterWarm = reads;
+  assert.ok(readsAfterWarm > 0, "the first pass actually read");
+  // Second refresh on a verified inventory reads no bodies: buffers win
+  // and every closed note reuses its verified snapshot.
+  reads = 0;
+  await plugin.refreshVaultDependencyStage(modal, warmed);
+  assert.equal(reads, 0, "verified warm inventory causes zero body reads");
+  assert.ok(modal.vaultStage !== warmed, "the verified pass still refreshes");
+  modal.modalEl = { removeClass: () => {} };
+  modal.contentEl = { empty: () => {} };
+  plugin.activeBulletPropertyPicker = modal;
+  modal.onClose();
+});
+
+test("stage warm refresh reads one dirty candidate and stays bounded", async () => {
+  const owner = "- [ ] #task Owner ^owner\n";
+  const vaultFiles = { "Tasks.md": owner };
+  for (let i = 0; i < 20; i += 1) {
+    vaultFiles[`Note${i}.md`] = `- [ ] #task Vault task ${i} ^vault-${i}\n`;
+  }
+  const { plugin, store } = stubPlugin(vaultFiles);
+  let reads = 0;
+  let inFlight = 0;
+  let peak = 0;
+  const vault = plugin.app.vault;
+  const originalRead = vault.cachedRead;
+  vault.cachedRead = async (file) => {
+    reads += 1;
+    inFlight += 1;
+    peak = Math.max(peak, inFlight);
+    try {
+      await sleep(8);
+      return originalRead(file);
+    } finally {
+      inFlight -= 1;
+    }
+  };
+  plugin.collectStageBufferNotes = () => new Map([["Tasks.md", owner]]);
+  plugin.readStageTasksCache = () => ({ ready: false, tasks: [] });
+  const editor = new TransactionEditor(owner, { line: 0, ch: 0 });
+  const modal = stubStageModal(plugin, editor, "Tasks.md", 0);
+  modal.selectedPropertyItem = {
+    property: { name: "dependsOn", values: "local_task_id" },
+  };
+  modal.showValueStage(modal.selectedPropertyItem);
+  await sleep(10);
+  const opening = modal.vaultStage;
+  await plugin.refreshVaultDependencyStage(modal, opening);
+  const warmed = modal.vaultStage;
+  // Dirty exactly one unrelated note through the vault event path.
+  store.set("Note5.md", "- [ ] #task Vault task 5 edited ^vault-5\n");
+  const reader = plugin.getNavigationWarmReader();
+  reader.handleVaultModify({ path: "Note5.md" });
+  reads = 0;
+  inFlight = 0;
+  peak = 0;
+  await plugin.refreshVaultDependencyStage(modal, warmed);
+  assert.equal(reads, 1, "one dirty candidate causes one discovery read");
+  assert.ok(peak <= 8, `reads stay bounded (peak ${peak})`);
+  const edited = modal.vaultStage.candidates.find(
+    (row) => row.blockId === "vault-5",
+  );
+  assert.ok(edited, "the dirty note rejoins the pool");
+  modal.modalEl = { removeClass: () => {} };
+  modal.contentEl = { empty: () => {} };
+  plugin.activeBulletPropertyPicker = modal;
+  modal.onClose();
+});
+
+test("stage warm search performs no reads and cancellation stops batches", async () => {
+  const owner = "- [ ] #task Owner ^owner\n";
+  const vaultFiles = { "Tasks.md": owner };
+  for (let i = 0; i < 20; i += 1) {
+    vaultFiles[`Note${i}.md`] = `- [ ] #task Vault task ${i} ^vault-${i}\n`;
+  }
+  const { plugin } = stubPlugin(vaultFiles);
+  let reads = 0;
+  const vault = plugin.app.vault;
+  const originalRead = vault.cachedRead;
+  vault.cachedRead = async (file) => {
+    reads += 1;
+    await sleep(2);
+    return originalRead(file);
+  };
+  plugin.collectStageBufferNotes = () => new Map([["Tasks.md", owner]]);
+  plugin.readStageTasksCache = () => ({ ready: false, tasks: [] });
+  const editor = new TransactionEditor(owner, { line: 0, ch: 0 });
+  const modal = stubStageModal(plugin, editor, "Tasks.md", 0);
+  modal.selectedPropertyItem = {
+    property: { name: "dependsOn", values: "local_task_id" },
+  };
+  modal.showValueStage(modal.selectedPropertyItem);
+  await sleep(10);
+  const opening = modal.vaultStage;
+  await plugin.refreshVaultDependencyStage(modal, opening);
+  const warmed = modal.vaultStage;
+  const readsAfterWarm = reads;
+  planDependencyStageView({
+    current: warmed.current,
+    candidates: warmed.candidates,
+    query: "vault task 3",
+    dependent: warmed.dependent,
+    edges: warmed.edges,
+    linkedKeys: warmed.linkedKeys,
+    sourceValueSets: warmed.sourceValueSets,
+  });
+  assert.equal(reads, readsAfterWarm, "typing a search causes no reads");
+  // Cancellation: slow the vault, reset to cold, dismiss mid-pass.
+  if (typeof plugin.resetNavigationWarmReaderForTests === "function") {
+    plugin.resetNavigationWarmReaderForTests();
+  }
+  vault.cachedRead = async (file) => {
+    reads += 1;
+    await sleep(15);
+    return originalRead(file);
+  };
+  const pending = plugin.refreshVaultDependencyStage(modal, warmed);
+  await sleep(10);
+  modal.modalEl = { removeClass: () => {} };
+  modal.contentEl = { empty: () => {} };
+  plugin.activeBulletPropertyPicker = modal;
+  modal.onClose();
+  await pending;
+  assert.equal(modal.vaultStage, warmed, "cancellation stops further batches");
 });
 
 test("stage 400-task opening finishes in a child process before the parent timeout", () => {

@@ -215,6 +215,54 @@ class BobNavigationHotkeysRelationStageMixin {
       if (!isLive()) {
         return;
       }
+      if (typeof this.readWarmDependencySnapshotsForStage === "function") {
+        try {
+          const ownerContent =
+            modal.editor && typeof modal.editor.getValue === "function"
+              ? String(modal.editor.getValue() || "")
+              : "";
+          const warmed = await this.readWarmDependencySnapshotsForStage(
+            stage && stage.dependent ? stage.dependent.path : "",
+            ownerContent,
+            () => !isLive(),
+          );
+          if (warmed instanceof Map) {
+            if (!isLive()) {
+              return;
+            }
+            const parentLines =
+              Array.isArray(stage.parentLines) && stage.parentLines.length > 0
+                ? stage.parentLines.slice()
+                : [stage.dependent.line];
+            const request = {
+              filePath: stage.dependent.path,
+              content: ownerContent,
+              parentLines,
+              direction: stage.direction || "to",
+            };
+            const fresh = this.buildVaultRelationStageFromSnapshots(
+              warmed,
+              request,
+              { ready: false, tasks: [] },
+            );
+            fresh.refreshOf = stage;
+            fresh.cacheReady = true;
+            if (!isLive()) {
+              return;
+            }
+            modal.applyVaultStageItems(fresh);
+            if (fresh.direction === "from" && fresh.incomingNeedsScan) {
+              void this.refreshVaultLinkedFromIncoming(modal, fresh);
+            }
+            return;
+          }
+        } catch (_warmError) {
+          // Fall through to the standalone full scan below.
+        }
+        if (!isLive()) {
+          return;
+        }
+      }
       const vault = this.app && this.app.vault;
       if (
         !vault ||
@@ -456,6 +504,52 @@ class BobNavigationHotkeysRelationStageMixin {
     try {
       const owner = (stage.sources || [])[0] || null;
       if (!owner || !owner.blockId || !isLive()) return;
+      if (typeof this.readWarmDependencySnapshotsForStage === "function") {
+        try {
+          const warmedOwnerContent =
+            modal.editor && typeof modal.editor.getValue === "function"
+              ? String(modal.editor.getValue() || "")
+              : "";
+          const warmed = await this.readWarmDependencySnapshotsForStage(
+            owner.path || "",
+            warmedOwnerContent,
+            () => !isLive(),
+          );
+          if (warmed instanceof Map) {
+            if (!isLive()) return;
+            const warmIndex = indexDependencyStageNotesFromSnapshots(warmed);
+            let warmPrevious = stage.previousDailyPath || "";
+            let warmCurrent = collectRelationStageIncomingFromSnapshots(
+              warmed,
+              warmIndex,
+              owner,
+              warmPrevious,
+            ).map((row) => {
+              const readOnly = row.archived === true || row.path === warmPrevious;
+              return Object.freeze({
+                ...row,
+                readOnly,
+                disabled: readOnly,
+                disabledReason: readOnly ? "This source task is in a read-only note" : null,
+              });
+            });
+            const warmKeys = new Set(warmCurrent.map((row) => relationStageRowKey(row.path, row.blockId)));
+            const warmFresh = {
+              ...stage,
+              current: Object.freeze(warmCurrent),
+              linkedKeys: warmKeys,
+              index: warmIndex,
+              incomingNeedsScan: false,
+            };
+            if (!isLive()) return;
+            modal.applyVaultStageItems(warmFresh);
+            return;
+          }
+        } catch (_warmError) {
+          // Fall through to the standalone full scan below.
+        }
+        if (!isLive()) return;
+      }
       const vault = this.app && this.app.vault;
       if (!vault || typeof vault.getMarkdownFiles !== "function" || typeof vault.cachedRead !== "function") return;
       const files = vault.getMarkdownFiles() || [];

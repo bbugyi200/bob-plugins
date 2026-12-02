@@ -52,6 +52,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysPropertyDependencyMixin,
   BobNavigationHotkeysProjectSubtreeMixin,
   BobNavigationHotkeysProjectSubtreeWritersMixin,
+  BobNavigationHotkeysWarmCandidatesMixin,
   BobNavigationHotkeysDependencyStageMixin,
   BobNavigationHotkeysBlocksFollowUpsMixin,
   BobNavigationHotkeysBlocksEditMixin,

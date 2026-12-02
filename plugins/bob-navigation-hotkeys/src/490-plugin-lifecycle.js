@@ -766,6 +766,13 @@ class BobNavigationHotkeysPlugin extends Plugin {
     this.commandChipDispatch = 0;
     this.taskCardPluginUnloading = true;
     try {
+      if (typeof this.unloadNavigationWarmReader === "function") {
+        this.unloadNavigationWarmReader();
+      }
+    } catch (_error) {
+      // Best effort during unload.
+    }
+    try {
       if (this.bankWalkNotice && typeof this.bankWalkNotice.hide === "function") {
         this.bankWalkNotice.hide();
       }
