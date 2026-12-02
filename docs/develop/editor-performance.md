@@ -137,3 +137,14 @@ still involved and is a migration target unless the row calls out a structural r
   and stay owned by their behavior, not by any mark renderer.
 - This inventory is a migration map, not permission to change a renderer's grammar,
   appearance, refresh contract, or note bytes for speed.
+
+## Acceptance coverage
+
+`scripts/test-editor-update-cpu-performance.cjs` preserves its historical timing
+composition and separately exercises the migrated providers through their production
+setup methods. The expanded fixture records provider identities and painted output,
+then checks shared document facts, selection-only updates, viewport movement, and
+decoration reuse. Provider-specific test files remain the source of representative
+output for renderer states that require explicit mail, clock, task, or relation data.
+The validation guide records the CPU measurement method and the separate real-Obsidian
+acceptance commands.

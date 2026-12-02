@@ -6,12 +6,11 @@
 // ChangeSets. Typing and cursor-plus-viewport retain the historical CPU gates;
 // pure selection and viewport-only transitions are reported separately.
 //
-// Coverage: ledger hotspot ViewPlugins (block, task-req, task-drawer,
-// task-anatomy, bank, type, mail-link, gmail-hint, pomodoro-theme,
-// calendar-event, event-link-times), one production updateListener
-// (property-card title slot), and the bob-chips Live Preview ViewPlugin.
-// Per-extension decoration counts are reported so a selected subset is never
-// mistaken for the whole renderer.
+// Coverage: the historical workload keeps its original registered ViewPlugins
+// and timings. A separate expanded workload covers the migrated task, link,
+// daily-context, structure, bank, and chip renderer families together.
+// Per-provider identities and decoration counts are reported so the historical
+// subset is never mistaken for the whole renderer.
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -551,7 +550,7 @@ test("dependency and relation chip providers share line facts and replace only s
 // Production extension workload.
 // ---------------------------------------------------------------------------
 
-const LEDGER_HOTSPOTS = [
+const HISTORICAL_HOTSPOTS = [
   "createBlockMarkExtension",
   "createTaskReqMarkExtension",
   "createTaskDrawerMarkExtension",
@@ -564,6 +563,32 @@ const LEDGER_HOTSPOTS = [
   "createCalendarEventExtension",
   "createEventLinkTimesExtension",
 ];
+
+const EXPANDED_HOTSPOTS = [
+  "createFreshnessMarkExtension",
+  "createTaskTagMarkExtension",
+  "createPriorityMarkExtension",
+  "createDateMarkExtension",
+  "createTaskThemeMarkExtension",
+  "createRootMarkExtension",
+  "createProgressMarkExtension",
+  "createUnblockedGlyphExtension",
+  "createTodayMarkExtension",
+  "createSnoozeMarkExtension",
+  "createSnoozeRowPaintExtension",
+  "createSnoozeWokenPillExtension",
+  "createTaskLinkMarkExtension",
+  "createOffClockLinkChipsExtension",
+  "createFreesMarksExtension",
+  "createKeepMovingMarksExtension",
+  "createDependencyChipExtension",
+  "createBlocksChipExtension",
+  "createRelationChipExtension",
+  "createNoReplyPillExtension",
+  "createPomodoroHomeChipExtension",
+];
+
+const ALL_HOTSPOTS = [...HISTORICAL_HOTSPOTS, ...EXPANDED_HOTSPOTS];
 
 function fakeApp() {
   return {
@@ -593,7 +618,7 @@ function fakeApp() {
   };
 }
 
-function buildWorkload(dailyLines, bankLines) {
+function buildWorkload(dailyLines, bankLines, { includeExpanded = false } = {}) {
   const ledger = new LedgerToolsPlugin(fakeApp());
   ledger.blockMarksEnabled = true;
   ledger.blockMarkEditorViews = new Set();
@@ -603,7 +628,7 @@ function buildWorkload(dailyLines, bankLines) {
   ledger.registerDomEvent = () => {};
 
   const extensionLabels = new WeakMap();
-  for (const name of LEDGER_HOTSPOTS) {
+  for (const name of ALL_HOTSPOTS) {
     const original = ledger[name];
     ledger[name] = function productionFactoryLabel(...args) {
       const extension = original.apply(this, args);
@@ -637,6 +662,28 @@ function buildWorkload(dailyLines, bankLines) {
   ledger.calendarEventPaintingEnabled = true;
   ledger.pomodoroThemeTodayPath = () => "2026/20261130.md";
   ledger.taskTypeSources = () => ({ vocab: ["BUILD", "FIX", "FOCUS"], exempt: ["PLAN"], inventory: [] });
+  if (includeExpanded) {
+    ledger.snoozeMarksEnabled = true;
+    ledger.taskLinkMarksEnabled = true;
+    ledger.freesMarksEnabled = true;
+    ledger.dependencyChipsEnabled = true;
+    ledger.setupFreshnessMarks();
+    ledger.setupTaskTagMarks();
+    ledger.setupPriorityMarks();
+    ledger.setupDateMarks();
+    ledger.setupTaskThemeMarks();
+    ledger.setupProgressMarks();
+    ledger.setupUnblockedGlyph();
+    ledger.setupTodayMarks();
+    ledger.setupSnoozeMarks();
+    ledger.setupTaskLinkMarks();
+    ledger.setupOffClockLinkChips();
+    ledger.setupKeepMovingMarks();
+    ledger.setupFreesMarks();
+    ledger.setupDependencyChips();
+    ledger.setupNoReplyPills();
+    ledger.setupPomodoroHomeChips();
+  }
   function flattenRegistered(extension, label) {
     if (Array.isArray(extension)) {
       return extension.flatMap((entry) => flattenRegistered(entry, label));
@@ -657,9 +704,9 @@ function buildWorkload(dailyLines, bankLines) {
   const viewPlugins = registered
     .filter(({ extension }) => extension && extension._syntheticViewPlugin && typeof extension.cls === "function")
     .map(({ label, extension }) => ({ label, cls: extension.cls }));
-  // Coverage and first-use instantiate every hotspot. The 14 ms typing/cursor
-  // loop keeps the editor-core composition so those ceilings stay comparable;
-  // drawer and anatomy join that loop in editor-acceptance after budgets move.
+  // Keep the original timed composition available as the legacy comparison.
+  // The expanded acceptance test measures all registered view plugins
+  // separately, including drawer and anatomy.
   const timedViewPlugins = viewPlugins.filter((entry) => (
     entry.label !== "ledger:createTaskDrawerMarkExtension"
     && entry.label !== "ledger:createTaskAnatomyMarkExtension"
@@ -687,6 +734,190 @@ function buildWorkload(dailyLines, bankLines) {
 
   return { ledger, chips, registered, viewPlugins, timedViewPlugins, updateListeners, settleChips };
 }
+
+test("expanded editor workload registers and paints migrated renderer families", async () => {
+  const { lines: baseLines } = buildDailyLines();
+  const dailyLines = baseLines.slice();
+  const tasksSection = dailyLines.indexOf("## Tasks");
+  assert.notEqual(tasksSection, -1, "daily fixture has its normal task section");
+  dailyLines.splice(tasksSection, 0,
+    "- [ ] () — WRITE",
+    "\t- [[#^woken-target]]",
+  );
+  dailyLines.push(
+    "",
+    "- [ ] #task Woken link owner [[#^woken-target]] ^woken-owner",
+    "- [*] #task Woken target [type:: BUILD] [root:: bob] ^woken-target",
+    "",
+    "## Snoozed",
+    "- ~~**0930** [[#^woken-target]]~~ · woke 09:32",
+  );
+  const bankLines = buildBankLines();
+  const workload = buildWorkload(dailyLines, bankLines, { includeExpanded: true });
+  await workload.settleChips();
+
+  const helpers = LedgerToolsPlugin.helpers;
+  helpers.editorFactsTestCountersReset();
+  const view = makeView(dailyLines);
+  const instances = instantiateAll(workload.viewPlugins, view);
+  const update = {
+    docChanged: true,
+    viewportChanged: false,
+    selectionSet: false,
+    view,
+    state: view.state,
+    startState: view.state,
+    transactions: [],
+  };
+  for (const entry of instances) {
+    entry.instance.update(update);
+    entry.updateCalls += 1;
+  }
+  for (const { listener } of workload.updateListeners) listener(update);
+  const initialCounters = helpers.editorFactsTestCountersSnapshot();
+  assert.ok(initialCounters.commonLineScans <= dailyLines.length,
+    `expanded providers reuse a bounded visible-line scan (${JSON.stringify(initialCounters)})`);
+
+  const coverage = instances.map((entry) => ({
+    label: entry.label,
+    decorations: decorationSize(entry.instance.decorations),
+    updates: entry.updateCalls,
+  }));
+  const byFactory = (name) => coverage
+    .filter((entry) => entry.label === `ledger:${name}`)
+    .reduce((sum, entry) => sum + entry.decorations, 0);
+  const missing = EXPANDED_HOTSPOTS.filter((name) => (
+    !coverage.some((entry) => entry.label === `ledger:${name}` && entry.updates > 0)
+  ));
+  assert.deepEqual(missing, [], `expanded production setup must register and update every migrated provider: ${JSON.stringify(coverage)}`);
+  assert.ok(byFactory("createTaskTagMarkExtension") > 0, "task-mark output is present");
+  assert.ok(byFactory("createTaskThemeMarkExtension") > 0, "task-theme output is present");
+  assert.ok(byFactory("createSnoozeWokenPillExtension") > 0, "wake-history output is present");
+  assert.ok(byFactory("createDependencyChipExtension") > 0, "dependency output is present");
+  assert.ok(byFactory("createPomodoroHomeChipExtension") > 0, "Pomodoro-home output is present");
+  const paintedLabels = new Set(coverage.filter((entry) => entry.decorations > 0).map((entry) => entry.label));
+  const paintedFamilies = [
+    ["daily-context", ["ledger:createCalendarEventExtension", "ledger:createEventLinkTimesExtension", "ledger:createPomodoroHomeChipExtension"]],
+    ["task-structure", ["ledger:createTaskReqMarkExtension", "ledger:createTaskDrawerMarkExtension", "ledger:createTaskAnatomyMarkExtension"]],
+    ["task-marks", ["ledger:createTaskTagMarkExtension", "ledger:createDateMarkExtension", "ledger:createRootMarkExtension", "ledger:createTaskThemeMarkExtension", "ledger:createSnoozeWokenPillExtension"]],
+    ["link-marks", ["ledger:createDependencyChipExtension"]],
+    ["bob-chips", ["chips:livePreview"]],
+  ];
+  for (const [family, providers] of paintedFamilies) {
+    assert.ok(providers.some((provider) => paintedLabels.has(provider)), `${family} has identified production output`);
+  }
+  const totalDecorations = coverage.reduce((sum, entry) => sum + entry.decorations, 0);
+  assert.ok(totalDecorations > 0, "expanded workload produces editor output");
+  console.log(`[expanded-coverage] ${JSON.stringify({
+    registeredAndUpdated: EXPANDED_HOTSPOTS,
+    paintedProviders: coverage.filter((entry) => entry.decorations > 0).map(({ label, decorations }) => ({ label, decorations })),
+    initialCounters,
+  })}`);
+
+  const fullTextBeforeMovement = initialCounters.fullTextMaterializations;
+  const scansBeforeMovement = initialCounters.commonLineScans;
+  const selectionIndependentFactories = new Set([
+    "createBlockMarkExtension",
+    "createEventLinkTimesExtension",
+    "createProgressMarkExtension",
+    "createUnblockedGlyphExtension",
+    "createTodayMarkExtension",
+    "createSnoozeMarkExtension",
+    "createSnoozeRowPaintExtension",
+    "createSnoozeWokenPillExtension",
+    "createTaskLinkMarkExtension",
+    "createOffClockLinkChipsExtension",
+    "createFreesMarksExtension",
+    "createKeepMovingMarksExtension",
+    "createPomodoroHomeChipExtension",
+  ]);
+  const retainedOnSelection = new Map(instances
+    .filter((entry) => [...selectionIndependentFactories].some((name) => entry.label === `ledger:${name}`))
+    .map((entry) => [entry.label, entry.instance.decorations]));
+  dispatchSelection(instances, workload.updateListeners, view);
+  const selectionCounters = helpers.editorFactsTestCountersSnapshot();
+  assert.equal(selectionCounters.fullTextMaterializations, fullTextBeforeMovement, "pure selection does not materialize unchanged source");
+  assert.equal(selectionCounters.commonLineScans, scansBeforeMovement, "pure selection reuses common line facts");
+  for (const entry of instances) {
+    if (retainedOnSelection.has(entry.label)) {
+      assert.equal(entry.instance.decorations, retainedOnSelection.get(entry.label), `${entry.label} does not rebuild on pure selection`);
+    }
+  }
+
+  view._cursorFar = false;
+  dispatchViewport(instances, workload.updateListeners, view);
+  const viewportCounters = helpers.editorFactsTestCountersSnapshot();
+  assert.equal(viewportCounters.fullTextMaterializations, fullTextBeforeMovement, "viewport movement does not materialize unchanged source");
+  assert.ok(viewportCounters.commonLineScans <= dailyLines.length,
+    `viewport movement scans each source line at most once (${JSON.stringify(viewportCounters)})`);
+  assert.ok(viewportCounters.unaffectedDecorationReuses > 0, "incremental updates retain unaffected decoration objects");
+  console.log(`[expanded-update-counters] ${JSON.stringify({ selection: selectionCounters, viewport: viewportCounters })}`);
+
+  const summarize = (samples) => {
+    const sorted = samples.cpuSamples.map((sample) => sample / BATCH_OPS).sort((a, b) => a - b);
+    return {
+      min: sorted[0],
+      best: sorted[0],
+      median: sorted[Math.floor(sorted.length / 2)],
+      p95: sorted[Math.min(sorted.length - 1, Math.ceil(0.95 * sorted.length) - 1)],
+    };
+  };
+  const expandedViews = (lines, path = "2026/20261130.md", toLine = 199) => {
+    const expandedView = makeView(lines, { toLine, path });
+    return { view: expandedView, instances: instantiateAll(workload.viewPlugins, expandedView) };
+  };
+
+  const firstUseMsFor = (dispatch) => {
+    const start = process.hrtime.bigint();
+    const set = expandedViews(dailyLines);
+    dispatch(set.instances, workload.updateListeners, set.view);
+    return Number(process.hrtime.bigint() - start) / 1e6;
+  };
+  const firstUse = {
+    typing: firstUseMsFor(dispatchTyping),
+    selection: firstUseMsFor(dispatchSelection),
+    viewport: firstUseMsFor(dispatchViewport),
+    cursorAndScroll: firstUseMsFor(dispatchCursor),
+  };
+
+  const typingSets = [
+    expandedViews(dailyLines),
+    expandedViews(dailyLines),
+    expandedViews(bankLines, "bank/2026-11.md", bankLines.length - 1),
+  ];
+  const typing = summarize(sampleCpuWork(() => () => {
+    for (let index = 0; index < BATCH_OPS; index += 1) {
+      const set = typingSets[index % typingSets.length];
+      dispatchTyping(set.instances, workload.updateListeners, set.view);
+    }
+  }, { warmups: 3, samples: 7 }));
+
+  const cursorSet = expandedViews(dailyLines);
+  const cursor = summarize(sampleCpuWork(() => () => {
+    for (let index = 0; index < BATCH_OPS; index += 1) {
+      dispatchCursor(cursorSet.instances, workload.updateListeners, cursorSet.view);
+    }
+  }, { warmups: 3, samples: 7 }));
+
+  const selectionSet = expandedViews(dailyLines);
+  const selection = summarize(sampleCpuWork(() => () => {
+    for (let index = 0; index < BATCH_OPS; index += 1) {
+      dispatchSelection(selectionSet.instances, workload.updateListeners, selectionSet.view);
+    }
+  }, { warmups: 3, samples: 7 }));
+
+  const viewportSet = expandedViews(dailyLines);
+  const viewport = summarize(sampleCpuWork(() => () => {
+    for (let index = 0; index < BATCH_OPS; index += 1) {
+      dispatchViewport(viewportSet.instances, workload.updateListeners, viewportSet.view);
+    }
+  }, { warmups: 3, samples: 7 }));
+  const format = (summary) => `${summary.min.toFixed(2)}/${summary.best.toFixed(2)}/${summary.median.toFixed(2)}/${summary.p95.toFixed(2)}`;
+  const sha = require("node:child_process")
+    .execSync("git rev-parse HEAD", { encoding: "utf8", cwd: require("node:path").resolve(__dirname, "..") })
+    .trim();
+  console.log(`[expanded-budgets] min/best/median/p95 ms per op; typing ${format(typing)}; cursor+scroll ${format(cursor)}; selection ${format(selection)}; viewport ${format(viewport)}; first-use ms ${JSON.stringify(Object.fromEntries(Object.entries(firstUse).map(([name, value]) => [name, Number(value.toFixed(2))])))}; fixture ${dailyLines.length} daily + ${bankLines.length} bank lines; clock ${cpuClockSource()}; load ${os.loadavg().map((value) => value.toFixed(1)).join("/")} on ${os.cpus().length} CPUs; node ${process.version} host ${os.hostname()} sha ${sha}`);
+});
 
 test("priority marks reuse shared facts and update only changed visible lines", () => {
   const lines = [
@@ -1350,7 +1581,7 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
   const workload = buildWorkload(dailyLines, bankLines);
   await workload.settleChips();
   assert.ok(workload.registered.length >= 13, `expected >=13 registered extensions, saw ${workload.registered.length}`);
-  for (const name of LEDGER_HOTSPOTS) {
+  for (const name of HISTORICAL_HOTSPOTS) {
     assert.ok(workload.registered.some((entry) => entry.label === `ledger:${name}`), `${name} must be registered`);
   }
 
@@ -1386,7 +1617,7 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
   }
   const coverage = probe.map((entry) => ({ label: entry.label, decorations: decorationSize(entry.instance.decorations) }));
   coverage.push({ label: "ledger:createBankMarkExtension(bank-note)", decorations: decorationSize(bankProbe.decorations) });
-  for (const name of LEDGER_HOTSPOTS) {
+  for (const name of HISTORICAL_HOTSPOTS) {
     if (name === "createBankMarkExtension") continue;
     const rendered = coverage.find((entry) => entry.label === `ledger:${name}`);
     assert.ok(rendered && rendered.decorations > 0, `${name} must render fixture output: ${JSON.stringify(coverage)}`);
@@ -1489,7 +1720,7 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
     `coverage ${JSON.stringify(coverage)}; fixture ${DAILY_LINES} daily lines (${chips} chips) + ${bankLines.length} bank lines; ` +
     `visible ${VISIBLE_FROM_LINE}-${VISIBLE_TO_LINE} then ${CURSOR_FAR_FROM_LINE}-${CURSOR_FAR_TO_LINE}; ` +
     `clock ${cpuClockSource()}; load ${os.loadavg().map((v) => v.toFixed(1)).join("/")} on ${os.cpus().length} cpus; ` +
-    `node ${process.version} sha ${sha}`;
+    `node ${process.version} host ${os.hostname()} sha ${sha}`;
 
   assert.ok(
     isWithinCpuBudget(typingPerOp, TYPING_BUDGET_MS),

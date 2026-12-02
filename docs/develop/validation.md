@@ -297,16 +297,22 @@ The synthetic editor-update CPU gate
 (`scripts/test-editor-update-cpu-performance.cjs`, serial `test:perf`)
 loads production ledger-tools and bob-chips bundles through their production setup
 functions, captures registered extensions, and installs the title-slot update listener.
-It exercises actual insertion/deletion document transitions and cursor movement on
+It keeps the historical timing workload separately comparable and adds an expanded
+workload that registers all 21 migrated task, structure, link, snooze, daily-context,
+and chip providers through production setup. The expanded report names each provider,
+records which providers painted fixture output, and checks shared line facts, full-text
+materialization, selection-only updates, viewport movement, and retained decorations.
+Existing focused provider suites supply representative output fixtures for providers
+whose output needs specific mail, clock, task, or relation context. The historical
+workload exercises actual insertion/deletion transitions and cursor movement on
 persistent editor instances, including a viewport-boundary move, with a 2,000-line
-synthetic daily note and a bank note. Coverage asserts useful output for task-requirement,
+synthetic daily note and a bank note. Its output assertions cover task-requirement,
 ledger-type, block, mail, Gmail, bank, Pomodoro-theme, calendar-event and event-time
 renderers, plus command-chip live preview and the title-slot listener. bob-chips Live
-Preview caches fence/frontmatter context per document and updates dirty visible
-spans; `scripts/test-copy-chips-live-preview-performance.cjs` exercises the real
-builder plus repeated viewport and selection updates. Fixture setup and
-the first-use measurement stay outside the steady-state batches. Listener errors fail
-the gate.
+Preview caches fence/frontmatter context per document and updates dirty visible spans;
+`scripts/test-copy-chips-live-preview-performance.cjs` exercises the real builder plus
+repeated viewport and selection updates. Fixture setup and first-use measurements stay
+outside steady-state batches. Listener errors fail the gate.
 
 Enforcement retains best-of-batch CPU policy: 3 warmups and 7 measured batches of 20
 operations, with `process.cpuUsage` elapsed time divided by batch size. The checked-in
@@ -315,8 +321,9 @@ runs of the corrected workload on Node 20.19.2 (64 CPUs, load averages 2.0/2.1/2
 Run bests were 10.91/11.12/10.54 ms for typing and 10.72/10.53/11.04 ms for cursor;
 the ceiling is max baseline best × 1.25, rounded up to 0.5 ms. Min, median, and p95
 remain diagnostics beside the enforced best. The earlier 2.5/13.5 ms values used a
-narrower synthetic workload and are not comparable. A deliberately expensive update
-must still fail the gate.
+narrower synthetic workload and are not comparable. The expanded workload is
+calibrated separately and never relaxes these historical ceilings. A deliberately
+expensive update must still fail the gate.
 
 Lower or change a ceiling only with new measured evidence and a
 deliberate JSON or test edit that records the SHA, host, fixture, and
