@@ -73,6 +73,14 @@ class BobNavigationHotkeysPlugin extends Plugin {
       callback: () => this.openParentNote(),
     });
 
+    // Keep this command unbound until Ctrl+Alt+- can be verified through
+    // Obsidian's matcher on macOS, where Option can change event.key.
+    this.addCommand({
+      id: "open-vault-root",
+      name: "Open vault root",
+      callback: () => this.openVaultRoot(),
+    });
+
     this.addCommand({
       id: "open-child-note",
       name: "Open child note",

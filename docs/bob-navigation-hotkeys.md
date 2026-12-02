@@ -83,6 +83,7 @@ Navigate and edit Bob notes with keyboard commands.
 | Open previous group link ([N) | `open-prev-group-link` | — |
 | Open previous link | `open-prev-link` | — |
 | Open template note | `open-template-note` | — |
+| Open vault root | `open-vault-root` | — |
 | Refresh task freshness (confirm it still looks right) | `refresh-task-freshness` | Alt+F |
 | Refresh task freshness and jump to the next due task | `refresh-task-freshness-and-advance` | Ctrl+Alt+F |
 | Rename current file | `rename-current-file` | — |
@@ -187,7 +188,11 @@ mobile, and any display preference or off switch.
 ## Parent note
 
 `Ctrl+-` opens the parent, `Ctrl+=` a child, and `Ctrl+Shift+-` changes the
-parent. The prefilled Change parent panel selects the current parent; typing
+parent. **Open vault root** is available in the command palette and opens the
+canonical `root.md` directly. It has no default hotkey because Option can change
+the key reported for `Ctrl+Alt+-` on macOS, and this chord has not been verified
+through Obsidian's matcher there. On `root.md`, `Ctrl+-` shows “Already at the
+vault root.” The prefilled Change parent panel selects the current parent; typing
 replaces it, while Backspace clears it and suggests the current parent,
 grandparent (`up a level`), recent notes, then most-used parents. Search ranks
 exact, prefix, word-start, substring, path, then fuzzy matches; ties use current

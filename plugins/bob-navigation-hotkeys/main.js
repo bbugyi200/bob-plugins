@@ -103879,6 +103879,14 @@ class BobNavigationHotkeysPlugin extends Plugin {
       callback: () => this.openParentNote(),
     });
 
+    // Keep this command unbound until Ctrl+Alt+- can be verified through
+    // Obsidian's matcher on macOS, where Option can change event.key.
+    this.addCommand({
+      id: "open-vault-root",
+      name: "Open vault root",
+      callback: () => this.openVaultRoot(),
+    });
+
     this.addCommand({
       id: "open-child-note",
       name: "Open child note",
@@ -133717,11 +133725,28 @@ class BobNavigationHotkeysLeafMixin {
   }
 
   async openParentNote() {
+    const file = this.app.workspace.getActiveFile();
+    if (file && file.path === "root.md") {
+      new Notice("Already at the vault root");
+      return;
+    }
+
     await this.openFrontmatterLink(
       "parent",
       "No parent link found",
       "Parent note not found",
     );
+  }
+
+  async openVaultRoot() {
+    const file = this.app.vault.getAbstractFileByPath("root.md");
+    if (!this.isMarkdownFile(file)) {
+      new Notice("No vault root yet — root.md is missing");
+      return false;
+    }
+
+    this.captureActiveFilePosition();
+    return this.openMarkdownFileWithLeafReuse(file, "Could not open vault root");
   }
 
   async openTemplateNote() {
