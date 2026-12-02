@@ -25,6 +25,10 @@ const SYNTHETIC_VIMRC = [
 ].join("\n");
 const PROBE_MARKER = "Bob profiler scratch probe";
 const CLOSE_MARKER = "Bob profiler close target";
+// The private Bob config never copies the user's config. Gesture profiles define
+// only the managed Depends-On bullet property, which the dependency picker needs.
+const SCRATCH_BOB_CONFIG = "{}\n";
+const SCRATCH_GESTURE_BOB_CONFIG = "properties:\n  - name: dependsOn\n    values: local_task_id\n";
 const DEPENDENCY_SOURCE_MARKER = "Bob profiler dependency source";
 const DEPENDENCY_TARGET_MARKER = "Bob profiler dependency target";
 const DEPENDENCY_SOURCE_BLOCK = "profiler-dependency-source";
@@ -234,7 +238,8 @@ function copyObsidianConfig(sourceVault, targetVault, options = {}) {
       "bob-navigation-hotkeys:delete-current-file": [],
       "bob-navigation-hotkeys:edit-task-dependencies": [{ modifiers: ["Ctrl", "Shift"], key: "D" }],
     },
-  } : { corePlugins: {}, hotkeys: {} };
+    bobConfig: { properties: [{ name: "dependsOn", values: "local_task_id" }] },
+  } : { corePlugins: {}, hotkeys: {}, bobConfig: {} };
   for (const name of CORE_CONFIG_FILES) {
     const sourceFile = path.join(sourceConfig, name);
     if (!isRegularFileNoFollow(sourceFile) && name !== "hotkeys.json" && name !== "core-plugins.json") continue;
@@ -613,6 +618,8 @@ module.exports = {
   CLOSE_MARKER,
   DEPENDENCY_SOURCE_BLOCK,
   DEPENDENCY_SOURCE_MARKER,
+  SCRATCH_BOB_CONFIG,
+  SCRATCH_GESTURE_BOB_CONFIG,
   DEPENDENCY_TARGET_BLOCK,
   DEPENDENCY_TARGET_MARKER,
   PROBE_MARKER,

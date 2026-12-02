@@ -88,6 +88,7 @@ test("Obsidian config copies only enabled plugins and rewrites source vault path
       "bob-navigation-hotkeys:delete-current-file": [],
       "bob-navigation-hotkeys:edit-task-dependencies": [{ modifiers: ["Ctrl", "Shift"], key: "D" }],
     },
+    bobConfig: { properties: [{ name: "dependsOn", values: "local_task_id" }] },
   });
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(source, ".obsidian", "hotkeys.json"), "utf8")), sourceHotkeys);
   const targetCorePlugins = JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "core-plugins.json"), "utf8"));
@@ -114,7 +115,7 @@ test("background snapshots preserve core plugin and hotkey settings without gest
 
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "core-plugins.json"), "utf8")), corePlugins);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target, ".obsidian", "hotkeys.json"), "utf8")), hotkeys);
-  assert.deepEqual(copied.fixtureOverrides, { corePlugins: {}, hotkeys: {} });
+  assert.deepEqual(copied.fixtureOverrides, { corePlugins: {}, hotkeys: {}, bobConfig: {} });
   assert.deepEqual(copied.suppressions.corePlugins, []);
 });
 
@@ -832,16 +833,71 @@ test("profiler failures name the scenario, operation, phase, sample, and stage o
 
 test("dependency baseline times the registered hotkey through persisted managed bytes", () => {
   const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
-  const gesture = source.slice(source.indexOf("async function dependencyEditGesture("), source.indexOf("async function supportedOperationIds("));
+  const gesture = source.slice(source.indexOf("async function dependencyEditGesture("), source.indexOf("function supportedOperationIds("));
   assert.match(gesture, /chord\(client, "D", "KeyD", \{ ctrl: true, shift: true \}/u);
   assert.match(gesture, /typeText\(client, notes\.dependencyTargetMarker/u);
-  assert.match(gesture, /sendKey\(client, "Tab", "Tab"/u);
+  assert.match(gesture, /dependency-target-selected/u);
   assert.match(gesture, /sendKey\(client, "Enter", "Enter"/u);
+  assert.doesNotMatch(gesture, /"Tab"/u);
   assert.match(gesture, /dependsOn::/u);
   assert.match(gesture, /profiler-other#\^/u);
   assert.match(gesture, /dependency-edit-projection-persisted/u);
+  assert.match(gesture, /dependencyTargetPersistedExpression\(notes, true\)/u);
+  // Diagnostics install during untimed setup; a passing gesture adds no extra round trip.
+  assert.doesNotMatch(gesture, /installDependencyKeyDiagnostic|__bobPerfDependencyKeys/u);
+  const prepare = source.slice(source.indexOf("async function prepareOperationSample("), source.indexOf("async function resetBetweenSamples("));
+  assert.match(prepare, /clickMarker\(client, notes\.dependencySourceMarker\);\n\s+await installDependencyKeyDiagnostic\(client\);/u);
+  const reset = source.slice(source.indexOf("async function resetDependencyProbe("), source.indexOf("const BLOCKS_MIRROR_PATTERN"));
+  assert.match(reset, /vault\.process\(file/u);
+  assert.match(reset, /dependencyTargetPersistedExpression\(notes, false\)/u);
   const support = fs.readFileSync(path.join(__dirname, "obsidian-perf-support.cjs"), "utf8");
   assert.match(support, /bob-navigation-hotkeys:edit-task-dependencies/u);
+});
+
+test("dependency target bytes require the identity projection and BLOCKS mirror, and reset to the canonical row", async () => {
+  const notes = {
+    otherNote: "profiler-other.md",
+    dependencySourceBlock: support.DEPENDENCY_SOURCE_BLOCK,
+    dependencyTargetBlock: support.DEPENDENCY_TARGET_BLOCK,
+    dependencyTargetMarker: support.DEPENDENCY_TARGET_MARKER,
+  };
+  const canonical = `# Target\n\n${support.dependencyTargetLine()}\n`;
+  const projected = [
+    "# Target",
+    "",
+    `- [ ] #task ${support.DEPENDENCY_TARGET_MARKER} [id:: profiler-other__${support.DEPENDENCY_TARGET_BLOCK}] ^${support.DEPENDENCY_TARGET_BLOCK}`,
+    `\t- 🧱 **BLOCKS:** [[20261201#^${support.DEPENDENCY_SOURCE_BLOCK}]]`,
+    "",
+  ].join("\n");
+  const unmirrored = projected.split("\n").filter((row) => !row.includes("BLOCKS")).join("\n");
+  const staleMirror = `# Target\n\n${support.dependencyTargetLine()}\n\t- 🧱 **BLOCKS:** [[20261201#^${support.DEPENDENCY_SOURCE_BLOCK}]]\n`;
+  const check = async (text, wantProjected) => {
+    const window = { app: { vault: { adapter: { read: async (notePath) => { assert.equal(notePath, notes.otherNote); return text; } } } } };
+    return new Function("window", `return ${perf.dependencyTargetPersistedExpression(notes, wantProjected)};`)(window);
+  };
+  assert.equal(await check(projected, true), true);
+  assert.equal(await check(unmirrored, true), false);
+  assert.equal(await check(canonical, true), false);
+  assert.equal(await check(canonical, false), true);
+  assert.equal(await check(staleMirror, false), false);
+  assert.equal(await check(projected, false), false);
+});
+
+test("gesture profiles define only the Depends-On bullet property in the private Bob config", () => {
+  assert.equal(support.SCRATCH_BOB_CONFIG, "{}\n");
+  assert.equal(support.SCRATCH_GESTURE_BOB_CONFIG, "properties:\n  - name: dependsOn\n    values: local_task_id\n");
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  assert.match(source, /safeChildEnvironment\(scenarioRoot, vault, backgroundOnly \? support\.SCRATCH_BOB_CONFIG : support\.SCRATCH_GESTURE_BOB_CONFIG\)/u);
+  assert.match(source, /fs\.writeFileSync\(bobConfig, bobConfigText/u);
+});
+
+test("dependency picker diagnostics stay sanitized", () => {
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
+  const diagnostics = source.slice(source.indexOf("function dependencyPickerDiagnosticsExpression("), source.indexOf("async function dependencyEditGesture("));
+  assert.doesNotMatch(diagnostics, /getValue\(\)/u);
+  assert.doesNotMatch(diagnostics, /noticeText/u);
+  assert.match(diagnostics, /noticeKnown/u);
+  assert.match(diagnostics, /DEPENDENCY_KNOWN_NOTICES\)\}\.find\(\(known\)=>text\.startsWith\(known\)\)/u);
 });
 
 test("CDP sends virtual key codes for named keys used in Obsidian chords", async () => {

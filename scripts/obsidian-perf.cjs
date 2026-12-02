@@ -666,7 +666,7 @@ async function selectOwnedTarget(port, expectedVault, shouldStop) {
   throw new Error(observedWrongVault ? "Obsidian renderer did not resolve the owned private vault" : "owned Obsidian CDP target was not ready");
 }
 
-function safeChildEnvironment(root, vault) {
+function safeChildEnvironment(root, vault, bobConfigText = support.SCRATCH_BOB_CONFIG) {
   const home = path.join(root, "home");
   const xdg = path.join(root, "xdg");
   for (const dir of [home, path.join(home, ".cargo", "bin"), path.join(root, "bin"), path.join(xdg, "config"), path.join(xdg, "cache"), path.join(xdg, "data"), path.join(xdg, "state"), path.join(xdg, "runtime"), path.join(root, "tmp")]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -674,7 +674,7 @@ function safeChildEnvironment(root, vault) {
   try { fs.copyFileSync(process.env.BOB_OBSIDIAN_PERF_BOB_SOURCE, copiedBob); fs.chmodSync(copiedBob, 0o700); } catch { throw new Error("selected Bob executable could not be copied into private HOME"); }
   const bobConfig = path.join(xdg, "config", "bob", "config.yml");
   fs.mkdirSync(path.dirname(bobConfig), { recursive: true, mode: 0o700 });
-  if (!fs.existsSync(bobConfig)) fs.writeFileSync(bobConfig, "{}\n", { mode: 0o600 });
+  if (!fs.existsSync(bobConfig)) fs.writeFileSync(bobConfig, bobConfigText, { mode: 0o600 });
   const stub = "#!/bin/sh\nexit 0\n";
   for (const command of ["xdg-open", "gio", "sensible-browser", "firefox", "chromium", "google-chrome"]) {
     const file = path.join(root, "bin", command);
@@ -1882,6 +1882,7 @@ async function prepareOperationSample(client, operation, notes) {
     await resetDependencyProbe(client, notes);
     await openNote(client, notes.dailyNote);
     await clickMarker(client, notes.dependencySourceMarker);
+    await installDependencyKeyDiagnostic(client);
   } else if (operation === "open_today") {
     await openNote(client, notes.otherNote);
   } else {
@@ -1935,6 +1936,7 @@ async function resetBetweenSamples(client, operation, notes) {
 }
 
 async function resetDependencyProbe(client, notes) {
+  await evaluate(client, `window.__bobPerfDependencyKeys&&window.__bobPerfDependencyKeys(), true`).catch(() => null);
   await openNote(client, notes.dailyNote);
   const reset = await evaluate(client, `(() => {
     const editor=window.app&&window.app.workspace&&window.app.workspace.activeEditor&&window.app.workspace.activeEditor.editor;
@@ -1961,16 +1963,152 @@ async function resetDependencyProbe(client, notes) {
       return body.includes(${JSON.stringify(support.dependencySourceLine())}) && !body.includes(${JSON.stringify(`__${notes.dependencyTargetBlock}`)}) && !body.includes(${JSON.stringify(`[[profiler-other#^${notes.dependencyTargetBlock}]]`)});
     }).catch(()=>false);
   })()`, "dependency-fixture-reset-persisted", remainingMs(deadline));
+  // The gesture also writes a cross-note BLOCKS mirror under the target. Restore
+  // the target row through the vault so every sample starts from the same bytes.
+  const targetReset = await evaluate(client, `(async () => {
+    const vault=window.app&&window.app.vault;
+    const file=vault&&vault.getAbstractFileByPath&&vault.getAbstractFileByPath(${JSON.stringify(notes.otherNote)});
+    if(!file||typeof vault.process!=="function") return false;
+    const mirror=new RegExp(${JSON.stringify(BLOCKS_MIRROR_PATTERN)},"u");
+    let found=false;
+    await vault.process(file,(text)=>{
+      const rows=String(text||"").split("\\n");
+      const index=rows.findIndex((row)=>row.includes(${JSON.stringify(notes.dependencyTargetMarker)}));
+      if(index<0) return text;
+      found=true;
+      rows[index]=${JSON.stringify(support.dependencyTargetLine())};
+      while(index+1<rows.length && mirror.test(rows[index+1])) rows.splice(index+1,1);
+      return rows.join("\\n");
+    });
+    return found;
+  })()`);
+  if (!targetReset) throw new Error("dependency target fixture could not be reset in the scratch vault");
+  await waitFor(client, dependencyTargetPersistedExpression(notes, false), "dependency-target-reset-persisted", remainingMs(deadline));
+}
+
+const BLOCKS_MIRROR_PATTERN = "^\\s+- 🧱 \\*\\*BLOCKS:\\*\\*";
+
+// Persisted target-note bytes. After the gesture the target row carries its
+// identity projection with the managed BLOCKS mirror naming the source directly
+// below; after a reset it is the canonical row with no mirror.
+function dependencyTargetPersistedExpression(notes, projected) {
+  return `(() => {
+    const adapter=window.app&&window.app.vault&&window.app.vault.adapter;
+    if(!adapter||typeof adapter.read!=="function") return Promise.resolve(false);
+    const blocks=new RegExp(${JSON.stringify(BLOCKS_MIRROR_PATTERN)},"u");
+    return adapter.read(${JSON.stringify(notes.otherNote)}).then((text)=>{
+      const rows=String(text||"").split(/\\r?\\n/);
+      const index=rows.findIndex((row)=>row.includes(${JSON.stringify(notes.dependencyTargetMarker)}));
+      if(index<0) return false;
+      const row=rows[index];
+      const next=String(rows[index+1]||"");
+      if(${projected ? "false" : "true"}) return row===${JSON.stringify(support.dependencyTargetLine())} && !blocks.test(next);
+      return row.includes("[id:: ") && row.includes(${JSON.stringify(`__${notes.dependencyTargetBlock}]`)}) && blocks.test(next) && next.includes(${JSON.stringify(`#^${notes.dependencySourceBlock}]]`)});
+    }).catch(()=>false);
+  })()`;
+}
+
+const DEPENDENCY_COMMAND_ID = "bob-navigation-hotkeys:edit-task-dependencies";
+// Fixed plugin notices the picker can raise before opening; anything else is "other".
+const DEPENDENCY_KNOWN_NOTICES = [
+  "Bullet property config",
+  "Bullet property entry",
+  "No active markdown editor",
+  "Selection spans several tasks",
+  "Several links here",
+];
+
+// Sanitized failure diagnostics: booleans, counts, key names, and command ids only.
+function dependencyPickerDiagnosticsExpression(notes) {
+  return `(() => {
+    const app=window.app;
+    const commandId=${JSON.stringify(DEPENDENCY_COMMAND_ID)};
+    const active=document.activeElement;
+    const editor=app&&app.workspace&&app.workspace.activeEditor&&app.workspace.activeEditor.editor;
+    let commandRegistered=null; let bindings=null; let sameChord=null; let cursorOnSource=null;
+    try { commandRegistered=Boolean(app.commands.findCommand(commandId)); } catch {}
+    const isChord=(item)=>String(item&&item.key||"").toLowerCase()==="d"&&Array.isArray(item.modifiers)&&item.modifiers.includes("Shift")&&(item.modifiers.includes("Ctrl")||item.modifiers.includes("Mod"));
+    try { bindings=(app.hotkeyManager.getHotkeys(commandId)||[]).slice(0,4).map((item)=>({key:String(item.key||"").slice(0,12),modifiers:(item.modifiers||[]).slice(0,4)})); } catch {}
+    try {
+      const ids=new Set([...Object.keys(app.hotkeyManager.customKeys||{}),...Object.keys(app.hotkeyManager.defaultKeys||{})]);
+      sameChord=[...ids].filter((id)=>(app.hotkeyManager.getHotkeys(id)||app.hotkeyManager.getDefaultHotkeys(id)||[]).some(isChord)).slice(0,6);
+    } catch {}
+    try { const cursor=editor.getCursor(); cursorOnSource=String(editor.getLine(cursor.line)||"").includes(${JSON.stringify(notes.dependencySourceMarker)}); } catch {}
+    return {
+      commandRegistered,bindings,sameChord,cursorOnSource,
+      activeFileIsSource:Boolean(app&&app.workspace&&app.workspace.getActiveFile&&app.workspace.getActiveFile()&&app.workspace.getActiveFile().path===${JSON.stringify(notes.dailyNote)}),
+      modalCount:document.querySelectorAll(".modal-container").length,
+      noticeCount:document.querySelectorAll(".notice").length,
+      activeTag:active&&active.tagName||null,
+      editorFocused:Boolean(document.querySelector(".cm-editor.cm-focused")||(active&&active.closest&&active.closest(".cm-editor"))),
+      vim:Boolean(document.querySelector(".cm-editor.cm-vimMode")),
+      keys:window.__bobPerfDependencyKeys?window.__bobPerfDependencyKeys():null
+    };
+  })()`;
+}
+
+async function dependencyPickerFailure(client, notes, error) {
+  const diagnostics = await evaluate(client, dependencyPickerDiagnosticsExpression(notes), 3000).catch(() => null);
+  let viaCommand = null;
+  try {
+    const invoked = await evaluate(client, `(() => {
+      try {
+        const app=window.app; const command=app.commands.findCommand(${JSON.stringify(DEPENDENCY_COMMAND_ID)});
+        const view=app.workspace.activeEditor; const editor=view&&view.editor;
+        if(!command||typeof command.editorCallback!=="function") return {callback:false};
+        const result=command.editorCallback(editor,view);
+        return {callback:true,result:result===true||result===false?result:typeof result};
+      } catch (error) { return {callback:true,error:String(error&&error.name||"Error")+": "+String(error&&error.message||"").slice(0,160)}; }
+    })()`, 3000);
+    await sleep(1500);
+    const after = await evaluate(client, `(() => ({
+      input:Boolean(document.querySelector(".bob-cnp-input")),
+      modalCount:document.querySelectorAll(".modal-container").length,
+      modalClasses:[...document.querySelectorAll(".modal-container .modal")].slice(0,3).map((el)=>String(el.className||"").slice(0,80)),
+      noticeCount:document.querySelectorAll(".notice").length,
+      noticeKnown:[...document.querySelectorAll(".notice")].slice(-1).map((el)=>{
+        const text=String(el.textContent||"");
+        return ${JSON.stringify(DEPENDENCY_KNOWN_NOTICES)}.find((known)=>text.startsWith(known))||(text?"other":null);
+      })[0]||null,
+      activePicker:Boolean(window.app.plugins.plugins["bob-navigation-hotkeys"]&&window.app.plugins.plugins["bob-navigation-hotkeys"].activeBulletPropertyPicker)
+    }))()`, 3000);
+    viaCommand = { ...invoked, ...after };
+  } catch (commandError) { viaCommand = { failed: String(commandError && commandError.message || "").slice(0, 160) }; }
+  return new Error(`${error.message}; dependency picker diagnostics ${JSON.stringify({ ...diagnostics, opensViaCommand: viaCommand })}`);
+}
+
+// Installed during untimed setup and removed by the next reset, so a successful
+// gesture pays for no extra renderer round trip inside the timed window.
+async function installDependencyKeyDiagnostic(client) {
+  await evaluate(client, `(() => {
+    if(window.__bobPerfDependencyKeys) window.__bobPerfDependencyKeys();
+    const events=[];
+    const capture=(event)=>{ if(events.length<8) events.push({type:event.type,key:String(event.key||"").slice(0,12),code:String(event.code||"").slice(0,12),ctrl:Boolean(event.ctrlKey),shift:Boolean(event.shiftKey)}); };
+    document.addEventListener("keydown",capture,true);
+    window.__bobPerfDependencyKeys=()=>{ document.removeEventListener("keydown",capture,true); window.__bobPerfDependencyKeys=null; return events; };
+    return true;
+  })()`).catch(() => false);
 }
 
 async function dependencyEditGesture(client, notes) {
   const deadline = stepDeadline();
   await chord(client, "D", "KeyD", { ctrl: true, shift: true }, remainingMs(deadline));
-  await waitFor(client, `Boolean(document.querySelector(".bob-cnp-input"))`, "dependency-picker-open", remainingMs(deadline));
+  try {
+    await waitFor(client, `Boolean(document.querySelector(".bob-cnp-input"))`, "dependency-picker-open", remainingMs(deadline));
+  } catch (error) {
+    throw await dependencyPickerFailure(client, notes, error);
+  }
   await typeText(client, notes.dependencyTargetMarker, remainingMs(deadline));
-  await waitFor(client, `(() => [...document.querySelectorAll(".bob-cnp-dep-row")].some((row)=>row.textContent.includes(${JSON.stringify(notes.dependencyTargetMarker)})))()`, "dependency-target-selectable", remainingMs(deadline));
-  await sendKey(client, "Tab", "Tab", 0, undefined, remainingMs(deadline));
-  await waitFor(client, `Boolean(document.querySelector(".bob-cnp-consequence-strip")?.textContent.includes("adds 1"))`, "dependency-target-marked", remainingMs(deadline));
+  // A Depends-on row commits on one Return; the selected row must be the target.
+  try {
+    await waitFor(client, `(() => { const row=document.querySelector(".bob-cnp-dep-row.is-selected"); return Boolean(row&&row.textContent.includes(${JSON.stringify(notes.dependencyTargetMarker)})); })()`, "dependency-target-selected", remainingMs(deadline));
+  } catch (error) {
+    const rows = await evaluate(client, `(() => {
+      const rows=[...document.querySelectorAll(".bob-cnp-dep-row")];
+      return {rowCount:rows.length,selectedIndex:rows.findIndex((row)=>row.classList.contains("is-selected")),targetIndex:rows.findIndex((row)=>row.textContent.includes(${JSON.stringify(notes.dependencyTargetMarker)})),pickerOpen:Boolean(document.querySelector(".bob-cnp-input"))};
+    })()`, 3000).catch(() => null);
+    throw new Error(`${error.message}; dependency stage diagnostics ${JSON.stringify(rows)}`);
+  }
   await sendKey(client, "Enter", "Enter", 0, undefined, remainingMs(deadline));
   await waitFor(client, `(() => {
     const adapter=window.app&&window.app.vault&&window.app.vault.adapter;
@@ -1980,6 +2118,7 @@ async function dependencyEditGesture(client, notes) {
       return /\\[dependsOn:: [^\\]]*__${notes.dependencyTargetBlock}\\]/u.test(body) && body.includes(${JSON.stringify(`[[profiler-other#^${notes.dependencyTargetBlock}]]`)});
     }).catch(()=>false);
   })()`, "dependency-edit-projection-persisted", remainingMs(deadline));
+  await waitFor(client, dependencyTargetPersistedExpression(notes, true), "dependency-edit-target-projection-persisted", remainingMs(deadline));
 }
 
 function supportedOperationIds(scenario) { return scenario.supportedOperations.slice(); }
@@ -2177,7 +2316,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
   fs.writeFileSync(configProbe, JSON.stringify(settings, null, 2), { mode: 0o600 });
   const profileVaultPath = fs.realpathSync(vault);
   seedProfileVault(profile, profileVaultPath);
-  const env = safeChildEnvironment(scenarioRoot, vault);
+  const env = safeChildEnvironment(scenarioRoot, vault, backgroundOnly ? support.SCRATCH_BOB_CONFIG : support.SCRATCH_GESTURE_BOB_CONFIG);
   const app = await startObsidian({ executable: process.env.BOB_OBSIDIAN_PERF_EXECUTABLE, vault: profileVaultPath, profile, env });
   let client = null;
   const profiles = [];
@@ -2574,6 +2713,7 @@ module.exports = {
   closeTargetIsClosed,
   closeTargetIsOpen,
   dateStamp,
+  dependencyTargetPersistedExpression,
   ensureProbeContent,
   forwardedSourceDirty,
   inStep,

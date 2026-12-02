@@ -54,6 +54,16 @@ siblings. It includes the synthetic editor-update CPU gate
 plugin performance budgets. The real-Obsidian profiler is the separate
 `npm run profile:obsidian` command.
 
+`npm run benchmark:dependency-gestures -- --samples 10 --output <file>.json` writes a
+sanitized JSON report and a sibling Markdown table for a deterministic synthetic
+fixture: 1,200 unrelated notes, a three-task cross-note dependency graph, and 12,000
+freshness rows. It drives the navigation dependency stage, the cycler successor cold
+read, and the ledger freshness queue, counts, and lints through their existing test
+harnesses, and reports body reads, peak concurrent reads, row adaptations, freshness
+evaluations, and median/p95 timings for first access, repeat access, and one-note
+changes. Counters are test-harness instrumentation; no plugin API changes. Its smaller
+smoke (`scripts/test-dependency-gestures-incremental-benchmark.cjs`) runs in `test:perf`.
+
 Unit and perf processes load `scripts/hermetic-bob-env.cjs` first
 (`node --test --require`, and every plugin-booting `scripts/*harness*.cjs`).
 On load it overwrites `BOB_DIR` with a sentinel path that never exists
@@ -119,8 +129,8 @@ copies of one snapshot:
    managed builds installed.
 2. `without-metadata-menu-and-copy-chips` — the same set minus
    `metadata-menu` and `bob-copy-chips`.
-3. `third-party-only` — third-party plugins only. Bob walk and close
-   gestures are marked unsupported with a reason string.
+3. `third-party-only` — third-party plugins only. Bob walk, close, and
+   dependency-edit gestures are marked unsupported with a reason string.
 
 The input snapshot and effective fixture date are frozen once per profile. An explicit
 `--fixture-date YYYY-MM-DD` pins the daily note across midnight; without it, the run
@@ -128,8 +138,13 @@ fails if the local day changes during profiling. Each scenario starts from an in
 copy of that same Markdown and configuration snapshot. The runner sets
 `prettyRenderInlineFieldsInLivePreview=true` and records the source-input, effective
 configuration, and fixture fingerprints. It gives the scratch-only `switcher:open`
-command a Ctrl+O binding, records that under `fixtureOverrides.hotkeys`, and preserves
-the remaining source hotkeys. The source vault is mounted read-only inside the sandbox,
+command a Ctrl+O binding and the dependency editor
+(`bob-navigation-hotkeys:edit-task-dependencies`) Ctrl+Shift+D, clears a copied
+`delete-current-file` binding so that chord cannot delete a scratch note, records these
+under `fixtureOverrides.hotkeys`, and preserves the remaining source hotkeys. The
+private Bob config never copies the user's: gesture profiles define only the
+`dependsOn` bullet property the dependency picker needs (recorded as
+`fixtureOverrides.bobConfig`), and background-only profiles use an empty config. The source vault is mounted read-only inside the sandbox,
 and the run refuses to start if it is writable. Concurrent edits to the live vault, such
 as git sync commits during a long run, never reach the frozen copy; the report records
 them as `input.sourceChangedDuringProfile`. Drift in the frozen input fails the profile.
@@ -145,7 +160,8 @@ duration and `startup.idleWindowActualMs` records the elapsed sampling window;
 Each supported operation records one first-use sample, then the warmup
 count, then the measured repetitions. Shared operations across all three
 scenarios are open-today, type, switch-note, and save. The first two
-scenarios also measure `]s` walk and Ctrl+Enter close. Percentiles are
+scenarios also measure `]s` walk, Ctrl+Enter close, and a Ctrl+Shift+D dependency
+edit. Percentiles are
 nearest-rank: `sorted[ceil(p*n)-1]`, with sample count in the report.
 The default full matrix is bounded to 180 minutes.
 
@@ -153,7 +169,13 @@ Open-today and switch-note use Obsidian's public quick switcher and verify the e
 target note and editor focus. Walk samples send three real `]s` gestures after setup,
 then wait for the expected settled landing, including cross-file movement. Close uses
 Ctrl+Enter on the prepared target and verifies its persisted completion even if the walk
-moves to another note. Save makes a unique fresh edit in the active daily note, sends
+moves to another note. Dependency edit starts on a fixed synthetic task in the daily
+note, opens the real Depends on picker with Ctrl+Shift+D, types the marker of a fixed
+synthetic task in `profiler-other.md`, waits until that row is selected, and commits
+with Return. It succeeds only after the persisted source note carries the `dependsOn`
+projection and managed Depends-On link and the persisted target note carries its `id`
+projection with the BLOCKS mirror below it. Reset restores both rows and removes the
+mirror before the next sample. Save makes a unique fresh edit in the active daily note, sends
 Ctrl+S, and confirms the new bytes through the vault adapter; Obsidian autosave remains
 enabled. Setup and reset work stay outside each timed gesture. Failed gestures fail the
 profile rather than using an internal helper or checkbox rewrite as a successful sample.
