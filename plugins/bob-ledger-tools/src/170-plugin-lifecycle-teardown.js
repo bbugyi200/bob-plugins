@@ -1,5 +1,12 @@
 // Keep the lifecycle entrypoint focused; preserve the existing teardown order.
 BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("lifecycle-minute");
+      }
+    } catch (error) {
+      // Unsubscribe is best-effort.
+    }
     if (typeof this.disposeSnoozeWaker === "function") {
       this.disposeSnoozeWaker();
     }
@@ -344,5 +351,10 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     this.clearDailyScrollCaptureTarget();
     if (this.dailyLocations) {
       this.dailyLocations.clear();
+    }
+    try {
+      if (typeof this.teardownMinuteTicker === "function") this.teardownMinuteTicker();
+    } catch (error) {
+      // Ticker teardown is best-effort and runs after subscriptions end.
     }
 };

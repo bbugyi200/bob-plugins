@@ -655,19 +655,13 @@ class BobLedgerToolsAlbumDataMixin {
       // Focus and visibility are best-effort on restricted hosts.
     }
     try {
-      const timers = this.albumTimerApi();
-      const hasTimerHost = Boolean(
-        (this.albumTimers && typeof this.albumTimers === "object") ||
-        (typeof window !== "undefined" && window),
-      );
-      const setIntervalFn = hasTimerHost && timers && typeof timers.setInterval === "function"
-        ? timers.setInterval.bind(timers)
-        : null;
-      if (setIntervalFn) {
-        this.albumRolloverTimer = setIntervalFn(() => this.albumRefreshRollover(new Date()), ALBUM_ROLLOVER_INTERVAL_MS);
-        if (typeof this.registerInterval === "function") {
-          this.registerInterval(this.albumRolloverTimer);
+      if (typeof this.subscribeMinuteTick === "function") {
+        if (!this.minuteTickerSubs?.has("album-rollover")) {
+          this.subscribeMinuteTick("album-rollover", (now) =>
+            this.albumRefreshRollover(now instanceof Date ? now : new Date()),
+          );
         }
+        this.albumRolloverTimer = this.minuteTickerTimer ?? null;
       }
     } catch (error) {
       this.albumRolloverTimer = null;
@@ -682,11 +676,12 @@ class BobLedgerToolsAlbumDataMixin {
     this.albumRevalidateTimer = null;
     this.albumSyncDebounceTimer = null;
     this.albumSyncTrailing = false;
-    if (this.albumRolloverTimer !== null && this.albumRolloverTimer !== undefined) {
-      const timers = this.albumTimerApi();
-      if (timers && typeof timers.clearInterval === "function") {
-        timers.clearInterval(this.albumRolloverTimer);
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("album-rollover");
       }
+    } catch (error) {
+      // Unsubscribe is best-effort.
     }
     this.albumRolloverTimer = null;
     this.albumResolveWaiters(0);

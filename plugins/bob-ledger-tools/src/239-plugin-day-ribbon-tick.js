@@ -84,9 +84,35 @@ class BobLedgerToolsDayRibbonMixin {
     }
   }
 
-  dayRibbonTickOnce() {
+  dayRibbonTickOnce(now) {
     try {
-      const today = this.dayRibbonLocalToday();
+      const clock = now instanceof Date ? now : null;
+      let today = "";
+      try {
+        if (clock) {
+          if (typeof this.dayStripLocalNow === "function") {
+            const override = this.dayStripLocalNow;
+            try {
+              this.dayStripLocalNow = () => {
+                try {
+                  return dayStripLocalToday(clock);
+                } catch (error) {
+                  return "";
+                }
+              };
+              today = this.dayRibbonLocalToday();
+            } finally {
+              this.dayStripLocalNow = override;
+            }
+          } else {
+            today = dayStripLocalToday(clock);
+          }
+        } else {
+          today = this.dayRibbonLocalToday();
+        }
+      } catch (error) {
+        today = this.dayRibbonLocalToday();
+      }
       if (today && this.dayRibbonLastToday && this.dayRibbonLastToday !== today) {
         this.dayRibbonLastToday = today;
         try {
@@ -106,7 +132,17 @@ class BobLedgerToolsDayRibbonMixin {
         this.dayRibbonStopTick();
         return;
       }
-      const minute = this.dayRibbonNowMinute();
+      let minute = "";
+      try {
+        if (clock) {
+          minute =
+            String(clock.getHours()).padStart(2, "0") + ":" + String(clock.getMinutes()).padStart(2, "0");
+        } else {
+          minute = this.dayRibbonNowMinute();
+        }
+      } catch (error) {
+        minute = this.dayRibbonNowMinute();
+      }
       if (!minute) return;
       const store = typeof this.dayStripViewsStore === "function" ? this.dayStripViewsStore() : null;
       if (!store || typeof store[Symbol.iterator] !== "function") return;
@@ -133,6 +169,30 @@ class BobLedgerToolsDayRibbonMixin {
 
   dayRibbonEnsureTick() {
     try {
+      if (typeof this.subscribeMinuteTick === "function") {
+        if (this.dayRibbonHasLiveRecord()) {
+          if (this.minuteTickerSubs?.has("day-ribbon")) return;
+          // A hidden live record never polls: eligibility gates the shared
+          // tick, and unsubscribing when unneeded keeps the hidden document
+          // without a minute wakeup. Resubscribe on paint/show.
+          this.subscribeMinuteTick(
+            "day-ribbon",
+            (now) => this.dayRibbonTickOnce(now),
+            { eligible: () => this.dayRibbonHasLiveRecord() === true, allowGlobalFallback: true },
+          );
+          this.dayRibbonTimer = this.minuteTickerTimer ?? null;
+          if (!this.dayRibbonLastToday) {
+            try {
+              this.dayRibbonLastToday = this.dayRibbonLocalToday();
+            } catch (error) {
+              // Today tracking is best-effort.
+            }
+          }
+        } else {
+          this.dayRibbonStopTick();
+        }
+        return;
+      }
       if (this.dayRibbonHasLiveRecord()) {
         if (this.dayRibbonTimer !== null && this.dayRibbonTimer !== undefined) return;
         const scheduler = typeof window !== "undefined" && window && typeof window.setInterval === "function"
@@ -162,7 +222,22 @@ class BobLedgerToolsDayRibbonMixin {
 
   dayRibbonStopTick() {
     try {
-      if (this.dayRibbonTimer !== null && this.dayRibbonTimer !== undefined) {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        try {
+          this.unsubscribeMinuteTick("day-ribbon");
+        } catch (error) {
+          // Unsubscribe is best-effort.
+        }
+      }
+    } catch (error) {
+      // Cleanup is best-effort.
+    }
+    try {
+      if (
+        this.dayRibbonTimer !== null &&
+        this.dayRibbonTimer !== undefined &&
+        this.dayRibbonTimer !== this.minuteTickerTimer
+      ) {
         const clearer = typeof window !== "undefined" && window && typeof window.clearInterval === "function"
           ? window.clearInterval.bind(window)
           : (typeof clearInterval === "function" ? clearInterval : null);

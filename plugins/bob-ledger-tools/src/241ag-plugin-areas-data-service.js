@@ -337,10 +337,13 @@ class BobLedgerToolsAreasDataMixin {
       }
     } catch (_error) { /* focus/visibility are best-effort */ }
     try {
-      const timers = this.areasTimerApi();
-      if (timers?.setInterval && ((this.areasTimers && typeof this.areasTimers === "object") || (typeof window !== "undefined" && window))) {
-        this.areasRolloverTimer = timers.setInterval(() => this.areasRefreshRollover(new Date()), AREAS_ROLLOVER_INTERVAL_MS);
-        this.registerInterval?.(this.areasRolloverTimer);
+      if (typeof this.subscribeMinuteTick === "function") {
+        if (!this.minuteTickerSubs?.has("areas-rollover")) {
+          this.subscribeMinuteTick("areas-rollover", (now) =>
+            this.areasRefreshRollover(now instanceof Date ? now : new Date()),
+          );
+        }
+        this.areasRolloverTimer = this.minuteTickerTimer ?? null;
       }
     } catch (_error) { this.areasRolloverTimer = null; }
   }
@@ -350,9 +353,11 @@ class BobLedgerToolsAreasDataMixin {
     this.areasDataEpoch = (this.areasDataEpoch || 0) + 1;
     this.areasClearTimeout(this.areasRevalidateTimer);
     this.areasRevalidateTimer = null;
-    if (this.areasRolloverTimer !== null && this.areasRolloverTimer !== undefined) {
-      try { this.areasTimerApi()?.clearInterval?.(this.areasRolloverTimer); } catch (_error) { /* best-effort */ }
-    }
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("areas-rollover");
+      }
+    } catch (_error) { /* best-effort */ }
     this.areasRolloverTimer = null;
     this.areasSubscribers?.clear?.();
     this.areasKnownPaths?.clear?.();

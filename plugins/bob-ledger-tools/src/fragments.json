@@ -87,6 +87,7 @@
   "152-blocks-widget.js",
   "153-relation-widget.js",
   "160-widgets-and-row.js",
+  "165-minute-ticker.js",
   "170-plugin-lifecycle.js",
   "170-plugin-lifecycle-teardown.js",
   "171-relation-index-lifecycle.js",
@@ -567,5 +568,6 @@
   "386-snooze-plan-meter-exports.js",
   "387-snooze-facts-api.js",
   "388-snooze-facts-exports.js",
-  "389-shared-config-snapshot-exports.js"
+  "389-shared-config-snapshot-exports.js",
+  "391-minute-ticker-exports.js"
 ]

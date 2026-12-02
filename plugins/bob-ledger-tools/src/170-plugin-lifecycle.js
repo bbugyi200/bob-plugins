@@ -573,58 +573,55 @@ class BobLedgerToolsPlugin extends Plugin {
       }
     }
     try {
-      if (typeof this.registerDomEvent === "function") {
-        if (typeof window !== "undefined" && window) {
-          this.registerDomEvent(window, "focus", () => {
-            this.revalidateTodayCache();
-            this.revalidateSnoozedCache();
-          });
-        }
-        if (typeof document !== "undefined" && document) {
-          this.registerDomEvent(document, "visibilitychange", () => {
-            if (document.visibilityState === "visible") {
-              this.revalidateTodayCache();
-              this.revalidateSnoozedCache();
-            }
-          });
-        }
-      }
+      if (typeof this.setupMinuteTicker === "function") this.setupMinuteTicker();
     } catch (error) {
-      // Focus/visibility revalidation is best-effort on test hosts.
+      // Ticker setup is best-effort; subscriptions below no-op without it.
     }
+    // Focus/visibility restoration is owned by the shared minute ticker
+    // (setupMinuteTicker): it runs one immediate catch-up on restoration
+    // and schedules the next minute. No direct focus/visibility handlers
+    // here so restoration cannot double-fire.
     try {
       void this.dashboardCollectionsEnsureBaseContracts();
     } catch (error) {
       // Base contracts load asynchronously; the snapshot stays
       // unavailable until they resolve.
     }
-    if (
-      typeof this.registerInterval === "function" &&
-      typeof window !== "undefined" &&
-      typeof window.setInterval === "function"
-    ) {
-      // Local-midnight rollover: rebuild once the daily path changes.
-      // The same minute tick picks up a changed `max_ready` (or day)
-      // within 60 seconds without a plugin reload or a per-badge poller,
-      // and refreshes READY even when no daily note exists and the Today
-      // key set remains empty.
-      this.registerInterval(
-        window.setInterval(() => {
-          const rolled = this.refreshTodayCacheForRollover();
-          const snoozedRolled = this.refreshSnoozedCacheForRollover();
-          if (!snoozedRolled && this.snoozedCacheNeedsMinuteRefresh()) {
-            this.scheduleSnoozedRefresh(new Date());
+    try {
+      if (typeof this.subscribeMinuteTick === "function") {
+        // Local-midnight rollover: rebuild once the daily path changes.
+        // The same minute tick picks up a changed `max_ready` (or day)
+        // within 60 seconds without a plugin reload or a per-badge poller,
+        // and refreshes READY even when no daily note exists and the Today
+        // key set remains empty. One shared time per tick keeps every lane
+        // in agreement across a minute/day boundary.
+        this.subscribeMinuteTick("lifecycle-minute", (now) => {
+          const clock = now instanceof Date ? now : new Date();
+          try {
+            this.revalidateTodayCache(clock);
+          } catch (error) {
+            // Best-effort refresh only.
           }
-          this.refreshFreshnessForRollover();
-          const capsChanged = this.checkReadyCapsAndDay(new Date());
+          try {
+            this.revalidateSnoozedCache(clock);
+          } catch (error) {
+            // Best-effort refresh only.
+          }
+          const rolled = this.refreshTodayCacheForRollover(clock);
+          const snoozedRolled = this.refreshSnoozedCacheForRollover(clock);
+          if (!snoozedRolled && this.snoozedCacheNeedsMinuteRefresh(clock)) {
+            this.scheduleSnoozedRefresh(clock);
+          }
+          this.refreshFreshnessForRollover(clock);
+          const capsChanged = this.checkReadyCapsAndDay(clock);
           if (!rolled && !capsChanged) {
             try {
-              this.refreshReadyBadges(new Date());
+              this.refreshReadyBadges(clock);
             } catch (error) {
               // Best-effort refresh only.
             }
             try {
-              this.refreshDashboardLaneBadges(new Date());
+              this.refreshDashboardLaneBadges(clock);
             } catch (error) {
               // Best-effort refresh only.
             }
@@ -632,42 +629,44 @@ class BobLedgerToolsPlugin extends Plugin {
           // Calendar-derived labels and escalation refresh each day
           // even when every due task remains due.
           try {
-            this.refreshReviewChips(new Date());
+            this.refreshReviewChips(clock);
           } catch (error) {
             // Best-effort refresh only.
           }
           // Date-mark calendar labels roll over at local midnight.
           try {
-            this.refreshDateMarksForRollover(new Date());
+            this.refreshDateMarksForRollover(clock);
           } catch (error) {
             // Best-effort refresh only.
           }
           // In Progress marks follow the daily note at local
           // midnight.
           try {
-            this.refreshProgressMarksForRollover(new Date());
+            this.refreshProgressMarksForRollover(clock);
           } catch (error) {
             // Best-effort refresh only.
           }
           // Unblocked hand-off glyphs follow the daily note at local
           // midnight.
           try {
-            this.refreshUnblockedGlyphForRollover(new Date());
+            this.refreshUnblockedGlyphForRollover(clock);
           } catch (error) {
             // Best-effort refresh only.
           }
           try {
-            this.refreshDashboardCollectionChips(new Date());
+            this.refreshDashboardCollectionChips(clock);
           } catch (error) {
             // Best-effort refresh only.
           }
           try {
-            this.refreshRecordSheetForRollover?.(new Date());
+            this.refreshRecordSheetForRollover?.(clock);
           } catch (error) {
             // Best-effort refresh only.
           }
-        }, 60 * 1000),
-      );
+        });
+      }
+    } catch (error) {
+      // Minute subscription is best-effort.
     }
     const planWorkspace = this.app && this.app.workspace;
     if (planWorkspace && typeof planWorkspace.on === "function") {

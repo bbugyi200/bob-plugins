@@ -18,6 +18,7 @@ function installBobLedgerToolsMixins(pluginClass, mixins) {
 }
 
 installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
+  BobLedgerToolsMinuteTickerMixin,
   BobLedgerToolsSnoozeWakerMixin,
   BobLedgerToolsPlanAndReadyMixin,
   BobLedgerToolsPlanBudgetOffClockMixin,

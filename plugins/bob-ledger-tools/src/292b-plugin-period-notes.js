@@ -301,6 +301,14 @@ class BobLedgerToolsPeriodNotesMixin {
 
   teardownPeriodNotes() {
     try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("period-notes-midnight");
+      }
+    } catch (error) {
+      // Unsubscribe is best-effort.
+    }
+    this.periodNotesMidnightWatched = false;
+    try {
       if (
         this.periodNotesRetryTimer !== null &&
         this.periodNotesRetryTimer !== undefined &&
@@ -473,23 +481,32 @@ class BobLedgerToolsPeriodNotesMixin {
 
   periodNotesWatchMidnight() {
     if (this.periodNotesMidnightWatched === true) return;
-    this.periodNotesMidnightWatched = true;
-    const tick = () => {
-      try {
-        this.periodNotesRunOncePerDay("midnight");
-      } catch (error) {
-        // The midnight ensure is best-effort.
-      }
-    };
-    // Only a host that can register (and so clear on unload) the ticker gets
-    // one, like every other Ledger Tools interval: an unregistered interval
-    // would outlive the plugin and keep test hosts' processes alive.
-    if (typeof this.registerInterval !== "function") {
+    // The shared minute ticker owns the midnight wakeup: once-per-day
+    // semantics live in periodNotesRunOncePerDay, so the 5 s poll and the
+    // 60 s tick are equivalent. Preservation: same reason, same dedup,
+    // same lock-busy retry path. Only a host that can register (and so
+    // clear on unload) gets one, like every other Ledger Tools interval.
+    if (
+      typeof this.subscribeMinuteTick !== "function" ||
+      typeof this.registerInterval !== "function"
+    ) {
       this.periodNotesMidnightWatched = false;
       return;
     }
+    this.periodNotesMidnightWatched = true;
     try {
-      this.registerInterval(setInterval(tick, PERIOD_NOTES_MIDNIGHT_TICK_MS));
+      if (!this.minuteTickerSubs?.has("period-notes-midnight")) {
+        this.subscribeMinuteTick("period-notes-midnight", (now) => {
+          try {
+            this.periodNotesRunOncePerDay("midnight", now instanceof Date ? now : new Date());
+          } catch (error) {
+            // The midnight ensure is best-effort.
+          }
+        }, { allowGlobalFallback: true });
+      }
+      if (this.minuteTickerTimer == null) {
+        this.periodNotesMidnightWatched = false;
+      }
     } catch (error) {
       this.periodNotesMidnightWatched = false;
     }

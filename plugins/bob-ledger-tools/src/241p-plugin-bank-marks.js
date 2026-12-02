@@ -483,17 +483,17 @@ class BobLedgerToolsBankMarksMixin {
           this.bankMarkWatchActiveMonth();
         }));
       }
-      // Same timer-host guard as the bank data and daily-chip intervals: without
-      // a window or injected timers (Node tests), never fall back to a real
-      // globalThis interval that would keep the process alive.
-      const hasTimerHost = Boolean(
-        (this.bankTimers && typeof this.bankTimers === "object") ||
-        (typeof window !== "undefined" && window),
-      );
-      const timers = hasTimerHost && this.bankTimerApi ? this.bankTimerApi() : null;
-      if (timers && typeof timers.setInterval === "function") {
-        this.bankMarksConfigTimer = timers.setInterval(() => this.bankMarksCheckConfig(), 60 * 1000);
-        if (typeof this.registerInterval === "function") this.registerInterval(this.bankMarksConfigTimer);
+      // Bank config checks ride the shared minute ticker: without a
+      // subscriber the ticker owns no wakeup, so Node tests stay quiet.
+      try {
+        if (typeof this.subscribeMinuteTick === "function") {
+          if (!this.minuteTickerSubs?.has("bank-marks-config")) {
+            this.subscribeMinuteTick("bank-marks-config", () => this.bankMarksCheckConfig());
+          }
+          this.bankMarksConfigTimer = this.minuteTickerTimer ?? null;
+        }
+      } catch (error) {
+        // Config polling is best-effort.
       }
       this.bankMarkEnsureMonthSubscription();
       this.bankMarkWatchActiveMonth();
@@ -731,6 +731,14 @@ class BobLedgerToolsBankMarksMixin {
   }
 
   teardownBankMarks() {
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("bank-marks-config");
+      }
+    } catch (error) {
+      // Unsubscribe is best-effort.
+    }
+    this.bankMarksConfigTimer = null;
     try {
       this.bankMarksSessionEnabled = false;
       if (typeof this.bankMarkUnsubscribe === "function") this.bankMarkUnsubscribe();

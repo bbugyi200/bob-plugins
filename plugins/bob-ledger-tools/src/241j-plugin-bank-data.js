@@ -607,25 +607,17 @@ class BobLedgerToolsBankDataMixin {
       // Focus and visibility are best-effort.
     }
     try {
-      const timers = this.bankTimerApi();
-      const hasTimerHost = Boolean(
-        (this.bankTimers && typeof this.bankTimers === "object") ||
-        (typeof window !== "undefined" && window),
-      );
-      const setIntervalFn = hasTimerHost && timers && typeof timers.setInterval === "function"
-        ? timers.setInterval.bind(timers)
-        : null;
-      if (setIntervalFn) {
-        this.bankRolloverTimer = setIntervalFn(() => {
-          try {
-            this.bankRefreshRollover(new Date());
-          } catch (error) {
-            // Rollover is best-effort.
-          }
-        }, BANK_ROLLOVER_INTERVAL_MS);
-        if (typeof this.registerInterval === "function") {
-          this.registerInterval(this.bankRolloverTimer);
+      if (typeof this.subscribeMinuteTick === "function") {
+        if (!this.minuteTickerSubs?.has("bank-rollover")) {
+          this.subscribeMinuteTick("bank-rollover", (now) => {
+            try {
+              this.bankRefreshRollover(now instanceof Date ? now : new Date());
+            } catch (error) {
+              // Rollover is best-effort.
+            }
+          });
         }
+        this.bankRolloverTimer = this.minuteTickerTimer ?? null;
       }
     } catch (error) {
       this.bankRolloverTimer = null;
@@ -637,11 +629,12 @@ class BobLedgerToolsBankDataMixin {
     this.bankDataEpoch = (this.bankDataEpoch || 0) + 1;
     this.bankClearTimeout(this.bankRevalidateTimer);
     this.bankRevalidateTimer = null;
-    if (this.bankRolloverTimer !== null && this.bankRolloverTimer !== undefined) {
-      const timers = this.bankTimerApi();
-      if (timers && typeof timers.clearInterval === "function") {
-        timers.clearInterval(this.bankRolloverTimer);
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("bank-rollover");
       }
+    } catch (error) {
+      // Unsubscribe is best-effort.
     }
     this.bankRolloverTimer = null;
     this.bankLocalDay = null;

@@ -88,23 +88,14 @@ class BobLedgerToolsFreesMarksMixin {
         // Layout-change refresh is best-effort.
       }
       try {
-        if (
-          this.freesMarksRolloverTimer === null &&
-          typeof this.registerInterval === "function"
-        ) {
-          const interval = setInterval(
-            () => this.refreshFreesMarksForRollover(new Date()),
-            60 * 1000,
-          );
-          this.freesMarksRolloverTimer = interval;
-          try {
-            if (interval && typeof interval.unref === "function") {
-              interval.unref();
-            }
-          } catch (error) {
-            // A rollover poll must never keep a host process alive by itself.
+        if (typeof this.subscribeMinuteTick === "function") {
+          if (!this.minuteTickerSubs?.has("frees-marks-rollover")) {
+            this.subscribeMinuteTick("frees-marks-rollover", (now) =>
+              this.refreshFreesMarksForRollover(now instanceof Date ? now : new Date()),
+              { allowGlobalFallback: true },
+            );
           }
-          this.registerInterval(interval);
+          this.freesMarksRolloverTimer = this.minuteTickerTimer ?? null;
         }
       } catch (error) {
         // The midnight rollover hook is best-effort.
@@ -522,12 +513,12 @@ class BobLedgerToolsFreesMarksMixin {
         clearTimeout(this.freesMarksTimer);
       }
       this.freesMarksTimer = null;
-      if (
-        this.freesMarksRolloverTimer !== null &&
-        this.freesMarksRolloverTimer !== undefined &&
-        typeof clearInterval === "function"
-      ) {
-        clearInterval(this.freesMarksRolloverTimer);
+      try {
+        if (typeof this.unsubscribeMinuteTick === "function") {
+          this.unsubscribeMinuteTick("frees-marks-rollover");
+        }
+      } catch (error) {
+        // Unsubscribe is best-effort.
       }
       this.freesMarksRolloverTimer = null;
       if (this.freesMarksReadingViews instanceof Map) {

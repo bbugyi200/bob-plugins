@@ -489,20 +489,18 @@ class BobLedgerToolsHomeCardMixin {
         this.registerEvent(workspace.on("obsidian-tasks-plugin:cache-update", () => this.scheduleHomeCardRefresh()));
       }
     } catch (_) {}
-    if (!this.homeCardDayTimer && typeof setInterval === "function") {
+    if (typeof this.subscribeMinuteTick === "function") {
       try {
-        this.homeCardDayTimer = setInterval(() => {
-          try {
-            const today = this.homeCardTodayText();
-            if (today && today !== this.homeCardDay) {
-              this.homeCardDay = today;
-              this.scheduleHomeCardRefresh();
-            }
-          } catch (_) {}
-        }, 60 * 1000);
-      } catch (_) {
-        this.homeCardDayTimer = null;
-      }
+        if (!this.minuteTickerSubs?.has("home-card-day")) {
+          this.subscribeMinuteTick("home-card-day", (now) => {
+            try {
+              const t = this.homeCardTodayText(now instanceof Date ? now : new Date());
+              if (t && t !== this.homeCardDay) { this.homeCardDay = t; this.scheduleHomeCardRefresh(); }
+            } catch (_) {}
+          }, { allowGlobalFallback: true });
+        }
+        this.homeCardDayTimer = this.minuteTickerTimer ?? null;
+      } catch (_) { this.homeCardDayTimer = null; }
     }
   }
 
@@ -513,7 +511,7 @@ class BobLedgerToolsHomeCardMixin {
     try { this.homeCardReleaseFrontmatterKinds?.(); } catch (_) {}
     try { this.homeCardFoldUnregister?.(); this.homeCardFoldUnregister = null; this.homeCardFootUnbind?.(); } catch (_) {}
     try {
-      if (this.homeCardDayTimer && typeof clearInterval === "function") clearInterval(this.homeCardDayTimer);
+      if (typeof this.unsubscribeMinuteTick === "function") this.unsubscribeMinuteTick("home-card-day");
     } catch (_) {}
     this.homeCardDayTimer = null;
   }

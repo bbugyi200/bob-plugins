@@ -100,22 +100,16 @@ class BobLedgerToolsStatsBlockMixin {
       // Revalidation wiring is best-effort.
     }
     try {
-      if (
-        typeof this.registerInterval === "function" &&
-        typeof window !== "undefined" &&
-        typeof window.setInterval === "function"
-      ) {
+      if (typeof this.subscribeMinuteTick === "function") {
         // Local-date rollover: revalidate mounted Stats views once the
-        // day changes.
-        this.registerInterval(
-          window.setInterval(() => {
-            try {
-              this.refreshStatsBlocksForRollover(new Date());
-            } catch (error) {
-              // Rollover is best-effort.
-            }
-          }, 60 * 1000),
-        );
+        // day changes. One shared minute timer owns the wakeup.
+        this.subscribeMinuteTick("stats-rollover", (now) => {
+          try {
+            this.refreshStatsBlocksForRollover(now instanceof Date ? now : new Date());
+          } catch (error) {
+            // Rollover is best-effort.
+          }
+        });
       }
     } catch (error) {
       // Rollover wiring is best-effort.
@@ -260,6 +254,13 @@ class BobLedgerToolsStatsBlockMixin {
   }
 
   teardownStatsBlock() {
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("stats-rollover");
+      }
+    } catch (error) {
+      // Unsubscribe is best-effort.
+    }
     this.statsCancelClockPrefetch();
     try {
       if (typeof this.teardownDayStripHosts === "function") {

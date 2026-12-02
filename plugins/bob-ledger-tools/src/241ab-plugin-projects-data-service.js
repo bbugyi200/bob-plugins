@@ -735,19 +735,15 @@ class BobLedgerToolsProjectsDataMixin {
       // Focus and visibility are best-effort on restricted hosts.
     }
     try {
-      const timers = this.projectsTimerApi();
-      const hasTimerHost = Boolean(
-        (this.projectsTimers && typeof this.projectsTimers === "object") ||
-        (typeof window !== "undefined" && window),
-      );
-      const setIntervalFn = hasTimerHost && timers && typeof timers.setInterval === "function"
-        ? timers.setInterval.bind(timers)
-        : null;
-      if (setIntervalFn) {
-        this.projectsRolloverTimer = setIntervalFn(() => this.projectsRefreshRollover(new Date()), PROJECTS_ROLLOVER_INTERVAL_MS);
-        if (typeof this.registerInterval === "function") {
-          this.registerInterval(this.projectsRolloverTimer);
+      if (typeof this.subscribeMinuteTick === "function") {
+        if (!this.minuteTickerSubs?.has("projects-rollover")) {
+          this.subscribeMinuteTick("projects-rollover", (now) =>
+            this.projectsRefreshRollover(now instanceof Date ? now : new Date()),
+          );
         }
+        this.projectsRolloverTimer = this.minuteTickerTimer ?? null;
+      } else {
+        this.projectsRolloverTimer = null;
       }
     } catch (error) {
       this.projectsRolloverTimer = null;
@@ -764,11 +760,12 @@ class BobLedgerToolsProjectsDataMixin {
     this.projectsRevalidateTimer = null;
     this.projectsSyncDebounceTimer = null;
     this.projectsSyncTrailing = false;
-    if (this.projectsRolloverTimer !== null && this.projectsRolloverTimer !== undefined) {
-      const timers = this.projectsTimerApi();
-      if (timers && typeof timers.clearInterval === "function") {
-        timers.clearInterval(this.projectsRolloverTimer);
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("projects-rollover");
       }
+    } catch (error) {
+      // Unsubscribe is best-effort.
     }
     this.projectsRolloverTimer = null;
     this.projectsResolveWaiters(0);

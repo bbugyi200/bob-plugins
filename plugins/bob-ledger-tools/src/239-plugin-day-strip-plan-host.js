@@ -179,15 +179,8 @@ class BobLedgerToolsDayStripPlanHostMixin {
         });
       }
       try {
-        if (
-          typeof window !== "undefined" &&
-          window &&
-          typeof window.setInterval === "function" &&
-          typeof this.registerInterval === "function"
-        ) {
-          this.registerInterval(
-            window.setInterval(() => this.dayStripCheckConfig(), 60 * 1000),
-          );
+        if (typeof this.subscribeMinuteTick === "function") {
+          this.subscribeMinuteTick("day-strip-config", () => this.dayStripCheckConfig());
         }
       } catch (error) {
         // Config polling is best-effort.

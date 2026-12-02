@@ -877,19 +877,15 @@ class BobLedgerToolsNotebookDataMixin {
       // Focus and visibility are best-effort on restricted hosts.
     }
     try {
-      const timers = this.notebookTimerApi();
-      const hasTimerHost = Boolean(
-        (this.notebookTimers && typeof this.notebookTimers === "object") ||
-        (typeof window !== "undefined" && window),
-      );
-      const setIntervalFn = hasTimerHost && timers && typeof timers.setInterval === "function"
-        ? timers.setInterval.bind(timers)
-        : null;
-      if (setIntervalFn) {
-        this.notebookRolloverTimer = setIntervalFn(() => this.notebookRefreshRollover(new Date()), NOTEBOOK_ROLLOVER_INTERVAL_MS);
-        if (typeof this.registerInterval === "function") {
-          this.registerInterval(this.notebookRolloverTimer);
+      if (typeof this.subscribeMinuteTick === "function") {
+        if (!this.minuteTickerSubs?.has("notebook-rollover")) {
+          this.subscribeMinuteTick("notebook-rollover", (now) =>
+            this.notebookRefreshRollover(now instanceof Date ? now : new Date()),
+          );
         }
+        this.notebookRolloverTimer = this.minuteTickerTimer ?? null;
+      } else {
+        this.notebookRolloverTimer = null;
       }
     } catch (error) {
       this.notebookRolloverTimer = null;
@@ -903,11 +899,12 @@ class BobLedgerToolsNotebookDataMixin {
     this.notebookClearTimeout(this.notebookSyncDebounceTimer);
     this.notebookRevalidateTimer = null;
     this.notebookSyncDebounceTimer = null;
-    if (this.notebookRolloverTimer !== null && this.notebookRolloverTimer !== undefined) {
-      const timers = this.notebookTimerApi();
-      if (timers && typeof timers.clearInterval === "function") {
-        timers.clearInterval(this.notebookRolloverTimer);
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("notebook-rollover");
       }
+    } catch (error) {
+      // Unsubscribe is best-effort.
     }
     this.notebookRolloverTimer = null;
     this.notebookResolveWaiters(0);

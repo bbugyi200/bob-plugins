@@ -487,12 +487,13 @@ class BobLedgerToolsGcalEventsMixin {
     } catch (error) {
       // Period-notes teardown is best-effort.
     }
-    const timer = this.calendarEventRefreshTimer;
-    if (timer === null || timer === undefined) return;
-    const clear = typeof window !== "undefined" && window.clearInterval
-      ? window.clearInterval.bind(window)
-      : clearInterval;
-    if (typeof clear === "function") clear(timer);
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("gcal-events");
+      }
+    } catch (error) {
+      // Unsubscribe is best-effort.
+    }
     this.calendarEventRefreshTimer = null;
   }
 
@@ -535,17 +536,24 @@ class BobLedgerToolsGcalEventsMixin {
   }
 
   calendarEventUpdateClockTimer() {
-    const visible = this.calendarEventTodayIsVisible();
-    if (visible && this.calendarEventRefreshTimer === null) {
-      const set = typeof window !== "undefined" && window.setInterval ? window.setInterval.bind(window) : setInterval;
-      this.calendarEventRefreshTimer = set(() => this.refreshCalendarEventPaint(), GCAL_EVENTS_REFRESH_MS);
-      try {
-        if (typeof this.registerInterval === "function") this.registerInterval(this.calendarEventRefreshTimer);
-      } catch (error) {}
-    } else if (!visible && this.calendarEventRefreshTimer !== null) {
-      const clear = typeof window !== "undefined" && window.clearInterval ? window.clearInterval.bind(window) : clearInterval;
-      clear(this.calendarEventRefreshTimer);
-      this.calendarEventRefreshTimer = null;
+    try {
+      if (typeof this.subscribeMinuteTick !== "function") return;
+      const visible = this.calendarEventTodayIsVisible();
+      if (visible && this.calendarEventRefreshTimer === null) {
+        if (!this.minuteTickerSubs?.has("gcal-events")) {
+          this.subscribeMinuteTick(
+            "gcal-events",
+            () => this.refreshCalendarEventPaint(),
+            { eligible: () => this.calendarEventTodayIsVisible() === true, allowGlobalFallback: true },
+          );
+        }
+        this.calendarEventRefreshTimer = this.minuteTickerTimer ?? null;
+      } else if (!visible && this.calendarEventRefreshTimer !== null) {
+        this.unsubscribeMinuteTick("gcal-events");
+        this.calendarEventRefreshTimer = null;
+      }
+    } catch (error) {
+      // Timer reconciliation is best-effort.
     }
   }
 

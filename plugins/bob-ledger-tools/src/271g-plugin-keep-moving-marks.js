@@ -136,23 +136,14 @@ class BobLedgerToolsKeepMovingMarksMixin {
         // Relation-index refresh is best-effort.
       }
       try {
-        if (
-          this.keepMovingMarksRolloverTimer === null &&
-          typeof this.registerInterval === "function"
-        ) {
-          const interval = setInterval(
-            () => this.refreshKeepMovingMarksForRollover(new Date()),
-            60 * 1000,
-          );
-          this.keepMovingMarksRolloverTimer = interval;
-          try {
-            if (interval && typeof interval.unref === "function") {
-              interval.unref();
-            }
-          } catch (error) {
-            // A rollover poll must never keep a host process alive by itself.
+        if (typeof this.subscribeMinuteTick === "function") {
+          if (!this.minuteTickerSubs?.has("keep-moving-rollover")) {
+            this.subscribeMinuteTick("keep-moving-rollover", (now) =>
+              this.refreshKeepMovingMarksForRollover(now instanceof Date ? now : new Date()),
+              { allowGlobalFallback: true },
+            );
           }
-          this.registerInterval(interval);
+          this.keepMovingMarksRolloverTimer = this.minuteTickerTimer ?? null;
         }
       } catch (error) {
         // The midnight rollover hook is best-effort.
@@ -698,12 +689,12 @@ class BobLedgerToolsKeepMovingMarksMixin {
         clearTimeout(this.keepMovingMarksTimer);
       }
       this.keepMovingMarksTimer = null;
-      if (
-        this.keepMovingMarksRolloverTimer !== null &&
-        this.keepMovingMarksRolloverTimer !== undefined &&
-        typeof clearInterval === "function"
-      ) {
-        clearInterval(this.keepMovingMarksRolloverTimer);
+      try {
+        if (typeof this.unsubscribeMinuteTick === "function") {
+          this.unsubscribeMinuteTick("keep-moving-rollover");
+        }
+      } catch (error) {
+        // Unsubscribe is best-effort.
       }
       this.keepMovingMarksRolloverTimer = null;
       if (this.keepMovingMarksReadingViews instanceof Map) {

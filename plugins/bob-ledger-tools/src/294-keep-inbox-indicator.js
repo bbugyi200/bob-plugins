@@ -314,22 +314,17 @@ class BobLedgerToolsKeepInboxMixin {
       // Vault events are best-effort (they catch terminal pulls).
     }
     try {
-      if (
-        typeof this.registerInterval === "function" &&
-        typeof window !== "undefined" &&
-        typeof window.setInterval === "function"
-      ) {
+      if (typeof this.subscribeMinuteTick === "function") {
         // One-minute repaint keeps ages and the 24h unknown flip honest;
-        // the paint key makes it free.
-        this.registerInterval(
-          window.setInterval(() => {
-            try {
-              this.keepInboxUpdateView();
-            } catch (error) {
-              // Best-effort repaint only.
-            }
-          }, KEEP_INBOX_REPAINT_MS),
-        );
+        // the paint key makes it free. One shared timer owns the wakeup.
+        this.unsubscribeMinuteTick?.("keep-inbox-repaint");
+        this.subscribeMinuteTick("keep-inbox-repaint", () => {
+          try {
+            this.keepInboxUpdateView();
+          } catch (error) {
+            // Best-effort repaint only.
+          }
+        });
       }
     } catch (error) {
       // The timer is best-effort.

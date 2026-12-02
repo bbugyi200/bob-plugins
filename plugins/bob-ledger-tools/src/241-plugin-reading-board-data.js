@@ -665,20 +665,14 @@ class BobLedgerToolsReadingBoardDataMixin {
       // Active-leaf revalidation is best-effort.
     }
     try {
-      if (
-        typeof this.registerInterval === "function" &&
-        typeof window !== "undefined" &&
-        typeof window.setInterval === "function"
-      ) {
-        this.registerInterval(
-          window.setInterval(() => {
-            try {
-              this.refreshReadingBoardsForRollover(new Date());
-            } catch (error) {
-              // Rollover is best-effort.
-            }
-          }, 60 * 1000),
-        );
+      if (typeof this.subscribeMinuteTick === "function") {
+        this.subscribeMinuteTick("reading-board-rollover", (now) => {
+          try {
+            this.refreshReadingBoardsForRollover(now instanceof Date ? now : new Date());
+          } catch (error) {
+            // Rollover is best-effort.
+          }
+        });
       }
     } catch (error) {
       // Rollover wiring is best-effort.
@@ -692,6 +686,13 @@ class BobLedgerToolsReadingBoardDataMixin {
   teardownReadingBoardData() {
     this.readingBoardDataActive = false;
     this.readingBoardDataEpoch = (this.readingBoardDataEpoch || 0) + 1;
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("reading-board-rollover");
+      }
+    } catch (error) {
+      // Unsubscribe is best-effort.
+    }
     try {
       if (this.readingBoardRevalidateTimer !== null && this.readingBoardRevalidateTimer !== undefined) {
         const clear =

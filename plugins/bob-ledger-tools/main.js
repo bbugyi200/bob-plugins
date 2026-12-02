@@ -43548,6 +43548,435 @@ function freshnessMemoReviewChanged(
 
 // __FRESHNESS_A2_END__
 // __FRESHNESS_A1_END__
+// ---- src/165-minute-ticker.js ----
+// Lifecycle-owned minute ticker: one underlying 60 s timer per loaded plugin.
+// Hidden documents own no minute timer. Restoration from hidden/suspended
+// runs one immediate catch-up and schedules the next minute. Visibility and
+// focus restorations coalesce, including a regular timer firing at that
+// instant. Repeated focus while already current is not another catch-up.
+// Passes one current time to all callbacks in a tick so they agree across
+// a minute/day boundary. Callback failures are isolated. Testable clock,
+// timer, and visibility seams for headless hosts; all events cleaned up
+// on unload so reload never accumulates handlers.
+
+const MINUTE_TICK_MS = 60 * 1000;
+const MINUTE_TICKER_RESTORE_DEDUP_MS = 1000;
+
+function minuteTickerIsValidDate(value) {
+  try {
+    return value instanceof Date && Number.isFinite(value.getTime());
+  } catch (error) {
+    return false;
+  }
+}
+
+class BobLedgerToolsMinuteTickerMixin {
+  minuteTickerTimerHost() {
+    try {
+      if (this.minuteTickerTimers && typeof this.minuteTickerTimers === "object") {
+        return this.minuteTickerTimers;
+      }
+    } catch (error) {
+      // Fall through to window/global.
+    }
+    try {
+      if (typeof window !== "undefined" && window) return window;
+    } catch (error) {
+      // No window on headless hosts.
+    }
+    return null;
+  }
+
+  minuteTickerClockNow() {
+    try {
+      if (typeof this.minuteTickerNowOverride === "function") {
+        const value = this.minuteTickerNowOverride();
+        if (minuteTickerIsValidDate(value)) return value;
+      } else if (minuteTickerIsValidDate(this.minuteTickerNowOverride)) {
+        return new Date(this.minuteTickerNowOverride.getTime());
+      }
+    } catch (error) {
+      // Fall through to injected clock.
+    }
+    try {
+      if (
+        this.minuteTickerClock &&
+        typeof this.minuteTickerClock.now === "function"
+      ) {
+        const value = this.minuteTickerClock.now();
+        if (minuteTickerIsValidDate(value)) return value;
+      }
+    } catch (error) {
+      // Fall through to wall clock.
+    }
+    return new Date();
+  }
+
+  minuteTickerDoc() {
+    try {
+      if (this.minuteTickerDocOverride && typeof this.minuteTickerDocOverride === "object") {
+        return this.minuteTickerDocOverride;
+      }
+    } catch (error) {
+      // Fall through to global document.
+    }
+    try {
+      if (typeof document !== "undefined" && document) return document;
+    } catch (error) {
+      return null;
+    }
+    return null;
+  }
+
+  minuteTickerIsHidden() {
+    try {
+      const doc = this.minuteTickerDoc();
+      if (!doc) return false;
+      if (typeof doc.visibilityState === "string") {
+        return doc.visibilityState === "hidden";
+      }
+      if (typeof doc.hidden === "boolean") return doc.hidden === true;
+      return false;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  minuteTickerDedupMs() {
+    try {
+      const value = Number(this.minuteTickerDedupMsOverride);
+      if (Number.isFinite(value) && value >= 0) return value;
+    } catch (error) {
+      // Fall through to default.
+    }
+    return MINUTE_TICKER_RESTORE_DEDUP_MS;
+  }
+
+  setupMinuteTicker() {
+    if (this.minuteTickerSetup === true) {
+      this.minuteTickerEnsureTimer();
+      return;
+    }
+    this.minuteTickerSetup = true;
+    if (!(this.minuteTickerSubs instanceof Map)) {
+      this.minuteTickerSubs = new Map();
+    }
+    this.minuteTickerTimer = null;
+    this.minuteTickerLastTickMs = 0;
+    this.minuteTickerWasHidden = this.minuteTickerIsHidden();
+    if (!Array.isArray(this.minuteTickerDomCleans)) {
+      this.minuteTickerDomCleans = [];
+    }
+    const handleRestore = (source) => {
+      try {
+        this.minuteTickerHandleRestore(source);
+      } catch (error) {
+        // Restoration is best-effort.
+      }
+    };
+    try {
+      if (typeof this.registerDomEvent === "function") {
+        try {
+          if (typeof document !== "undefined" && document) {
+            this.registerDomEvent(document, "visibilitychange", () => {
+              if (this.minuteTickerIsHidden()) {
+                this.minuteTickerWasHidden = true;
+                this.minuteTickerClearTimer();
+              } else {
+                handleRestore("visibility");
+              }
+            });
+          }
+        } catch (error) {
+          // Visibility wiring is best-effort.
+        }
+        try {
+          if (typeof window !== "undefined" && window) {
+            this.registerDomEvent(window, "focus", () => handleRestore("focus"));
+          }
+        } catch (error) {
+          // Focus wiring is best-effort.
+        }
+      } else {
+        try {
+          const doc = this.minuteTickerDoc();
+          if (doc && typeof doc.addEventListener === "function") {
+            const onVisibility = () => {
+              if (this.minuteTickerIsHidden()) {
+                this.minuteTickerWasHidden = true;
+                this.minuteTickerClearTimer();
+              } else {
+                handleRestore("visibility");
+              }
+            };
+            doc.addEventListener("visibilitychange", onVisibility);
+            this.minuteTickerDomCleans.push(() => {
+              try {
+                doc.removeEventListener("visibilitychange", onVisibility);
+              } catch (error) {
+                // Cleanup is best-effort.
+              }
+            });
+          }
+        } catch (error) {
+          // Visibility wiring is best-effort.
+        }
+        try {
+          if (typeof window !== "undefined" && window && typeof window.addEventListener === "function") {
+            const onFocus = () => handleRestore("focus");
+            window.addEventListener("focus", onFocus);
+            this.minuteTickerDomCleans.push(() => {
+              try {
+                window.removeEventListener("focus", onFocus);
+              } catch (error) {
+                // Cleanup is best-effort.
+              }
+            });
+          }
+        } catch (error) {
+          // Focus wiring is best-effort.
+        }
+      }
+    } catch (error) {
+      // Listener wiring never breaks startup.
+    }
+    this.minuteTickerEnsureTimer();
+  }
+
+  teardownMinuteTicker() {
+    try {
+      this.minuteTickerClearTimer();
+    } catch (error) {
+      // Timer cleanup is best-effort.
+    }
+    try {
+      if (Array.isArray(this.minuteTickerDomCleans)) {
+        for (const cleanup of this.minuteTickerDomCleans.splice(0)) {
+          try {
+            if (typeof cleanup === "function") cleanup();
+          } catch (error) {
+            // One cleanup never blocks the others.
+          }
+        }
+      }
+    } catch (error) {
+      // Listener cleanup is best-effort.
+    }
+    try {
+      if (this.minuteTickerSubs instanceof Map) {
+        this.minuteTickerSubs.clear();
+      }
+    } catch (error) {
+      // Map cleanup is best-effort.
+    }
+    this.minuteTickerTimer = null;
+    this.minuteTickerLastTickMs = 0;
+    this.minuteTickerWasHidden = false;
+    this.minuteTickerSetup = false;
+  }
+
+  subscribeMinuteTick(name, callback, options = {}) {
+    try {
+      if (typeof name !== "string" || !name) return () => {};
+      if (typeof callback !== "function") return () => {};
+      if (!(this.minuteTickerSubs instanceof Map)) {
+        this.minuteTickerSubs = new Map();
+      }
+      const eligible =
+        options && typeof options.eligible === "function" ? options.eligible : null;
+      const allowGlobalFallback =
+        options && options.allowGlobalFallback === true;
+      this.minuteTickerSubs.set(name, { callback, eligible, allowGlobalFallback });
+      this.minuteTickerEnsureTimer();
+      const self = this;
+      let done = false;
+      return function unsubscribeMinuteTick() {
+        if (done) return;
+        done = true;
+        try {
+          self.unsubscribeMinuteTick(name);
+        } catch (error) {
+          // Unsubscribe is best-effort.
+        }
+      };
+    } catch (error) {
+      return () => {};
+    }
+  }
+
+  unsubscribeMinuteTick(name) {
+    try {
+      if (this.minuteTickerSubs instanceof Map) {
+        this.minuteTickerSubs.delete(name);
+      }
+    } catch (error) {
+      // Map cleanup is best-effort.
+    }
+    try {
+      if (this.minuteTickerSubs instanceof Map && this.minuteTickerSubs.size === 0) {
+        // The last subscriber leaving clears the single timer so headless
+        // and unloaded hosts keep no wakeup behind.
+        this.minuteTickerClearTimer();
+      }
+    } catch (error) {
+      // Best-effort only.
+    }
+  }
+
+  minuteTickerEnsureTimer() {
+    try {
+      if (this.minuteTickerTimer !== null && this.minuteTickerTimer !== undefined) {
+        return this.minuteTickerTimer;
+      }
+      if (this.minuteTickerIsHidden()) {
+        return null;
+      }
+      const host = this.minuteTickerTimerHost();
+      let setFn = null;
+      if (host && typeof host.setInterval === "function") {
+        setFn = host.setInterval.bind(host);
+      } else if (
+        typeof this.registerInterval === "function" &&
+        typeof setInterval === "function" &&
+        this.minuteTickerSubs instanceof Map &&
+        Array.from(this.minuteTickerSubs.values()).some(
+          (entry) => entry && entry.allowGlobalFallback === true,
+        )
+      ) {
+        // Global fallback only for hosts that can register (and so clear on
+        // unload) and only when a subscriber opts in (matching the fragments
+        // that historically used a bare global interval): an unregistered
+        // interval would outlive the plugin and keep test hosts alive.
+        setFn = setInterval;
+      }
+      if (!setFn) return null;
+      const handle = setFn(() => this.minuteTickerHandleInterval(), MINUTE_TICK_MS);
+      this.minuteTickerTimer = handle;
+      try {
+        if (handle && typeof handle.unref === "function") {
+          handle.unref();
+        }
+      } catch (error) {
+        // A rollover poll must never keep a host process alive by itself.
+      }
+      try {
+        if (typeof this.registerInterval === "function") {
+          this.registerInterval(handle);
+        }
+      } catch (error) {
+        // Registration is best-effort; the ticker still clears on teardown.
+      }
+      return handle;
+    } catch (error) {
+      this.minuteTickerTimer = null;
+      return null;
+    }
+  }
+
+  minuteTickerClearTimer() {
+    const handle = this.minuteTickerTimer;
+    this.minuteTickerTimer = null;
+    if (handle === null || handle === undefined) return;
+    try {
+      const host = this.minuteTickerTimerHost();
+      const clearFn =
+        host && typeof host.clearInterval === "function"
+          ? host.clearInterval.bind(host)
+          : typeof clearInterval === "function"
+            ? clearInterval
+            : null;
+      if (clearFn) clearFn(handle);
+    } catch (error) {
+      // Timer cleanup is best-effort.
+    }
+  }
+
+  minuteTickerTick(now, reason = "interval") {
+    let clock = now;
+    try {
+      if (!minuteTickerIsValidDate(clock)) clock = this.minuteTickerClockNow();
+      if (!minuteTickerIsValidDate(clock)) return false;
+    } catch (error) {
+      return false;
+    }
+    try {
+      const ms = clock.getTime();
+      const dedup = this.minuteTickerDedupMs();
+      const isRestore =
+        reason === "restore" || reason === "visibility" || reason === "focus";
+      if (reason === "interval" && this.minuteTickerIsHidden()) {
+        return false;
+      }
+      if (isRestore && this.minuteTickerIsHidden()) {
+        return false;
+      }
+      if (
+        isRestore &&
+        Number.isFinite(this.minuteTickerLastTickMs) &&
+        this.minuteTickerLastTickMs > 0 &&
+        Math.abs(ms - this.minuteTickerLastTickMs) < dedup
+      ) {
+        return false;
+      }
+      this.minuteTickerLastTickMs = ms;
+      this.minuteTickerWasHidden = false;
+      if (!(this.minuteTickerSubs instanceof Map) || this.minuteTickerSubs.size === 0) {
+        return true;
+      }
+      for (const entry of Array.from(this.minuteTickerSubs.values())) {
+        try {
+          if (entry && typeof entry.eligible === "function") {
+            let ok = false;
+            try {
+              ok = entry.eligible(clock) === true;
+            } catch (error) {
+              ok = false;
+            }
+            if (!ok) continue;
+          }
+        } catch (error) {
+          continue;
+        }
+        try {
+          entry.callback(clock);
+        } catch (error) {
+          // One failing subscriber never breaks the others.
+        }
+      }
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  minuteTickerHandleInterval() {
+    try {
+      if (this.minuteTickerIsHidden()) {
+        this.minuteTickerWasHidden = true;
+        return false;
+      }
+      return this.minuteTickerTick(this.minuteTickerClockNow(), "interval");
+    } catch (error) {
+      return false;
+    }
+  }
+
+  minuteTickerHandleRestore(source = "restore") {
+    try {
+      if (this.minuteTickerIsHidden()) {
+        this.minuteTickerWasHidden = true;
+        this.minuteTickerClearTimer();
+        return false;
+      }
+      const reason = source === "visibility" || source === "focus" ? source : "restore";
+      const ran = this.minuteTickerTick(this.minuteTickerClockNow(), reason);
+      this.minuteTickerEnsureTimer();
+      return ran;
+    } catch (error) {
+      return false;
+    }
+  }
+}
 // ---- src/170-plugin-lifecycle.js ----
 class BobLedgerToolsPlugin extends Plugin {
   onload() {
@@ -44124,58 +44553,55 @@ class BobLedgerToolsPlugin extends Plugin {
       }
     }
     try {
-      if (typeof this.registerDomEvent === "function") {
-        if (typeof window !== "undefined" && window) {
-          this.registerDomEvent(window, "focus", () => {
-            this.revalidateTodayCache();
-            this.revalidateSnoozedCache();
-          });
-        }
-        if (typeof document !== "undefined" && document) {
-          this.registerDomEvent(document, "visibilitychange", () => {
-            if (document.visibilityState === "visible") {
-              this.revalidateTodayCache();
-              this.revalidateSnoozedCache();
-            }
-          });
-        }
-      }
+      if (typeof this.setupMinuteTicker === "function") this.setupMinuteTicker();
     } catch (error) {
-      // Focus/visibility revalidation is best-effort on test hosts.
+      // Ticker setup is best-effort; subscriptions below no-op without it.
     }
+    // Focus/visibility restoration is owned by the shared minute ticker
+    // (setupMinuteTicker): it runs one immediate catch-up on restoration
+    // and schedules the next minute. No direct focus/visibility handlers
+    // here so restoration cannot double-fire.
     try {
       void this.dashboardCollectionsEnsureBaseContracts();
     } catch (error) {
       // Base contracts load asynchronously; the snapshot stays
       // unavailable until they resolve.
     }
-    if (
-      typeof this.registerInterval === "function" &&
-      typeof window !== "undefined" &&
-      typeof window.setInterval === "function"
-    ) {
-      // Local-midnight rollover: rebuild once the daily path changes.
-      // The same minute tick picks up a changed `max_ready` (or day)
-      // within 60 seconds without a plugin reload or a per-badge poller,
-      // and refreshes READY even when no daily note exists and the Today
-      // key set remains empty.
-      this.registerInterval(
-        window.setInterval(() => {
-          const rolled = this.refreshTodayCacheForRollover();
-          const snoozedRolled = this.refreshSnoozedCacheForRollover();
-          if (!snoozedRolled && this.snoozedCacheNeedsMinuteRefresh()) {
-            this.scheduleSnoozedRefresh(new Date());
+    try {
+      if (typeof this.subscribeMinuteTick === "function") {
+        // Local-midnight rollover: rebuild once the daily path changes.
+        // The same minute tick picks up a changed `max_ready` (or day)
+        // within 60 seconds without a plugin reload or a per-badge poller,
+        // and refreshes READY even when no daily note exists and the Today
+        // key set remains empty. One shared time per tick keeps every lane
+        // in agreement across a minute/day boundary.
+        this.subscribeMinuteTick("lifecycle-minute", (now) => {
+          const clock = now instanceof Date ? now : new Date();
+          try {
+            this.revalidateTodayCache(clock);
+          } catch (error) {
+            // Best-effort refresh only.
           }
-          this.refreshFreshnessForRollover();
-          const capsChanged = this.checkReadyCapsAndDay(new Date());
+          try {
+            this.revalidateSnoozedCache(clock);
+          } catch (error) {
+            // Best-effort refresh only.
+          }
+          const rolled = this.refreshTodayCacheForRollover(clock);
+          const snoozedRolled = this.refreshSnoozedCacheForRollover(clock);
+          if (!snoozedRolled && this.snoozedCacheNeedsMinuteRefresh(clock)) {
+            this.scheduleSnoozedRefresh(clock);
+          }
+          this.refreshFreshnessForRollover(clock);
+          const capsChanged = this.checkReadyCapsAndDay(clock);
           if (!rolled && !capsChanged) {
             try {
-              this.refreshReadyBadges(new Date());
+              this.refreshReadyBadges(clock);
             } catch (error) {
               // Best-effort refresh only.
             }
             try {
-              this.refreshDashboardLaneBadges(new Date());
+              this.refreshDashboardLaneBadges(clock);
             } catch (error) {
               // Best-effort refresh only.
             }
@@ -44183,42 +44609,44 @@ class BobLedgerToolsPlugin extends Plugin {
           // Calendar-derived labels and escalation refresh each day
           // even when every due task remains due.
           try {
-            this.refreshReviewChips(new Date());
+            this.refreshReviewChips(clock);
           } catch (error) {
             // Best-effort refresh only.
           }
           // Date-mark calendar labels roll over at local midnight.
           try {
-            this.refreshDateMarksForRollover(new Date());
+            this.refreshDateMarksForRollover(clock);
           } catch (error) {
             // Best-effort refresh only.
           }
           // In Progress marks follow the daily note at local
           // midnight.
           try {
-            this.refreshProgressMarksForRollover(new Date());
+            this.refreshProgressMarksForRollover(clock);
           } catch (error) {
             // Best-effort refresh only.
           }
           // Unblocked hand-off glyphs follow the daily note at local
           // midnight.
           try {
-            this.refreshUnblockedGlyphForRollover(new Date());
+            this.refreshUnblockedGlyphForRollover(clock);
           } catch (error) {
             // Best-effort refresh only.
           }
           try {
-            this.refreshDashboardCollectionChips(new Date());
+            this.refreshDashboardCollectionChips(clock);
           } catch (error) {
             // Best-effort refresh only.
           }
           try {
-            this.refreshRecordSheetForRollover?.(new Date());
+            this.refreshRecordSheetForRollover?.(clock);
           } catch (error) {
             // Best-effort refresh only.
           }
-        }, 60 * 1000),
-      );
+        });
+      }
+    } catch (error) {
+      // Minute subscription is best-effort.
     }
     const planWorkspace = this.app && this.app.workspace;
     if (planWorkspace && typeof planWorkspace.on === "function") {
@@ -44332,6 +44760,13 @@ class BobLedgerToolsPlugin extends Plugin {
 // ---- src/170-plugin-lifecycle-teardown.js ----
 // Keep the lifecycle entrypoint focused; preserve the existing teardown order.
 BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("lifecycle-minute");
+      }
+    } catch (error) {
+      // Unsubscribe is best-effort.
+    }
     if (typeof this.disposeSnoozeWaker === "function") {
       this.disposeSnoozeWaker();
     }
@@ -44676,6 +45111,11 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     this.clearDailyScrollCaptureTarget();
     if (this.dailyLocations) {
       this.dailyLocations.clear();
+    }
+    try {
+      if (typeof this.teardownMinuteTicker === "function") this.teardownMinuteTicker();
+    } catch (error) {
+      // Ticker teardown is best-effort and runs after subscriptions end.
     }
 };
 // ---- src/171-relation-index-lifecycle.js ----
@@ -55152,22 +55592,16 @@ class BobLedgerToolsStatsBlockMixin {
       // Revalidation wiring is best-effort.
     }
     try {
-      if (
-        typeof this.registerInterval === "function" &&
-        typeof window !== "undefined" &&
-        typeof window.setInterval === "function"
-      ) {
+      if (typeof this.subscribeMinuteTick === "function") {
         // Local-date rollover: revalidate mounted Stats views once the
-        // day changes.
-        this.registerInterval(
-          window.setInterval(() => {
-            try {
-              this.refreshStatsBlocksForRollover(new Date());
-            } catch (error) {
-              // Rollover is best-effort.
-            }
-          }, 60 * 1000),
-        );
+        // day changes. One shared minute timer owns the wakeup.
+        this.subscribeMinuteTick("stats-rollover", (now) => {
+          try {
+            this.refreshStatsBlocksForRollover(now instanceof Date ? now : new Date());
+          } catch (error) {
+            // Rollover is best-effort.
+          }
+        });
       }
     } catch (error) {
       // Rollover wiring is best-effort.
@@ -55312,6 +55746,13 @@ class BobLedgerToolsStatsBlockMixin {
   }
 
   teardownStatsBlock() {
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("stats-rollover");
+      }
+    } catch (error) {
+      // Unsubscribe is best-effort.
+    }
     this.statsCancelClockPrefetch();
     try {
       if (typeof this.teardownDayStripHosts === "function") {
@@ -63288,9 +63729,35 @@ class BobLedgerToolsDayRibbonMixin {
     }
   }
 
-  dayRibbonTickOnce() {
+  dayRibbonTickOnce(now) {
     try {
-      const today = this.dayRibbonLocalToday();
+      const clock = now instanceof Date ? now : null;
+      let today = "";
+      try {
+        if (clock) {
+          if (typeof this.dayStripLocalNow === "function") {
+            const override = this.dayStripLocalNow;
+            try {
+              this.dayStripLocalNow = () => {
+                try {
+                  return dayStripLocalToday(clock);
+                } catch (error) {
+                  return "";
+                }
+              };
+              today = this.dayRibbonLocalToday();
+            } finally {
+              this.dayStripLocalNow = override;
+            }
+          } else {
+            today = dayStripLocalToday(clock);
+          }
+        } else {
+          today = this.dayRibbonLocalToday();
+        }
+      } catch (error) {
+        today = this.dayRibbonLocalToday();
+      }
       if (today && this.dayRibbonLastToday && this.dayRibbonLastToday !== today) {
         this.dayRibbonLastToday = today;
         try {
@@ -63310,7 +63777,17 @@ class BobLedgerToolsDayRibbonMixin {
         this.dayRibbonStopTick();
         return;
       }
-      const minute = this.dayRibbonNowMinute();
+      let minute = "";
+      try {
+        if (clock) {
+          minute =
+            String(clock.getHours()).padStart(2, "0") + ":" + String(clock.getMinutes()).padStart(2, "0");
+        } else {
+          minute = this.dayRibbonNowMinute();
+        }
+      } catch (error) {
+        minute = this.dayRibbonNowMinute();
+      }
       if (!minute) return;
       const store = typeof this.dayStripViewsStore === "function" ? this.dayStripViewsStore() : null;
       if (!store || typeof store[Symbol.iterator] !== "function") return;
@@ -63337,6 +63814,30 @@ class BobLedgerToolsDayRibbonMixin {
 
   dayRibbonEnsureTick() {
     try {
+      if (typeof this.subscribeMinuteTick === "function") {
+        if (this.dayRibbonHasLiveRecord()) {
+          if (this.minuteTickerSubs?.has("day-ribbon")) return;
+          // A hidden live record never polls: eligibility gates the shared
+          // tick, and unsubscribing when unneeded keeps the hidden document
+          // without a minute wakeup. Resubscribe on paint/show.
+          this.subscribeMinuteTick(
+            "day-ribbon",
+            (now) => this.dayRibbonTickOnce(now),
+            { eligible: () => this.dayRibbonHasLiveRecord() === true, allowGlobalFallback: true },
+          );
+          this.dayRibbonTimer = this.minuteTickerTimer ?? null;
+          if (!this.dayRibbonLastToday) {
+            try {
+              this.dayRibbonLastToday = this.dayRibbonLocalToday();
+            } catch (error) {
+              // Today tracking is best-effort.
+            }
+          }
+        } else {
+          this.dayRibbonStopTick();
+        }
+        return;
+      }
       if (this.dayRibbonHasLiveRecord()) {
         if (this.dayRibbonTimer !== null && this.dayRibbonTimer !== undefined) return;
         const scheduler = typeof window !== "undefined" && window && typeof window.setInterval === "function"
@@ -63366,7 +63867,22 @@ class BobLedgerToolsDayRibbonMixin {
 
   dayRibbonStopTick() {
     try {
-      if (this.dayRibbonTimer !== null && this.dayRibbonTimer !== undefined) {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        try {
+          this.unsubscribeMinuteTick("day-ribbon");
+        } catch (error) {
+          // Unsubscribe is best-effort.
+        }
+      }
+    } catch (error) {
+      // Cleanup is best-effort.
+    }
+    try {
+      if (
+        this.dayRibbonTimer !== null &&
+        this.dayRibbonTimer !== undefined &&
+        this.dayRibbonTimer !== this.minuteTickerTimer
+      ) {
         const clearer = typeof window !== "undefined" && window && typeof window.clearInterval === "function"
           ? window.clearInterval.bind(window)
           : (typeof clearInterval === "function" ? clearInterval : null);
@@ -66786,15 +67302,8 @@ class BobLedgerToolsDayStripPlanHostMixin {
         });
       }
       try {
-        if (
-          typeof window !== "undefined" &&
-          window &&
-          typeof window.setInterval === "function" &&
-          typeof this.registerInterval === "function"
-        ) {
-          this.registerInterval(
-            window.setInterval(() => this.dayStripCheckConfig(), 60 * 1000),
-          );
+        if (typeof this.subscribeMinuteTick === "function") {
+          this.subscribeMinuteTick("day-strip-config", () => this.dayStripCheckConfig());
         }
       } catch (error) {
         // Config polling is best-effort.
@@ -75477,20 +75986,14 @@ class BobLedgerToolsReadingBoardDataMixin {
       // Active-leaf revalidation is best-effort.
     }
     try {
-      if (
-        typeof this.registerInterval === "function" &&
-        typeof window !== "undefined" &&
-        typeof window.setInterval === "function"
-      ) {
-        this.registerInterval(
-          window.setInterval(() => {
-            try {
-              this.refreshReadingBoardsForRollover(new Date());
-            } catch (error) {
-              // Rollover is best-effort.
-            }
-          }, 60 * 1000),
-        );
+      if (typeof this.subscribeMinuteTick === "function") {
+        this.subscribeMinuteTick("reading-board-rollover", (now) => {
+          try {
+            this.refreshReadingBoardsForRollover(now instanceof Date ? now : new Date());
+          } catch (error) {
+            // Rollover is best-effort.
+          }
+        });
       }
     } catch (error) {
       // Rollover wiring is best-effort.
@@ -75504,6 +76007,13 @@ class BobLedgerToolsReadingBoardDataMixin {
   teardownReadingBoardData() {
     this.readingBoardDataActive = false;
     this.readingBoardDataEpoch = (this.readingBoardDataEpoch || 0) + 1;
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("reading-board-rollover");
+      }
+    } catch (error) {
+      // Unsubscribe is best-effort.
+    }
     try {
       if (this.readingBoardRevalidateTimer !== null && this.readingBoardRevalidateTimer !== undefined) {
         const clear =
@@ -76425,19 +76935,15 @@ class BobLedgerToolsNotebookDataMixin {
       // Focus and visibility are best-effort on restricted hosts.
     }
     try {
-      const timers = this.notebookTimerApi();
-      const hasTimerHost = Boolean(
-        (this.notebookTimers && typeof this.notebookTimers === "object") ||
-        (typeof window !== "undefined" && window),
-      );
-      const setIntervalFn = hasTimerHost && timers && typeof timers.setInterval === "function"
-        ? timers.setInterval.bind(timers)
-        : null;
-      if (setIntervalFn) {
-        this.notebookRolloverTimer = setIntervalFn(() => this.notebookRefreshRollover(new Date()), NOTEBOOK_ROLLOVER_INTERVAL_MS);
-        if (typeof this.registerInterval === "function") {
-          this.registerInterval(this.notebookRolloverTimer);
+      if (typeof this.subscribeMinuteTick === "function") {
+        if (!this.minuteTickerSubs?.has("notebook-rollover")) {
+          this.subscribeMinuteTick("notebook-rollover", (now) =>
+            this.notebookRefreshRollover(now instanceof Date ? now : new Date()),
+          );
         }
+        this.notebookRolloverTimer = this.minuteTickerTimer ?? null;
+      } else {
+        this.notebookRolloverTimer = null;
       }
     } catch (error) {
       this.notebookRolloverTimer = null;
@@ -76451,11 +76957,12 @@ class BobLedgerToolsNotebookDataMixin {
     this.notebookClearTimeout(this.notebookSyncDebounceTimer);
     this.notebookRevalidateTimer = null;
     this.notebookSyncDebounceTimer = null;
-    if (this.notebookRolloverTimer !== null && this.notebookRolloverTimer !== undefined) {
-      const timers = this.notebookTimerApi();
-      if (timers && typeof timers.clearInterval === "function") {
-        timers.clearInterval(this.notebookRolloverTimer);
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("notebook-rollover");
       }
+    } catch (error) {
+      // Unsubscribe is best-effort.
     }
     this.notebookRolloverTimer = null;
     this.notebookResolveWaiters(0);
@@ -77672,19 +78179,13 @@ class BobLedgerToolsAlbumDataMixin {
       // Focus and visibility are best-effort on restricted hosts.
     }
     try {
-      const timers = this.albumTimerApi();
-      const hasTimerHost = Boolean(
-        (this.albumTimers && typeof this.albumTimers === "object") ||
-        (typeof window !== "undefined" && window),
-      );
-      const setIntervalFn = hasTimerHost && timers && typeof timers.setInterval === "function"
-        ? timers.setInterval.bind(timers)
-        : null;
-      if (setIntervalFn) {
-        this.albumRolloverTimer = setIntervalFn(() => this.albumRefreshRollover(new Date()), ALBUM_ROLLOVER_INTERVAL_MS);
-        if (typeof this.registerInterval === "function") {
-          this.registerInterval(this.albumRolloverTimer);
+      if (typeof this.subscribeMinuteTick === "function") {
+        if (!this.minuteTickerSubs?.has("album-rollover")) {
+          this.subscribeMinuteTick("album-rollover", (now) =>
+            this.albumRefreshRollover(now instanceof Date ? now : new Date()),
+          );
         }
+        this.albumRolloverTimer = this.minuteTickerTimer ?? null;
       }
     } catch (error) {
       this.albumRolloverTimer = null;
@@ -77699,11 +78200,12 @@ class BobLedgerToolsAlbumDataMixin {
     this.albumRevalidateTimer = null;
     this.albumSyncDebounceTimer = null;
     this.albumSyncTrailing = false;
-    if (this.albumRolloverTimer !== null && this.albumRolloverTimer !== undefined) {
-      const timers = this.albumTimerApi();
-      if (timers && typeof timers.clearInterval === "function") {
-        timers.clearInterval(this.albumRolloverTimer);
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("album-rollover");
       }
+    } catch (error) {
+      // Unsubscribe is best-effort.
     }
     this.albumRolloverTimer = null;
     this.albumResolveWaiters(0);
@@ -79013,19 +79515,15 @@ class BobLedgerToolsProjectsDataMixin {
       // Focus and visibility are best-effort on restricted hosts.
     }
     try {
-      const timers = this.projectsTimerApi();
-      const hasTimerHost = Boolean(
-        (this.projectsTimers && typeof this.projectsTimers === "object") ||
-        (typeof window !== "undefined" && window),
-      );
-      const setIntervalFn = hasTimerHost && timers && typeof timers.setInterval === "function"
-        ? timers.setInterval.bind(timers)
-        : null;
-      if (setIntervalFn) {
-        this.projectsRolloverTimer = setIntervalFn(() => this.projectsRefreshRollover(new Date()), PROJECTS_ROLLOVER_INTERVAL_MS);
-        if (typeof this.registerInterval === "function") {
-          this.registerInterval(this.projectsRolloverTimer);
+      if (typeof this.subscribeMinuteTick === "function") {
+        if (!this.minuteTickerSubs?.has("projects-rollover")) {
+          this.subscribeMinuteTick("projects-rollover", (now) =>
+            this.projectsRefreshRollover(now instanceof Date ? now : new Date()),
+          );
         }
+        this.projectsRolloverTimer = this.minuteTickerTimer ?? null;
+      } else {
+        this.projectsRolloverTimer = null;
       }
     } catch (error) {
       this.projectsRolloverTimer = null;
@@ -79042,11 +79540,12 @@ class BobLedgerToolsProjectsDataMixin {
     this.projectsRevalidateTimer = null;
     this.projectsSyncDebounceTimer = null;
     this.projectsSyncTrailing = false;
-    if (this.projectsRolloverTimer !== null && this.projectsRolloverTimer !== undefined) {
-      const timers = this.projectsTimerApi();
-      if (timers && typeof timers.clearInterval === "function") {
-        timers.clearInterval(this.projectsRolloverTimer);
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("projects-rollover");
       }
+    } catch (error) {
+      // Unsubscribe is best-effort.
     }
     this.projectsRolloverTimer = null;
     this.projectsResolveWaiters(0);
@@ -81170,10 +81669,13 @@ class BobLedgerToolsAreasDataMixin {
       }
     } catch (_error) { /* focus/visibility are best-effort */ }
     try {
-      const timers = this.areasTimerApi();
-      if (timers?.setInterval && ((this.areasTimers && typeof this.areasTimers === "object") || (typeof window !== "undefined" && window))) {
-        this.areasRolloverTimer = timers.setInterval(() => this.areasRefreshRollover(new Date()), AREAS_ROLLOVER_INTERVAL_MS);
-        this.registerInterval?.(this.areasRolloverTimer);
+      if (typeof this.subscribeMinuteTick === "function") {
+        if (!this.minuteTickerSubs?.has("areas-rollover")) {
+          this.subscribeMinuteTick("areas-rollover", (now) =>
+            this.areasRefreshRollover(now instanceof Date ? now : new Date()),
+          );
+        }
+        this.areasRolloverTimer = this.minuteTickerTimer ?? null;
       }
     } catch (_error) { this.areasRolloverTimer = null; }
   }
@@ -81183,9 +81685,11 @@ class BobLedgerToolsAreasDataMixin {
     this.areasDataEpoch = (this.areasDataEpoch || 0) + 1;
     this.areasClearTimeout(this.areasRevalidateTimer);
     this.areasRevalidateTimer = null;
-    if (this.areasRolloverTimer !== null && this.areasRolloverTimer !== undefined) {
-      try { this.areasTimerApi()?.clearInterval?.(this.areasRolloverTimer); } catch (_error) { /* best-effort */ }
-    }
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("areas-rollover");
+      }
+    } catch (_error) { /* best-effort */ }
     this.areasRolloverTimer = null;
     this.areasSubscribers?.clear?.();
     this.areasKnownPaths?.clear?.();
@@ -91474,25 +91978,17 @@ class BobLedgerToolsBankDataMixin {
       // Focus and visibility are best-effort.
     }
     try {
-      const timers = this.bankTimerApi();
-      const hasTimerHost = Boolean(
-        (this.bankTimers && typeof this.bankTimers === "object") ||
-        (typeof window !== "undefined" && window),
-      );
-      const setIntervalFn = hasTimerHost && timers && typeof timers.setInterval === "function"
-        ? timers.setInterval.bind(timers)
-        : null;
-      if (setIntervalFn) {
-        this.bankRolloverTimer = setIntervalFn(() => {
-          try {
-            this.bankRefreshRollover(new Date());
-          } catch (error) {
-            // Rollover is best-effort.
-          }
-        }, BANK_ROLLOVER_INTERVAL_MS);
-        if (typeof this.registerInterval === "function") {
-          this.registerInterval(this.bankRolloverTimer);
+      if (typeof this.subscribeMinuteTick === "function") {
+        if (!this.minuteTickerSubs?.has("bank-rollover")) {
+          this.subscribeMinuteTick("bank-rollover", (now) => {
+            try {
+              this.bankRefreshRollover(now instanceof Date ? now : new Date());
+            } catch (error) {
+              // Rollover is best-effort.
+            }
+          });
         }
+        this.bankRolloverTimer = this.minuteTickerTimer ?? null;
       }
     } catch (error) {
       this.bankRolloverTimer = null;
@@ -91504,11 +92000,12 @@ class BobLedgerToolsBankDataMixin {
     this.bankDataEpoch = (this.bankDataEpoch || 0) + 1;
     this.bankClearTimeout(this.bankRevalidateTimer);
     this.bankRevalidateTimer = null;
-    if (this.bankRolloverTimer !== null && this.bankRolloverTimer !== undefined) {
-      const timers = this.bankTimerApi();
-      if (timers && typeof timers.clearInterval === "function") {
-        timers.clearInterval(this.bankRolloverTimer);
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("bank-rollover");
       }
+    } catch (error) {
+      // Unsubscribe is best-effort.
     }
     this.bankRolloverTimer = null;
     this.bankLocalDay = null;
@@ -94036,14 +94533,11 @@ class BobLedgerToolsBankBadgeMixin {
       }
     } catch (error) {}
     try {
-      const hasTimerHost = Boolean(
-        (this.bankTimers && typeof this.bankTimers === "object") ||
-        (typeof window !== "undefined" && window),
-      );
-      const timers = hasTimerHost ? this.bankTimerApi() : null;
-      if (timers && typeof timers.setInterval === "function") {
-        this.bankBadgeTimer = timers.setInterval(() => this.bankBadgeCheckConfig(), 60 * 1000);
-        if (typeof this.registerInterval === "function") this.registerInterval(this.bankBadgeTimer);
+      if (typeof this.subscribeMinuteTick === "function") {
+        if (!this.minuteTickerSubs?.has("bank-badge-config")) {
+          this.subscribeMinuteTick("bank-badge-config", () => this.bankBadgeCheckConfig());
+        }
+        this.bankBadgeTimer = this.minuteTickerTimer ?? null;
       }
     } catch (error) {
       this.bankBadgeTimer = null;
@@ -94321,16 +94815,11 @@ class BobLedgerToolsBankBadgeMixin {
       }
       this.bankBadgeHosts.clear();
     }
-    if (this.bankBadgeTimer !== null && this.bankBadgeTimer !== undefined) {
-      try {
-        const hasTimerHost = Boolean(
-          (this.bankTimers && typeof this.bankTimers === "object") ||
-          (typeof window !== "undefined" && window),
-        );
-        const timers = hasTimerHost ? this.bankTimerApi() : null;
-        if (timers && typeof timers.clearInterval === "function") timers.clearInterval(this.bankBadgeTimer);
-      } catch (error) {}
-    }
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("bank-badge-config");
+      }
+    } catch (error) {}
     this.bankBadgeTimer = null;
     this.bankBadgeConfigLastEnabled = null;
     this.bankPeriodConfigLastEnabled = null;
@@ -98114,17 +98603,17 @@ class BobLedgerToolsBankMarksMixin {
           this.bankMarkWatchActiveMonth();
         }));
       }
-      // Same timer-host guard as the bank data and daily-chip intervals: without
-      // a window or injected timers (Node tests), never fall back to a real
-      // globalThis interval that would keep the process alive.
-      const hasTimerHost = Boolean(
-        (this.bankTimers && typeof this.bankTimers === "object") ||
-        (typeof window !== "undefined" && window),
-      );
-      const timers = hasTimerHost && this.bankTimerApi ? this.bankTimerApi() : null;
-      if (timers && typeof timers.setInterval === "function") {
-        this.bankMarksConfigTimer = timers.setInterval(() => this.bankMarksCheckConfig(), 60 * 1000);
-        if (typeof this.registerInterval === "function") this.registerInterval(this.bankMarksConfigTimer);
+      // Bank config checks ride the shared minute ticker: without a
+      // subscriber the ticker owns no wakeup, so Node tests stay quiet.
+      try {
+        if (typeof this.subscribeMinuteTick === "function") {
+          if (!this.minuteTickerSubs?.has("bank-marks-config")) {
+            this.subscribeMinuteTick("bank-marks-config", () => this.bankMarksCheckConfig());
+          }
+          this.bankMarksConfigTimer = this.minuteTickerTimer ?? null;
+        }
+      } catch (error) {
+        // Config polling is best-effort.
       }
       this.bankMarkEnsureMonthSubscription();
       this.bankMarkWatchActiveMonth();
@@ -98362,6 +98851,14 @@ class BobLedgerToolsBankMarksMixin {
   }
 
   teardownBankMarks() {
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("bank-marks-config");
+      }
+    } catch (error) {
+      // Unsubscribe is best-effort.
+    }
+    this.bankMarksConfigTimer = null;
     try {
       this.bankMarksSessionEnabled = false;
       if (typeof this.bankMarkUnsubscribe === "function") this.bankMarkUnsubscribe();
@@ -123952,20 +124449,18 @@ class BobLedgerToolsHomeCardMixin {
         this.registerEvent(workspace.on("obsidian-tasks-plugin:cache-update", () => this.scheduleHomeCardRefresh()));
       }
     } catch (_) {}
-    if (!this.homeCardDayTimer && typeof setInterval === "function") {
+    if (typeof this.subscribeMinuteTick === "function") {
       try {
-        this.homeCardDayTimer = setInterval(() => {
-          try {
-            const today = this.homeCardTodayText();
-            if (today && today !== this.homeCardDay) {
-              this.homeCardDay = today;
-              this.scheduleHomeCardRefresh();
-            }
-          } catch (_) {}
-        }, 60 * 1000);
-      } catch (_) {
-        this.homeCardDayTimer = null;
-      }
+        if (!this.minuteTickerSubs?.has("home-card-day")) {
+          this.subscribeMinuteTick("home-card-day", (now) => {
+            try {
+              const t = this.homeCardTodayText(now instanceof Date ? now : new Date());
+              if (t && t !== this.homeCardDay) { this.homeCardDay = t; this.scheduleHomeCardRefresh(); }
+            } catch (_) {}
+          }, { allowGlobalFallback: true });
+        }
+        this.homeCardDayTimer = this.minuteTickerTimer ?? null;
+      } catch (_) { this.homeCardDayTimer = null; }
     }
   }
 
@@ -123976,7 +124471,7 @@ class BobLedgerToolsHomeCardMixin {
     try { this.homeCardReleaseFrontmatterKinds?.(); } catch (_) {}
     try { this.homeCardFoldUnregister?.(); this.homeCardFoldUnregister = null; this.homeCardFootUnbind?.(); } catch (_) {}
     try {
-      if (this.homeCardDayTimer && typeof clearInterval === "function") clearInterval(this.homeCardDayTimer);
+      if (typeof this.unsubscribeMinuteTick === "function") this.unsubscribeMinuteTick("home-card-day");
     } catch (_) {}
     this.homeCardDayTimer = null;
   }
@@ -168697,23 +169192,14 @@ class BobLedgerToolsFreesMarksMixin {
         // Layout-change refresh is best-effort.
       }
       try {
-        if (
-          this.freesMarksRolloverTimer === null &&
-          typeof this.registerInterval === "function"
-        ) {
-          const interval = setInterval(
-            () => this.refreshFreesMarksForRollover(new Date()),
-            60 * 1000,
-          );
-          this.freesMarksRolloverTimer = interval;
-          try {
-            if (interval && typeof interval.unref === "function") {
-              interval.unref();
-            }
-          } catch (error) {
-            // A rollover poll must never keep a host process alive by itself.
+        if (typeof this.subscribeMinuteTick === "function") {
+          if (!this.minuteTickerSubs?.has("frees-marks-rollover")) {
+            this.subscribeMinuteTick("frees-marks-rollover", (now) =>
+              this.refreshFreesMarksForRollover(now instanceof Date ? now : new Date()),
+              { allowGlobalFallback: true },
+            );
           }
-          this.registerInterval(interval);
+          this.freesMarksRolloverTimer = this.minuteTickerTimer ?? null;
         }
       } catch (error) {
         // The midnight rollover hook is best-effort.
@@ -169131,12 +169617,12 @@ class BobLedgerToolsFreesMarksMixin {
         clearTimeout(this.freesMarksTimer);
       }
       this.freesMarksTimer = null;
-      if (
-        this.freesMarksRolloverTimer !== null &&
-        this.freesMarksRolloverTimer !== undefined &&
-        typeof clearInterval === "function"
-      ) {
-        clearInterval(this.freesMarksRolloverTimer);
+      try {
+        if (typeof this.unsubscribeMinuteTick === "function") {
+          this.unsubscribeMinuteTick("frees-marks-rollover");
+        }
+      } catch (error) {
+        // Unsubscribe is best-effort.
       }
       this.freesMarksRolloverTimer = null;
       if (this.freesMarksReadingViews instanceof Map) {
@@ -171647,23 +172133,14 @@ class BobLedgerToolsKeepMovingMarksMixin {
         // Relation-index refresh is best-effort.
       }
       try {
-        if (
-          this.keepMovingMarksRolloverTimer === null &&
-          typeof this.registerInterval === "function"
-        ) {
-          const interval = setInterval(
-            () => this.refreshKeepMovingMarksForRollover(new Date()),
-            60 * 1000,
-          );
-          this.keepMovingMarksRolloverTimer = interval;
-          try {
-            if (interval && typeof interval.unref === "function") {
-              interval.unref();
-            }
-          } catch (error) {
-            // A rollover poll must never keep a host process alive by itself.
+        if (typeof this.subscribeMinuteTick === "function") {
+          if (!this.minuteTickerSubs?.has("keep-moving-rollover")) {
+            this.subscribeMinuteTick("keep-moving-rollover", (now) =>
+              this.refreshKeepMovingMarksForRollover(now instanceof Date ? now : new Date()),
+              { allowGlobalFallback: true },
+            );
           }
-          this.registerInterval(interval);
+          this.keepMovingMarksRolloverTimer = this.minuteTickerTimer ?? null;
         }
       } catch (error) {
         // The midnight rollover hook is best-effort.
@@ -172209,12 +172686,12 @@ class BobLedgerToolsKeepMovingMarksMixin {
         clearTimeout(this.keepMovingMarksTimer);
       }
       this.keepMovingMarksTimer = null;
-      if (
-        this.keepMovingMarksRolloverTimer !== null &&
-        this.keepMovingMarksRolloverTimer !== undefined &&
-        typeof clearInterval === "function"
-      ) {
-        clearInterval(this.keepMovingMarksRolloverTimer);
+      try {
+        if (typeof this.unsubscribeMinuteTick === "function") {
+          this.unsubscribeMinuteTick("keep-moving-rollover");
+        }
+      } catch (error) {
+        // Unsubscribe is best-effort.
       }
       this.keepMovingMarksRolloverTimer = null;
       if (this.keepMovingMarksReadingViews instanceof Map) {
@@ -196915,12 +197392,13 @@ class BobLedgerToolsGcalEventsMixin {
     } catch (error) {
       // Period-notes teardown is best-effort.
     }
-    const timer = this.calendarEventRefreshTimer;
-    if (timer === null || timer === undefined) return;
-    const clear = typeof window !== "undefined" && window.clearInterval
-      ? window.clearInterval.bind(window)
-      : clearInterval;
-    if (typeof clear === "function") clear(timer);
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("gcal-events");
+      }
+    } catch (error) {
+      // Unsubscribe is best-effort.
+    }
     this.calendarEventRefreshTimer = null;
   }
 
@@ -196963,17 +197441,24 @@ class BobLedgerToolsGcalEventsMixin {
   }
 
   calendarEventUpdateClockTimer() {
-    const visible = this.calendarEventTodayIsVisible();
-    if (visible && this.calendarEventRefreshTimer === null) {
-      const set = typeof window !== "undefined" && window.setInterval ? window.setInterval.bind(window) : setInterval;
-      this.calendarEventRefreshTimer = set(() => this.refreshCalendarEventPaint(), GCAL_EVENTS_REFRESH_MS);
-      try {
-        if (typeof this.registerInterval === "function") this.registerInterval(this.calendarEventRefreshTimer);
-      } catch (error) {}
-    } else if (!visible && this.calendarEventRefreshTimer !== null) {
-      const clear = typeof window !== "undefined" && window.clearInterval ? window.clearInterval.bind(window) : clearInterval;
-      clear(this.calendarEventRefreshTimer);
-      this.calendarEventRefreshTimer = null;
+    try {
+      if (typeof this.subscribeMinuteTick !== "function") return;
+      const visible = this.calendarEventTodayIsVisible();
+      if (visible && this.calendarEventRefreshTimer === null) {
+        if (!this.minuteTickerSubs?.has("gcal-events")) {
+          this.subscribeMinuteTick(
+            "gcal-events",
+            () => this.refreshCalendarEventPaint(),
+            { eligible: () => this.calendarEventTodayIsVisible() === true, allowGlobalFallback: true },
+          );
+        }
+        this.calendarEventRefreshTimer = this.minuteTickerTimer ?? null;
+      } else if (!visible && this.calendarEventRefreshTimer !== null) {
+        this.unsubscribeMinuteTick("gcal-events");
+        this.calendarEventRefreshTimer = null;
+      }
+    } catch (error) {
+      // Timer reconciliation is best-effort.
     }
   }
 
@@ -202211,6 +202696,14 @@ class BobLedgerToolsPeriodNotesMixin {
 
   teardownPeriodNotes() {
     try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("period-notes-midnight");
+      }
+    } catch (error) {
+      // Unsubscribe is best-effort.
+    }
+    this.periodNotesMidnightWatched = false;
+    try {
       if (
         this.periodNotesRetryTimer !== null &&
         this.periodNotesRetryTimer !== undefined &&
@@ -202383,23 +202876,32 @@ class BobLedgerToolsPeriodNotesMixin {
 
   periodNotesWatchMidnight() {
     if (this.periodNotesMidnightWatched === true) return;
-    this.periodNotesMidnightWatched = true;
-    const tick = () => {
-      try {
-        this.periodNotesRunOncePerDay("midnight");
-      } catch (error) {
-        // The midnight ensure is best-effort.
-      }
-    };
-    // Only a host that can register (and so clear on unload) the ticker gets
-    // one, like every other Ledger Tools interval: an unregistered interval
-    // would outlive the plugin and keep test hosts' processes alive.
-    if (typeof this.registerInterval !== "function") {
+    // The shared minute ticker owns the midnight wakeup: once-per-day
+    // semantics live in periodNotesRunOncePerDay, so the 5 s poll and the
+    // 60 s tick are equivalent. Preservation: same reason, same dedup,
+    // same lock-busy retry path. Only a host that can register (and so
+    // clear on unload) gets one, like every other Ledger Tools interval.
+    if (
+      typeof this.subscribeMinuteTick !== "function" ||
+      typeof this.registerInterval !== "function"
+    ) {
       this.periodNotesMidnightWatched = false;
       return;
     }
+    this.periodNotesMidnightWatched = true;
     try {
-      this.registerInterval(setInterval(tick, PERIOD_NOTES_MIDNIGHT_TICK_MS));
+      if (!this.minuteTickerSubs?.has("period-notes-midnight")) {
+        this.subscribeMinuteTick("period-notes-midnight", (now) => {
+          try {
+            this.periodNotesRunOncePerDay("midnight", now instanceof Date ? now : new Date());
+          } catch (error) {
+            // The midnight ensure is best-effort.
+          }
+        }, { allowGlobalFallback: true });
+      }
+      if (this.minuteTickerTimer == null) {
+        this.periodNotesMidnightWatched = false;
+      }
     } catch (error) {
       this.periodNotesMidnightWatched = false;
     }
@@ -226958,22 +227460,17 @@ class BobLedgerToolsKeepInboxMixin {
       // Vault events are best-effort (they catch terminal pulls).
     }
     try {
-      if (
-        typeof this.registerInterval === "function" &&
-        typeof window !== "undefined" &&
-        typeof window.setInterval === "function"
-      ) {
+      if (typeof this.subscribeMinuteTick === "function") {
         // One-minute repaint keeps ages and the 24h unknown flip honest;
-        // the paint key makes it free.
-        this.registerInterval(
-          window.setInterval(() => {
-            try {
-              this.keepInboxUpdateView();
-            } catch (error) {
-              // Best-effort repaint only.
-            }
-          }, KEEP_INBOX_REPAINT_MS),
-        );
+        // the paint key makes it free. One shared timer owns the wakeup.
+        this.unsubscribeMinuteTick?.("keep-inbox-repaint");
+        this.subscribeMinuteTick("keep-inbox-repaint", () => {
+          try {
+            this.keepInboxUpdateView();
+          } catch (error) {
+            // Best-effort repaint only.
+          }
+        });
       }
     } catch (error) {
       // The timer is best-effort.
@@ -228677,6 +229174,7 @@ function installBobLedgerToolsMixins(pluginClass, mixins) {
 }
 
 installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
+  BobLedgerToolsMinuteTickerMixin,
   BobLedgerToolsSnoozeWakerMixin,
   BobLedgerToolsPlanAndReadyMixin,
   BobLedgerToolsPlanBudgetOffClockMixin,
@@ -234950,5 +235448,14 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     sharedConfigRawViaSnapshot,
     resetSharedConfigSnapshotCache,
     sharedConfigTestCounters,
+  });
+}
+// ---- src/391-minute-ticker-exports.js ----
+// Minute ticker exports. Sibling fragment so the main exports file stays
+// under the fragment cap; keeps the ticker constants available to tests.
+if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
+  Object.assign(module.exports.helpers, {
+    MINUTE_TICK_MS,
+    MINUTE_TICKER_RESTORE_DEDUP_MS,
   });
 }

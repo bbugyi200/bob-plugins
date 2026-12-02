@@ -113,14 +113,11 @@ class BobLedgerToolsBankBadgeMixin {
       }
     } catch (error) {}
     try {
-      const hasTimerHost = Boolean(
-        (this.bankTimers && typeof this.bankTimers === "object") ||
-        (typeof window !== "undefined" && window),
-      );
-      const timers = hasTimerHost ? this.bankTimerApi() : null;
-      if (timers && typeof timers.setInterval === "function") {
-        this.bankBadgeTimer = timers.setInterval(() => this.bankBadgeCheckConfig(), 60 * 1000);
-        if (typeof this.registerInterval === "function") this.registerInterval(this.bankBadgeTimer);
+      if (typeof this.subscribeMinuteTick === "function") {
+        if (!this.minuteTickerSubs?.has("bank-badge-config")) {
+          this.subscribeMinuteTick("bank-badge-config", () => this.bankBadgeCheckConfig());
+        }
+        this.bankBadgeTimer = this.minuteTickerTimer ?? null;
       }
     } catch (error) {
       this.bankBadgeTimer = null;
@@ -398,16 +395,11 @@ class BobLedgerToolsBankBadgeMixin {
       }
       this.bankBadgeHosts.clear();
     }
-    if (this.bankBadgeTimer !== null && this.bankBadgeTimer !== undefined) {
-      try {
-        const hasTimerHost = Boolean(
-          (this.bankTimers && typeof this.bankTimers === "object") ||
-          (typeof window !== "undefined" && window),
-        );
-        const timers = hasTimerHost ? this.bankTimerApi() : null;
-        if (timers && typeof timers.clearInterval === "function") timers.clearInterval(this.bankBadgeTimer);
-      } catch (error) {}
-    }
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("bank-badge-config");
+      }
+    } catch (error) {}
     this.bankBadgeTimer = null;
     this.bankBadgeConfigLastEnabled = null;
     this.bankPeriodConfigLastEnabled = null;
