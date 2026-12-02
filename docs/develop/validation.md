@@ -18,12 +18,33 @@ npm run validate
 ## Real Obsidian runner scratch
 
 Home Cards, Cabinets, Card Foot, Property Editor, Intention Card, Record Card,
-Title Block, and Snooze Card use a shared scratch lifecycle. By default, the
+Title Block, Snooze Card, and Editor Viewport use a shared scratch lifecycle. By default, the
 live vault, profile, report, and screenshots stay in the run directory under
 Node's `os.tmpdir()` (usually `/tmp`). A failed run prints its retained path and
 keeps only the newest helper-managed failure run per runner. A successful run
 removes its scratch directory. The Snooze Card runner uses the repo's
 `.tmp-sn-e2e/snooze-card` as its short, runner-owned root instead.
+
+### Editor viewport probe
+
+Run the focused incremental-decoration acceptance with:
+
+```bash
+npm run test:e2e:editor-viewport
+```
+
+It launches an owned Obsidian process against a synthetic 2,000+ line bank-month
+note configured as today's daily note. The probe checks Live Preview scrolling,
+heading and list folds, line insertion and deletion above the viewport, undo and
+redo, Source mode round trips, multiple selections, file changes, a cross-note
+metadata edit, and the shared minute-ticker refresh. After each step it compares
+the visible decoration snapshot with a same-view full plugin reload. It also
+clicks the synthetic copy chip and dependency chip, then checks Markdown through
+Obsidian's vault adapter and the scratch filesystem. The JSON report contains
+step labels, decoration classes, counts, and digests; it omits note text. Use
+`--fixture-date YYYY-MM-DD` to pin the note date, `--report PATH` to choose the
+report location, and `--keep` to retain a successful scratch run. The offline
+fixture checks run with `node scripts/obsidian-editor-viewport-e2e.cjs --self-test`.
 
 Only directories with that runner's prefix, created by the shared helper, and
 owned by the current user are eligible for pruning. Older scratch directories

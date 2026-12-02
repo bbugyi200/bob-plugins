@@ -1,0 +1,69 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const fixtureLib = require("./obsidian-editor-viewport-e2e-lib.cjs");
+
+test("viewport fixture is a long synthetic current-day bank note with each probe surface", () => {
+  const fixture = fixtureLib.buildFixture("2026-12-02");
+  const lines = fixture.main.split("\n");
+  assert.equal(fixture.mainPath, "bank/2026-12.md");
+  assert.equal(fixture.targetPath, "viewport-target.md");
+  assert.ok(lines.length >= 2000);
+  for (const token of [
+    "$12.00 Synthetic bank row",
+    "[priority:: high]",
+    "[scheduled:: 2026-12-02]",
+    "[theme:: WRITE]",
+    "#off",
+    "[type:: BUILD]",
+    "**DEPENDS ON:**",
+    "**BLOCKS:**",
+    "**LINKS:**",
+    "**LINKED FROM:**",
+    "Required child task",
+    "**NOTES**",
+    "**WORK LOG**",
+    "[[viewport-target#^viewport-target|target task]]",
+    "copy: viewport synthetic payload",
+    "run: bob version",
+    "## Events",
+    "## Pomodoros",
+  ]) assert.ok(fixture.main.includes(token), "fixture is missing " + token);
+  assert.match(fixture.target, /probe_state: before/);
+  assert.match(fixture.target, /\[id:: viewport-target\]/);
+  assert.equal(fixtureLib.bankDayHeading("2026-12-02").startsWith("## "), true);
+});
+
+test("canonical snapshots preserve order and compare data and widget labels without exposing them", () => {
+  const before = fixtureLib.canonicalSnapshot([
+    { tag: "SPAN", classes: ["bob-mark", "is-ready"], data: { "data-state": "ready" }, label: "Synthetic private task label" },
+    { tag: "A", classes: ["bob-chip"], data: { "data-target": "Target#task" }, label: "Target" },
+  ]);
+  const same = fixtureLib.canonicalSnapshot([
+    { tag: "span", classes: ["is-ready", "bob-mark", "bob-mark"], data: { "data-state": "ready" }, label: "Synthetic private task label" },
+    { tag: "a", classes: ["bob-chip"], data: { "data-target": "Target#task" }, label: "Target" },
+  ]);
+  const changed = fixtureLib.canonicalSnapshot([
+    { tag: "span", classes: ["is-ready", "bob-mark"], data: { "data-state": "done" }, label: "Synthetic private task label" },
+    { tag: "a", classes: ["bob-chip"], data: { "data-target": "Target#task" }, label: "Target" },
+  ]);
+  assert.equal(fixtureLib.snapshotEqual(before, same), true);
+  assert.equal(fixtureLib.snapshotEqual(before, changed), false);
+  assert.equal(fixtureLib.snapshotEqual(before, before.slice().reverse()), false);
+  const report = JSON.stringify({ summary: fixtureLib.snapshotSummary(before), mismatch: fixtureLib.safeSnapshotMismatch(before, changed) });
+  assert.ok(!report.includes("Synthetic private task label"));
+  assert.ok(!report.includes("Target#task"));
+  assert.match(report, /bob-mark/);
+  assert.equal(fixtureLib.snapshotSummary(before).entries, 2);
+});
+
+test("fixture dates reject impossible dates and report mismatch details stay structural", () => {
+  assert.throws(() => fixtureLib.buildFixture("2026-02-30"), /real calendar date/);
+  const left = fixtureLib.canonicalSnapshot([{ tag: "span", classes: ["bob-a"], data: {}, label: "private text" }]);
+  const right = fixtureLib.canonicalSnapshot([{ tag: "span", classes: ["bob-b"], data: {}, label: "other private text" }]);
+  const mismatch = fixtureLib.safeSnapshotMismatch(left, right);
+  assert.deepEqual(mismatch.leftClasses, ["bob-a"]);
+  assert.deepEqual(mismatch.rightClasses, ["bob-b"]);
+  assert.ok(!JSON.stringify(mismatch).includes("private text"));
+});
