@@ -224,6 +224,7 @@ class BobLedgerToolsRelationIndexMixin {
     this.relationIndexVersions = new Map();
     this.relationIndexListeners = new Set();
     this.relationIndexPendingTargetReads = new Set();
+    this.relationIndexLiveWins = new Map();
     this.relationIndexScanToken = 0;
     this.relationIndexReadyFlag = false;
     this.relationIndexGeneration = 0;
@@ -545,6 +546,7 @@ class BobLedgerToolsRelationIndexMixin {
     const normalized = this.relationIndexNormalizePath(path);
     if (!normalized || (expectedVersion !== undefined && (this.relationIndexVersions.get(normalized) || 0) !== expectedVersion)) return false;
     this.relationIndexFiles.set(normalized, parseTaskRelationFile(content, normalized));
+    if (this.relationIndexLiveWins) this.relationIndexLiveWins.set(normalized, this.relationIndexScanToken);
     this.scheduleRelationIndexPublish();
     return true;
   }
@@ -554,6 +556,7 @@ class BobLedgerToolsRelationIndexMixin {
     if (!normalized) return;
     this.relationIndexVersions.set(normalized, (this.relationIndexVersions.get(normalized) || 0) + 1);
     this.relationIndexFiles.delete(normalized);
+    if (this.relationIndexLiveWins) this.relationIndexLiveWins.set(normalized, this.relationIndexScanToken);
     if (this.relationIndexOverlay && this.relationIndexOverlay.path === normalized) this.relationIndexOverlay = null;
     this.scheduleRelationIndexPublish();
   }
@@ -615,7 +618,10 @@ class BobLedgerToolsRelationIndexMixin {
   // M7 resolution live): 6,795 notes, 3,256 prefilter candidates, 189
   // relation edges, cold scan 1,322.85 ms, warm 292,989-byte daily update
   // 23.36 ms. The cold scan stays chunked (24 files per turn) so the colder
-  // number is load-spread, not blocking.
+  // number is load-spread, not blocking. Scan-only rebuilds are suppressed:
+  // chunks accumulate parsed facts, then one not-ready snapshot and one
+  // completed snapshot (with the current overlay) publish independent of
+  // chunk count. Target-resolution reads may publish after that.
   startRelationIndexScan() {
     if (this.relationIndexTornDown) return;
     const vault = this.app && this.app.vault;
@@ -642,8 +648,13 @@ class BobLedgerToolsRelationIndexMixin {
       return;
     }
     let offset = 0;
+    const finishScan = () => {
+      if (token !== this.relationIndexScanToken || this.relationIndexTornDown) return;
+      this.refreshRelationIndexOverlay();
+      this.scheduleRelationIndexPublish(true);
+    };
     const scanChunk = async () => {
-      if (token !== this.relationIndexScanToken) return;
+      if (token !== this.relationIndexScanToken || this.relationIndexTornDown) return;
       const chunk = files.slice(offset, offset + 24);
       offset += chunk.length;
       await Promise.all(chunk.map(async (file) => {
@@ -655,29 +666,28 @@ class BobLedgerToolsRelationIndexMixin {
           if (typeof read !== "function") return;
           const content = await read.call(vault, file);
           if (token !== this.relationIndexScanToken || (this.relationIndexVersions.get(path) || 0) !== version || this.relationIndexNormalizePath(file.path) !== path) return;
+          if (this.relationIndexLiveWins && this.relationIndexLiveWins.get(path) === token) return;
           this.relationIndexFiles.set(path, parseTaskRelationFile(content, path));
         } catch (error) {
           // One unreadable note does not prevent the remainder from indexing.
         }
       }));
-      if (token !== this.relationIndexScanToken) return;
-      this.scheduleRelationIndexPublish(offset >= files.length);
+      if (token !== this.relationIndexScanToken || this.relationIndexTornDown) return;
       if (offset < files.length) setTimeout(scanChunk, 0);
-      else this.refreshRelationIndexOverlay();
+      else finishScan();
     };
     if (!files.length) {
-      this.relationIndexReadyFlag = true;
-      this.refreshRelationIndexOverlay();
-      this.scheduleRelationIndexPublish(true);
+      finishScan();
     } else {
       setTimeout(scanChunk, 0);
     }
   }
 
-  // Event-driven rebuilds coalesce to one publish per microtask. A v1
-  // api.relationIndex read flushes first so consumers never observe a
-  // stale snapshot. The Tasks memo is reused for every rebuild in the
-  // same turn.
+  // Event-driven rebuilds coalesce to one publish per microtask. Scan-only
+  // chunk reads do not request a rebuild; a v1 api.relationIndex read flushes
+  // a pending event-driven snapshot so consumers never observe a stale map.
+  // Frequent ready() polling therefore cannot resurrect a rebuild per chunk.
+  // The Tasks memo is reused for every rebuild in the same turn.
   scheduleRelationIndexPublish(ready) {
     if (this.relationIndexTornDown) return;
     if (arguments.length > 0) this.relationIndexReadyFlag = Boolean(ready);
@@ -920,6 +930,9 @@ class BobLedgerToolsRelationIndexMixin {
     this.relationIndexOverlayTimer = null;
     this.relationIndexPublishPending = false;
     this.relationIndexTaskMemoCache = null;
+    if (this.relationIndexLiveWins && typeof this.relationIndexLiveWins.clear === "function") {
+      this.relationIndexLiveWins.clear();
+    }
     if (this.relationIndexListeners && typeof this.relationIndexListeners.clear === "function") {
       this.relationIndexListeners.clear();
     }

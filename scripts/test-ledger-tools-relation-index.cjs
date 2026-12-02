@@ -1,6 +1,8 @@
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const test = require("node:test");
+const { performance } = require("node:perf_hooks");
+const { cpuTimeMs } = require("./cpu-work-perf-support.cjs");
 const vectors = require("./relation-line-vectors.cjs");
 const relationLabelVectors = require("../plugins/bob-ledger-tools/scripts/fixtures/relation_labels/vectors.json");
 
@@ -46,7 +48,7 @@ function makeApp(files, tasks = []) {
   const metadataEvents = new Events();
   const workspaceEvents = new Events();
   const byPath = new Map(files.map((file) => [file.path, file]));
-  const aliases = new Map();
+  const aliases = new Map(files.map((file) => [file.path, file.path]));
   const app = {
     workspace: {
       ...workspaceEvents,
@@ -77,10 +79,47 @@ function makeApp(files, tasks = []) {
   return app;
 }
 
-async function waitUntil(predicate, message) {
-  const end = Date.now() + 1000;
+async function waitUntil(predicate, message, timeoutMs = 1000) {
+  const end = Date.now() + timeoutMs;
   while (!predicate() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(predicate(), true, message);
+}
+
+function makeSameNoteRelationFile(index) {
+  const path = `notes/n-${index}.md`;
+  return makeFile(
+    path,
+    `- [ ] #task Source ${index} ^s${index}\n  - 🪢 **LINKS:** follow ${index} [[${path}#^t${index}]]\n- [ ] #task Target ${index} ^t${index}`,
+    { links: [{ link: `${path}#^t${index}` }], blocks: { [`s${index}`]: {}, [`t${index}`]: {} } },
+  );
+}
+
+function makeManyChunkFiles(count) {
+  return Array.from({ length: count }, (_, index) => makeSameNoteRelationFile(index));
+}
+
+function installGatedReads(app) {
+  const waiters = [];
+  const originalCachedRead = app.vault.cachedRead;
+  const originalRead = app.vault.read;
+  const gate = async (file) => {
+    await new Promise((resolve) => { waiters.push(resolve); });
+    if (typeof file.readError === "function") throw file.readError();
+    return file.content;
+  };
+  app.vault.cachedRead = gate;
+  if (typeof originalRead === "function") app.vault.read = gate;
+  return {
+    pending: () => waiters.length,
+    originalCachedRead,
+    release: (count = waiters.length) => {
+      const n = Math.min(count, waiters.length);
+      for (let index = 0; index < n; index += 1) waiters.shift()();
+    },
+    waitForPending: async (count, message) => {
+      await waitUntil(() => waiters.length >= count, message || `expected at least ${count} gated reads`, 1000);
+    },
+  };
 }
 
 function makeOnloadApp(files, tasks = []) {
@@ -591,10 +630,12 @@ test("api.relationLabels reads folded preferences and delegates desktop writes t
 function wrapRelationIndexCounters(plugin) {
   let publishes = 0;
   let memoBuilds = 0;
+  const readyFlags = [];
   const originalPublish = plugin.publishRelationIndex;
   const originalMemo = plugin.relationIndexTaskMemo;
   plugin.publishRelationIndex = function wrappedPublish(...args) {
     publishes += 1;
+    readyFlags.push(args.length ? Boolean(args[0]) : Boolean(this.relationIndexReadyFlag));
     return originalPublish.apply(this, args);
   };
   plugin.relationIndexTaskMemo = function wrappedMemo(...args) {
@@ -605,10 +646,11 @@ function wrapRelationIndexCounters(plugin) {
   };
   return {
     originalPublish,
-    counts: () => ({ publishes, memoBuilds }),
+    counts: () => ({ publishes, memoBuilds, readyFlags: readyFlags.slice() }),
     reset: () => {
       publishes = 0;
       memoBuilds = 0;
+      readyFlags.length = 0;
     },
   };
 }
@@ -724,6 +766,270 @@ test("relationIndex v1 reads flush a pending publish", async () => {
   await Promise.resolve();
   assert.equal(counters.counts().publishes, 1, "the later microtask does not publish a second time");
   plugin.teardownRelationIndex();
+});
+
+async function scanManyChunkFixture(fileCount, { pollReady = false, gated = false } = {}) {
+  const files = makeManyChunkFiles(fileCount);
+  const app = makeApp(files);
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.initializeRelationIndex();
+  plugin.setupRelationIndex();
+  const api = plugin.relationIndexApi();
+  const counters = wrapRelationIndexCounters(plugin);
+  const notifications = [];
+  api.onChange((event) => notifications.push({ generation: event.generation, ready: event.ready }));
+  const gate = gated ? installGatedReads(app) : null;
+  const wallStart = performance.now();
+  const cpuStart = cpuTimeMs();
+  plugin.startRelationIndexScan();
+  if (pollReady) {
+    for (let index = 0; index < 20; index += 1) {
+      assert.equal(api.ready(), false, "ready polling before the first chunk stays false");
+    }
+  }
+  if (gate) {
+    await gate.waitForPending(Math.min(24, fileCount), "first scan chunk should gate its reads");
+    gate.release();
+    while (!api.ready()) {
+      if (gate.pending() > 0) gate.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  } else {
+    await waitUntil(() => api.ready(), `scan of ${fileCount} files should finish`, 2000);
+  }
+  const coldWall = performance.now() - wallStart;
+  const coldCpu = cpuTimeMs() - cpuStart;
+  const warmFile = files[0];
+  const changed = `- [ ] #task Source 0 ^s0\n  - 🪢 **LINKS:** warm [[notes/n-0.md#^t0]]\n- [ ] #task Target 0 ^t0`;
+  const warmWallStart = performance.now();
+  const warmCpuStart = cpuTimeMs();
+  plugin.relationIndexApplyFile(warmFile.path, changed);
+  plugin.flushRelationIndexPublish();
+  const warmWall = performance.now() - warmWallStart;
+  const warmCpu = cpuTimeMs() - warmCpuStart;
+  return { app, plugin, api, files, counters, notifications, coldWall, coldCpu, warmWall, warmCpu };
+}
+
+test("relationIndex initial scan publishes once per not-ready and once when complete, independent of chunk count", async () => {
+  // Synthetic before/after (five samples each; publishes are deterministic):
+  // before: 24 files 2 pubs, 48 files 3 pubs, 72 files 4 pubs.
+  // after:  24/48/72 files all 2 pubs. Warm apply stays one publish.
+  const sizes = [24, 48, 72];
+  const reports = [];
+  for (const fileCount of sizes) {
+    const run = await scanManyChunkFixture(fileCount, { pollReady: fileCount === 72 });
+    const scanReady = run.counters.counts().readyFlags.filter((ready) => ready === false).length;
+    const scanComplete = run.counters.counts().readyFlags.filter((ready) => ready === true).length;
+    // Warm update adds one ready=true publish after the scan.
+    assert.equal(scanReady, 1, `${fileCount} files: one not-ready publication`);
+    assert.equal(scanComplete, 2, `${fileCount} files: one completed-scan publication plus the warm update`);
+    assert.equal(run.counters.counts().publishes, 3, `${fileCount} files: scan 1+1 plus one warm publish`);
+    assert.equal(run.notifications.filter((event) => event.ready === false).length, 1);
+    assert.equal(run.notifications.some((event) => event.ready === true), true);
+    assert.equal(run.api.outgoing("notes/n-0.md", "s0")[0].label, "warm");
+    assert.equal(run.api.incoming("notes/n-0.md", "t0").length, 1);
+    assert.equal(run.api.outgoing("notes/n-0.md", "s0")[0].target.blockId, "t0");
+    assert.equal(run.api.outgoing(`notes/n-${fileCount - 1}.md`, `s${fileCount - 1}`).length, 1);
+    assert.equal(run.api.incoming(`notes/n-${fileCount - 1}.md`, `t${fileCount - 1}`).length, 1);
+    reports.push({
+      files: fileCount,
+      chunks: Math.ceil(fileCount / 24),
+      cold_wall_ms: Number(run.coldWall.toFixed(3)),
+      cold_cpu_ms: Number(run.coldCpu.toFixed(3)),
+      warm_wall_ms: Number(run.warmWall.toFixed(3)),
+      warm_cpu_ms: Number(run.warmCpu.toFixed(3)),
+      scan_publishes: 2,
+    });
+    run.plugin.teardownRelationIndex();
+  }
+  console.log(JSON.stringify({ relation_index_scan_publish: reports }));
+});
+
+test("relationIndex target-resolution reads publish after the completed scan, not per chunk", async () => {
+  const sources = Array.from({ length: 30 }, (_, index) => makeFile(
+    `notes/source-${index}.md`,
+    `- [ ] #task Source ${index} ^s${index}\n  - 🪢 **LINKS:** [[notes/target-${index}#^t${index}]]`,
+    { links: [{ link: `notes/target-${index}#^t${index}` }], blocks: { [`s${index}`]: {} } },
+  ));
+  const targets = Array.from({ length: 30 }, (_, index) => makeFile(
+    `notes/target-${index}.md`,
+    `- [ ] #task Target ${index} ^t${index}`,
+    { blocks: { [`t${index}`]: {} } },
+  ));
+  const app = makeApp([...sources, ...targets]);
+  for (let index = 0; index < 30; index += 1) {
+    app._aliases.set(`notes/target-${index}`, `notes/target-${index}.md`);
+  }
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.initializeRelationIndex();
+  plugin.setupRelationIndex();
+  const api = plugin.relationIndexApi();
+  const counters = wrapRelationIndexCounters(plugin);
+  const notifications = [];
+  api.onChange((event) => notifications.push(event));
+  plugin.startRelationIndexScan();
+  await waitUntil(() => api.ready(), "source scan should finish", 2000);
+  await waitUntil(
+    () => api.incoming("notes/target-0.md", "t0").length === 1,
+    "target-resolution read should publish the missing target",
+    2000,
+  );
+  assert.equal(api.incoming("notes/target-29.md", "t29").length, 1);
+  const flags = counters.counts().readyFlags;
+  assert.deepEqual(flags.slice(0, 2), [false, true], "two source chunks still start with one not-ready and one completed scan");
+  assert.equal(flags.slice(2).every((ready) => ready === true), true, "later target-resolution publishes stay ready");
+  assert.equal(notifications.filter((event) => event.ready === false).length, 1);
+  assert.ok(counters.counts().publishes >= 2, "target reads may publish after the completed scan");
+  plugin.teardownRelationIndex();
+});
+
+test("relationIndex overlay edits during a scan win in the completed snapshot", async () => {
+  const files = makeManyChunkFiles(30);
+  const app = makeApp(files);
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.initializeRelationIndex();
+  plugin.setupRelationIndex();
+  const api = plugin.relationIndexApi();
+  const gate = installGatedReads(app);
+  plugin.startRelationIndexScan();
+  await gate.waitForPending(24, "first chunk should pause on gated reads");
+  const view = new TestMarkdownView();
+  view.file = files[0];
+  view.editor = {
+    getValue: () => "- [ ] #task Source 0 ^s0\n  - 🪢 **LINKS:** overlay [[notes/n-0.md#^t0]]\n- [ ] #task Target 0 ^t0",
+  };
+  app.activeView = view;
+  assert.equal(plugin.refreshRelationIndexOverlay(), true);
+  gate.release();
+  await waitUntil(() => {
+    if (gate.pending() > 0) gate.release();
+    return api.ready();
+  }, "scan should finish after overlay edit", 2000);
+  assert.equal(api.outgoing("notes/n-0.md", "s0")[0].label, "overlay");
+  assert.equal(api.incoming("notes/n-0.md", "t0").length, 1);
+  plugin.teardownRelationIndex();
+});
+
+test("relationIndex live edit, rename, and delete during a scan win over older scan reads", async () => {
+  const files = makeManyChunkFiles(30);
+  const app = makeApp(files);
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.initializeRelationIndex();
+  plugin.setupRelationIndex();
+  const api = plugin.relationIndexApi();
+  const gate = installGatedReads(app);
+  plugin.startRelationIndexScan();
+  await gate.waitForPending(24, "first chunk should pause on gated reads");
+
+  const edited = files[0];
+  const changed = "- [ ] #task Source 0 ^s0\n  - 🪢 **LINKS:** live [[notes/n-0.md#^t0]]\n- [ ] #task Target 0 ^t0";
+  edited.content = changed;
+  app._events.metadataEvents.emit("changed", edited, changed);
+
+  const deleted = files[1];
+  app._files.delete(deleted.path);
+  app._events.vaultEvents.emit("delete", deleted);
+
+  const renamedOld = files[2];
+  const renamed = makeFile(
+    "notes/renamed-2.md",
+    renamedOld.content,
+    renamedOld.cache,
+  );
+  app._files.delete(renamedOld.path);
+  app._files.set(renamed.path, renamed);
+  app._events.vaultEvents.emit("rename", renamed, renamedOld.path);
+
+  gate.release();
+  await waitUntil(() => {
+    if (gate.pending() > 0) gate.release();
+    return api.ready();
+  }, "scan should finish after live races", 2000);
+
+  assert.equal(api.outgoing("notes/n-0.md", "s0")[0].label, "live");
+  assert.equal(api.outgoing("notes/n-1.md", "s1").length, 0, "deleted note is not resurrected by its older scan read");
+  assert.equal(plugin.relationIndexFiles.has("notes/n-2.md"), false);
+  await waitUntil(() => api.outgoing("notes/renamed-2.md", "s2").length === 1, "renamed note is re-read", 2000);
+  plugin.teardownRelationIndex();
+});
+
+test("relationIndex rescan cancellation discards the older chunked scan", async () => {
+  const files = makeManyChunkFiles(30);
+  const app = makeApp(files);
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.initializeRelationIndex();
+  plugin.setupRelationIndex();
+  const api = plugin.relationIndexApi();
+  const counters = wrapRelationIndexCounters(plugin);
+  const gate = installGatedReads(app);
+  plugin.startRelationIndexScan();
+  await gate.waitForPending(24, "first scan should pause");
+  files[0].content = "- [ ] #task Source 0 ^s0\n  - 🪢 **LINKS:** second [[notes/n-0.md#^t0]]\n- [ ] #task Target 0 ^t0";
+  plugin.startRelationIndexScan();
+  assert.equal(api.ready(), false);
+  gate.release();
+  await waitUntil(() => {
+    if (gate.pending() > 0) gate.release();
+    return api.ready();
+  }, "replacement scan should finish", 2000);
+  assert.equal(api.outgoing("notes/n-0.md", "s0")[0].label, "second");
+  const readyFalse = counters.counts().readyFlags.filter((ready) => ready === false).length;
+  const readyTrue = counters.counts().readyFlags.filter((ready) => ready === true).length;
+  assert.equal(readyTrue, 1, "only the replacement scan publishes a completed snapshot");
+  assert.ok(readyFalse >= 1 && readyFalse <= 2, "cancelled scan does not complete");
+  plugin.teardownRelationIndex();
+});
+
+test("relationIndex skips empty and unreadable notes and still completes the scan", async () => {
+  const source = makeSameNoteRelationFile(0);
+  const empty = makeFile("notes/empty.md", "", { links: [{ link: "#^missing" }], blocks: {} });
+  const unreadable = makeFile(
+    "notes/unreadable.md",
+    "- [ ] #task Broken ^broken\n  - 🪢 **LINKS:** [[#^t]]",
+    { links: [{ link: "#^t" }], blocks: { broken: {} } },
+  );
+  unreadable.readError = () => Object.assign(new Error("EACCES"), { code: "EACCES" });
+  const app = makeApp([source, empty, unreadable]);
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.initializeRelationIndex();
+  plugin.setupRelationIndex();
+  const api = plugin.relationIndexApi();
+  const gate = installGatedReads(app);
+  plugin.startRelationIndexScan();
+  await waitUntil(() => {
+    if (gate.pending() > 0) gate.release();
+    return api.ready();
+  }, "scan should finish around empty and unreadable notes", 2000);
+  assert.equal(api.outgoing("notes/n-0.md", "s0").length, 1);
+  assert.equal(plugin.relationIndexFiles.has("notes/unreadable.md"), false);
+  assert.equal(api.outgoing("notes/empty.md", "missing").length, 0);
+  plugin.teardownRelationIndex();
+});
+
+test("relationIndex unload before an awaited chunk finishes drops the scan", async () => {
+  const files = makeManyChunkFiles(30);
+  const app = makeOnloadApp(files);
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.onload();
+  const gate = installGatedReads(app);
+  const api = plugin.relationIndexApi();
+  const counters = wrapRelationIndexCounters(plugin);
+  const notifications = [];
+  api.onChange((event) => notifications.push(event));
+  app._fireLayoutReadyCallbacks();
+  await gate.waitForPending(24, "layout-ready scan should pause on the first chunk");
+  plugin.onunload();
+  gate.release();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  if (gate.pending() > 0) gate.release();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(api.ready(), false);
+  assert.equal(plugin.relationIndexListeners.size, 0);
+  assert.equal(
+    counters.counts().readyFlags.filter((ready) => ready === true).length,
+    0,
+    "unload must not publish a completed scan from the abandoned chunk",
+  );
 });
 
 
