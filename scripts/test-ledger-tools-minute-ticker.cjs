@@ -3,7 +3,7 @@
 // and the mandatory hide-before-midnight regression.
 "use strict";
 const assert = require("node:assert/strict");
-const test = require("node:test");
+const { afterEach, test } = require("node:test");
 const { LedgerToolsPlugin } = require("./ledger-tools-harness.cjs");
 
 const { MINUTE_TICK_MS, MINUTE_TICKER_RESTORE_DEDUP_MS } = LedgerToolsPlugin.helpers;
@@ -63,9 +63,49 @@ function makeFakeDoc(initial = "visible") {
   return doc;
 }
 
+function makeFakeWindow() {
+  const listeners = new Map();
+  return {
+    listeners,
+    addEventListener(type, handler) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(handler);
+    },
+    removeEventListener(type, handler) {
+      const list = listeners.get(type) || [];
+      const at = list.indexOf(handler);
+      if (at >= 0) list.splice(at, 1);
+    },
+    emit(type) {
+      for (const handler of Array.from(this.listeners.get(type) || [])) handler();
+    },
+    listenerCount(type) {
+      return (this.listeners.get(type) || []).length;
+    },
+    setTimeout() {
+      return 1;
+    },
+    clearTimeout() {},
+  };
+}
+
+function dailyPathFor(now) {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}/${year}${month}${day}.md`;
+}
+
+const openTickers = [];
+
 function makeTicker({ visible = "visible", now = null } = {}) {
   const timers = makeFakeTimers();
   const doc = makeFakeDoc(visible);
+  const fakeWindow = makeFakeWindow();
+  const previousWindow = Object.prototype.hasOwnProperty.call(global, "window")
+    ? global.window
+    : undefined;
+  global.window = fakeWindow;
   let current = now instanceof Date ? new Date(now.getTime()) : new Date(2026, 4, 15, 12, 0, 0);
   const plugin = Object.create(LedgerToolsPlugin.prototype);
   plugin.minuteTickerTimers = timers;
@@ -78,7 +118,117 @@ function makeTicker({ visible = "visible", now = null } = {}) {
   plugin.getClock = () => new Date(current.getTime());
   plugin._timers = timers;
   plugin._doc = doc;
+  plugin._window = fakeWindow;
+  plugin._restoreWindow = () => {
+    if (plugin._windowRestored) return;
+    plugin._windowRestored = true;
+    if (previousWindow === undefined) delete global.window;
+    else global.window = previousWindow;
+  };
+  openTickers.push(plugin);
   return plugin;
+}
+
+afterEach(() => {
+  while (openTickers.length) {
+    const plugin = openTickers.pop();
+    try {
+      plugin.teardownMinuteTicker();
+    } catch (error) {
+      // Test already tore the ticker down.
+    }
+    try {
+      plugin._restoreWindow();
+    } catch (error) {
+      // Host restore is best-effort.
+    }
+  }
+});
+
+function hideDocument(plugin) {
+  plugin._doc.setVisible("hidden");
+  plugin._doc.emit("visibilitychange");
+}
+
+function showDocument(plugin) {
+  plugin._doc.setVisible("visible");
+  plugin._doc.emit("visibilitychange");
+}
+
+function focusWindow(plugin) {
+  plugin._window.emit("focus");
+}
+
+function wireRealLifecycle(plugin) {
+  const todayRebuilds = [];
+  const snoozeRevalidates = [];
+  const freshnessClocks = [];
+  const periodEnsures = [];
+  const planRenders = [];
+  plugin.currentTodayDailyPath = (now) =>
+    dailyPathFor(now instanceof Date ? now : plugin.getClock());
+  const seed = plugin.getClock();
+  plugin.todayCache = {
+    dailyPath: dailyPathFor(seed),
+    date: plugin.todayLocalDate(seed),
+    keys: [],
+    rank: new Map(),
+  };
+  plugin.snoozedCache = {
+    dailyPath: dailyPathFor(seed),
+    date: plugin.todayLocalDate(seed),
+    byKey: new Map(),
+    nowMinutes: seed.getHours() * 60 + seed.getMinutes(),
+  };
+  plugin.freshnessMemo = { dateText: plugin.freshnessTodayText(seed) };
+  plugin.freshnessEnsureMemo = (now) => {
+    plugin.freshnessMemo = { dateText: plugin.freshnessTodayText(now) };
+    return plugin.freshnessMemo;
+  };
+  plugin.isTodayCacheReady = () => true;
+  plugin.refreshTodayCacheFromDaily = (now) => {
+    const clock = now instanceof Date ? now : plugin.getClock();
+    const path = plugin.currentTodayDailyPath(clock);
+    todayRebuilds.push(path);
+    plugin.todayCache = {
+      dailyPath: path,
+      date: plugin.todayLocalDate(clock),
+      keys: [],
+      rank: new Map(),
+    };
+    return Promise.resolve(true);
+  };
+  const originalSnooze = plugin.revalidateSnoozedCache.bind(plugin);
+  plugin.revalidateSnoozedCache = (now) => {
+    const clock = now instanceof Date ? now : plugin.getClock();
+    snoozeRevalidates.push(clock.getTime());
+    return originalSnooze(clock);
+  };
+  const originalFresh = plugin.refreshFreshnessForRollover.bind(plugin);
+  plugin.refreshFreshnessForRollover = (now) => {
+    const clock = now instanceof Date ? now : plugin.getClock();
+    freshnessClocks.push(clock.getTime());
+    return originalFresh(clock);
+  };
+  plugin.periodNotesRunEnsure = (reason) => {
+    periodEnsures.push(reason === undefined ? "daily" : reason);
+    return Promise.resolve({ ok: true });
+  };
+  plugin.schedulePlanBlockRerender = (options) => {
+    planRenders.push(options && options.bypass === true ? "bypass" : "passive");
+  };
+  plugin.scheduleSnoozedRefresh = () => {};
+  plugin.checkReadyCapsAndDay = () => false;
+  plugin.refreshReadyBadges = () => {};
+  plugin.refreshDashboardLaneBadges = () => {};
+  plugin.refreshReviewChips = () => {};
+  plugin.refreshDateMarksForRollover = () => {};
+  plugin.refreshProgressMarksForRollover = () => {};
+  plugin.refreshUnblockedGlyphForRollover = () => {};
+  plugin.refreshDashboardCollectionChips = () => {};
+  plugin.subscribeMinuteTick("lifecycle-minute", (now) => plugin.lifecycleMinuteTick(now));
+  plugin.periodNotesWatchMidnight();
+  return { todayRebuilds, snoozeRevalidates, freshnessClocks, periodEnsures, planRenders };
 }
 
 test("ticker exposes the one-minute contract", () => {
@@ -159,11 +309,9 @@ test("visibility and focus coalesce for the same restoration", () => {
   // Same instant focus is not another catch-up.
   assert.equal(plugin.minuteTickerTick(plugin.getClock(), "focus"), false);
   assert.equal(calls, 1);
-  // A regular timer firing at that same instant is also coalesced.
-  assert.equal(plugin.minuteTickerTick(plugin.getClock(), "interval"), true);
-  // Interval is not deduped against restoration in this design: the interval
-  // path is the steady-state tick. What matters is two restorations do not
-  // double-fire. Reset and prove restoration dedup again.
+  // A regular timer firing at that same instant is coalesced with the restoration.
+  assert.equal(plugin.minuteTickerTick(plugin.getClock(), "interval"), false);
+  assert.equal(calls, 1);
   calls = 0;
   plugin.minuteTickerLastTickMs = now.getTime();
   assert.equal(plugin.minuteTickerTick(new Date(now.getTime() + 500), "focus"), false);
@@ -171,6 +319,7 @@ test("visibility and focus coalesce for the same restoration", () => {
   assert.equal(plugin.minuteTickerTick(new Date(now.getTime() + 500), "visibility"), false);
   assert.equal(calls, 0);
   plugin.teardownMinuteTicker();
+  plugin._restoreWindow();
 });
 
 test("repeated focus while already current is not another catch-up", () => {
@@ -182,15 +331,69 @@ test("repeated focus while already current is not another catch-up", () => {
   });
   const base = new Date(2026, 4, 15, 14, 0, 0);
   plugin.setClock(base);
-  assert.equal(plugin.minuteTickerHandleRestore("focus"), true);
+  assert.equal(plugin.minuteTickerTick(plugin.getClock(), "interval"), true);
   assert.equal(calls, 1);
-  plugin.setClock(new Date(base.getTime() + 400));
+  plugin.setClock(new Date(base.getTime() + 5000));
   assert.equal(plugin.minuteTickerHandleRestore("focus"), false);
   assert.equal(calls, 1);
+  plugin.teardownMinuteTicker();
+  plugin._restoreWindow();
+});
+
+test("focus after the document was hidden runs one catch-up", () => {
+  const plugin = makeTicker();
+  plugin.setupMinuteTicker();
+  let calls = 0;
+  plugin.subscribeMinuteTick("after-hidden", () => {
+    calls += 1;
+  });
+  const base = new Date(2026, 4, 15, 14, 0, 0);
+  plugin.setClock(base);
+  assert.equal(plugin.minuteTickerTick(plugin.getClock(), "interval"), true);
+  assert.equal(calls, 1);
+  hideDocument(plugin);
+  assert.equal(plugin._timers.liveCount(), 0);
+  assert.equal(plugin.minuteTickerWasHidden, true);
+  plugin._doc.setVisible("visible");
   plugin.setClock(new Date(base.getTime() + 5000));
   assert.equal(plugin.minuteTickerHandleRestore("focus"), true);
   assert.equal(calls, 2);
   plugin.teardownMinuteTicker();
+  plugin._restoreWindow();
+});
+
+test("focus 60 s or more after the last tick runs one catch-up", () => {
+  const plugin = makeTicker();
+  plugin.setupMinuteTicker();
+  let calls = 0;
+  plugin.subscribeMinuteTick("overdue", () => {
+    calls += 1;
+  });
+  const base = new Date(2026, 4, 15, 14, 0, 0);
+  plugin.setClock(base);
+  assert.equal(plugin.minuteTickerTick(plugin.getClock(), "interval"), true);
+  plugin.setClock(new Date(base.getTime() + MINUTE_TICK_MS));
+  assert.equal(plugin.minuteTickerHandleRestore("focus"), true);
+  assert.equal(calls, 2);
+  plugin.teardownMinuteTicker();
+  plugin._restoreWindow();
+});
+
+test("focus after a local-day change on a visible document runs one catch-up", () => {
+  const plugin = makeTicker();
+  plugin.setupMinuteTicker();
+  let calls = 0;
+  plugin.subscribeMinuteTick("day-change", () => {
+    calls += 1;
+  });
+  const beforeMidnight = new Date(2026, 4, 15, 23, 59, 30);
+  plugin.setClock(beforeMidnight);
+  assert.equal(plugin.minuteTickerTick(plugin.getClock(), "interval"), true);
+  plugin.setClock(new Date(2026, 4, 16, 0, 0, 10));
+  assert.equal(plugin.minuteTickerHandleRestore("focus"), true);
+  assert.equal(calls, 2);
+  plugin.teardownMinuteTicker();
+  plugin._restoreWindow();
 });
 
 test("subscriber removal stops callbacks without stopping the ticker", () => {
@@ -268,76 +471,55 @@ test("unload clears the timer and listeners; reload starts clean", () => {
 test("hide before midnight and show after: one catch-up across the day boundary", () => {
   const plugin = makeTicker();
   plugin.setupMinuteTicker();
-  const calls = {
-    revalidateToday: [],
-    revalidateSnoozed: [],
-    freshness: [],
-    periodEnsure: [],
-  };
-  // Lifecycle-minute shape: revalidate first (covers restoration), then
-  // rollover work with the same clock, exactly like 170-plugin-lifecycle.
-  plugin.subscribeMinuteTick("lifecycle-minute", (now) => {
-    const clock = now instanceof Date ? now : new Date();
-    calls.revalidateToday.push(clock.getTime());
-    calls.revalidateSnoozed.push(clock.getTime());
-    calls.freshness.push(clock.getTime());
-    // Once-per-day gate identical to periodNotesRunOncePerDay.
-    const day = `${clock.getFullYear()}-${String(clock.getMonth() + 1).padStart(2, "0")}-${String(clock.getDate()).padStart(2, "0")}`;
-    if (plugin.periodNotesLastDay !== day) {
-      plugin.periodNotesLastDay = day;
-      calls.periodEnsure.push(clock.getTime());
-    }
-  });
-  // Day one: steady tick establishes the last-day gate.
+  const calls = wireRealLifecycle(plugin);
   const beforeMidnight = new Date(2026, 4, 15, 23, 59, 0);
   plugin.setClock(beforeMidnight);
   plugin.minuteTickerTick(plugin.getClock(), "interval");
-  assert.equal(calls.periodEnsure.length, 1);
-  // Hide: the shared timer sleeps and owns no wakeup.
-  plugin._doc.setVisible("hidden");
-  plugin.minuteTickerClearTimer();
-  assert.equal(plugin._timers.liveCount(), 0);
+  assert.equal(calls.periodEnsures.length, 1);
+  hideDocument(plugin);
+  assert.equal(plugin._timers.liveCount(), 0, "no minute timer is live while hidden");
   assert.equal(plugin.minuteTickerTick(plugin.getClock(), "interval"), false);
-  // Show after midnight with pending snooze/freshness: one restoration tick
-  // must revalidate Today and snooze, roll freshness, and request exactly one
-  // new-day ensure despite both focus and visibility events.
   const afterMidnight = new Date(2026, 4, 16, 0, 1, 0);
   plugin.setClock(afterMidnight);
-  plugin._doc.setVisible("visible");
-  const periodBefore = calls.periodEnsure.length;
-  const todayBefore = calls.revalidateToday.length;
-  assert.equal(plugin.minuteTickerHandleRestore("visibility"), true);
-  assert.equal(plugin.minuteTickerHandleRestore("focus"), false);
-  assert.equal(calls.revalidateToday.length, todayBefore + 1);
-  assert.equal(calls.revalidateSnoozed.length, todayBefore + 1);
-  assert.equal(calls.freshness.length, todayBefore + 1);
-  assert.equal(calls.periodEnsure.length, periodBefore + 1);
-  assert.equal(calls.periodEnsure[calls.periodEnsure.length - 1], afterMidnight.getTime());
-  // Every lane in the tick agrees on the same time.
-  const last = calls.revalidateToday.length - 1;
-  assert.equal(calls.revalidateSnoozed[last], afterMidnight.getTime());
-  assert.equal(calls.freshness[last], afterMidnight.getTime());
+  const periodBefore = calls.periodEnsures.length;
+  const todayBefore = calls.todayRebuilds.length;
+  const snoozeBefore = calls.snoozeRevalidates.length;
+  const freshnessBefore = calls.freshnessClocks.length;
+  const planBefore = calls.planRenders.length;
+  showDocument(plugin);
+  focusWindow(plugin);
+  assert.equal(calls.todayRebuilds.length, todayBefore + 1);
+  assert.equal(calls.todayRebuilds[calls.todayRebuilds.length - 1], dailyPathFor(afterMidnight));
+  assert.equal(calls.snoozeRevalidates.length, snoozeBefore + 1);
+  assert.equal(calls.snoozeRevalidates[calls.snoozeRevalidates.length - 1], afterMidnight.getTime());
+  assert.equal(calls.freshnessClocks.length, freshnessBefore + 1);
+  assert.equal(calls.freshnessClocks[calls.freshnessClocks.length - 1], afterMidnight.getTime());
+  assert.equal(calls.planRenders.slice(planBefore).includes("bypass"), true);
+  assert.equal(calls.periodEnsures.length, periodBefore + 1);
+  assert.equal(calls.periodEnsures[calls.periodEnsures.length - 1], "midnight");
   plugin.teardownMinuteTicker();
+  plugin._restoreWindow();
 });
 
 test("hidden within the same day still revalidates snooze on show", () => {
   const plugin = makeTicker();
   plugin.setupMinuteTicker();
-  let snoozeRevalidated = 0;
-  plugin.subscribeMinuteTick("snooze-watch", () => {
-    snoozeRevalidated += 1;
-  });
+  const calls = wireRealLifecycle(plugin);
   const morning = new Date(2026, 4, 15, 10, 0, 0);
   plugin.setClock(morning);
   plugin.minuteTickerTick(plugin.getClock(), "interval");
-  assert.equal(snoozeRevalidated, 1);
-  plugin._doc.setVisible("hidden");
-  plugin.minuteTickerClearTimer();
+  const snoozeBeforeHide = calls.snoozeRevalidates.length;
+  hideDocument(plugin);
+  assert.equal(plugin._timers.liveCount(), 0);
   plugin.setClock(new Date(2026, 4, 15, 10, 5, 0));
   assert.equal(plugin.minuteTickerTick(plugin.getClock(), "interval"), false);
-  assert.equal(snoozeRevalidated, 1);
-  plugin._doc.setVisible("visible");
-  assert.equal(plugin.minuteTickerHandleRestore("visibility"), true);
-  assert.equal(snoozeRevalidated, 2);
+  assert.equal(calls.snoozeRevalidates.length, snoozeBeforeHide);
+  showDocument(plugin);
+  assert.equal(calls.snoozeRevalidates.length, snoozeBeforeHide + 1);
+  assert.equal(
+    calls.snoozeRevalidates[calls.snoozeRevalidates.length - 1],
+    plugin.getClock().getTime(),
+  );
   plugin.teardownMinuteTicker();
+  plugin._restoreWindow();
 });

@@ -646,12 +646,10 @@ class BobLedgerToolsHeadingReviewMixin {
   // site. No behavior change for existing widgets.
   scheduleLiveWidgetRefresh(options = {}) {
     try {
-      this.scheduleReadyRefresh(options);
-    } catch (error) {
-      // One missed schedule never breaks the fan-out.
-    }
-    try {
-      this.scheduleDashboardLaneRefresh(options);
+      // Plan-block rerender also schedules the ready and dashboard-lane
+      // lanes, so freshness review and midnight rollover keep plan
+      // blocks in the same fan-out as the badges.
+      this.schedulePlanBlockRerender(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }

@@ -597,73 +597,7 @@ class BobLedgerToolsPlugin extends Plugin {
         // key set remains empty. One shared time per tick keeps every lane
         // in agreement across a minute/day boundary.
         this.subscribeMinuteTick("lifecycle-minute", (now) => {
-          const clock = now instanceof Date ? now : new Date();
-          try {
-            this.revalidateTodayCache(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
-          try {
-            this.revalidateSnoozedCache(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
-          const rolled = this.refreshTodayCacheForRollover(clock);
-          const snoozedRolled = this.refreshSnoozedCacheForRollover(clock);
-          if (!snoozedRolled && this.snoozedCacheNeedsMinuteRefresh(clock)) {
-            this.scheduleSnoozedRefresh(clock);
-          }
-          this.refreshFreshnessForRollover(clock);
-          const capsChanged = this.checkReadyCapsAndDay(clock);
-          if (!rolled && !capsChanged) {
-            try {
-              this.refreshReadyBadges(clock);
-            } catch (error) {
-              // Best-effort refresh only.
-            }
-            try {
-              this.refreshDashboardLaneBadges(clock);
-            } catch (error) {
-              // Best-effort refresh only.
-            }
-          }
-          // Calendar-derived labels and escalation refresh each day
-          // even when every due task remains due.
-          try {
-            this.refreshReviewChips(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
-          // Date-mark calendar labels roll over at local midnight.
-          try {
-            this.refreshDateMarksForRollover(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
-          // In Progress marks follow the daily note at local
-          // midnight.
-          try {
-            this.refreshProgressMarksForRollover(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
-          // Unblocked hand-off glyphs follow the daily note at local
-          // midnight.
-          try {
-            this.refreshUnblockedGlyphForRollover(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
-          try {
-            this.refreshDashboardCollectionChips(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
-          try {
-            this.refreshRecordSheetForRollover?.(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
+          this.lifecycleMinuteTick(now);
         });
       }
     } catch (error) {
@@ -772,6 +706,76 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupRefNoteCard?.();
     this.setupReadingBoardBlock();
     this.taskSettleWrapRegisteredCommands();
+  }
+
+  lifecycleMinuteTick(now) {
+    const clock = now instanceof Date ? now : new Date();
+    try {
+      this.revalidateTodayCache(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
+    try {
+      this.revalidateSnoozedCache(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
+    const rolled = this.refreshTodayCacheForRollover(clock);
+    const snoozedRolled = this.refreshSnoozedCacheForRollover(clock);
+    if (!snoozedRolled && this.snoozedCacheNeedsMinuteRefresh(clock)) {
+      this.scheduleSnoozedRefresh(clock);
+    }
+    this.refreshFreshnessForRollover(clock);
+    const capsChanged = this.checkReadyCapsAndDay(clock);
+    if (!rolled && !capsChanged) {
+      try {
+        this.refreshReadyBadges(clock);
+      } catch (error) {
+        // Best-effort refresh only.
+      }
+      try {
+        this.refreshDashboardLaneBadges(clock);
+      } catch (error) {
+        // Best-effort refresh only.
+      }
+    }
+    // Calendar-derived labels and escalation refresh each day
+    // even when every due task remains due.
+    try {
+      this.refreshReviewChips(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
+    // Date-mark calendar labels roll over at local midnight.
+    try {
+      this.refreshDateMarksForRollover(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
+    // In Progress marks follow the daily note at local
+    // midnight.
+    try {
+      this.refreshProgressMarksForRollover(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
+    // Unblocked hand-off glyphs follow the daily note at local
+    // midnight.
+    try {
+      this.refreshUnblockedGlyphForRollover(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
+    try {
+      this.refreshDashboardCollectionChips(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
+    try {
+      this.refreshRecordSheetForRollover?.(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
   }
 
   onunload() {

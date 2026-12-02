@@ -251,3 +251,142 @@ test("integrated refresh schedulers intercept timers that were already pending",
     global.window = previousWindow;
   }
 });
+
+function makePlanPaintPlugin(timers) {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  plugin.burstRefreshCoordinator = createBurstRefreshCoordinator({
+    now: () => timers.time,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+  });
+  plugin.burstRefreshWasTornDown = false;
+  let paints = 0;
+  plugin.paintPlanBlock = () => {
+    paints += 1;
+  };
+  plugin.planBlockViews = new Set([{ el: {}, sourcePath: "notes/plan.md" }]);
+  const bump = () => {};
+  plugin.refreshReadyBadges = bump;
+  plugin.refreshDashboardLaneBadges = bump;
+  plugin.refreshDashboardCollectionChips = bump;
+  plugin.refreshReadyNotesBlocks = bump;
+  plugin.refreshCrowdedChips = bump;
+  plugin.updateFreshnessStatusBar = bump;
+  plugin.refreshReviewChips = bump;
+  plugin.rebuildFreshnessMarkSnapshot = bump;
+  plugin.refreshFreshnessMarkEditors = bump;
+  plugin.refreshNoteReadyReadingChips = bump;
+  plugin.refreshNoteReadyHeadingEditors = bump;
+  plugin.refreshDependencyChipEditors = bump;
+  plugin.refreshProgressMarkEditors = bump;
+  plugin.refreshUnblockedGlyphEditors = bump;
+  plugin.refreshFreesMarkEditors = bump;
+  plugin.refreshOffClockLinkChips = bump;
+  plugin.refreshKeepMovingMarkEditors = bump;
+  plugin.refreshTodayMarkEditors = bump;
+  plugin.refreshTaskLinkMarkEditors = bump;
+  plugin.refreshEventLinkTimes = bump;
+  plugin.refreshBlockMarkEditors = bump;
+  plugin.planBlockRerenderTimer = null;
+  plugin.readyRefreshTimer = null;
+  plugin.dashboardLaneRefreshTimer = null;
+  plugin.dashboardCollectionsRefreshTimer = null;
+  plugin.reviewRefreshTimer = null;
+  plugin.freshnessMarksTimer = null;
+  plugin.noteReadyHeadingsRefreshTimer = null;
+  plugin.dependencyChipsTimer = null;
+  plugin.readyNotesRefreshTimer = null;
+  plugin.crowdedRefreshTimer = null;
+  plugin.freshnessStatusTimer = null;
+  plugin.progressMarksTimer = null;
+  plugin.unblockedGlyphTimer = null;
+  plugin.freesMarksTimer = null;
+  plugin.offClockLinkChipsTimer = null;
+  plugin.keepMovingMarksTimer = null;
+  plugin.todayMarksTimer = null;
+  plugin.taskLinkMarksTimer = null;
+  plugin.eventLinkTimesTimer = null;
+  plugin.blockMarksTimer = null;
+  return {
+    plugin,
+    paints: () => paints,
+  };
+}
+
+test("live-widget fan-out paints each plan block once outside a burst", () => {
+  const timers = new FakeTimers();
+  const previousWindow = global.window;
+  global.window = { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout };
+  try {
+    const { plugin, paints } = makePlanPaintPlugin(timers);
+    plugin.scheduleLiveWidgetRefresh();
+    assert.equal(paints(), 0, "the 150 ms timer has not drained yet");
+    timers.advance(149);
+    assert.equal(paints(), 0);
+    timers.advance(1);
+    assert.equal(paints(), 1, "one registered plan block paints once");
+  } finally {
+    global.window = previousWindow;
+  }
+});
+
+test("live-widget fan-out waits for quiet release during a burst, then paints once", () => {
+  const timers = new FakeTimers();
+  const previousWindow = global.window;
+  global.window = { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout };
+  try {
+    const { plugin, paints } = makePlanPaintPlugin(timers);
+    plugin.burstRefreshCoordinator.observe("notes/first.md");
+    timers.advance(20);
+    plugin.burstRefreshCoordinator.observe("notes/second.md");
+    plugin.scheduleLiveWidgetRefresh();
+    assert.equal(paints(), 0, "plan blocks wait while the burst is active");
+    timers.advance(149);
+    assert.equal(paints(), 0);
+    timers.advance(1);
+    assert.equal(paints(), 1, "quiet release paints each registered plan block once");
+  } finally {
+    global.window = previousWindow;
+  }
+});
+
+test("live-widget bypass during a burst paints immediately and not again on release", () => {
+  const timers = new FakeTimers();
+  const previousWindow = global.window;
+  global.window = { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout };
+  try {
+    const { plugin, paints } = makePlanPaintPlugin(timers);
+    plugin.burstRefreshCoordinator.observe("notes/first.md");
+    timers.advance(20);
+    plugin.burstRefreshCoordinator.observe("notes/second.md");
+    plugin.scheduleLiveWidgetRefresh({ bypass: true });
+    assert.equal(paints(), 1, "bypass paints once immediately");
+    timers.advance(150);
+    assert.equal(paints(), 1, "quiet release does not paint again");
+  } finally {
+    global.window = previousWindow;
+  }
+});
+
+test("freshness rollover with a new date repaints plan blocks", () => {
+  const timers = new FakeTimers();
+  const previousWindow = global.window;
+  global.window = { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout };
+  try {
+    const { plugin, paints } = makePlanPaintPlugin(timers);
+    plugin.freshnessMemo = { dateText: "2026-05-15" };
+    plugin.freshnessEnsureMemo = (now) => {
+      plugin.freshnessMemo = { dateText: plugin.freshnessTodayText(now) };
+      return plugin.freshnessMemo;
+    };
+    const next = new Date(2026, 4, 16, 0, 1, 0);
+    assert.equal(plugin.refreshFreshnessForRollover(next), true);
+    assert.equal(paints(), 1, "rollover bypasses the debounce and paints immediately");
+    timers.advance(150);
+    assert.equal(paints(), 1, "no second paint after the debounce window");
+    assert.equal(plugin.refreshFreshnessForRollover(next), false, "same date does not roll again");
+    assert.equal(paints(), 1);
+  } finally {
+    global.window = previousWindow;
+  }
+});

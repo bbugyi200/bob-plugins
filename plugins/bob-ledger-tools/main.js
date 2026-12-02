@@ -43914,12 +43914,13 @@ class BobLedgerToolsMinuteTickerMixin {
         return false;
       }
       if (
-        isRestore &&
         Number.isFinite(this.minuteTickerLastTickMs) &&
         this.minuteTickerLastTickMs > 0 &&
         Math.abs(ms - this.minuteTickerLastTickMs) < dedup
       ) {
-        return false;
+        // Visibility-plus-focus is one catch-up. An interval firing at
+        // the same instant as a restoration is the same tick.
+        if (isRestore || reason === "interval") return false;
       }
       this.minuteTickerLastTickMs = ms;
       this.minuteTickerWasHidden = false;
@@ -43964,6 +43965,42 @@ class BobLedgerToolsMinuteTickerMixin {
     }
   }
 
+  minuteTickerRestoreNeedsCatchUp(now) {
+    try {
+      if (this.minuteTickerWasHidden === true) return true;
+    } catch (error) {
+      // Fall through to the last-tick checks.
+    }
+    const last = this.minuteTickerLastTickMs;
+    if (!Number.isFinite(last) || last <= 0) return true;
+    let ms = NaN;
+    try {
+      ms = now instanceof Date ? now.getTime() : NaN;
+    } catch (error) {
+      return true;
+    }
+    if (!Number.isFinite(ms)) return true;
+    if (ms - last >= MINUTE_TICK_MS) return true;
+    try {
+      const lastDate = new Date(last);
+      let currentDay;
+      let lastDay;
+      if (typeof this.todayLocalDate === "function") {
+        currentDay = this.todayLocalDate(now);
+        lastDay = this.todayLocalDate(lastDate);
+      } else {
+        const key = (date) =>
+          `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+        currentDay = key(now);
+        lastDay = key(lastDate);
+      }
+      if (currentDay !== lastDay) return true;
+    } catch (error) {
+      return true;
+    }
+    return false;
+  }
+
   minuteTickerHandleRestore(source = "restore") {
     try {
       if (this.minuteTickerIsHidden()) {
@@ -43972,7 +44009,16 @@ class BobLedgerToolsMinuteTickerMixin {
         return false;
       }
       const reason = source === "visibility" || source === "focus" ? source : "restore";
-      const ran = this.minuteTickerTick(this.minuteTickerClockNow(), reason);
+      const now = this.minuteTickerClockNow();
+      if (!this.minuteTickerRestoreNeedsCatchUp(now)) {
+        this.minuteTickerEnsureTimer();
+        return false;
+      }
+      const ran = this.minuteTickerTick(now, reason);
+      if (ran) {
+        // Restart so the next interval lands one minute after this catch-up.
+        this.minuteTickerClearTimer();
+      }
       this.minuteTickerEnsureTimer();
       return ran;
     } catch (error) {
@@ -44806,73 +44852,7 @@ class BobLedgerToolsPlugin extends Plugin {
         // key set remains empty. One shared time per tick keeps every lane
         // in agreement across a minute/day boundary.
         this.subscribeMinuteTick("lifecycle-minute", (now) => {
-          const clock = now instanceof Date ? now : new Date();
-          try {
-            this.revalidateTodayCache(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
-          try {
-            this.revalidateSnoozedCache(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
-          const rolled = this.refreshTodayCacheForRollover(clock);
-          const snoozedRolled = this.refreshSnoozedCacheForRollover(clock);
-          if (!snoozedRolled && this.snoozedCacheNeedsMinuteRefresh(clock)) {
-            this.scheduleSnoozedRefresh(clock);
-          }
-          this.refreshFreshnessForRollover(clock);
-          const capsChanged = this.checkReadyCapsAndDay(clock);
-          if (!rolled && !capsChanged) {
-            try {
-              this.refreshReadyBadges(clock);
-            } catch (error) {
-              // Best-effort refresh only.
-            }
-            try {
-              this.refreshDashboardLaneBadges(clock);
-            } catch (error) {
-              // Best-effort refresh only.
-            }
-          }
-          // Calendar-derived labels and escalation refresh each day
-          // even when every due task remains due.
-          try {
-            this.refreshReviewChips(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
-          // Date-mark calendar labels roll over at local midnight.
-          try {
-            this.refreshDateMarksForRollover(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
-          // In Progress marks follow the daily note at local
-          // midnight.
-          try {
-            this.refreshProgressMarksForRollover(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
-          // Unblocked hand-off glyphs follow the daily note at local
-          // midnight.
-          try {
-            this.refreshUnblockedGlyphForRollover(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
-          try {
-            this.refreshDashboardCollectionChips(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
-          try {
-            this.refreshRecordSheetForRollover?.(clock);
-          } catch (error) {
-            // Best-effort refresh only.
-          }
+          this.lifecycleMinuteTick(now);
         });
       }
     } catch (error) {
@@ -44981,6 +44961,76 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupRefNoteCard?.();
     this.setupReadingBoardBlock();
     this.taskSettleWrapRegisteredCommands();
+  }
+
+  lifecycleMinuteTick(now) {
+    const clock = now instanceof Date ? now : new Date();
+    try {
+      this.revalidateTodayCache(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
+    try {
+      this.revalidateSnoozedCache(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
+    const rolled = this.refreshTodayCacheForRollover(clock);
+    const snoozedRolled = this.refreshSnoozedCacheForRollover(clock);
+    if (!snoozedRolled && this.snoozedCacheNeedsMinuteRefresh(clock)) {
+      this.scheduleSnoozedRefresh(clock);
+    }
+    this.refreshFreshnessForRollover(clock);
+    const capsChanged = this.checkReadyCapsAndDay(clock);
+    if (!rolled && !capsChanged) {
+      try {
+        this.refreshReadyBadges(clock);
+      } catch (error) {
+        // Best-effort refresh only.
+      }
+      try {
+        this.refreshDashboardLaneBadges(clock);
+      } catch (error) {
+        // Best-effort refresh only.
+      }
+    }
+    // Calendar-derived labels and escalation refresh each day
+    // even when every due task remains due.
+    try {
+      this.refreshReviewChips(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
+    // Date-mark calendar labels roll over at local midnight.
+    try {
+      this.refreshDateMarksForRollover(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
+    // In Progress marks follow the daily note at local
+    // midnight.
+    try {
+      this.refreshProgressMarksForRollover(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
+    // Unblocked hand-off glyphs follow the daily note at local
+    // midnight.
+    try {
+      this.refreshUnblockedGlyphForRollover(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
+    try {
+      this.refreshDashboardCollectionChips(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
+    try {
+      this.refreshRecordSheetForRollover?.(clock);
+    } catch (error) {
+      // Best-effort refresh only.
+    }
   }
 
   onunload() {
@@ -51249,12 +51299,10 @@ class BobLedgerToolsHeadingReviewMixin {
   // site. No behavior change for existing widgets.
   scheduleLiveWidgetRefresh(options = {}) {
     try {
-      this.scheduleReadyRefresh(options);
-    } catch (error) {
-      // One missed schedule never breaks the fan-out.
-    }
-    try {
-      this.scheduleDashboardLaneRefresh(options);
+      // Plan-block rerender also schedules the ready and dashboard-lane
+      // lanes, so freshness review and midnight rollover keep plan
+      // blocks in the same fan-out as the badges.
+      this.schedulePlanBlockRerender(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }

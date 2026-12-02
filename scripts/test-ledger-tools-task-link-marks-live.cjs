@@ -947,7 +947,7 @@ test("every trigger schedules one coalesced refresh that rebuilds all editors", 
   assert.equal(env.plugin.taskLinkMarksTimer, null);
   // The live-widget fan-out is a trigger too, and re-arms after a run.
   for (const name of [
-    "scheduleReadyRefresh", "scheduleDashboardLaneRefresh", "scheduleFreshnessStatusBar", "scheduleFreshnessMarksRefresh",
+    "schedulePlanBlockRerender", "scheduleReadyRefresh", "scheduleDashboardLaneRefresh", "scheduleFreshnessStatusBar", "scheduleFreshnessMarksRefresh",
     "scheduleReviewChipsRefresh", "scheduleCrowdedRefresh", "scheduleReadyNotesRefresh", "scheduleNoteReadyHeadingsRefresh",
     "scheduleDependencyChipsRefresh", "scheduleProgressMarksRefresh", "scheduleUnblockedGlyphRefresh", "scheduleTodayMarksRefresh",
   ]) {

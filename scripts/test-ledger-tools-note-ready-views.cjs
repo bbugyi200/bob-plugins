@@ -782,8 +782,7 @@ test("one live-refresh fan-out reaches every family", () => {
   const plugin = Object.create(LedgerToolsPlugin.prototype);
   const reached = [];
   for (const name of [
-    "scheduleReadyRefresh",
-    "scheduleDashboardLaneRefresh",
+    "schedulePlanBlockRerender",
     "scheduleFreshnessStatusBar",
     "scheduleFreshnessMarksRefresh",
     "scheduleReviewChipsRefresh",
@@ -797,8 +796,7 @@ test("one live-refresh fan-out reaches every family", () => {
   }
   plugin.scheduleLiveWidgetRefresh();
   assert.deepEqual(reached, [
-    "scheduleReadyRefresh",
-    "scheduleDashboardLaneRefresh",
+    "schedulePlanBlockRerender",
     "scheduleFreshnessStatusBar",
     "scheduleFreshnessMarksRefresh",
     "scheduleReviewChipsRefresh",
