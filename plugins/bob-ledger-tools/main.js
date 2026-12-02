@@ -33510,12 +33510,15 @@ class BobLedgerToolsBlockMarksRuntimeMixin {
     };
   }
 
-  scheduleBlockMarksRefresh() {
+  scheduleBlockMarksRefresh(options = {}) {
     try {
+      const refresh = () => this.runBlockMarksRefresh(true);
+      const deferred = this.burstRefreshScheduleLane("block-marks", "blockMarksTimer", refresh, options);
+      if (deferred) return;
       if (this.blockMarksTimer !== null && this.blockMarksTimer !== undefined) return;
       this.blockMarksTimer = this.blockMarkTimerHost().set(() => {
         this.blockMarksTimer = null;
-        this.runBlockMarksRefresh(true);
+        this.burstRefreshRunLane("block-marks", refresh);
       }, 120);
     } catch (error) {
       this.blockMarksTimer = null;
@@ -43977,9 +43980,218 @@ class BobLedgerToolsMinuteTickerMixin {
     }
   }
 }
+// ---- src/169-plugin-burst-refresh.js ----
+// Lifecycle-owned gate for expensive refresh lanes during closely spaced
+// Markdown writes. File-specific invalidation stays in the event handlers;
+// only the derived work is coalesced here.
+function createBurstRefreshCoordinator(options = {}) {
+  const now = typeof options.now === "function" ? options.now : () => Date.now();
+  const schedule = typeof options.setTimeout === "function" ? options.setTimeout : (fn, ms) => setTimeout(fn, ms);
+  const clear = typeof options.clearTimeout === "function" ? options.clearTimeout : (id) => clearTimeout(id);
+  const windowMs = Number.isFinite(Number(options.windowMs)) && Number(options.windowMs) >= 0 ? Number(options.windowMs) : 100;
+  const quietMs = Number.isFinite(Number(options.quietMs)) && Number(options.quietMs) >= 0 ? Number(options.quietMs) : 150;
+  const maxDeferralMs = Number.isFinite(Number(options.maxDeferralMs)) && Number(options.maxDeferralMs) > 0 ? Number(options.maxDeferralMs) : 2000;
+  const queued = new Map();
+  let candidatePaths = new Set();
+  let candidateStartedAt = null;
+  let active = false;
+  let disposed = false;
+  let quietTimer = null;
+  let maxTimer = null;
+
+  function safeCall(work) {
+    try {
+      const result = work();
+      if (result && typeof result.then === "function") result.catch(() => {});
+      return result;
+    } catch (_error) {
+      return undefined;
+    }
+  }
+
+  function clearTimer(timer) {
+    if (timer === null || timer === undefined) return;
+    try { clear(timer); } catch (_error) {}
+  }
+
+  function flushQueued() {
+    const pending = Array.from(queued.values());
+    queued.clear();
+    for (const work of pending) safeCall(work);
+  }
+
+  function scheduleQuietRelease() {
+    clearTimer(quietTimer);
+    quietTimer = schedule(() => {
+      quietTimer = null;
+      if (!active || disposed) return;
+      active = false;
+      clearTimer(maxTimer);
+      maxTimer = null;
+      candidatePaths = new Set();
+      candidateStartedAt = null;
+      if (typeof options.onModeChange === "function") safeCall(() => options.onModeChange(false));
+      flushQueued();
+    }, quietMs);
+  }
+
+  function scheduleMaximumFlush() {
+    clearTimer(maxTimer);
+    maxTimer = schedule(() => {
+      maxTimer = null;
+      if (!active || disposed) return;
+      flushQueued();
+      // A continuous stream gets another bounded interval in which to make
+      // progress; the quiet timer still releases the burst as usual.
+      scheduleMaximumFlush();
+    }, maxDeferralMs);
+  }
+
+  return {
+    observe(path) {
+      if (disposed || typeof path !== "string" || !path) return false;
+      const timestamp = Number(now());
+      if (!Number.isFinite(timestamp)) return false;
+      if (!active) {
+        if (candidateStartedAt === null || timestamp < candidateStartedAt || timestamp - candidateStartedAt > windowMs) {
+          candidateStartedAt = timestamp;
+          candidatePaths = new Set();
+        }
+        candidatePaths.add(path);
+        if (candidatePaths.size >= 2) {
+          active = true;
+          if (typeof options.onModeChange === "function") safeCall(() => options.onModeChange(true));
+          scheduleMaximumFlush();
+        } else {
+          return false;
+        }
+      }
+      // Same-path vault and metadata notifications do not increase the
+      // distinct-path count, but they do mean the vault is still changing.
+      scheduleQuietRelease();
+      return active;
+    },
+    run(key, work, runOptions = {}) {
+      if (disposed || typeof work !== "function") return false;
+      const lane = String(key || "");
+      if (!lane) return false;
+      if (runOptions.bypass === true) {
+        queued.delete(lane);
+        safeCall(work);
+        return true;
+      }
+      if (active) {
+        queued.set(lane, work);
+        return false;
+      }
+      safeCall(work);
+      return true;
+    },
+    cancel(key) {
+      return queued.delete(String(key || ""));
+    },
+    hasQueued(key) {
+      return queued.has(String(key || ""));
+    },
+    isActive() {
+      return active;
+    },
+    pendingLanes() {
+      return Array.from(queued.keys());
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      active = false;
+      clearTimer(quietTimer);
+      clearTimer(maxTimer);
+      quietTimer = null;
+      maxTimer = null;
+      candidatePaths.clear();
+      candidateStartedAt = null;
+      queued.clear();
+      if (typeof options.onModeChange === "function") safeCall(() => options.onModeChange(false));
+    },
+  };
+}
+
+class BobLedgerToolsBurstRefreshMixin {
+  setupBurstRefreshCoordinator(options = {}) {
+    this.teardownBurstRefreshCoordinator();
+    this.burstRefreshWasTornDown = false;
+    const coordinator = createBurstRefreshCoordinator(options);
+    this.burstRefreshCoordinator = coordinator;
+    const observePath = (path) => {
+      try {
+        if (typeof path !== "string" || !/\.md$/i.test(path)) return;
+        const normalized = path.replace(/\\/g, "/").replace(/^\.\//, "");
+        coordinator.observe(normalized);
+      } catch (_error) {}
+    };
+    const observeRename = (file, oldPath) => {
+      observePath(typeof oldPath === "string" ? oldPath : "");
+      observePath(file && typeof file.path === "string" ? file.path : "");
+    };
+    const vault = this.app && this.app.vault;
+    if (vault && typeof vault.on === "function") {
+      for (const event of ["create", "modify", "delete"]) {
+        try { this.registerEvent(vault.on(event, (file) => observePath(file && file.path))); } catch (_error) {}
+      }
+      try { this.registerEvent(vault.on("rename", observeRename)); } catch (_error) {}
+    }
+    const metadata = this.app && this.app.metadataCache;
+    if (metadata && typeof metadata.on === "function") {
+      for (const event of ["changed", "deleted"]) {
+        try { this.registerEvent(metadata.on(event, (file) => observePath(file && file.path))); } catch (_error) {}
+      }
+    }
+    return coordinator;
+  }
+
+  teardownBurstRefreshCoordinator() {
+    const coordinator = this.burstRefreshCoordinator;
+    this.burstRefreshCoordinator = null;
+    this.burstRefreshWasTornDown = true;
+    try { if (coordinator && typeof coordinator.dispose === "function") coordinator.dispose(); } catch (_error) {}
+  }
+
+  burstRefreshRunLane(key, work, options = {}) {
+    const coordinator = this.burstRefreshCoordinator;
+    if (!coordinator) {
+      if (this.burstRefreshWasTornDown) return false;
+      try { work(); } catch (_error) {}
+      return true;
+    }
+    return coordinator.run(key, work, options);
+  }
+
+  burstRefreshScheduleLane(key, timerProperty, work, options = {}) {
+    const coordinator = this.burstRefreshCoordinator;
+    if (!coordinator || (!coordinator.isActive() && options.bypass !== true && !coordinator.hasQueued(key))) return false;
+    const timer = this[timerProperty];
+    if (timer !== null && timer !== undefined) {
+      try {
+        const cancel = typeof window !== "undefined" && typeof window.clearTimeout === "function" ? window.clearTimeout : clearTimeout;
+        cancel(timer);
+      } catch (_error) {}
+      this[timerProperty] = null;
+    }
+    if (options.bypass === true) {
+      coordinator.run(key, work, { bypass: true });
+      return true;
+    }
+    coordinator.run(key, work);
+    return true;
+  }
+
+  burstRefreshIsActive() {
+    try { return Boolean(this.burstRefreshCoordinator && this.burstRefreshCoordinator.isActive()); } catch (_error) { return false; }
+  }
+}
 // ---- src/170-plugin-lifecycle.js ----
 class BobLedgerToolsPlugin extends Plugin {
   onload() {
+    this.burstRefreshWasTornDown = false;
     this.taskSettleInstallPendingLifecycle();
     this.initializeRelationIndex();
     this.vimMappingsRegistered = false;
@@ -44688,6 +44900,9 @@ class BobLedgerToolsPlugin extends Plugin {
     }
 
     this.app.workspace.onLayoutReady(() => {
+      if (this.burstRefreshWasTornDown) return;
+      this.burstRefreshWasTornDown = false;
+      this.setupBurstRefreshCoordinator();
       this.noteReadyEligibilityDirty = true;
       this.refreshDailyScrollCaptureTarget();
       this.captureActiveDailyLocation();
@@ -44760,6 +44975,8 @@ class BobLedgerToolsPlugin extends Plugin {
 // ---- src/170-plugin-lifecycle-teardown.js ----
 // Keep the lifecycle entrypoint focused; preserve the existing teardown order.
 BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
+    this.burstRefreshWasTornDown = true;
+    this.teardownBurstRefreshCoordinator();
     try {
       if (typeof this.unsubscribeMinuteTick === "function") {
         this.unsubscribeMinuteTick("lifecycle-minute");
@@ -45820,20 +46037,32 @@ class BobLedgerToolsRelationIndexMixin {
     if (this.relationIndexTurnFlushScheduled) return;
     this.relationIndexTurnFlushScheduled = true;
     const run = () => {
-      this.relationIndexTurnFlushScheduled = false;
-      if (this.relationIndexTornDown) {
-        this.relationIndexPublishPending = false;
+      if (!this.relationIndexTurnFlushScheduled) return;
+      this.burstRefreshRunLane("relation-index-publish", () => {
+        if (!this.relationIndexTurnFlushScheduled) return;
+        this.relationIndexTurnFlushScheduled = false;
+        if (this.relationIndexTornDown) {
+          this.relationIndexPublishPending = false;
+          this.relationIndexTaskMemoCache = null;
+          return;
+        }
+        this.relationIndexFlushPendingNow();
         this.relationIndexTaskMemoCache = null;
-        return;
-      }
-      this.flushRelationIndexPublish();
-      this.relationIndexTaskMemoCache = null;
+      });
     };
     if (typeof queueMicrotask === "function") queueMicrotask(run);
     else Promise.resolve().then(run);
   }
 
   flushRelationIndexPublish() {
+    this.relationIndexTurnFlushScheduled = false;
+    try {
+      if (this.burstRefreshCoordinator) this.burstRefreshCoordinator.cancel("relation-index-publish");
+    } catch (_error) {}
+    return this.burstRefreshRunLane("relation-index-publish", () => this.relationIndexFlushPendingNow(), { bypass: true });
+  }
+
+  relationIndexFlushPendingNow() {
     if (this.relationIndexTornDown || !this.relationIndexPublishPending) return false;
     this.relationIndexPublishPending = false;
     this.publishRelationIndex(this.relationIndexReadyFlag);
@@ -47876,24 +48105,22 @@ class BobLedgerToolsPlanAndReadyMixin {
     return refreshed;
   }
 
-  scheduleDashboardLaneRefresh() {
-    if (
-      this.dashboardLaneRefreshTimer !== null &&
-      this.dashboardLaneRefreshTimer !== undefined
-    ) {
-      return;
-    }
+  scheduleDashboardLaneRefresh(options = {}) {
+    const refresh = () => this.refreshDashboardLaneBadges(new Date());
+    const deferred = this.burstRefreshScheduleLane(
+      "dashboard-lane-refresh",
+      "dashboardLaneRefreshTimer",
+      refresh,
+      options,
+    );
+    if (deferred || (this.dashboardLaneRefreshTimer !== null && this.dashboardLaneRefreshTimer !== undefined)) return;
     const schedule =
       typeof window !== "undefined" && typeof window.setTimeout === "function"
         ? window.setTimeout
         : setTimeout;
     this.dashboardLaneRefreshTimer = schedule(() => {
       this.dashboardLaneRefreshTimer = null;
-      try {
-        this.refreshDashboardLaneBadges(new Date());
-      } catch (error) {
-        // Best-effort refresh only.
-      }
+      this.burstRefreshRunLane("dashboard-lane-refresh", refresh);
     }, 150);
   }
 
@@ -48121,13 +48348,15 @@ class BobLedgerToolsPlanAndReadyMixin {
     return refreshed;
   }
 
-  scheduleReadyRefresh() {
-    if (
-      this.readyRefreshTimer !== null &&
-      this.readyRefreshTimer !== undefined
-    ) {
-      return;
-    }
+  scheduleReadyRefresh(options = {}) {
+    const refresh = () => this.refreshReadyBadges(new Date());
+    const deferred = this.burstRefreshScheduleLane(
+      "ready-badge-refresh",
+      "readyRefreshTimer",
+      refresh,
+      options,
+    );
+    if (deferred || (this.readyRefreshTimer !== null && this.readyRefreshTimer !== undefined)) return;
     const schedule =
       typeof window !== "undefined" &&
       typeof window.setTimeout === "function"
@@ -48135,21 +48364,7 @@ class BobLedgerToolsPlanAndReadyMixin {
         : setTimeout;
     this.readyRefreshTimer = schedule(() => {
       this.readyRefreshTimer = null;
-      try {
-        this.refreshReadyBadges(new Date());
-      } catch (error) {
-        // Best-effort refresh only.
-      }
-      try {
-        this.refreshDashboardLaneBadges(new Date());
-      } catch (error) {
-        // Best-effort refresh only.
-      }
-      try {
-        this.rerenderPlanBlocks();
-      } catch (error) {
-        // Best-effort refresh only.
-      }
+      this.burstRefreshRunLane("ready-badge-refresh", refresh);
     }, 150);
   }
 
@@ -49587,24 +49802,22 @@ class BobLedgerToolsDashboardMixin {
     return refreshed;
   }
 
-  scheduleDashboardCollectionsRefresh() {
-    if (
-      this.dashboardCollectionsRefreshTimer !== null &&
-      this.dashboardCollectionsRefreshTimer !== undefined
-    ) {
-      return;
-    }
+  scheduleDashboardCollectionsRefresh(options = {}) {
+    const refresh = () => this.refreshDashboardCollectionChips(new Date());
+    const deferred = this.burstRefreshScheduleLane(
+      "dashboard-collections-refresh",
+      "dashboardCollectionsRefreshTimer",
+      refresh,
+      options,
+    );
+    if (deferred || (this.dashboardCollectionsRefreshTimer !== null && this.dashboardCollectionsRefreshTimer !== undefined)) return;
     const schedule =
       typeof window !== "undefined" && typeof window.setTimeout === "function"
         ? window.setTimeout
         : setTimeout;
     this.dashboardCollectionsRefreshTimer = schedule(() => {
       this.dashboardCollectionsRefreshTimer = null;
-      try {
-        this.refreshDashboardCollectionChips(new Date());
-      } catch (error) {
-        // Best-effort refresh only.
-      }
+      this.burstRefreshRunLane("dashboard-collections-refresh", refresh);
     }, 150);
   }
 
@@ -50052,13 +50265,10 @@ class BobLedgerToolsReadyNotesMixin {
     return refreshed;
   }
 
-  scheduleReadyNotesRefresh() {
-    if (
-      this.readyNotesRefreshTimer !== null &&
-      this.readyNotesRefreshTimer !== undefined
-    ) {
-      return;
-    }
+  scheduleReadyNotesRefresh(options = {}) {
+    const refresh = () => this.refreshReadyNotesBlocks();
+    const deferred = this.burstRefreshScheduleLane("ready-notes", "readyNotesRefreshTimer", refresh, options);
+    if (deferred || (this.readyNotesRefreshTimer !== null && this.readyNotesRefreshTimer !== undefined)) return;
     const schedule =
       typeof window !== "undefined" &&
       typeof window.setTimeout === "function"
@@ -50066,11 +50276,7 @@ class BobLedgerToolsReadyNotesMixin {
         : setTimeout;
     this.readyNotesRefreshTimer = schedule(() => {
       this.readyNotesRefreshTimer = null;
-      try {
-        this.refreshReadyNotesBlocks();
-      } catch (error) {
-        // Best-effort refresh only.
-      }
+      this.burstRefreshRunLane("ready-notes", refresh);
     }, 150);
   }
 
@@ -50357,13 +50563,10 @@ class BobLedgerToolsReadyNotesMixin {
     return refreshed;
   }
 
-  scheduleCrowdedRefresh() {
-    if (
-      this.crowdedRefreshTimer !== null &&
-      this.crowdedRefreshTimer !== undefined
-    ) {
-      return;
-    }
+  scheduleCrowdedRefresh(options = {}) {
+    const refresh = () => this.refreshCrowdedChips(new Date());
+    const deferred = this.burstRefreshScheduleLane("crowded-chips", "crowdedRefreshTimer", refresh, options);
+    if (deferred || (this.crowdedRefreshTimer !== null && this.crowdedRefreshTimer !== undefined)) return;
     const schedule =
       typeof window !== "undefined" &&
       typeof window.setTimeout === "function"
@@ -50371,11 +50574,7 @@ class BobLedgerToolsReadyNotesMixin {
         : setTimeout;
     this.crowdedRefreshTimer = schedule(() => {
       this.crowdedRefreshTimer = null;
-      try {
-        this.refreshCrowdedChips(new Date());
-      } catch (error) {
-        // Best-effort refresh only.
-      }
+      this.burstRefreshRunLane("crowded-chips", refresh);
     }, 150);
   }
 
@@ -51000,13 +51199,18 @@ class BobLedgerToolsHeadingReviewMixin {
     }
   }
 
-  scheduleNoteReadyHeadingsRefresh() {
-    if (
-      this.noteReadyHeadingsRefreshTimer !== null &&
-      this.noteReadyHeadingsRefreshTimer !== undefined
-    ) {
-      return;
-    }
+  scheduleNoteReadyHeadingsRefresh(options = {}) {
+    const refresh = () => {
+      try { this.refreshNoteReadyReadingChips(); } catch (_error) {}
+      try { this.refreshNoteReadyHeadingEditors(); } catch (_error) {}
+    };
+    const deferred = this.burstRefreshScheduleLane(
+      "note-ready-headings",
+      "noteReadyHeadingsRefreshTimer",
+      refresh,
+      options,
+    );
+    if (deferred || (this.noteReadyHeadingsRefreshTimer !== null && this.noteReadyHeadingsRefreshTimer !== undefined)) return;
     const schedule =
       typeof window !== "undefined" &&
       typeof window.setTimeout === "function"
@@ -51014,16 +51218,7 @@ class BobLedgerToolsHeadingReviewMixin {
         : setTimeout;
     this.noteReadyHeadingsRefreshTimer = schedule(() => {
       this.noteReadyHeadingsRefreshTimer = null;
-      try {
-        this.refreshNoteReadyReadingChips();
-      } catch (error) {
-        // Best-effort refresh only.
-      }
-      try {
-        this.refreshNoteReadyHeadingEditors();
-      } catch (error) {
-        // Best-effort refresh only.
-      }
+      this.burstRefreshRunLane("note-ready-headings", refresh);
     }, 150);
   }
 
@@ -51031,96 +51226,96 @@ class BobLedgerToolsHeadingReviewMixin {
   // hand-maintained fan-out sites call this instead of scheduling
   // each family separately, so new widget families cannot miss a
   // site. No behavior change for existing widgets.
-  scheduleLiveWidgetRefresh() {
+  scheduleLiveWidgetRefresh(options = {}) {
     try {
-      this.scheduleReadyRefresh();
+      this.scheduleReadyRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleDashboardLaneRefresh();
+      this.scheduleDashboardLaneRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleFreshnessStatusBar();
+      this.scheduleFreshnessStatusBar(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleFreshnessMarksRefresh();
+      this.scheduleFreshnessMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleReviewChipsRefresh();
+      this.scheduleReviewChipsRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleCrowdedRefresh();
+      this.scheduleCrowdedRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleReadyNotesRefresh();
+      this.scheduleReadyNotesRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleNoteReadyHeadingsRefresh();
+      this.scheduleNoteReadyHeadingsRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleDependencyChipsRefresh();
+      this.scheduleDependencyChipsRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleProgressMarksRefresh();
+      this.scheduleProgressMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleUnblockedGlyphRefresh();
+      this.scheduleUnblockedGlyphRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleFreesMarksRefresh();
+      this.scheduleFreesMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleOffClockLinkChipsRefresh();
+      this.scheduleOffClockLinkChipsRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleKeepMovingMarksRefresh();
+      this.scheduleKeepMovingMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleTodayMarksRefresh();
+      this.scheduleTodayMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleTaskLinkMarksRefresh();
+      this.scheduleTaskLinkMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
       if (typeof this.scheduleEventLinkTimesRefresh === "function") {
-        this.scheduleEventLinkTimesRefresh();
+        this.scheduleEventLinkTimesRefresh(options);
       }
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleBlockMarksRefresh();
+      this.scheduleBlockMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
@@ -51232,13 +51427,15 @@ class BobLedgerToolsHeadingReviewMixin {
     return refreshed;
   }
 
-  scheduleReviewChipsRefresh() {
-    if (
-      this.reviewRefreshTimer !== null &&
-      this.reviewRefreshTimer !== undefined
-    ) {
-      return;
-    }
+  scheduleReviewChipsRefresh(options = {}) {
+    const refresh = () => this.refreshReviewChips(new Date());
+    const deferred = this.burstRefreshScheduleLane(
+      "review-chips",
+      "reviewRefreshTimer",
+      refresh,
+      options,
+    );
+    if (deferred || (this.reviewRefreshTimer !== null && this.reviewRefreshTimer !== undefined)) return;
     const schedule =
       typeof window !== "undefined" &&
       typeof window.setTimeout === "function"
@@ -51247,11 +51444,7 @@ class BobLedgerToolsHeadingReviewMixin {
     const self = this;
     this.reviewRefreshTimer = schedule(() => {
       self.reviewRefreshTimer = null;
-      try {
-        self.refreshReviewChips(new Date());
-      } catch (error) {
-        // Best-effort refresh only.
-      }
+      self.burstRefreshRunLane("review-chips", refresh);
     }, 150);
   }
 
@@ -52938,7 +53131,7 @@ class BobLedgerToolsFreshnessApiMixin {
       } catch (error) {
         // The memo rebuilds on next access.
       }
-      this.scheduleLiveWidgetRefresh();
+      this.scheduleLiveWidgetRefresh({ bypass: true });
       return true;
     } catch (error) {
       return false;
@@ -54033,7 +54226,7 @@ class BobLedgerToolsStatsDataMixin {
   // Debounced revalidation: bump the change generation on every trigger,
   // then repaint ~3 s later when a Stats view is mounted. At most one
   // timer. Hidden views never spawn; they revalidate when shown.
-  scheduleStatsRevalidate(reason) {
+  scheduleStatsRevalidate(reason, options = {}) {
     void reason;
     try {
       this.statsBumpChangeGen();
@@ -54047,6 +54240,15 @@ class BobLedgerToolsStatsDataMixin {
     } catch (error) {
       return;
     }
+    if (reason === "command-mode" || reason === "journal") options = { ...options, bypass: true };
+    const refresh = () => this.revalidateStatsBlocks();
+    const scheduleNow = this.burstRefreshScheduleLane(
+      "stats-revalidate",
+      "statsRevalidateTimer",
+      refresh,
+      options,
+    );
+    if (scheduleNow) return;
     if (this.statsRevalidateTimer !== null && this.statsRevalidateTimer !== undefined) {
       return;
     }
@@ -54056,11 +54258,7 @@ class BobLedgerToolsStatsDataMixin {
         : setTimeout;
     this.statsRevalidateTimer = schedule(() => {
       this.statsRevalidateTimer = null;
-      try {
-        this.revalidateStatsBlocks();
-      } catch (error) {
-        // Revalidation is best-effort.
-      }
+      this.burstRefreshRunLane("stats-revalidate", refresh);
     }, STATS_REVALIDATE_DEBOUNCE_MS);
   }
 
@@ -66095,11 +66293,7 @@ class BobLedgerToolsDayStripMixin {
         window
       ) {
         this.registerDomEvent(window, "focus", () => {
-          try {
-            this.dayStripCheckAll();
-          } catch (error) {
-            // Focus flush is best-effort.
-          }
+          this.burstRefreshRunLane("day-strip-recheck", () => this.dayStripCheckAll(), { bypass: true });
         });
       }
     } catch (error) {
@@ -66129,6 +66323,8 @@ class BobLedgerToolsDayStripMixin {
       // Timer cleanup is best-effort.
     }
     this.dayStripRecheckTimer = null;
+    if (this.dayStripBurstPaintKeys instanceof Set) this.dayStripBurstPaintKeys.clear();
+    this.dayStripBurstPaintFlushing = false;
     try {
       if (typeof this.dayStripCacheUnsub === "function") {
         this.dayStripCacheUnsub();
@@ -66173,8 +66369,16 @@ class BobLedgerToolsDayStripMixin {
     return DAY_STRIP_RECHECK_DEBOUNCE_MS;
   }
 
-  dayStripScheduleRecheck() {
+  dayStripScheduleRecheck(options = {}) {
     try {
+      const recheck = () => this.dayStripCheckAll();
+      const deferred = this.burstRefreshScheduleLane(
+        "day-strip-recheck",
+        "dayStripRecheckTimer",
+        recheck,
+        options,
+      );
+      if (deferred) return;
       const clear =
         typeof window !== "undefined" &&
         typeof window.clearTimeout === "function"
@@ -66197,11 +66401,7 @@ class BobLedgerToolsDayStripMixin {
           : setTimeout;
       this.dayStripRecheckTimer = schedule(() => {
         this.dayStripRecheckTimer = null;
-        try {
-          this.dayStripCheckAll();
-        } catch (error) {
-          // Re-checking is best-effort.
-        }
+        this.burstRefreshRunLane("day-strip-recheck", recheck);
       }, this.dayStripRecheckDelay());
     } catch (error) {
       // Scheduling is best-effort.
@@ -66501,6 +66701,16 @@ class BobLedgerToolsDayStripMixin {
   dayStripCheck(record, opts) {
     try {
       const force = Boolean(opts && opts.force === true);
+      const coordinator = this.burstRefreshCoordinator;
+      if (force && coordinator && coordinator.hasQueued("day-strip-recheck")) {
+        coordinator.run("day-strip-recheck", () => {
+          for (const candidate of Array.from(this.dayStripViewsStore())) {
+            if (candidate !== record) {
+              try { this.dayStripCheck(candidate); } catch (_error) {}
+            }
+          }
+        }, { bypass: true });
+      }
       if (!record || !record.el) {
         return;
       }
@@ -66756,6 +66966,21 @@ class BobLedgerToolsDayStripMixin {
   dayStripRepaintForKey(key) {
     try {
       if (typeof key !== "string" || !key) {
+        return;
+      }
+      if (this.burstRefreshIsActive() && this.dayStripBurstPaintFlushing !== true) {
+        if (!(this.dayStripBurstPaintKeys instanceof Set)) this.dayStripBurstPaintKeys = new Set();
+        this.dayStripBurstPaintKeys.add(key);
+        this.burstRefreshRunLane("day-strip-report-paint", () => {
+          const keys = Array.from(this.dayStripBurstPaintKeys || []);
+          if (this.dayStripBurstPaintKeys instanceof Set) this.dayStripBurstPaintKeys.clear();
+          this.dayStripBurstPaintFlushing = true;
+          try {
+            for (const changedKey of keys) this.dayStripRepaintForKey(changedKey);
+          } finally {
+            this.dayStripBurstPaintFlushing = false;
+          }
+        });
         return;
       }
       const localToday = this.dayStripLocalNow();
@@ -72168,8 +72393,11 @@ class BobLedgerToolsFreshnessStatusMixin {
     }
   }
 
-  scheduleFreshnessStatusBar() {
+  scheduleFreshnessStatusBar(options = {}) {
     try {
+      const refresh = () => this.updateFreshnessStatusBar();
+      const deferred = this.burstRefreshScheduleLane("freshness-status-bar", "freshnessStatusTimer", refresh, options);
+      if (deferred) return;
       if (
         this.freshnessStatusTimer !== null &&
         this.freshnessStatusTimer !== undefined
@@ -72184,7 +72412,7 @@ class BobLedgerToolsFreshnessStatusMixin {
       const self = this;
       this.freshnessStatusTimer = schedule(() => {
         self.freshnessStatusTimer = null;
-        self.updateFreshnessStatusBar();
+        self.burstRefreshRunLane("freshness-status-bar", refresh);
       }, 150);
     } catch (error) {
       // No timer host (or no status bar); nothing to schedule.
@@ -157506,8 +157734,19 @@ class BobLedgerToolsFreshnessMarkRenderMixin {
     }
   }
 
-  scheduleFreshnessMarksRefresh() {
+  scheduleFreshnessMarksRefresh(options = {}) {
     try {
+      const refresh = () => {
+        try { this.rebuildFreshnessMarkSnapshot(); } catch (_error) {}
+        try { this.refreshFreshnessMarkEditors(); } catch (_error) {}
+      };
+      const deferred = this.burstRefreshScheduleLane(
+        "freshness-marks",
+        "freshnessMarksTimer",
+        refresh,
+        options,
+      );
+      if (deferred) return;
       if (
         this.freshnessMarksTimer !== null &&
         this.freshnessMarksTimer !== undefined
@@ -157522,16 +157761,7 @@ class BobLedgerToolsFreshnessMarkRenderMixin {
       const self = this;
       this.freshnessMarksTimer = schedule(() => {
         self.freshnessMarksTimer = null;
-        try {
-          self.rebuildFreshnessMarkSnapshot();
-        } catch (error) {
-          // Rebuild is best-effort.
-        }
-        try {
-          self.refreshFreshnessMarkEditors();
-        } catch (error) {
-          // Refresh is best-effort.
-        }
+        self.burstRefreshRunLane("freshness-marks", refresh);
       }, 150);
     } catch (error) {
       // No timer host; nothing to schedule.
@@ -165903,8 +166133,11 @@ class BobLedgerToolsProgressMarksMixin {
     }
   }
 
-  scheduleProgressMarksRefresh() {
+  scheduleProgressMarksRefresh(options = {}) {
     try {
+      const refresh = () => this.refreshProgressMarkEditors();
+      const deferred = this.burstRefreshScheduleLane("progress-marks", "progressMarksTimer", refresh, options);
+      if (deferred) return;
       if (
         this.progressMarksTimer !== null &&
         this.progressMarksTimer !== undefined
@@ -165919,11 +166152,7 @@ class BobLedgerToolsProgressMarksMixin {
       const self = this;
       this.progressMarksTimer = schedule(() => {
         self.progressMarksTimer = null;
-        try {
-          self.refreshProgressMarkEditors();
-        } catch (error) {
-          // Refresh is best-effort.
-        }
+        self.burstRefreshRunLane("progress-marks", refresh);
       }, 150);
     } catch (error) {
       // No timer host; nothing to schedule.
@@ -168770,8 +168999,14 @@ class BobLedgerToolsUnblockedGlyphMixin {
     }
   }
 
-  scheduleUnblockedGlyphRefresh() {
+  scheduleUnblockedGlyphRefresh(options = {}) {
     try {
+      const refresh = () => {
+        try { this.refreshUnblockedGlyphEditors(); } catch (_error) {}
+        try { this.refreshUnblockedGlyphReadingViews(); } catch (_error) {}
+      };
+      const deferred = this.burstRefreshScheduleLane("unblocked-glyph", "unblockedGlyphTimer", refresh, options);
+      if (deferred) return;
       if (
         this.unblockedGlyphTimer !== null &&
         this.unblockedGlyphTimer !== undefined
@@ -168786,16 +169021,7 @@ class BobLedgerToolsUnblockedGlyphMixin {
       const self = this;
       this.unblockedGlyphTimer = schedule(() => {
         self.unblockedGlyphTimer = null;
-        try {
-          self.refreshUnblockedGlyphEditors();
-        } catch (error) {
-          // Refresh is best-effort.
-        }
-        try {
-          self.refreshUnblockedGlyphReadingViews();
-        } catch (error) {
-          // Reading refresh is best-effort.
-        }
+        self.burstRefreshRunLane("unblocked-glyph", refresh);
       }, 150);
     } catch (error) {
       // No timer host; nothing to schedule.
@@ -169584,8 +169810,14 @@ class BobLedgerToolsFreesMarksMixin {
     }
   }
 
-  scheduleFreesMarksRefresh() {
+  scheduleFreesMarksRefresh(options = {}) {
     try {
+      const refresh = () => {
+        this.refreshFreesMarksEditors();
+        this.refreshFreesMarksReadingViews();
+      };
+      const deferred = this.burstRefreshScheduleLane("frees-marks", "freesMarksTimer", refresh, options);
+      if (deferred) return;
       if (this.freesMarksTimer !== null && this.freesMarksTimer !== undefined) {
         return;
       }
@@ -169595,12 +169827,7 @@ class BobLedgerToolsFreesMarksMixin {
           : setTimeout;
       this.freesMarksTimer = schedule(() => {
         this.freesMarksTimer = null;
-        try {
-          this.refreshFreesMarksEditors();
-          this.refreshFreesMarksReadingViews();
-        } catch (error) {
-          // One missed refresh never changes the ledger.
-        }
+        this.burstRefreshRunLane("frees-marks", refresh);
       }, 120);
     } catch (error) {
       // No timer host; nothing to schedule.
@@ -170356,14 +170583,19 @@ class BobLedgerToolsOffClockLinkChipsMixin {
     }
   }
 
-  scheduleOffClockLinkChipsRefresh() {
+  scheduleOffClockLinkChipsRefresh(options = {}) {
     try {
+      const refresh = () => {
+        this.refreshOffClockLinkChipsEditors();
+        this.refreshOffClockLinkChipsReadingViews();
+      };
+      const deferred = this.burstRefreshScheduleLane("off-clock-link-chips", "offClockLinkChipsTimer", refresh, options);
+      if (deferred) return;
       if (this.offClockLinkChipsTimer !== null && this.offClockLinkChipsTimer !== undefined) return;
       const schedule = typeof window !== "undefined" && typeof window.setTimeout === "function" ? window.setTimeout.bind(window) : setTimeout;
       this.offClockLinkChipsTimer = schedule(() => {
         this.offClockLinkChipsTimer = null;
-        this.refreshOffClockLinkChipsEditors();
-        this.refreshOffClockLinkChipsReadingViews();
+        this.burstRefreshRunLane("off-clock-link-chips", refresh);
       }, 120);
     } catch (error) {
       // No timer host; nothing to schedule.
@@ -172653,8 +172885,14 @@ class BobLedgerToolsKeepMovingMarksMixin {
     }
   }
 
-  scheduleKeepMovingMarksRefresh() {
+  scheduleKeepMovingMarksRefresh(options = {}) {
     try {
+      const refresh = () => {
+        this.refreshKeepMovingMarksEditors();
+        this.refreshKeepMovingMarksReadingViews();
+      };
+      const deferred = this.burstRefreshScheduleLane("keep-moving-marks", "keepMovingMarksTimer", refresh, options);
+      if (deferred) return;
       if (this.keepMovingMarksTimer !== null && this.keepMovingMarksTimer !== undefined) {
         return;
       }
@@ -172664,12 +172902,7 @@ class BobLedgerToolsKeepMovingMarksMixin {
           : setTimeout;
       this.keepMovingMarksTimer = schedule(() => {
         this.keepMovingMarksTimer = null;
-        try {
-          this.refreshKeepMovingMarksEditors();
-          this.refreshKeepMovingMarksReadingViews();
-        } catch (error) {
-          // One missed refresh never changes the ledger.
-        }
+        this.burstRefreshRunLane("keep-moving-marks", refresh);
       }, 120);
     } catch (error) {
       // No timer host; nothing to schedule.
@@ -184455,8 +184688,11 @@ class BobLedgerToolsTodayMarksMixin {
     }
   }
 
-  scheduleTodayMarksRefresh() {
+  scheduleTodayMarksRefresh(options = {}) {
     try {
+      const refresh = () => this.applyTodayMarksRefresh();
+      const deferred = this.burstRefreshScheduleLane("today-marks", "todayMarksTimer", refresh, options);
+      if (deferred) return;
       if (
         this.todayMarksTimer !== null &&
         this.todayMarksTimer !== undefined
@@ -184477,7 +184713,7 @@ class BobLedgerToolsTodayMarksMixin {
       }
       this.todayMarksTimer = schedule(() => {
         this.todayMarksTimer = null;
-        this.applyTodayMarksRefresh();
+        this.burstRefreshRunLane("today-marks", refresh);
       }, 16);
     } catch (error) {
       this.applyTodayMarksRefresh();
@@ -191049,8 +191285,16 @@ class BobLedgerToolsDependencyRenderMixin {
     }
   }
 
-  scheduleDependencyChipsRefresh() {
+  scheduleDependencyChipsRefresh(options = {}) {
     try {
+      const refresh = () => this.refreshDependencyChipEditors();
+      const deferred = this.burstRefreshScheduleLane(
+        "dependency-chips",
+        "dependencyChipsTimer",
+        refresh,
+        options,
+      );
+      if (deferred) return;
       if (this.dependencyChipsTimer !== null && this.dependencyChipsTimer !== undefined) {
         return;
       }
@@ -191058,11 +191302,7 @@ class BobLedgerToolsDependencyRenderMixin {
       const self = this;
       this.dependencyChipsTimer = schedule(() => {
         self.dependencyChipsTimer = null;
-        try {
-          self.refreshDependencyChipEditors();
-        } catch (error) {
-          // Refresh is best-effort.
-        }
+        self.burstRefreshRunLane("dependency-chips", refresh);
       }, 150);
     } catch (error) {
       // No timer host; nothing to schedule.
@@ -192815,8 +193055,11 @@ class BobLedgerToolsCommandModeRefreshMixin {
     if (typeof this.scheduleRelationLabelsJournalRefresh === "function") {
       this.scheduleRelationLabelsJournalRefresh("command-mode");
     }
-    if (typeof this.scheduleRelationIndexOverlayRefresh === "function") {
-      this.scheduleRelationIndexOverlayRefresh();
+    if (typeof this.refreshRelationIndexOverlay === "function") {
+      this.refreshRelationIndexOverlay();
+    }
+    if (typeof this.flushRelationIndexPublish === "function") {
+      this.flushRelationIndexPublish();
     }
   }
 
@@ -192834,13 +193077,13 @@ class BobLedgerToolsCommandModeRefreshMixin {
 
   refreshTasksForCommandModeRun() {
     if (typeof this.schedulePlanBlockRerender === "function") {
-      this.schedulePlanBlockRerender();
+      this.schedulePlanBlockRerender({ bypass: true });
     }
     if (typeof this.refreshTodayCacheFromDaily === "function") {
       this.refreshTodayCacheFromDaily();
     }
     if (typeof this.scheduleFreshnessMarksRefresh === "function") {
-      this.scheduleFreshnessMarksRefresh();
+      this.scheduleFreshnessMarksRefresh({ bypass: true });
     }
     if (typeof this.scheduleFreshnessStatusBar === "function") {
       this.scheduleFreshnessStatusBar();
@@ -193489,14 +193732,17 @@ class BobLedgerToolsTaskLinkMarksMixin {
   // The one coalesced refresh (about 120 ms). Triggers: the live widget
   // fan-out, metadataCache `changed` / `resolved`, vault `rename` /
   // `delete`, and the toggle. Never throws.
-  scheduleTaskLinkMarksRefresh() {
+  scheduleTaskLinkMarksRefresh(options = {}) {
     try {
+      const refresh = () => this.runTaskLinkMarksRefresh(true);
+      const deferred = this.burstRefreshScheduleLane("task-link-marks", "taskLinkMarksTimer", refresh, options);
+      if (deferred) return;
       if (this.taskLinkMarksTimer !== null && this.taskLinkMarksTimer !== undefined) {
         return;
       }
       this.taskLinkMarksTimer = this.taskLinkMarksTimerHost().set(() => {
         this.taskLinkMarksTimer = null;
-        this.runTaskLinkMarksRefresh(true);
+        this.burstRefreshRunLane("task-link-marks", refresh);
       }, 120);
     } catch (error) {
       this.taskLinkMarksTimer = null;
@@ -194758,13 +195004,11 @@ class BobLedgerToolsTodayLocationMixin {
     return labels;
   }
 
-  // Rebuild the cache from daily-note text. When the key set changes,
-  // every open Tasks query re-reads via TODAY_RELOAD_EVENT and the
-  // bob-plan blocks re-render (debounced, like the existing re-render).
-  // Becoming ready for the current day (including an empty TODAY set)
-  // also schedules that refresh so daily section badges can leave `–`.
-  // A details-only change refreshes Today marks without a Tasks reload.
-  // Returns true when the membership keys changed.
+  // Rebuild the cache from daily-note text. When keys change, open Tasks queries
+  // re-read via TODAY_RELOAD_EVENT and bob-plan blocks re-render (debounced).
+  // Becoming ready for today (even with no TODAY items) schedules that refresh,
+  // so daily section badges can leave `–`. Details-only changes refresh Today
+  // marks without a Tasks reload. Returns true when membership keys changed.
   rebuildTodayCache(content, dailyPath, now = new Date()) {
     if (!this.todayCache || !(this.todayCache.rank instanceof Map)) {
       this.todayCache = emptyTodayCache();
@@ -195003,26 +195247,27 @@ class BobLedgerToolsTodayLocationMixin {
     }
   }
 
-  schedulePlanBlockRerender() {
-    if (
-      this.planBlockRerenderTimer !== null &&
-      this.planBlockRerenderTimer !== undefined
-    ) {
-      this.scheduleReadyRefresh();
-      this.scheduleDashboardLaneRefresh();
-      return;
+  schedulePlanBlockRerender(options = {}) {
+    const rerender = () => this.rerenderPlanBlocks();
+    const deferred = this.burstRefreshScheduleLane(
+      "plan-block-rerender",
+      "planBlockRerenderTimer",
+      rerender,
+      options,
+    );
+    if (!deferred && (this.planBlockRerenderTimer === null || this.planBlockRerenderTimer === undefined)) {
+      const schedule =
+        typeof window !== "undefined" &&
+        typeof window.setTimeout === "function"
+          ? window.setTimeout
+          : setTimeout;
+      this.planBlockRerenderTimer = schedule(() => {
+        this.planBlockRerenderTimer = null;
+        this.burstRefreshRunLane("plan-block-rerender", rerender);
+      }, 150);
     }
-    const schedule =
-      typeof window !== "undefined" &&
-      typeof window.setTimeout === "function"
-        ? window.setTimeout
-        : setTimeout;
-    this.planBlockRerenderTimer = schedule(() => {
-      this.planBlockRerenderTimer = null;
-      this.rerenderPlanBlocks();
-    }, 150);
-    this.scheduleReadyRefresh();
-    this.scheduleDashboardLaneRefresh();
+    this.scheduleReadyRefresh(options);
+    this.scheduleDashboardLaneRefresh(options);
   }
 
   rerenderPlanBlocks() {
@@ -199808,12 +200053,15 @@ class BobLedgerToolsEventLinkTimesMixin {
   // The one coalesced refresh (about 120 ms). Triggers: the
   // metadataCache and vault hooks above, a source-text cache fill, and
   // either toggle. Never throws.
-  scheduleEventLinkTimesRefresh() {
+  scheduleEventLinkTimesRefresh(options = {}) {
     try {
+      const refresh = () => this.runEventLinkTimesRefresh();
+      const deferred = this.burstRefreshScheduleLane("event-link-times", "eventLinkTimesTimer", refresh, options);
+      if (deferred) return;
       if (this.eventLinkTimesTimer !== null && this.eventLinkTimesTimer !== undefined) return;
       this.eventLinkTimesTimer = this.eventLinkTimesTimerHost().set(() => {
         this.eventLinkTimesTimer = null;
-        this.runEventLinkTimesRefresh();
+        this.burstRefreshRunLane("event-link-times", refresh);
       }, 120);
     } catch (error) {
       this.eventLinkTimesTimer = null;
@@ -229174,6 +229422,7 @@ function installBobLedgerToolsMixins(pluginClass, mixins) {
 }
 
 installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
+  BobLedgerToolsBurstRefreshMixin,
   BobLedgerToolsMinuteTickerMixin,
   BobLedgerToolsSnoozeWakerMixin,
   BobLedgerToolsPlanAndReadyMixin,
@@ -235458,4 +235707,8 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     MINUTE_TICK_MS,
     MINUTE_TICKER_RESTORE_DEDUP_MS,
   });
+}
+// ---- src/392-burst-refresh-exports.js ----
+if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
+  Object.assign(module.exports.helpers, { createBurstRefreshCoordinator });
 }
