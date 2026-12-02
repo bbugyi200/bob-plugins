@@ -291,8 +291,11 @@ class BobLedgerToolsFreshnessStatusMixin {
     }
   }
 
-  scheduleFreshnessStatusBar() {
+  scheduleFreshnessStatusBar(options = {}) {
     try {
+      const refresh = () => this.updateFreshnessStatusBar();
+      const deferred = this.burstRefreshScheduleLane("freshness-status-bar", "freshnessStatusTimer", refresh, options);
+      if (deferred) return;
       if (
         this.freshnessStatusTimer !== null &&
         this.freshnessStatusTimer !== undefined
@@ -307,7 +310,7 @@ class BobLedgerToolsFreshnessStatusMixin {
       const self = this;
       this.freshnessStatusTimer = schedule(() => {
         self.freshnessStatusTimer = null;
-        self.updateFreshnessStatusBar();
+        self.burstRefreshRunLane("freshness-status-bar", refresh);
       }, 150);
     } catch (error) {
       // No timer host (or no status bar); nothing to schedule.

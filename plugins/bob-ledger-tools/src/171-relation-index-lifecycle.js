@@ -699,20 +699,32 @@ class BobLedgerToolsRelationIndexMixin {
     if (this.relationIndexTurnFlushScheduled) return;
     this.relationIndexTurnFlushScheduled = true;
     const run = () => {
-      this.relationIndexTurnFlushScheduled = false;
-      if (this.relationIndexTornDown) {
-        this.relationIndexPublishPending = false;
+      if (!this.relationIndexTurnFlushScheduled) return;
+      this.burstRefreshRunLane("relation-index-publish", () => {
+        if (!this.relationIndexTurnFlushScheduled) return;
+        this.relationIndexTurnFlushScheduled = false;
+        if (this.relationIndexTornDown) {
+          this.relationIndexPublishPending = false;
+          this.relationIndexTaskMemoCache = null;
+          return;
+        }
+        this.relationIndexFlushPendingNow();
         this.relationIndexTaskMemoCache = null;
-        return;
-      }
-      this.flushRelationIndexPublish();
-      this.relationIndexTaskMemoCache = null;
+      });
     };
     if (typeof queueMicrotask === "function") queueMicrotask(run);
     else Promise.resolve().then(run);
   }
 
   flushRelationIndexPublish() {
+    this.relationIndexTurnFlushScheduled = false;
+    try {
+      if (this.burstRefreshCoordinator) this.burstRefreshCoordinator.cancel("relation-index-publish");
+    } catch (_error) {}
+    return this.burstRefreshRunLane("relation-index-publish", () => this.relationIndexFlushPendingNow(), { bypass: true });
+  }
+
+  relationIndexFlushPendingNow() {
     if (this.relationIndexTornDown || !this.relationIndexPublishPending) return false;
     this.relationIndexPublishPending = false;
     this.publishRelationIndex(this.relationIndexReadyFlag);

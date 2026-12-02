@@ -1,5 +1,6 @@
 class BobLedgerToolsPlugin extends Plugin {
   onload() {
+    this.burstRefreshWasTornDown = false;
     this.taskSettleInstallPendingLifecycle();
     this.initializeRelationIndex();
     this.vimMappingsRegistered = false;
@@ -708,6 +709,9 @@ class BobLedgerToolsPlugin extends Plugin {
     }
 
     this.app.workspace.onLayoutReady(() => {
+      if (this.burstRefreshWasTornDown) return;
+      this.burstRefreshWasTornDown = false;
+      this.setupBurstRefreshCoordinator();
       this.noteReadyEligibilityDirty = true;
       this.refreshDailyScrollCaptureTarget();
       this.captureActiveDailyLocation();

@@ -568,12 +568,15 @@ class BobLedgerToolsEventLinkTimesMixin {
   // The one coalesced refresh (about 120 ms). Triggers: the
   // metadataCache and vault hooks above, a source-text cache fill, and
   // either toggle. Never throws.
-  scheduleEventLinkTimesRefresh() {
+  scheduleEventLinkTimesRefresh(options = {}) {
     try {
+      const refresh = () => this.runEventLinkTimesRefresh();
+      const deferred = this.burstRefreshScheduleLane("event-link-times", "eventLinkTimesTimer", refresh, options);
+      if (deferred) return;
       if (this.eventLinkTimesTimer !== null && this.eventLinkTimesTimer !== undefined) return;
       this.eventLinkTimesTimer = this.eventLinkTimesTimerHost().set(() => {
         this.eventLinkTimesTimer = null;
-        this.runEventLinkTimesRefresh();
+        this.burstRefreshRunLane("event-link-times", refresh);
       }, 120);
     } catch (error) {
       this.eventLinkTimesTimer = null;

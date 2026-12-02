@@ -592,24 +592,22 @@ class BobLedgerToolsPlanAndReadyMixin {
     return refreshed;
   }
 
-  scheduleDashboardLaneRefresh() {
-    if (
-      this.dashboardLaneRefreshTimer !== null &&
-      this.dashboardLaneRefreshTimer !== undefined
-    ) {
-      return;
-    }
+  scheduleDashboardLaneRefresh(options = {}) {
+    const refresh = () => this.refreshDashboardLaneBadges(new Date());
+    const deferred = this.burstRefreshScheduleLane(
+      "dashboard-lane-refresh",
+      "dashboardLaneRefreshTimer",
+      refresh,
+      options,
+    );
+    if (deferred || (this.dashboardLaneRefreshTimer !== null && this.dashboardLaneRefreshTimer !== undefined)) return;
     const schedule =
       typeof window !== "undefined" && typeof window.setTimeout === "function"
         ? window.setTimeout
         : setTimeout;
     this.dashboardLaneRefreshTimer = schedule(() => {
       this.dashboardLaneRefreshTimer = null;
-      try {
-        this.refreshDashboardLaneBadges(new Date());
-      } catch (error) {
-        // Best-effort refresh only.
-      }
+      this.burstRefreshRunLane("dashboard-lane-refresh", refresh);
     }, 150);
   }
 
@@ -837,13 +835,15 @@ class BobLedgerToolsPlanAndReadyMixin {
     return refreshed;
   }
 
-  scheduleReadyRefresh() {
-    if (
-      this.readyRefreshTimer !== null &&
-      this.readyRefreshTimer !== undefined
-    ) {
-      return;
-    }
+  scheduleReadyRefresh(options = {}) {
+    const refresh = () => this.refreshReadyBadges(new Date());
+    const deferred = this.burstRefreshScheduleLane(
+      "ready-badge-refresh",
+      "readyRefreshTimer",
+      refresh,
+      options,
+    );
+    if (deferred || (this.readyRefreshTimer !== null && this.readyRefreshTimer !== undefined)) return;
     const schedule =
       typeof window !== "undefined" &&
       typeof window.setTimeout === "function"
@@ -851,21 +851,7 @@ class BobLedgerToolsPlanAndReadyMixin {
         : setTimeout;
     this.readyRefreshTimer = schedule(() => {
       this.readyRefreshTimer = null;
-      try {
-        this.refreshReadyBadges(new Date());
-      } catch (error) {
-        // Best-effort refresh only.
-      }
-      try {
-        this.refreshDashboardLaneBadges(new Date());
-      } catch (error) {
-        // Best-effort refresh only.
-      }
-      try {
-        this.rerenderPlanBlocks();
-      } catch (error) {
-        // Best-effort refresh only.
-      }
+      this.burstRefreshRunLane("ready-badge-refresh", refresh);
     }, 150);
   }
 

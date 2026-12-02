@@ -480,8 +480,14 @@ class BobLedgerToolsFreesMarksMixin {
     }
   }
 
-  scheduleFreesMarksRefresh() {
+  scheduleFreesMarksRefresh(options = {}) {
     try {
+      const refresh = () => {
+        this.refreshFreesMarksEditors();
+        this.refreshFreesMarksReadingViews();
+      };
+      const deferred = this.burstRefreshScheduleLane("frees-marks", "freesMarksTimer", refresh, options);
+      if (deferred) return;
       if (this.freesMarksTimer !== null && this.freesMarksTimer !== undefined) {
         return;
       }
@@ -491,12 +497,7 @@ class BobLedgerToolsFreesMarksMixin {
           : setTimeout;
       this.freesMarksTimer = schedule(() => {
         this.freesMarksTimer = null;
-        try {
-          this.refreshFreesMarksEditors();
-          this.refreshFreesMarksReadingViews();
-        } catch (error) {
-          // One missed refresh never changes the ledger.
-        }
+        this.burstRefreshRunLane("frees-marks", refresh);
       }, 120);
     } catch (error) {
       // No timer host; nothing to schedule.

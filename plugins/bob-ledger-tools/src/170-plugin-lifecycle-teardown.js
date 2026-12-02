@@ -1,5 +1,7 @@
 // Keep the lifecycle entrypoint focused; preserve the existing teardown order.
 BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
+    this.burstRefreshWasTornDown = true;
+    this.teardownBurstRefreshCoordinator();
     try {
       if (typeof this.unsubscribeMinuteTick === "function") {
         this.unsubscribeMinuteTick("lifecycle-minute");

@@ -190,11 +190,7 @@ class BobLedgerToolsDayStripMixin {
         window
       ) {
         this.registerDomEvent(window, "focus", () => {
-          try {
-            this.dayStripCheckAll();
-          } catch (error) {
-            // Focus flush is best-effort.
-          }
+          this.burstRefreshRunLane("day-strip-recheck", () => this.dayStripCheckAll(), { bypass: true });
         });
       }
     } catch (error) {
@@ -224,6 +220,8 @@ class BobLedgerToolsDayStripMixin {
       // Timer cleanup is best-effort.
     }
     this.dayStripRecheckTimer = null;
+    if (this.dayStripBurstPaintKeys instanceof Set) this.dayStripBurstPaintKeys.clear();
+    this.dayStripBurstPaintFlushing = false;
     try {
       if (typeof this.dayStripCacheUnsub === "function") {
         this.dayStripCacheUnsub();
@@ -268,8 +266,16 @@ class BobLedgerToolsDayStripMixin {
     return DAY_STRIP_RECHECK_DEBOUNCE_MS;
   }
 
-  dayStripScheduleRecheck() {
+  dayStripScheduleRecheck(options = {}) {
     try {
+      const recheck = () => this.dayStripCheckAll();
+      const deferred = this.burstRefreshScheduleLane(
+        "day-strip-recheck",
+        "dayStripRecheckTimer",
+        recheck,
+        options,
+      );
+      if (deferred) return;
       const clear =
         typeof window !== "undefined" &&
         typeof window.clearTimeout === "function"
@@ -292,11 +298,7 @@ class BobLedgerToolsDayStripMixin {
           : setTimeout;
       this.dayStripRecheckTimer = schedule(() => {
         this.dayStripRecheckTimer = null;
-        try {
-          this.dayStripCheckAll();
-        } catch (error) {
-          // Re-checking is best-effort.
-        }
+        this.burstRefreshRunLane("day-strip-recheck", recheck);
       }, this.dayStripRecheckDelay());
     } catch (error) {
       // Scheduling is best-effort.
@@ -596,6 +598,16 @@ class BobLedgerToolsDayStripMixin {
   dayStripCheck(record, opts) {
     try {
       const force = Boolean(opts && opts.force === true);
+      const coordinator = this.burstRefreshCoordinator;
+      if (force && coordinator && coordinator.hasQueued("day-strip-recheck")) {
+        coordinator.run("day-strip-recheck", () => {
+          for (const candidate of Array.from(this.dayStripViewsStore())) {
+            if (candidate !== record) {
+              try { this.dayStripCheck(candidate); } catch (_error) {}
+            }
+          }
+        }, { bypass: true });
+      }
       if (!record || !record.el) {
         return;
       }
@@ -851,6 +863,21 @@ class BobLedgerToolsDayStripMixin {
   dayStripRepaintForKey(key) {
     try {
       if (typeof key !== "string" || !key) {
+        return;
+      }
+      if (this.burstRefreshIsActive() && this.dayStripBurstPaintFlushing !== true) {
+        if (!(this.dayStripBurstPaintKeys instanceof Set)) this.dayStripBurstPaintKeys = new Set();
+        this.dayStripBurstPaintKeys.add(key);
+        this.burstRefreshRunLane("day-strip-report-paint", () => {
+          const keys = Array.from(this.dayStripBurstPaintKeys || []);
+          if (this.dayStripBurstPaintKeys instanceof Set) this.dayStripBurstPaintKeys.clear();
+          this.dayStripBurstPaintFlushing = true;
+          try {
+            for (const changedKey of keys) this.dayStripRepaintForKey(changedKey);
+          } finally {
+            this.dayStripBurstPaintFlushing = false;
+          }
+        });
         return;
       }
       const localToday = this.dayStripLocalNow();

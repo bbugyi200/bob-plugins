@@ -1,0 +1,251 @@
+const assert = require("node:assert/strict");
+const Module = require("node:module");
+const test = require("node:test");
+
+class TestPlugin { registerEvent(ref) { (this.registeredEvents ||= []).push(ref); } }
+class TestMarkdownView {}
+const originalLoad = Module._load;
+Module._load = function loadWithObsidianStubs(request, parent, isMain) {
+  if (request === "obsidian") return { MarkdownView: TestMarkdownView, Notice: class {}, Platform: { isDesktopApp: true }, Plugin: TestPlugin, normalizePath: (value) => value, parseYaml: () => ({}) };
+  if (request === "@codemirror/state") return { Prec: { highest: (value) => value } };
+  if (request === "@codemirror/view") return { EditorView: { updateListener: { of: (listener) => ({ listener }) } }, keymap: { of: (value) => value } };
+  return originalLoad.call(this, request, parent, isMain);
+};
+const LedgerToolsPlugin = require("../plugins/bob-ledger-tools/main.js");
+const { createBurstRefreshCoordinator } = LedgerToolsPlugin.helpers;
+Module._load = originalLoad;
+
+class FakeTimers {
+  constructor() { this.time = 0; this.next = 1; this.rows = new Map(); }
+  setTimeout = (callback, delay = 0) => {
+    const id = this.next++;
+    this.rows.set(id, { id, callback, at: this.time + Math.max(0, Number(delay) || 0) });
+    return id;
+  };
+  clearTimeout = (id) => { this.rows.delete(id); };
+  advance(ms) {
+    const end = this.time + ms;
+    while (true) {
+      const next = Array.from(this.rows.values()).filter((row) => row.at <= end).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+      if (!next) break;
+      this.time = next.at;
+      this.rows.delete(next.id);
+      next.callback();
+    }
+    this.time = end;
+  }
+}
+
+class Events {
+  constructor() { this.listeners = new Map(); }
+  on(name, callback) {
+    const rows = this.listeners.get(name) || [];
+    rows.push(callback);
+    this.listeners.set(name, rows);
+    return { name, callback };
+  }
+  emit(name, ...args) { for (const callback of this.listeners.get(name) || []) callback(...args); }
+}
+
+test("the coordinator counts distinct Markdown paths and observes old and new rename paths", () => {
+  const timers = new FakeTimers();
+  const vault = new Events();
+  const metadata = new Events();
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  plugin.app = { vault, metadataCache: metadata };
+  plugin.registerEvent = () => {};
+  const coordinator = plugin.setupBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+
+  vault.emit("modify", { path: "notes/one.md" });
+  metadata.emit("changed", { path: "notes/one.md" });
+  assert.equal(coordinator.isActive(), false, "duplicate vault/metadata delivery for one path is isolated");
+  metadata.emit("changed", { path: "notes/two.md" });
+  assert.equal(coordinator.isActive(), true, "a second distinct path inside 100 ms enters burst mode");
+  timers.advance(149);
+  assert.equal(coordinator.isActive(), true);
+  timers.advance(1);
+  assert.equal(coordinator.isActive(), false, "quiet release occurs after 150 ms");
+
+  vault.emit("rename", { path: "notes/renamed.md" }, "notes/old.md");
+  assert.equal(coordinator.isActive(), true, "rename observes both the removed and new identity");
+  plugin.teardownBurstRefreshCoordinator();
+  timers.advance(5000);
+  assert.equal(coordinator.pendingLanes().length, 0);
+  assert.equal(coordinator.isActive(), false);
+});
+
+test("isolated edits run immediately and burst lanes coalesce once per quiet release", () => {
+  const timers = new FakeTimers();
+  const coordinator = createBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const calls = new Map();
+  const run = (lane, value) => coordinator.run(lane, () => calls.set(lane, value));
+  run("isolated", 1);
+  assert.equal(calls.get("isolated"), 1, "an isolated lane does not gain a new debounce");
+
+  coordinator.observe("notes/a.md");
+  timers.advance(20);
+  coordinator.observe("notes/b.md");
+  for (const lane of ["relation-publish", "plan", "widgets", "dashboard", "stats", "day-strip", "freshness", "dependency", "review"]) {
+    run(lane, 1);
+    run(lane, 2);
+  }
+  assert.equal(calls.get("plan"), undefined, "expensive work waits while the burst is active");
+  assert.equal(coordinator.pendingLanes().length, 9);
+  timers.advance(149);
+  assert.equal(calls.get("plan"), undefined);
+  timers.advance(1);
+  assert.equal(coordinator.isActive(), false);
+  assert.equal(coordinator.pendingLanes().length, 0);
+  for (const lane of ["relation-publish", "plan", "widgets", "dashboard", "stats", "day-strip", "freshness", "dependency", "review"]) {
+    assert.equal(calls.get(lane), 2, `${lane} uses the newest facts and runs once`);
+  }
+});
+
+test("an explicit bypass consumes queued passive work; a sustained stream flushes every two seconds", () => {
+  const timers = new FakeTimers();
+  const coordinator = createBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  let statsCalls = 0;
+  coordinator.observe("notes/a.md");
+  timers.advance(10);
+  coordinator.observe("notes/b.md");
+  coordinator.run("stats", () => { statsCalls += 1; });
+  coordinator.run("stats", () => { statsCalls += 10; });
+  coordinator.run("stats", () => { statsCalls += 100; }, { bypass: true });
+  assert.equal(statsCalls, 100, "explicit completion refresh runs now and replaces the queued copy");
+  coordinator.run("visibility", () => { statsCalls += 1000; });
+  coordinator.run("visibility", () => { statsCalls += 10000; }, { bypass: true });
+  assert.equal(statsCalls, 10100, "visibility catch-up can consume queued passive work immediately");
+  timers.advance(150);
+  assert.equal(statsCalls, 10100, "quiet release does not duplicate explicit refreshes");
+
+  coordinator.observe("notes/c.md");
+  timers.advance(20);
+  coordinator.observe("notes/d.md");
+  coordinator.run("long-stream", () => { statsCalls += 1; });
+  for (let index = 0; index < 20; index += 1) {
+    timers.advance(100);
+    coordinator.observe(`notes/stream-${index}.md`);
+  }
+  assert.equal(statsCalls, 10101, "maximum deferral releases queued work at two seconds");
+  assert.equal(coordinator.isActive(), true, "the coordinator keeps tracking a sustained stream");
+  coordinator.run("long-stream", () => { statsCalls += 10; });
+  timers.advance(149);
+  coordinator.observe("notes/stream-end.md");
+  timers.advance(150);
+  assert.equal(statsCalls, 10111, "quiet release flushes the newer post-cap work once");
+});
+
+test("an in-flight lane gets one follow-up and unload drops queued callbacks", async () => {
+  const timers = new FakeTimers();
+  const coordinator = createBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  let settle;
+  let calls = 0;
+  coordinator.run("async-stats", () => {
+    calls += 1;
+    return new Promise((resolve) => { settle = resolve; });
+  });
+  coordinator.observe("notes/a.md");
+  timers.advance(5);
+  coordinator.observe("notes/b.md");
+  for (let index = 0; index < 4; index += 1) coordinator.run("async-stats", () => { calls += 1; });
+  timers.advance(150);
+  assert.equal(calls, 2, "multiple invalidations during an in-flight request create one follow-up");
+  settle();
+  await Promise.resolve();
+
+  coordinator.observe("notes/c.md");
+  timers.advance(5);
+  coordinator.observe("notes/d.md");
+  coordinator.run("unload", () => { calls += 100; });
+  coordinator.dispose();
+  timers.advance(5000);
+  assert.equal(calls, 2, "unload cancels timers and drops queued callbacks");
+});
+
+test("integrated refresh schedulers intercept timers that were already pending", () => {
+  const timers = new FakeTimers();
+  const previousWindow = global.window;
+  global.window = { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout };
+  try {
+    const plugin = Object.create(LedgerToolsPlugin.prototype);
+    plugin.burstRefreshCoordinator = createBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+    plugin.burstRefreshWasTornDown = false;
+    const calls = Object.create(null);
+    const bump = (name) => () => { calls[name] = (calls[name] || 0) + 1; };
+    plugin.rerenderPlanBlocks = bump("plan");
+    plugin.refreshReadyBadges = bump("ready");
+    plugin.refreshDashboardLaneBadges = bump("dashboard-lane");
+    plugin.refreshDashboardCollectionChips = bump("dashboard-collections");
+    plugin.refreshReadyNotesBlocks = bump("ready-notes");
+    plugin.refreshCrowdedChips = bump("crowded");
+    plugin.updateFreshnessStatusBar = bump("freshness-status");
+    plugin.refreshReviewChips = bump("review");
+    plugin.rebuildFreshnessMarkSnapshot = bump("freshness-snapshot");
+    plugin.refreshFreshnessMarkEditors = bump("freshness-editors");
+    plugin.refreshNoteReadyReadingChips = bump("note-ready");
+    plugin.refreshNoteReadyHeadingEditors = bump("note-heading");
+    plugin.refreshDependencyChipEditors = bump("dependency");
+    plugin.refreshDashboardCollectionChips = bump("dashboard-collections");
+    plugin.revalidateStatsBlocks = bump("stats");
+    plugin.statsBumpChangeGen = () => { calls.statsGeneration = (calls.statsGeneration || 0) + 1; };
+    plugin.statsBlockViews = new Set([{}]);
+    plugin.dayStripCheckAll = bump("day-strip");
+    plugin.dayStripLocalNow = () => "";
+    plugin.dayStripViewsStore = () => new Set();
+    plugin.dayStripBurstPaintKeys = new Set();
+    const originalDayStripRepaint = plugin.dayStripRepaintForKey;
+    plugin.dayStripRepaintForKey = function repaintForKey(key) {
+      calls[`day-strip-paint-${key}`] = (calls[`day-strip-paint-${key}`] || 0) + 1;
+      return originalDayStripRepaint.call(this, key);
+    };
+    plugin.planBlockRerenderTimer = null;
+    plugin.readyRefreshTimer = null;
+    plugin.dashboardLaneRefreshTimer = null;
+    plugin.dashboardCollectionsRefreshTimer = null;
+    plugin.reviewRefreshTimer = null;
+    plugin.freshnessMarksTimer = null;
+    plugin.noteReadyHeadingsRefreshTimer = null;
+    plugin.dependencyChipsTimer = null;
+    plugin.readyNotesRefreshTimer = null;
+    plugin.crowdedRefreshTimer = null;
+    plugin.freshnessStatusTimer = null;
+    plugin.statsRevalidateTimer = null;
+    plugin.dayStripRecheckTimer = null;
+
+    plugin.schedulePlanBlockRerender();
+    plugin.burstRefreshCoordinator.observe("notes/first.md");
+    timers.advance(20);
+    plugin.burstRefreshCoordinator.observe("notes/second.md");
+    plugin.schedulePlanBlockRerender();
+    plugin.scheduleLiveWidgetRefresh();
+    plugin.scheduleDashboardCollectionsRefresh();
+    plugin.scheduleStatsRevalidateForFile({ path: "notes/stat.md" });
+    plugin.dayStripScheduleRecheck();
+    plugin.dayStripRepaintForKey("week-one");
+    plugin.dayStripRepaintForKey("week-two");
+    plugin.scheduleStatsRevalidate("command-mode");
+    assert.equal(calls.stats, 1, "command completion bypasses its queued passive stats refresh");
+    assert.equal(calls.statsGeneration, 2, "stats generations advance immediately for each invalidation");
+    timers.advance(150);
+
+    assert.equal(calls.plan, 1, "the previously scheduled plan timer is canceled and released once");
+    assert.equal(calls.ready, 1);
+    assert.equal(calls["dashboard-lane"], 1);
+    assert.equal(calls["dashboard-collections"], 1);
+    assert.equal(calls["freshness-snapshot"], 1);
+    assert.equal(calls["freshness-editors"], 1);
+    assert.equal(calls.review, 1);
+    assert.equal(calls["ready-notes"], 1);
+    assert.equal(calls.crowded, 1);
+    assert.equal(calls["freshness-status"], 1);
+    assert.equal(calls["note-ready"], 1);
+    assert.equal(calls["note-heading"], 1);
+    assert.equal(calls.dependency, 1);
+    assert.equal(calls["day-strip"], 1);
+    assert.equal(calls["day-strip-paint-week-one"], 1);
+    assert.equal(calls["day-strip-paint-week-two"], 1);
+    assert.equal(calls.stats, 1, "bypass consumes the queued copy");
+  } finally {
+    global.window = previousWindow;
+  }
+});

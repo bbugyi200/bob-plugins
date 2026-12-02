@@ -470,8 +470,14 @@ class BobLedgerToolsUnblockedGlyphMixin {
     }
   }
 
-  scheduleUnblockedGlyphRefresh() {
+  scheduleUnblockedGlyphRefresh(options = {}) {
     try {
+      const refresh = () => {
+        try { this.refreshUnblockedGlyphEditors(); } catch (_error) {}
+        try { this.refreshUnblockedGlyphReadingViews(); } catch (_error) {}
+      };
+      const deferred = this.burstRefreshScheduleLane("unblocked-glyph", "unblockedGlyphTimer", refresh, options);
+      if (deferred) return;
       if (
         this.unblockedGlyphTimer !== null &&
         this.unblockedGlyphTimer !== undefined
@@ -486,16 +492,7 @@ class BobLedgerToolsUnblockedGlyphMixin {
       const self = this;
       this.unblockedGlyphTimer = schedule(() => {
         self.unblockedGlyphTimer = null;
-        try {
-          self.refreshUnblockedGlyphEditors();
-        } catch (error) {
-          // Refresh is best-effort.
-        }
-        try {
-          self.refreshUnblockedGlyphReadingViews();
-        } catch (error) {
-          // Reading refresh is best-effort.
-        }
+        self.burstRefreshRunLane("unblocked-glyph", refresh);
       }, 150);
     } catch (error) {
       // No timer host; nothing to schedule.

@@ -529,8 +529,11 @@ class BobLedgerToolsTodayMarksMixin {
     }
   }
 
-  scheduleTodayMarksRefresh() {
+  scheduleTodayMarksRefresh(options = {}) {
     try {
+      const refresh = () => this.applyTodayMarksRefresh();
+      const deferred = this.burstRefreshScheduleLane("today-marks", "todayMarksTimer", refresh, options);
+      if (deferred) return;
       if (
         this.todayMarksTimer !== null &&
         this.todayMarksTimer !== undefined
@@ -551,7 +554,7 @@ class BobLedgerToolsTodayMarksMixin {
       }
       this.todayMarksTimer = schedule(() => {
         this.todayMarksTimer = null;
-        this.applyTodayMarksRefresh();
+        this.burstRefreshRunLane("today-marks", refresh);
       }, 16);
     } catch (error) {
       this.applyTodayMarksRefresh();

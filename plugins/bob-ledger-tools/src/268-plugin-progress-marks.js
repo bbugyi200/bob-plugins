@@ -652,8 +652,11 @@ class BobLedgerToolsProgressMarksMixin {
     }
   }
 
-  scheduleProgressMarksRefresh() {
+  scheduleProgressMarksRefresh(options = {}) {
     try {
+      const refresh = () => this.refreshProgressMarkEditors();
+      const deferred = this.burstRefreshScheduleLane("progress-marks", "progressMarksTimer", refresh, options);
+      if (deferred) return;
       if (
         this.progressMarksTimer !== null &&
         this.progressMarksTimer !== undefined
@@ -668,11 +671,7 @@ class BobLedgerToolsProgressMarksMixin {
       const self = this;
       this.progressMarksTimer = schedule(() => {
         self.progressMarksTimer = null;
-        try {
-          self.refreshProgressMarkEditors();
-        } catch (error) {
-          // Refresh is best-effort.
-        }
+        self.burstRefreshRunLane("progress-marks", refresh);
       }, 150);
     } catch (error) {
       // No timer host; nothing to schedule.

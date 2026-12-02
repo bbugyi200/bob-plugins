@@ -410,13 +410,10 @@ class BobLedgerToolsReadyNotesMixin {
     return refreshed;
   }
 
-  scheduleReadyNotesRefresh() {
-    if (
-      this.readyNotesRefreshTimer !== null &&
-      this.readyNotesRefreshTimer !== undefined
-    ) {
-      return;
-    }
+  scheduleReadyNotesRefresh(options = {}) {
+    const refresh = () => this.refreshReadyNotesBlocks();
+    const deferred = this.burstRefreshScheduleLane("ready-notes", "readyNotesRefreshTimer", refresh, options);
+    if (deferred || (this.readyNotesRefreshTimer !== null && this.readyNotesRefreshTimer !== undefined)) return;
     const schedule =
       typeof window !== "undefined" &&
       typeof window.setTimeout === "function"
@@ -424,11 +421,7 @@ class BobLedgerToolsReadyNotesMixin {
         : setTimeout;
     this.readyNotesRefreshTimer = schedule(() => {
       this.readyNotesRefreshTimer = null;
-      try {
-        this.refreshReadyNotesBlocks();
-      } catch (error) {
-        // Best-effort refresh only.
-      }
+      this.burstRefreshRunLane("ready-notes", refresh);
     }, 150);
   }
 
@@ -715,13 +708,10 @@ class BobLedgerToolsReadyNotesMixin {
     return refreshed;
   }
 
-  scheduleCrowdedRefresh() {
-    if (
-      this.crowdedRefreshTimer !== null &&
-      this.crowdedRefreshTimer !== undefined
-    ) {
-      return;
-    }
+  scheduleCrowdedRefresh(options = {}) {
+    const refresh = () => this.refreshCrowdedChips(new Date());
+    const deferred = this.burstRefreshScheduleLane("crowded-chips", "crowdedRefreshTimer", refresh, options);
+    if (deferred || (this.crowdedRefreshTimer !== null && this.crowdedRefreshTimer !== undefined)) return;
     const schedule =
       typeof window !== "undefined" &&
       typeof window.setTimeout === "function"
@@ -729,11 +719,7 @@ class BobLedgerToolsReadyNotesMixin {
         : setTimeout;
     this.crowdedRefreshTimer = schedule(() => {
       this.crowdedRefreshTimer = null;
-      try {
-        this.refreshCrowdedChips(new Date());
-      } catch (error) {
-        // Best-effort refresh only.
-      }
+      this.burstRefreshRunLane("crowded-chips", refresh);
     }, 150);
   }
 

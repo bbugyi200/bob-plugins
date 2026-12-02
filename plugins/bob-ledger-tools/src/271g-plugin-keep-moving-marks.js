@@ -656,8 +656,14 @@ class BobLedgerToolsKeepMovingMarksMixin {
     }
   }
 
-  scheduleKeepMovingMarksRefresh() {
+  scheduleKeepMovingMarksRefresh(options = {}) {
     try {
+      const refresh = () => {
+        this.refreshKeepMovingMarksEditors();
+        this.refreshKeepMovingMarksReadingViews();
+      };
+      const deferred = this.burstRefreshScheduleLane("keep-moving-marks", "keepMovingMarksTimer", refresh, options);
+      if (deferred) return;
       if (this.keepMovingMarksTimer !== null && this.keepMovingMarksTimer !== undefined) {
         return;
       }
@@ -667,12 +673,7 @@ class BobLedgerToolsKeepMovingMarksMixin {
           : setTimeout;
       this.keepMovingMarksTimer = schedule(() => {
         this.keepMovingMarksTimer = null;
-        try {
-          this.refreshKeepMovingMarksEditors();
-          this.refreshKeepMovingMarksReadingViews();
-        } catch (error) {
-          // One missed refresh never changes the ledger.
-        }
+        this.burstRefreshRunLane("keep-moving-marks", refresh);
       }, 120);
     } catch (error) {
       // No timer host; nothing to schedule.

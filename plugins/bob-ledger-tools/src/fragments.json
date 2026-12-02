@@ -88,6 +88,7 @@
   "153-relation-widget.js",
   "160-widgets-and-row.js",
   "165-minute-ticker.js",
+  "169-plugin-burst-refresh.js",
   "170-plugin-lifecycle.js",
   "170-plugin-lifecycle-teardown.js",
   "171-relation-index-lifecycle.js",
@@ -569,5 +570,6 @@
   "387-snooze-facts-api.js",
   "388-snooze-facts-exports.js",
   "389-shared-config-snapshot-exports.js",
-  "391-minute-ticker-exports.js"
+  "391-minute-ticker-exports.js",
+  "392-burst-refresh-exports.js"
 ]

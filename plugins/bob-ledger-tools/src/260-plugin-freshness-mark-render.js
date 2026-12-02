@@ -568,8 +568,19 @@ class BobLedgerToolsFreshnessMarkRenderMixin {
     }
   }
 
-  scheduleFreshnessMarksRefresh() {
+  scheduleFreshnessMarksRefresh(options = {}) {
     try {
+      const refresh = () => {
+        try { this.rebuildFreshnessMarkSnapshot(); } catch (_error) {}
+        try { this.refreshFreshnessMarkEditors(); } catch (_error) {}
+      };
+      const deferred = this.burstRefreshScheduleLane(
+        "freshness-marks",
+        "freshnessMarksTimer",
+        refresh,
+        options,
+      );
+      if (deferred) return;
       if (
         this.freshnessMarksTimer !== null &&
         this.freshnessMarksTimer !== undefined
@@ -584,16 +595,7 @@ class BobLedgerToolsFreshnessMarkRenderMixin {
       const self = this;
       this.freshnessMarksTimer = schedule(() => {
         self.freshnessMarksTimer = null;
-        try {
-          self.rebuildFreshnessMarkSnapshot();
-        } catch (error) {
-          // Rebuild is best-effort.
-        }
-        try {
-          self.refreshFreshnessMarkEditors();
-        } catch (error) {
-          // Refresh is best-effort.
-        }
+        self.burstRefreshRunLane("freshness-marks", refresh);
       }, 150);
     } catch (error) {
       // No timer host; nothing to schedule.

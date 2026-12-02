@@ -926,7 +926,7 @@ class BobLedgerToolsStatsDataMixin {
   // Debounced revalidation: bump the change generation on every trigger,
   // then repaint ~3 s later when a Stats view is mounted. At most one
   // timer. Hidden views never spawn; they revalidate when shown.
-  scheduleStatsRevalidate(reason) {
+  scheduleStatsRevalidate(reason, options = {}) {
     void reason;
     try {
       this.statsBumpChangeGen();
@@ -940,6 +940,15 @@ class BobLedgerToolsStatsDataMixin {
     } catch (error) {
       return;
     }
+    if (reason === "command-mode" || reason === "journal") options = { ...options, bypass: true };
+    const refresh = () => this.revalidateStatsBlocks();
+    const scheduleNow = this.burstRefreshScheduleLane(
+      "stats-revalidate",
+      "statsRevalidateTimer",
+      refresh,
+      options,
+    );
+    if (scheduleNow) return;
     if (this.statsRevalidateTimer !== null && this.statsRevalidateTimer !== undefined) {
       return;
     }
@@ -949,11 +958,7 @@ class BobLedgerToolsStatsDataMixin {
         : setTimeout;
     this.statsRevalidateTimer = schedule(() => {
       this.statsRevalidateTimer = null;
-      try {
-        this.revalidateStatsBlocks();
-      } catch (error) {
-        // Revalidation is best-effort.
-      }
+      this.burstRefreshRunLane("stats-revalidate", refresh);
     }, STATS_REVALIDATE_DEBOUNCE_MS);
   }
 

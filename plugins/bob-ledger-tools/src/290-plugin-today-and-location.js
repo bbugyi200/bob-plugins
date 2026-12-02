@@ -295,26 +295,27 @@ class BobLedgerToolsTodayLocationMixin {
     }
   }
 
-  schedulePlanBlockRerender() {
-    if (
-      this.planBlockRerenderTimer !== null &&
-      this.planBlockRerenderTimer !== undefined
-    ) {
-      this.scheduleReadyRefresh();
-      this.scheduleDashboardLaneRefresh();
-      return;
+  schedulePlanBlockRerender(options = {}) {
+    const rerender = () => this.rerenderPlanBlocks();
+    const deferred = this.burstRefreshScheduleLane(
+      "plan-block-rerender",
+      "planBlockRerenderTimer",
+      rerender,
+      options,
+    );
+    if (!deferred && (this.planBlockRerenderTimer === null || this.planBlockRerenderTimer === undefined)) {
+      const schedule =
+        typeof window !== "undefined" &&
+        typeof window.setTimeout === "function"
+          ? window.setTimeout
+          : setTimeout;
+      this.planBlockRerenderTimer = schedule(() => {
+        this.planBlockRerenderTimer = null;
+        this.burstRefreshRunLane("plan-block-rerender", rerender);
+      }, 150);
     }
-    const schedule =
-      typeof window !== "undefined" &&
-      typeof window.setTimeout === "function"
-        ? window.setTimeout
-        : setTimeout;
-    this.planBlockRerenderTimer = schedule(() => {
-      this.planBlockRerenderTimer = null;
-      this.rerenderPlanBlocks();
-    }, 150);
-    this.scheduleReadyRefresh();
-    this.scheduleDashboardLaneRefresh();
+    this.scheduleReadyRefresh(options);
+    this.scheduleDashboardLaneRefresh(options);
   }
 
   rerenderPlanBlocks() {

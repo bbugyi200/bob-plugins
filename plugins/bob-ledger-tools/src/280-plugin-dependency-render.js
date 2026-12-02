@@ -835,8 +835,16 @@ class BobLedgerToolsDependencyRenderMixin {
     }
   }
 
-  scheduleDependencyChipsRefresh() {
+  scheduleDependencyChipsRefresh(options = {}) {
     try {
+      const refresh = () => this.refreshDependencyChipEditors();
+      const deferred = this.burstRefreshScheduleLane(
+        "dependency-chips",
+        "dependencyChipsTimer",
+        refresh,
+        options,
+      );
+      if (deferred) return;
       if (this.dependencyChipsTimer !== null && this.dependencyChipsTimer !== undefined) {
         return;
       }
@@ -844,11 +852,7 @@ class BobLedgerToolsDependencyRenderMixin {
       const self = this;
       this.dependencyChipsTimer = schedule(() => {
         self.dependencyChipsTimer = null;
-        try {
-          self.refreshDependencyChipEditors();
-        } catch (error) {
-          // Refresh is best-effort.
-        }
+        self.burstRefreshRunLane("dependency-chips", refresh);
       }, 150);
     } catch (error) {
       // No timer host; nothing to schedule.

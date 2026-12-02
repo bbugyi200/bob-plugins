@@ -539,24 +539,22 @@ class BobLedgerToolsDashboardMixin {
     return refreshed;
   }
 
-  scheduleDashboardCollectionsRefresh() {
-    if (
-      this.dashboardCollectionsRefreshTimer !== null &&
-      this.dashboardCollectionsRefreshTimer !== undefined
-    ) {
-      return;
-    }
+  scheduleDashboardCollectionsRefresh(options = {}) {
+    const refresh = () => this.refreshDashboardCollectionChips(new Date());
+    const deferred = this.burstRefreshScheduleLane(
+      "dashboard-collections-refresh",
+      "dashboardCollectionsRefreshTimer",
+      refresh,
+      options,
+    );
+    if (deferred || (this.dashboardCollectionsRefreshTimer !== null && this.dashboardCollectionsRefreshTimer !== undefined)) return;
     const schedule =
       typeof window !== "undefined" && typeof window.setTimeout === "function"
         ? window.setTimeout
         : setTimeout;
     this.dashboardCollectionsRefreshTimer = schedule(() => {
       this.dashboardCollectionsRefreshTimer = null;
-      try {
-        this.refreshDashboardCollectionChips(new Date());
-      } catch (error) {
-        // Best-effort refresh only.
-      }
+      this.burstRefreshRunLane("dashboard-collections-refresh", refresh);
     }, 150);
   }
 

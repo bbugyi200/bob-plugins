@@ -633,14 +633,17 @@ class BobLedgerToolsTaskLinkMarksMixin {
   // The one coalesced refresh (about 120 ms). Triggers: the live widget
   // fan-out, metadataCache `changed` / `resolved`, vault `rename` /
   // `delete`, and the toggle. Never throws.
-  scheduleTaskLinkMarksRefresh() {
+  scheduleTaskLinkMarksRefresh(options = {}) {
     try {
+      const refresh = () => this.runTaskLinkMarksRefresh(true);
+      const deferred = this.burstRefreshScheduleLane("task-link-marks", "taskLinkMarksTimer", refresh, options);
+      if (deferred) return;
       if (this.taskLinkMarksTimer !== null && this.taskLinkMarksTimer !== undefined) {
         return;
       }
       this.taskLinkMarksTimer = this.taskLinkMarksTimerHost().set(() => {
         this.taskLinkMarksTimer = null;
-        this.runTaskLinkMarksRefresh(true);
+        this.burstRefreshRunLane("task-link-marks", refresh);
       }, 120);
     } catch (error) {
       this.taskLinkMarksTimer = null;

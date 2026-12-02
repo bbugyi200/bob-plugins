@@ -129,12 +129,15 @@ class BobLedgerToolsBlockMarksRuntimeMixin {
     };
   }
 
-  scheduleBlockMarksRefresh() {
+  scheduleBlockMarksRefresh(options = {}) {
     try {
+      const refresh = () => this.runBlockMarksRefresh(true);
+      const deferred = this.burstRefreshScheduleLane("block-marks", "blockMarksTimer", refresh, options);
+      if (deferred) return;
       if (this.blockMarksTimer !== null && this.blockMarksTimer !== undefined) return;
       this.blockMarksTimer = this.blockMarkTimerHost().set(() => {
         this.blockMarksTimer = null;
-        this.runBlockMarksRefresh(true);
+        this.burstRefreshRunLane("block-marks", refresh);
       }, 120);
     } catch (error) {
       this.blockMarksTimer = null;

@@ -879,7 +879,7 @@ class BobLedgerToolsFreshnessApiMixin {
       } catch (error) {
         // The memo rebuilds on next access.
       }
-      this.scheduleLiveWidgetRefresh();
+      this.scheduleLiveWidgetRefresh({ bypass: true });
       return true;
     } catch (error) {
       return false;

@@ -275,14 +275,19 @@ class BobLedgerToolsOffClockLinkChipsMixin {
     }
   }
 
-  scheduleOffClockLinkChipsRefresh() {
+  scheduleOffClockLinkChipsRefresh(options = {}) {
     try {
+      const refresh = () => {
+        this.refreshOffClockLinkChipsEditors();
+        this.refreshOffClockLinkChipsReadingViews();
+      };
+      const deferred = this.burstRefreshScheduleLane("off-clock-link-chips", "offClockLinkChipsTimer", refresh, options);
+      if (deferred) return;
       if (this.offClockLinkChipsTimer !== null && this.offClockLinkChipsTimer !== undefined) return;
       const schedule = typeof window !== "undefined" && typeof window.setTimeout === "function" ? window.setTimeout.bind(window) : setTimeout;
       this.offClockLinkChipsTimer = schedule(() => {
         this.offClockLinkChipsTimer = null;
-        this.refreshOffClockLinkChipsEditors();
-        this.refreshOffClockLinkChipsReadingViews();
+        this.burstRefreshRunLane("off-clock-link-chips", refresh);
       }, 120);
     } catch (error) {
       // No timer host; nothing to schedule.

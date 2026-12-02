@@ -617,13 +617,18 @@ class BobLedgerToolsHeadingReviewMixin {
     }
   }
 
-  scheduleNoteReadyHeadingsRefresh() {
-    if (
-      this.noteReadyHeadingsRefreshTimer !== null &&
-      this.noteReadyHeadingsRefreshTimer !== undefined
-    ) {
-      return;
-    }
+  scheduleNoteReadyHeadingsRefresh(options = {}) {
+    const refresh = () => {
+      try { this.refreshNoteReadyReadingChips(); } catch (_error) {}
+      try { this.refreshNoteReadyHeadingEditors(); } catch (_error) {}
+    };
+    const deferred = this.burstRefreshScheduleLane(
+      "note-ready-headings",
+      "noteReadyHeadingsRefreshTimer",
+      refresh,
+      options,
+    );
+    if (deferred || (this.noteReadyHeadingsRefreshTimer !== null && this.noteReadyHeadingsRefreshTimer !== undefined)) return;
     const schedule =
       typeof window !== "undefined" &&
       typeof window.setTimeout === "function"
@@ -631,16 +636,7 @@ class BobLedgerToolsHeadingReviewMixin {
         : setTimeout;
     this.noteReadyHeadingsRefreshTimer = schedule(() => {
       this.noteReadyHeadingsRefreshTimer = null;
-      try {
-        this.refreshNoteReadyReadingChips();
-      } catch (error) {
-        // Best-effort refresh only.
-      }
-      try {
-        this.refreshNoteReadyHeadingEditors();
-      } catch (error) {
-        // Best-effort refresh only.
-      }
+      this.burstRefreshRunLane("note-ready-headings", refresh);
     }, 150);
   }
 
@@ -648,96 +644,96 @@ class BobLedgerToolsHeadingReviewMixin {
   // hand-maintained fan-out sites call this instead of scheduling
   // each family separately, so new widget families cannot miss a
   // site. No behavior change for existing widgets.
-  scheduleLiveWidgetRefresh() {
+  scheduleLiveWidgetRefresh(options = {}) {
     try {
-      this.scheduleReadyRefresh();
+      this.scheduleReadyRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleDashboardLaneRefresh();
+      this.scheduleDashboardLaneRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleFreshnessStatusBar();
+      this.scheduleFreshnessStatusBar(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleFreshnessMarksRefresh();
+      this.scheduleFreshnessMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleReviewChipsRefresh();
+      this.scheduleReviewChipsRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleCrowdedRefresh();
+      this.scheduleCrowdedRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleReadyNotesRefresh();
+      this.scheduleReadyNotesRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleNoteReadyHeadingsRefresh();
+      this.scheduleNoteReadyHeadingsRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleDependencyChipsRefresh();
+      this.scheduleDependencyChipsRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleProgressMarksRefresh();
+      this.scheduleProgressMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleUnblockedGlyphRefresh();
+      this.scheduleUnblockedGlyphRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleFreesMarksRefresh();
+      this.scheduleFreesMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleOffClockLinkChipsRefresh();
+      this.scheduleOffClockLinkChipsRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleKeepMovingMarksRefresh();
+      this.scheduleKeepMovingMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleTodayMarksRefresh();
+      this.scheduleTodayMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleTaskLinkMarksRefresh();
+      this.scheduleTaskLinkMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
       if (typeof this.scheduleEventLinkTimesRefresh === "function") {
-        this.scheduleEventLinkTimesRefresh();
+        this.scheduleEventLinkTimesRefresh(options);
       }
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
     try {
-      this.scheduleBlockMarksRefresh();
+      this.scheduleBlockMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
     }
@@ -849,13 +845,15 @@ class BobLedgerToolsHeadingReviewMixin {
     return refreshed;
   }
 
-  scheduleReviewChipsRefresh() {
-    if (
-      this.reviewRefreshTimer !== null &&
-      this.reviewRefreshTimer !== undefined
-    ) {
-      return;
-    }
+  scheduleReviewChipsRefresh(options = {}) {
+    const refresh = () => this.refreshReviewChips(new Date());
+    const deferred = this.burstRefreshScheduleLane(
+      "review-chips",
+      "reviewRefreshTimer",
+      refresh,
+      options,
+    );
+    if (deferred || (this.reviewRefreshTimer !== null && this.reviewRefreshTimer !== undefined)) return;
     const schedule =
       typeof window !== "undefined" &&
       typeof window.setTimeout === "function"
@@ -864,11 +862,7 @@ class BobLedgerToolsHeadingReviewMixin {
     const self = this;
     this.reviewRefreshTimer = schedule(() => {
       self.reviewRefreshTimer = null;
-      try {
-        self.refreshReviewChips(new Date());
-      } catch (error) {
-        // Best-effort refresh only.
-      }
+      self.burstRefreshRunLane("review-chips", refresh);
     }, 150);
   }
 

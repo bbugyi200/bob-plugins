@@ -71,8 +71,11 @@ class BobLedgerToolsCommandModeRefreshMixin {
     if (typeof this.scheduleRelationLabelsJournalRefresh === "function") {
       this.scheduleRelationLabelsJournalRefresh("command-mode");
     }
-    if (typeof this.scheduleRelationIndexOverlayRefresh === "function") {
-      this.scheduleRelationIndexOverlayRefresh();
+    if (typeof this.refreshRelationIndexOverlay === "function") {
+      this.refreshRelationIndexOverlay();
+    }
+    if (typeof this.flushRelationIndexPublish === "function") {
+      this.flushRelationIndexPublish();
     }
   }
 
@@ -90,13 +93,13 @@ class BobLedgerToolsCommandModeRefreshMixin {
 
   refreshTasksForCommandModeRun() {
     if (typeof this.schedulePlanBlockRerender === "function") {
-      this.schedulePlanBlockRerender();
+      this.schedulePlanBlockRerender({ bypass: true });
     }
     if (typeof this.refreshTodayCacheFromDaily === "function") {
       this.refreshTodayCacheFromDaily();
     }
     if (typeof this.scheduleFreshnessMarksRefresh === "function") {
-      this.scheduleFreshnessMarksRefresh();
+      this.scheduleFreshnessMarksRefresh({ bypass: true });
     }
     if (typeof this.scheduleFreshnessStatusBar === "function") {
       this.scheduleFreshnessStatusBar();
