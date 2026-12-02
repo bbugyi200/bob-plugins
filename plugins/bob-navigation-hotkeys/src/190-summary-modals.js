@@ -124,13 +124,15 @@ function getBulletPropertyLocalTaskHints(hasMarks) {
 // to the next pending prompt ("Next") until the final one, which applies the
 // whole batch ("Apply all"). The single-task prompt keeps "Create & link".
 // Merges prompt once per id-less task: "Next" until the last, then
-// "Create & merge".
+// "Create & merge". Moving closes use "Create & relate".
 function getBulletPropertyBlockIdHints(options = {}) {
   let label = "Create & link";
   if (options.batch) {
     label = options.last ? "Apply all" : "Next";
   } else if (options.merge) {
     label = options.last ? "Create & merge" : "Next";
+  } else if (options.move) {
+    label = options.last ? "Create & relate" : "Next";
   } else if (options.counted) {
     label = "Create & apply";
   }

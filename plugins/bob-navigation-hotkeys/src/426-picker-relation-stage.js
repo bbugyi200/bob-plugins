@@ -563,6 +563,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     const pending = this.pendingRelation;
     if (!pending || !Array.isArray(pending.queue) || pending.queue.length === 0) {
       if (pending && pending.merge) return this.resumeRelationMergeAfterIds(pending);
+      if (pending && pending.move) return this.resumeRelationMoveAfterIds(pending);
       return this.commitRelationEdit(
         { add: pending && pending.add, remove: pending && pending.remove, relabel: pending && pending.relabel },
         pending && pending.overrides,
@@ -666,6 +667,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
       return this.promptNextRelationTargetId();
     }
     if (pending.merge) return this.resumeRelationMergeAfterIds(pending);
+    if (pending.move) return this.resumeRelationMoveAfterIds(pending);
     const add = pending.add;
     const remove = pending.remove;
     const relabel = pending.relabel;
@@ -897,11 +899,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     if (mergeEffect) {
       return this.commitRelationMergeLabel(item, label, withLabel);
     }
-    // Moving close labels (§23 MD2/MD8, policy phase): fail closed until
-    // the moving-close delegation (phase commit, 429b) is installed. See
-    // 426a-relation-move-guard.js. Already-closed sources keep the
-    // link-only path below. Typed entries and selected rows both flow
-    // through `label` here.
+    // Moving close: 429b handler, else 426a fail-closed guard.
     let movingClose = false;
     try {
       const movingConfig = typeof this.relationCloseLabelsConfig === "function"
@@ -922,17 +920,10 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
         return false;
       }
       if (typeof this.commitRelationMoveLabel === "function") {
-        return this.commitRelationMoveLabel(item, label, withLabel);
-      }
-      let allClosed = false;
-      try {
-        allClosed = typeof relationMovingCloseAllClosed === "function"
-          ? relationMovingCloseAllClosed(this)
-          : false;
-      } catch (_movingClosedError) {
-        allClosed = false;
-      }
-      if (!allClosed) {
+        const moved = await this.commitRelationMoveLabel(item, label, withLabel);
+        if (moved !== "legacy") return moved;
+      } else if (!(typeof relationMovingCloseAllClosed === "function" &&
+          relationMovingCloseAllClosed(this))) {
         new Notice(RELATION_MOVE_UPDATE_MESSAGE);
         return false;
       }

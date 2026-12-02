@@ -1,9 +1,9 @@
 // Moving-label fail-closed guard (policy phase of
 // plan:202612/obsidian_moving_relations.md). Kept here so
-// 426-picker-relation-stage.js stays under the 1000-line cap. Until the
-// moving-close delegation (phase commit, 429b) is installed, a configured
-// `dependents: move` cancel/complete on an open source must never fall
-// through to the plain JS close writer.
+// 426-picker-relation-stage.js stays under the 1000-line cap. When the
+// 429b handler is not mixed in, a configured `dependents: move`
+// cancel/complete on an open source must never fall through to the
+// plain JS close writer.
 const RELATION_MOVE_UPDATE_MESSAGE = "Update Bob Navigation Hotkeys to move dependents";
 
 function relationMovingCloseAllClosed(stage) {

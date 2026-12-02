@@ -37,6 +37,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerRelationSuccessorPreviewMixin,
   BulletPropertyPickerRelationLabelManagementMixin,
   BulletPropertyPickerRelationMergeMixin,
+  BulletPropertyPickerRelationMoveCommitMixin,
   BulletPropertyPickerVaultBatchMixin,
   BulletPropertyPickerVaultCommitMixin,
   BulletPropertyPickerKeydownMixin,

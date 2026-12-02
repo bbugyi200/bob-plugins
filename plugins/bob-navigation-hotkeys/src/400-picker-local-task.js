@@ -689,7 +689,11 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
     const isMergePrompt =
       this.blockIdMode === "relation-target" &&
       Boolean(this.pendingRelation && this.pendingRelation.merge);
-    const isMergeLast = isMergePrompt
+    const isMovePrompt =
+      this.blockIdMode === "relation-target" &&
+      Boolean(this.pendingRelation && this.pendingRelation.move);
+    const isSpecialIdPrompt = isMergePrompt || isMovePrompt;
+    const isSpecialLast = isSpecialIdPrompt
       ? (Array.isArray(this.pendingRelation.queue) ? this.pendingRelation.queue.length <= 1 : true)
       : isLast;
 
@@ -703,11 +707,21 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
       emptyText: "Type a block ID",
       footerHints: getBulletPropertyBlockIdHints({
         batch: this.blockIdMode === "batch",
-        last: isMergePrompt ? isMergeLast : isLast,
+        last: isSpecialIdPrompt ? isSpecialLast : isLast,
         counted: this.blockIdMode === "counted-source",
         merge: isMergePrompt,
+        move: isMovePrompt,
       }),
       getSubtitle: () => {
+        if (isMovePrompt) {
+          const pending = this.pendingRelation;
+          const total = pending && pending.move && Number.isInteger(pending.move.total)
+            ? pending.move.total
+            : (Array.isArray(pending.queue) ? pending.queue.length : 1);
+          const remaining = Array.isArray(pending.queue) ? pending.queue.length : 1;
+          const position = total - remaining + 1;
+          return relationMoveBlockIdSubtitle(position, total, task.line + 1);
+        }
         if (isMergePrompt) {
           const pending = this.pendingRelation;
           const total = pending && pending.merge && Number.isInteger(pending.merge.total)

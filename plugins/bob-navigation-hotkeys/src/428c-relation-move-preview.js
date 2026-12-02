@@ -434,6 +434,7 @@ class BulletPropertyPickerRelationMovePreviewMixin {
     this.relationMoveAuthoritativePreview = null;
     this.relationMoveConfirmNonce = null;
     this.relationMoveArmedInputKey = null;
+    if (typeof this.resetRelationMoveCommit === "function") this.resetRelationMoveCommit();
   }
 
   relationMoveLedgerApi() {
@@ -657,5 +658,6 @@ class BulletPropertyPickerRelationMovePreviewMixin {
     this.relationMoveAuthoritativePreview = null;
     this.relationMoveConfirmNonce = null;
     this.relationMoveArmedInputKey = null;
+    if (typeof this.resetRelationMoveCommit === "function") this.resetRelationMoveCommit();
   }
 }

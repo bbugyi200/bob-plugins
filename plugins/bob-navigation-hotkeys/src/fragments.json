@@ -170,6 +170,7 @@
   "428c-relation-move-preview.js",
   "429-relation-label-management.js",
   "429a-relation-merge-commit.js",
+  "429b-relation-move-commit.js",
   "429c-relation-disk-snapshots.js",
   "430-picker-vault-batch.js",
   "440-picker-vault-commit.js",

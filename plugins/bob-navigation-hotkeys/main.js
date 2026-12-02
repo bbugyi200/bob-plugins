@@ -36472,13 +36472,15 @@ function getBulletPropertyLocalTaskHints(hasMarks) {
 // to the next pending prompt ("Next") until the final one, which applies the
 // whole batch ("Apply all"). The single-task prompt keeps "Create & link".
 // Merges prompt once per id-less task: "Next" until the last, then
-// "Create & merge".
+// "Create & merge". Moving closes use "Create & relate".
 function getBulletPropertyBlockIdHints(options = {}) {
   let label = "Create & link";
   if (options.batch) {
     label = options.last ? "Apply all" : "Next";
   } else if (options.merge) {
     label = options.last ? "Create & merge" : "Next";
+  } else if (options.move) {
+    label = options.last ? "Create & relate" : "Next";
   } else if (options.counted) {
     label = "Create & apply";
   }
@@ -84752,7 +84754,11 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
     const isMergePrompt =
       this.blockIdMode === "relation-target" &&
       Boolean(this.pendingRelation && this.pendingRelation.merge);
-    const isMergeLast = isMergePrompt
+    const isMovePrompt =
+      this.blockIdMode === "relation-target" &&
+      Boolean(this.pendingRelation && this.pendingRelation.move);
+    const isSpecialIdPrompt = isMergePrompt || isMovePrompt;
+    const isSpecialLast = isSpecialIdPrompt
       ? (Array.isArray(this.pendingRelation.queue) ? this.pendingRelation.queue.length <= 1 : true)
       : isLast;
 
@@ -84766,11 +84772,21 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
       emptyText: "Type a block ID",
       footerHints: getBulletPropertyBlockIdHints({
         batch: this.blockIdMode === "batch",
-        last: isMergePrompt ? isMergeLast : isLast,
+        last: isSpecialIdPrompt ? isSpecialLast : isLast,
         counted: this.blockIdMode === "counted-source",
         merge: isMergePrompt,
+        move: isMovePrompt,
       }),
       getSubtitle: () => {
+        if (isMovePrompt) {
+          const pending = this.pendingRelation;
+          const total = pending && pending.move && Number.isInteger(pending.move.total)
+            ? pending.move.total
+            : (Array.isArray(pending.queue) ? pending.queue.length : 1);
+          const remaining = Array.isArray(pending.queue) ? pending.queue.length : 1;
+          const position = total - remaining + 1;
+          return relationMoveBlockIdSubtitle(position, total, task.line + 1);
+        }
         if (isMergePrompt) {
           const pending = this.pendingRelation;
           const total = pending && pending.merge && Number.isInteger(pending.merge.total)
@@ -87685,6 +87701,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     const pending = this.pendingRelation;
     if (!pending || !Array.isArray(pending.queue) || pending.queue.length === 0) {
       if (pending && pending.merge) return this.resumeRelationMergeAfterIds(pending);
+      if (pending && pending.move) return this.resumeRelationMoveAfterIds(pending);
       return this.commitRelationEdit(
         { add: pending && pending.add, remove: pending && pending.remove, relabel: pending && pending.relabel },
         pending && pending.overrides,
@@ -87788,6 +87805,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
       return this.promptNextRelationTargetId();
     }
     if (pending.merge) return this.resumeRelationMergeAfterIds(pending);
+    if (pending.move) return this.resumeRelationMoveAfterIds(pending);
     const add = pending.add;
     const remove = pending.remove;
     const relabel = pending.relabel;
@@ -88019,11 +88037,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     if (mergeEffect) {
       return this.commitRelationMergeLabel(item, label, withLabel);
     }
-    // Moving close labels (§23 MD2/MD8, policy phase): fail closed until
-    // the moving-close delegation (phase commit, 429b) is installed. See
-    // 426a-relation-move-guard.js. Already-closed sources keep the
-    // link-only path below. Typed entries and selected rows both flow
-    // through `label` here.
+    // Moving close: 429b handler, else 426a fail-closed guard.
     let movingClose = false;
     try {
       const movingConfig = typeof this.relationCloseLabelsConfig === "function"
@@ -88044,17 +88058,10 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
         return false;
       }
       if (typeof this.commitRelationMoveLabel === "function") {
-        return this.commitRelationMoveLabel(item, label, withLabel);
-      }
-      let allClosed = false;
-      try {
-        allClosed = typeof relationMovingCloseAllClosed === "function"
-          ? relationMovingCloseAllClosed(this)
-          : false;
-      } catch (_movingClosedError) {
-        allClosed = false;
-      }
-      if (!allClosed) {
+        const moved = await this.commitRelationMoveLabel(item, label, withLabel);
+        if (moved !== "legacy") return moved;
+      } else if (!(typeof relationMovingCloseAllClosed === "function" &&
+          relationMovingCloseAllClosed(this))) {
         new Notice(RELATION_MOVE_UPDATE_MESSAGE);
         return false;
       }
@@ -88122,10 +88129,10 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
 // ---- src/426a-relation-move-guard.js ----
 // Moving-label fail-closed guard (policy phase of
 // plan:202612/obsidian_moving_relations.md). Kept here so
-// 426-picker-relation-stage.js stays under the 1000-line cap. Until the
-// moving-close delegation (phase commit, 429b) is installed, a configured
-// `dependents: move` cancel/complete on an open source must never fall
-// through to the plain JS close writer.
+// 426-picker-relation-stage.js stays under the 1000-line cap. When the
+// 429b handler is not mixed in, a configured `dependents: move`
+// cancel/complete on an open source must never fall through to the
+// plain JS close writer.
 const RELATION_MOVE_UPDATE_MESSAGE = "Update Bob Navigation Hotkeys to move dependents";
 
 function relationMovingCloseAllClosed(stage) {
@@ -90901,6 +90908,7 @@ class BulletPropertyPickerRelationMovePreviewMixin {
     this.relationMoveAuthoritativePreview = null;
     this.relationMoveConfirmNonce = null;
     this.relationMoveArmedInputKey = null;
+    if (typeof this.resetRelationMoveCommit === "function") this.resetRelationMoveCommit();
   }
 
   relationMoveLedgerApi() {
@@ -91124,6 +91132,7 @@ class BulletPropertyPickerRelationMovePreviewMixin {
     this.relationMoveAuthoritativePreview = null;
     this.relationMoveConfirmNonce = null;
     this.relationMoveArmedInputKey = null;
+    if (typeof this.resetRelationMoveCommit === "function") this.resetRelationMoveCommit();
   }
 }
 // ---- src/429-relation-label-management.js ----
@@ -92513,6 +92522,772 @@ class BulletPropertyPickerRelationMergeMixin extends FilteredPickerModal {
     }
     this.refreshRelationConsequenceStrip();
     return true;
+  }
+}
+// ---- src/429b-relation-move-commit.js ----
+// Moving-label commit through `bob task relate` (`docs/task-relations.md`
+// §23 MD8, phase commit of plan:202612/obsidian_moving_relations.md).
+// Delegates explicit add/relabel into a moving cancel/complete on open
+// sources with a positive candidate count (or a retained authoritative
+// preview). Verified zero candidates keep the JS close path. Capability
+// refusals never fall through to a plain close-and-free.
+const RELATION_MOVE_MISSING_ID_MESSAGE =
+  "Moving dependents needs a ^block-id on every source and the target";
+const RELATION_MOVE_UNDO_ACTION = "Undo relate";
+const RELATION_MOVE_UNDO_SUCCESS = "Undid relate";
+const RELATION_MOVE_UNDO_FAILURE = "Could not undo relate";
+const RELATION_MOVE_PREVIEW_FAILED = "bob task relate preview failed.";
+const RELATION_MOVE_APPLY_FAILED = "bob task relate failed.";
+
+function relationMoveMissingIdRefs(sources, target) {
+  const list = [...(Array.isArray(sources) ? sources : []), target].filter(Boolean);
+  const seen = new Set();
+  const out = [];
+  for (const ref of list) {
+    if (normalizeBulletPropertyValue((ref && ref.blockId) || "")) continue;
+    const path = normalizeVaultRelativePath((ref && ref.path) || "");
+    const line = ref && ref.line;
+    const key = `${path}\x00${String(line)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      path,
+      line,
+      rawLine: ref.rawLine,
+      displayText: ref.displayText || ref.text || path,
+    });
+  }
+  return out;
+}
+
+function relationMoveBlockIdSubtitle(position, total, lineIndex) {
+  const linePart = `line ${lineIndex}`;
+  if (Number(total) > 1) {
+    return `⛓ Moving dependents needs an ID · ${position} of ${total} · ${linePart}`;
+  }
+  return `⛓ Moving dependents needs an ID · ${linePart}`;
+}
+
+function relationMoveOfferPickerModel(summary) {
+  const offers = summary && Array.isArray(summary.offers) ? summary.offers : [];
+  const groups = new Map();
+  const seen = new Set();
+  for (const offer of offers) {
+    const key = offer && typeof offer.key === "string" ? offer.key : "";
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const groupName = String((offer && offer.group) || "hand_off") || "hand_off";
+    if (!groups.has(groupName)) {
+      groups.set(groupName, {
+        group: groupName,
+        header: groupName === "hand_off" ? "Hand off" : groupName.replace(/_/g, " "),
+        caption: "",
+        tag: "",
+        project: "",
+        rows: [],
+        folded: {},
+      });
+    }
+    const row = offer.row && typeof offer.row === "object" ? offer.row : {};
+    groups.get(groupName).rows.push({
+      key,
+      text: String(offer.text || row.text || offer.title || "that task"),
+      notePath: String(offer.note_path || offer.notePath || offer.path || row.path || ""),
+      line: Number.isInteger(offer.line) ? offer.line : (Number.isInteger(row.line) ? row.line : null),
+      blockId: String(offer.block_id || offer.blockId || row.block_id || row.blockId || ""),
+      rawLine: typeof offer.rawLine === "string" ? offer.rawLine : (typeof row.rawLine === "string" ? row.rawLine : ""),
+      status: String(offer.status || row.status || ""),
+      lane: String(offer.lane || row.lane || ""),
+      destinationLabel: "",
+      needsBlockId: false,
+      selectable: true,
+      suffix: offer.entry_name ? `under ${offer.entry_name}` : "",
+      reason: String(offer.reason || row.reason || ""),
+    });
+  }
+  return {
+    title: "Link a successor?",
+    predecessors: [],
+    groups: [...groups.values()],
+    jump: { supported: true },
+  };
+}
+
+function relationMoveSourceTitle(summary) {
+  const reports = summary && Array.isArray(summary.sourceReports) ? summary.sourceReports : [];
+  if (reports.length === 1) {
+    const source = reports[0].source || {};
+    return String(source.text || source.title || "task");
+  }
+  if (reports.length > 1) return `${reports.length} tasks`;
+  const sources = summary && Array.isArray(summary.sources) ? summary.sources : [];
+  if (sources.length === 1) {
+    return String(sources[0].text || sources[0].displayText || "task");
+  }
+  if (sources.length > 1) return `${sources.length} tasks`;
+  return "task";
+}
+
+function relationMoveTargetTitle(summary) {
+  const target = summary && summary.target ? summary.target : {};
+  if (target.text || target.displayText || target.title) {
+    return String(target.text || target.displayText || target.title);
+  }
+  const reports = summary && Array.isArray(summary.sourceReports) ? summary.sourceReports : [];
+  if (reports[0] && reports[0].target) {
+    return String(reports[0].target.text || reports[0].target.title || "that task");
+  }
+  return "that task";
+}
+
+function formatRelationMoveSuccessNotice(summary, label) {
+  const name = String(label || (summary && summary.label) || "").trim() || "that relation";
+  const source = relationMoveSourceTitle(summary);
+  const target = relationMoveTargetTitle(summary);
+  const effect = summary && summary.effect === "complete" ? "✓ completed" : "⊘ cancelled";
+  const moved = summary && Array.isArray(summary.moved) ? summary.moved.length : 0;
+  const warnings = summary && Array.isArray(summary.warnings)
+    ? summary.warnings.map((warning) => String((warning && warning.message) || warning || "")).filter(Boolean)
+    : [];
+  const parts = [`🪢 ${source} — ${name} → ${target} · ${effect}`];
+  if (moved > 0) parts.push(`⛓ moved ${moved} to “${target}”`);
+  parts.push(...warnings);
+  return parts.filter(Boolean).join(" · ");
+}
+
+function relationMoveApiFailure(result, fallback) {
+  const code = result && result.code ? String(result.code) : "";
+  if (code === "desktop_only") return RELATION_MOVE_MOBILE_MESSAGE;
+  if (["unsupported", "bad-shape", "bad-version"].includes(code)) {
+    return RELATION_MOVE_UPDATE_BOB_MESSAGE;
+  }
+  return (result && result.message) || fallback;
+}
+
+function relationMoveAppliedPaths(report) {
+  const body = report && typeof report === "object" ? report : {};
+  const raw = Array.isArray(body.applied) ? body.applied
+    : (Array.isArray(body.applied_paths) ? body.applied_paths : []);
+  return relationDiskWantedPaths(raw);
+}
+
+function relationMoveWriteImageMap(report) {
+  const map = new Map();
+  const images = report && Array.isArray(report.write_images) ? report.write_images : [];
+  for (const image of images) {
+    const path = normalizeVaultRelativePath(String((image && image.path) || ""));
+    if (!path) continue;
+    map.set(path, image);
+  }
+  return map;
+}
+
+function relationMoveHashEquals(expected, actual) {
+  const left = expected == null ? null : String(expected).toLowerCase();
+  const right = actual == null ? null : String(actual).toLowerCase();
+  return left === right;
+}
+
+function relationMoveJumpFollow(summary, jumpKey) {
+  const wanted = typeof jumpKey === "string" ? jumpKey.trim() : "";
+  if (!wanted) return null;
+  const offers = summary && Array.isArray(summary.offers) ? summary.offers : [];
+  const offer = offers.find((row) => row && String(row.key || "") === wanted) || null;
+  const row = offer && offer.row && typeof offer.row === "object" ? offer.row : {};
+  const path = normalizeVaultRelativePath(String(
+    (offer && (offer.note_path || offer.notePath || offer.path)) || row.path || "",
+  ));
+  if (!path) return null;
+  const blockId = String((offer && (offer.block_id || offer.blockId)) || row.block_id || row.blockId || "");
+  const description = String((offer && (offer.text || offer.title)) || row.text || "task").trim() || "task";
+  const line = Number.isInteger(offer && offer.line) ? offer.line
+    : (Number.isInteger(row.line) ? row.line : null);
+  return {
+    path,
+    ...(blockId ? { blockId } : {}),
+    ...(Number.isInteger(line) ? { line } : {}),
+    description,
+    label: description,
+    key: wanted,
+  };
+}
+
+async function relationMoveBuildUndoRestores(app, snapshots, report) {
+  const applied = relationMoveAppliedPaths(report);
+  const images = relationMoveWriteImageMap(report);
+  const byPath = new Map(
+    (Array.isArray(snapshots) ? snapshots : []).map((row) => [row.path, row]),
+  );
+  const restores = [];
+  for (const path of applied) {
+    const image = images.get(path);
+    const before = byPath.get(path);
+    if (!image || !before) return { ok: false, restores: [] };
+    if (!relationMoveHashEquals(image.before_sha256, before.sha256)) {
+      return { ok: false, restores: [] };
+    }
+    const afterText = await readVaultDiskText(app, path);
+    const afterBytes = await readVaultDiskBytes(app, path);
+    const afterHash = afterText === null
+      ? null
+      : sha256HexExactBytes(afterBytes != null ? afterBytes : afterText);
+    if (!relationMoveHashEquals(image.after_sha256, afterHash)) {
+      return { ok: false, restores: [] };
+    }
+    if (afterText === before.text) continue;
+    let file = null;
+    try {
+      const vault = app && app.vault;
+      file = vault && typeof vault.getAbstractFileByPath === "function"
+        ? vault.getAbstractFileByPath(path)
+        : null;
+    } catch (_fileError) {
+      file = null;
+    }
+    const created = before.text === null || before.sha256 == null;
+    restores.push({
+      path,
+      file,
+      before: created ? "" : String(before.text || ""),
+      after: typeof afterText === "string" ? afterText : "",
+      ...(created ? { created: true } : {}),
+    });
+  }
+  return { ok: true, restores };
+}
+
+class BulletPropertyPickerRelationMoveCommitMixin {
+  resetRelationMoveCommit() {
+    this.relationMoveBusy = false;
+    this.relationMovePendingPicks = null;
+    this.relationMovePendingJump = null;
+  }
+
+  relationMoveFillMissingRawLines(refs) {
+    const list = Array.isArray(refs) ? refs : [];
+    for (const ref of list) {
+      if (typeof ref.rawLine === "string" && ref.rawLine) continue;
+      try {
+        const content = typeof this.relationCancelContentForRef === "function"
+          ? this.relationCancelContentForRef(ref)
+          : "";
+        const lines = String(content || "").split(/\r?\n/);
+        if (Number.isInteger(ref.line) && typeof lines[ref.line] === "string" && lines[ref.line]) {
+          ref.rawLine = lines[ref.line];
+          if (!ref.displayText || ref.displayText === ref.path) {
+            try {
+              ref.displayText = cleanTaskDisplayText(ref.rawLine) || ref.displayText;
+            } catch (_displayError) {
+              // Keep the path fallback.
+            }
+          }
+        }
+      } catch (_contentError) {
+        // The caller refuses without prompting when rawLine is still missing.
+      }
+    }
+    return list;
+  }
+
+  async previewRelationMove(sources, target, label, picks) {
+    const api = typeof this.relationMoveLedgerApi === "function"
+      ? this.relationMoveLedgerApi()
+      : null;
+    if (!api) {
+      return { ok: false, error: RELATION_MOVE_UPDATE_LEDGER_MESSAGE };
+    }
+    let result;
+    try {
+      result = await api.preview(sources, target, label, picks);
+    } catch (_error) {
+      return { ok: false, error: RELATION_MOVE_PREVIEW_FAILED };
+    }
+    if (!result || result.ok !== true) {
+      return {
+        ok: false,
+        error: relationMoveApiFailure(result, RELATION_MOVE_PREVIEW_FAILED),
+        result,
+      };
+    }
+    return { ok: true, report: result.report, result };
+  }
+
+  async applyRelationMove(sources, target, label, picks) {
+    const api = typeof this.relationMoveLedgerApi === "function"
+      ? this.relationMoveLedgerApi()
+      : null;
+    if (!api) {
+      return { ok: false, error: RELATION_MOVE_UPDATE_LEDGER_MESSAGE };
+    }
+    let result;
+    try {
+      result = await api.apply(sources, target, label, picks);
+    } catch (_error) {
+      return { ok: false, error: RELATION_MOVE_APPLY_FAILED };
+    }
+    if (!result || result.ok !== true) {
+      return {
+        ok: false,
+        error: relationMoveApiFailure(result, RELATION_MOVE_APPLY_FAILED),
+        result,
+      };
+    }
+    return { ok: true, report: result.report, result };
+  }
+
+  async hideRelationMoveOneOff(label) {
+    if (!label || this.relationLabelOneOff !== true) return;
+    try {
+      const api = typeof this.relationLabelsApi === "function" ? this.relationLabelsApi() : null;
+      const hidden = api && typeof api.hide === "function"
+        ? await api.hide(label, { allowUnused: true })
+        : { ok: false };
+      if (!hidden || hidden.ok !== true) {
+        const quoted = `'${String(label).replace(/'/gu, "'\\''")}'`;
+        new Notice(`Relation saved, but it could not be hidden. Retry: bob relations hide ${quoted}`);
+      }
+    } catch (_error) {
+      const quoted = `'${String(label).replace(/'/gu, "'\\''")}'`;
+      new Notice(`Relation saved, but it could not be hidden. Retry: bob relations hide ${quoted}`);
+    }
+  }
+
+  async settleRelationMoveWalk(notice, jump) {
+    try {
+      const walkOrigin = this.reviewOrigin || null;
+      if (walkOrigin && typeof this.settleReviewOrigin === "function") {
+        await this.settleReviewOrigin("complete", {
+          notice,
+          ...(jump ? { follow: jump } : {}),
+        });
+        return true;
+      }
+      if (jump && this.plugin && typeof this.plugin.landOnTask === "function") {
+        const receipt = typeof formatSuccessorJumpReceipt === "function"
+          ? formatSuccessorJumpReceipt(String(jump.label || jump.description || ""))
+          : "";
+        const text = [notice, receipt].filter(Boolean).join("\n");
+        if (text) new Notice(text);
+        try {
+          await this.plugin.landOnTask(jump);
+        } catch (_landError) {
+          // The relate already landed; navigation is best-effort.
+        }
+        return true;
+      }
+    } catch (_walkError) {
+      return false;
+    }
+    return false;
+  }
+
+  async commitRelationMoveLabel(item, label, withLabel, options = {}) {
+    const resumed = Boolean(options && options.resumed === true);
+    if (this.relationMoveBusy === true) return false;
+    const targets = Array.isArray(this.relationLabelTargets) ? this.relationLabelTargets : [];
+    const linkedFrom = typeof this.isLinkedFromSession === "function" && this.isLinkedFromSession();
+    const stageSources = typeof this.relationStageSourceRefs === "function"
+      ? this.relationStageSourceRefs()
+      : [];
+    const closePreview = item && (item.closePreview || item.cancelPreview)
+      && relationCancelLabelKey((item && item.label) || "") === relationCancelLabelKey(label || "")
+      ? (item.closePreview || item.cancelPreview)
+      : (typeof this.relationCancelPreviewForLabel === "function"
+        ? this.relationCancelPreviewForLabel(label)
+        : null);
+    const state = typeof this.relationMoveStateForLabel === "function"
+      ? this.relationMoveStateForLabel(label, closePreview)
+      : null;
+    if (!state || state.configured !== true) return "legacy";
+    if (state.refusal) {
+      new Notice(state.refusal);
+      return false;
+    }
+    const resolved = relationMoveResolveGesture({
+      linkedFrom,
+      sources: linkedFrom ? stageSources : (state.sources || stageSources),
+      targets,
+    });
+    if (!resolved.ok) {
+      new Notice(resolved.error || RELATION_MOVE_MULTI_TARGET_MESSAGE);
+      return false;
+    }
+    const sources = Array.isArray(resolved.sources) ? resolved.sources : [];
+    const target = resolved.target;
+    let allClosed = false;
+    try {
+      allClosed = typeof relationMovingCloseAllClosed === "function"
+        ? relationMovingCloseAllClosed(this)
+        : false;
+    } catch (_closedError) {
+      allClosed = false;
+    }
+    const retained = this.relationMoveAuthoritativePreview;
+    const retainedMoving = Boolean(
+      retained && retained.summary && Array.isArray(retained.summary.moved) &&
+      retained.summary.moved.length > 0 && retained.inputKey === state.inputKey,
+    );
+    const verifiedZero = Boolean(
+      state.estimate && state.estimate.available === true && state.estimate.count === 0,
+    );
+    if (allClosed || (!retainedMoving && verifiedZero)) return "legacy";
+
+    const missingRefs = this.relationMoveFillMissingRawLines(
+      relationMoveMissingIdRefs(sources, target),
+    );
+    if (missingRefs.some((ref) => !Number.isInteger(ref.line) || typeof ref.rawLine !== "string" || !ref.rawLine)) {
+      new Notice(RELATION_MOVE_MISSING_ID_MESSAGE);
+      return false;
+    }
+    if (missingRefs.length > 0) {
+      if (resumed) {
+        new Notice(RELATION_MOVE_MISSING_ID_MESSAGE);
+        return false;
+      }
+      let rawQuery = "";
+      try {
+        rawQuery = typeof this.getRawQuery === "function" ? String(this.getRawQuery() || "") : "";
+      } catch (_queryError) {
+        rawQuery = "";
+      }
+      const queue = missingRefs.map((ref) => ({
+        path: ref.path,
+        line: ref.line,
+        rawLine: ref.rawLine,
+        displayText: ref.displayText || ref.path,
+      }));
+      this.pendingRelation = {
+        add: [],
+        remove: [],
+        relabel: [],
+        overrides: new Map(),
+        queue,
+        reservedIds: new Set(),
+        reverseOwner: null,
+        move: {
+          label: String(label || ""),
+          mode: this.relationLabelMode,
+          targets: targets.slice(),
+          query: rawQuery,
+          total: queue.length,
+        },
+      };
+      return this.promptNextRelationTargetId();
+    }
+
+    this.relationMoveBusy = true;
+    try {
+      const touchPaths = [
+        ...sources.map((ref) => ref.path),
+        target && target.path,
+      ].filter(Boolean);
+      let saved = await snapshotVaultDiskPaths(this.app, touchPaths, { save: true });
+      if (!saved || saved.ok !== true) {
+        new Notice((saved && saved.message) || RELATION_DISK_SAVE_FAILED_MESSAGE);
+        return false;
+      }
+      const capabilityKey = `${state.capability.status}:${state.capability.code || ""}`;
+      let picks = this.relationMovePendingPicks != null ? this.relationMovePendingPicks : "none";
+      let jump = this.relationMovePendingJump || null;
+      const preview = await this.previewRelationMove(sources, target, label, picks);
+      if (!preview.ok) {
+        new Notice(preview.error);
+        return false;
+      }
+      const previous = this.relationMoveAuthoritativePreview;
+      const previousNonce = this.relationMoveConfirmNonce;
+      const previousKey = this.relationMoveArmedInputKey;
+      const summary = typeof this.rememberRelationMovePreview === "function"
+        ? this.rememberRelationMovePreview(preview.report, label, closePreview)
+        : relationMovePreviewSummary(preview.report, {
+          label,
+          effect: state.effect,
+          sources,
+          target,
+          direction: linkedFrom ? "from" : "to",
+          inputKey: state.inputKey,
+          capabilityKey,
+        });
+      if (!summary) {
+        new Notice(preview.error || RELATION_MOVE_PREVIEW_FAILED);
+        return false;
+      }
+      const sameConsequence = Boolean(
+        previous && previous.summary && previous.summary.nonce === summary.nonce &&
+        previous.inputKey === summary.inputKey &&
+        previousNonce === summary.nonce && previousKey === summary.inputKey,
+      );
+      const estimateCount = state.estimate && state.estimate.available === true
+        ? state.estimate.count
+        : null;
+      const movedCount = Array.isArray(summary.moved) ? summary.moved.length : 0;
+      const closingCount = sources.length;
+      const needsConfirm = !sameConsequence && (
+        closingCount >= 2 ||
+        (estimateCount !== null && movedCount !== estimateCount)
+      );
+      if (needsConfirm) {
+        if (typeof this.armRelationMoveConfirmation === "function") {
+          this.armRelationMoveConfirmation(summary, summary.inputKey);
+        }
+        try {
+          if (typeof this.renderResults === "function") this.renderResults();
+          if (typeof this.refreshRelationConsequenceStrip === "function") {
+            this.refreshRelationConsequenceStrip();
+          }
+        } catch (_renderError) {
+          // The second Return still confirms.
+        }
+        return false;
+      }
+      if (sameConsequence && typeof this.armRelationMoveConfirmation === "function") {
+        this.armRelationMoveConfirmation(summary, summary.inputKey);
+      }
+
+      if (
+        state.effect === "complete" &&
+        Array.isArray(summary.offers) &&
+        summary.offers.length > 0 &&
+        this.relationMovePendingPicks == null
+      ) {
+        let picked = null;
+        try {
+          const model = relationMoveOfferPickerModel(summary);
+          const result = this.plugin && typeof this.plugin.pickSuccessorOffers === "function"
+            ? await this.plugin.pickSuccessorOffers(model, { retarget: false })
+            : null;
+          picked = result;
+        } catch (_pickerError) {
+          picked = null;
+        }
+        picks = "none";
+        jump = null;
+        if (picked && Array.isArray(picked.picks) && picked.picks.length > 0) {
+          picks = picked.picks;
+        }
+        if (picked && picked.jump && typeof picked.jump.key === "string") {
+          jump = relationMoveJumpFollow(summary, picked.jump.key);
+        }
+        this.relationMovePendingPicks = picks;
+        this.relationMovePendingJump = jump;
+        const pickedPreview = await this.previewRelationMove(sources, target, label, picks);
+        if (!pickedPreview.ok) {
+          new Notice(pickedPreview.error);
+          return false;
+        }
+        const pickedSummary = typeof this.rememberRelationMovePreview === "function"
+          ? this.rememberRelationMovePreview(pickedPreview.report, label, closePreview)
+          : relationMovePreviewSummary(pickedPreview.report, {
+            label,
+            effect: state.effect,
+            sources,
+            target,
+            direction: linkedFrom ? "from" : "to",
+            inputKey: state.inputKey,
+            capabilityKey,
+          });
+        if (!pickedSummary) {
+          new Notice(RELATION_MOVE_PREVIEW_FAILED);
+          return false;
+        }
+        if (pickedSummary.nonce !== summary.nonce) {
+          if (typeof this.armRelationMoveConfirmation === "function") {
+            this.armRelationMoveConfirmation(pickedSummary, state.inputKey);
+          }
+          try {
+            if (typeof this.renderResults === "function") this.renderResults();
+            if (typeof this.refreshRelationConsequenceStrip === "function") {
+              this.refreshRelationConsequenceStrip();
+            }
+          } catch (_pickedRenderError) {
+            // Review the new consequence on the next Return.
+          }
+          return false;
+        }
+      }
+
+      const plannedPaths = Array.isArray(summary.plannedPaths) ? summary.plannedPaths : [];
+      const saveAgain = await snapshotVaultDiskPaths(this.app, plannedPaths, { save: true });
+      if (!saveAgain || saveAgain.ok !== true) {
+        new Notice((saveAgain && saveAgain.message) || RELATION_DISK_SAVE_FAILED_MESSAGE);
+        return false;
+      }
+      const finalPreview = await this.previewRelationMove(sources, target, label, picks);
+      if (!finalPreview.ok) {
+        new Notice(finalPreview.error);
+        return false;
+      }
+      const finalSummary = relationMovePreviewSummary(finalPreview.report, {
+        label,
+        effect: state.effect,
+        sources,
+        target,
+        direction: linkedFrom ? "from" : "to",
+        inputKey: state.inputKey,
+        capabilityKey,
+      });
+      if (finalSummary.nonce !== summary.nonce) {
+        if (typeof this.rememberRelationMovePreview === "function") {
+          this.rememberRelationMovePreview(finalPreview.report, label, closePreview);
+        }
+        if (typeof this.armRelationMoveConfirmation === "function") {
+          this.armRelationMoveConfirmation(finalSummary, state.inputKey);
+        }
+        try {
+          if (typeof this.renderResults === "function") this.renderResults();
+          if (typeof this.refreshRelationConsequenceStrip === "function") {
+            this.refreshRelationConsequenceStrip();
+          }
+        } catch (_finalRenderError) {
+          // Saving changed the plan; review before applying.
+        }
+        return false;
+      }
+      const preimages = await snapshotVaultDiskPaths(
+        this.app,
+        Array.isArray(finalSummary.plannedPaths) ? finalSummary.plannedPaths : plannedPaths,
+      );
+      if (!preimages || preimages.ok !== true) {
+        new Notice((preimages && preimages.message) || RELATION_DISK_SAVE_FAILED_MESSAGE);
+        return false;
+      }
+      const applied = await this.applyRelationMove(sources, target, label, picks);
+      if (!applied.ok) {
+        new Notice(applied.error);
+        return false;
+      }
+      const appliedSummary = relationMovePreviewSummary(applied.report, {
+        label,
+        effect: state.effect,
+        sources,
+        target,
+        direction: linkedFrom ? "from" : "to",
+        inputKey: state.inputKey,
+        capabilityKey,
+      });
+      const undo = await relationMoveBuildUndoRestores(
+        this.app,
+        preimages.snapshots,
+        applied.report,
+      );
+      const notice = formatRelationMoveSuccessNotice(appliedSummary, label);
+      let shown = false;
+      if (undo.ok === true && this.plugin && typeof this.plugin.showGuardedUndoNotice === "function") {
+        try {
+          this.plugin.showGuardedUndoNotice(notice, undo.restores, {
+            actionLabel: RELATION_MOVE_UNDO_ACTION,
+            successMessage: RELATION_MOVE_UNDO_SUCCESS,
+            failureLabel: RELATION_MOVE_UNDO_FAILURE,
+          });
+          shown = true;
+        } catch (_undoError) {
+          shown = false;
+        }
+      }
+      shown = await this.settleRelationMoveWalk(notice, jump) || shown;
+      if (!shown) new Notice(notice);
+      await this.hideRelationMoveOneOff(label);
+      try {
+        if (typeof this.clearPendingBatch === "function") this.clearPendingBatch();
+      } catch (_batchError) {
+        // The picker closes with no pending batch either way.
+      }
+      this.pendingRelation = null;
+      if (typeof this.clearRelationMoveConfirmation === "function") {
+        this.clearRelationMoveConfirmation();
+      }
+      this.resetRelationMoveCommit();
+      return true;
+    } finally {
+      this.relationMoveBusy = false;
+    }
+  }
+
+  async resumeRelationMoveAfterIds(pending) {
+    const move = pending && pending.move ? pending.move : null;
+    const overrides = pending && pending.overrides instanceof Map
+      ? pending.overrides
+      : new Map();
+    const label = move && move.label ? String(move.label) : "";
+    const mode = move && move.mode ? move.mode : "add";
+    const query = move && typeof move.query === "string" ? move.query : "";
+    this.pendingRelation = null;
+    try {
+      const stage = this.vaultStage;
+      const sources = stage && Array.isArray(stage.sources) ? stage.sources : [];
+      const updatedSources = sources.map((source) => {
+        const key = `${normalizeVaultRelativePath(source.path || "")}\x00${source.line}`;
+        const extra = overrides.get(key);
+        if (!extra) return source;
+        return {
+          ...source,
+          blockId: extra.blockId || source.blockId,
+          rawLine: typeof extra.rawLine === "string" ? extra.rawLine : source.rawLine,
+        };
+      });
+      if (stage) this.vaultStage = { ...stage, sources: Object.freeze(updatedSources) };
+    } catch (_sourcesError) {
+      // The commit below re-reads the session and refuses on stale state.
+    }
+    let updatedTargets = [];
+    try {
+      const baseTargets = move && Array.isArray(move.targets) ? move.targets : [];
+      updatedTargets = baseTargets.map((row) => {
+        const key = `${normalizeVaultRelativePath(row.path || "")}\x00${row.line}`;
+        const extra = overrides.get(key);
+        if (!extra) return { ...row };
+        return {
+          ...row,
+          blockId: extra.blockId || row.blockId,
+          rawLine: typeof extra.rawLine === "string" ? extra.rawLine : row.rawLine,
+        };
+      });
+    } catch (_targetsError) {
+      updatedTargets = [];
+    }
+    try {
+      this.showRelationLabelStage(updatedTargets, { mode });
+    } catch (_stageError) {
+      // The commit below still runs against the updated session.
+    }
+    try {
+      const want = query || label;
+      if (this.inputEl && typeof want === "string") this.inputEl.value = want;
+      if (!this.inputEl) {
+        try {
+          this.getRawQuery = () => want;
+        } catch (_queryError) {
+          // The stored query still drives the commit label.
+        }
+      }
+      if (typeof this.renderResults === "function") {
+        try {
+          this.renderResults();
+        } catch (_renderError) {
+          // Selection below is best effort.
+        }
+      }
+      try {
+        const items = Array.isArray(this.visibleItems)
+          ? this.visibleItems
+          : (Array.isArray(this.items) ? this.items : []);
+        const wantKey = relationCancelLabelKey(label);
+        const index = items.findIndex(
+          (row) => row && typeof row.label === "string" && relationCancelLabelKey(row.label) === wantKey,
+        );
+        if (index >= 0) this.selectedIndex = index;
+      } catch (_selectError) {
+        // Keep the current selection.
+      }
+    } catch (_restoreError) {
+      // The commit below carries the label explicitly.
+    }
+    return this.commitRelationMoveLabel(
+      null,
+      label,
+      updatedTargets.map((row) => ({ ...row, label })),
+      { resumed: true },
+    );
   }
 }
 // ---- src/429c-relation-disk-snapshots.js ----
@@ -96705,6 +97480,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerRelationSuccessorPreviewMixin,
   BulletPropertyPickerRelationLabelManagementMixin,
   BulletPropertyPickerRelationMergeMixin,
+  BulletPropertyPickerRelationMoveCommitMixin,
   BulletPropertyPickerVaultBatchMixin,
   BulletPropertyPickerVaultCommitMixin,
   BulletPropertyPickerKeydownMixin,
@@ -156855,6 +157631,18 @@ Object.assign(module.exports.helpers, {
   RELATION_MOVE_UPDATE_LEDGER_MESSAGE,
   RELATION_MOVE_UPDATE_BOB_MESSAGE,
   RELATION_MOVE_CAPABILITY_PENDING_MESSAGE,
+  BulletPropertyPickerRelationMoveCommitMixin,
+  relationMoveMissingIdRefs,
+  relationMoveBlockIdSubtitle,
+  relationMoveOfferPickerModel,
+  formatRelationMoveSuccessNotice,
+  relationMoveAppliedPaths,
+  relationMoveBuildUndoRestores,
+  relationMoveJumpFollow,
+  RELATION_MOVE_MISSING_ID_MESSAGE,
+  RELATION_MOVE_UNDO_ACTION,
+  RELATION_MOVE_UNDO_SUCCESS,
+  RELATION_MOVE_UNDO_FAILURE,
 });
 // ---- src/711-pomodoro-name-agreement-exports.js ----
 // Exports for Pomodoro entry name agreement across move and cleanup writers.

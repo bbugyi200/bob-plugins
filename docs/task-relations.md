@@ -223,6 +223,23 @@ cancel-and-complete selection shows
 `Closes {N} tasks · ✓ {a} · ⊘ {b} — ↵ again to confirm` and Return reads
 `↵ link & close`.
 
+A cancel or complete entry may set `dependents: move` (the default is `free`).
+Those labels also wear `⛓ moves dependents` in the suggestion row and strip.
+Links-to with more than one target is refused
+(`⛓ moving dependents needs one target · relate them one at a time`). The
+stage estimates open incoming dependents locally, then previews through
+desktop `api.taskRelate` (`bob task relate`). Mobile, a missing ledger API,
+or a bob without `task relate` disables a row that would move someone;
+verified-zero candidates still use the ordinary JS close, including on
+mobile. If bob's moved count or named identities differ from that estimate,
+Return re-renders the strip and waits for a fresh confirmation. Completes
+offer successors with no defaults; only explicit picks are forwarded, and a
+jump pin parks the walk after the writes. Apply is one `bob task relate`
+transaction with a guarded **Undo relate** notice over every planned path.
+Delegated completes use `!` semantics, which strike scoped Task Links at
+once. Already-closed sources, free labels, unlink, rename, and background
+reconcile never move dependents.
+
 When `relations.successor_labels` (such as `starts after`) is configured,
 those labels overlay the same way and carry `🪢 offers`. Selecting one shows
 the consequence `🪢 Offers “{S}” when “{T}” is parked or done · never blocks`:

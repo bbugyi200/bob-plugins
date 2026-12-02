@@ -202,7 +202,11 @@ two or more sources first shows `⊘ Cancels {N} tasks — ↵ again to confirm`
 `Closes {N} tasks · ✓ {a} · ⊘ {b} — ↵ again to confirm`; a second Return
 commits, while Escape or changing the query or selection disarms it. On a ⇄ row, ↵ releases the dependency in two presses: the first press arms an amber `⚠ Removes the dependency · "X" becomes Ready — ↵ again · esc keeps it` banner with an `↵ again to confirm` footer, and the second press commits; moving the selection, editing the query, pressing Esc, or entering a stage disarms it. While a dependency ties the pair, the relation-label stage disables the "Plain link (no relation)" row and any relabel-to-empty with `A dependency ties them · ⌃L makes it a plain link`.
 
-Inverse labels explain that they never cancel or complete and point to `⇧L` or
+A cancel or complete mapping may set `dependents: move`. Those rows add
+`⛓ moves dependents`, estimate incoming dependents, and — when someone would
+move — commit through `bob task relate` on desktop with re-confirmation,
+explicit successor picks, and guarded Undo relate. Verified-zero candidates
+keep the ordinary JS close. Inverse labels explain that they never cancel or complete and point to `⇧L` or
 `l` with the closing label. A hand edit of a closing label into LINKS does not
 close its source. Unlinking or relabelling a cancel edge away does not reopen
 the source (`⊘ Stays Cancelled · reopen with Alt+]`); the same for a complete
