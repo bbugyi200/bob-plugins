@@ -829,6 +829,16 @@ class BobLedgerToolsDayStripMixin {
         return;
       }
       this.dayStripPaint(record, result || { report: null });
+      // A fresh stats frame may carry the day_span join the `## Gaps`
+      // section paint reads from the same cache: schedule one debounced
+      // repaint so pills, chips, and ghosts arrive without a keystroke.
+      try {
+        if (typeof this.scheduleSnoozeMarksRefresh === "function") {
+          this.scheduleSnoozeMarksRefresh();
+        }
+      } catch (error) {
+        // Section repaint is best-effort.
+      }
       // A cold-cache default fetch may settle with a week/month-grouped
       // report whose daily_points never carry `typical`. Re-run selection
       // at once so the strip fetches the explicit `-g day` range.

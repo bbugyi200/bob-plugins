@@ -95,6 +95,16 @@ class BobLedgerToolsSnoozeMarksMixin {
       } catch (error) {
         // Row paint is best-effort.
       }
+      try {
+        if (typeof this.setupGapSectionPaint === "function") this.setupGapSectionPaint();
+      } catch (error) {
+        // Gap section paint is best-effort.
+      }
+      try {
+        if (typeof this.setupGapSectionPaintReading === "function") this.setupGapSectionPaintReading();
+      } catch (error) {
+        // Gap section reading paint is best-effort.
+      }
       this.scheduleSnoozeMarksRefresh();
     } catch (error) {
       // Setup never breaks plugin startup.
@@ -673,6 +683,12 @@ class BobLedgerToolsSnoozeMarksMixin {
       if (typeof this.refreshSnoozeRowPaintReadingViews === "function") this.refreshSnoozeRowPaintReadingViews();
     } catch (error) {
       // Row paint shares the snooze display lifecycle.
+    }
+    try {
+      if (typeof this.refreshGapSectionEditors === "function") this.refreshGapSectionEditors();
+      if (typeof this.refreshGapSectionReadingViews === "function") this.refreshGapSectionReadingViews();
+    } catch (error) {
+      // Gap section paint shares the snooze display lifecycle.
     }
   }
 

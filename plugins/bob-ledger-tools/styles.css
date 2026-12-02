@@ -3798,6 +3798,189 @@ body.bob-snooze-marks-off .bob-snooze-row {
   }
 }
 
+/* Gap section paint (gap-notes phase `obsidian_section`): daily `## Gaps`
+   rows and ghost rows. Display-only; Markdown is never rewritten and
+   copy/yank output never includes the paint. A hollow ring replaces the
+   bullet dot, the pin renders quiet `HH:MM`, a right-aligned extent pill
+   carries the slice, and ghost rows open the Gap Note card without
+   writing. Contract: bob-cli `docs/gap-notes.md`. */
+
+.bob-gap-row--noted {
+  border-radius: 6px;
+}
+
+.bob-gap-row--covered,
+.bob-gap-row--outside,
+.bob-gap-row--muted {
+  opacity: 0.72;
+}
+
+.bob-gap-pin {
+  color: var(--text-muted, #8b8fa3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Live Preview: the native marker stays in the slot (caret reveal,
+   folding) but goes transparent; the ring is the marker's `::before`.
+   The caret line keeps Obsidian's native source-marker reveal. */
+.cm-line.bob-gap-row .cm-formatting-list {
+  position: relative;
+  color: transparent;
+}
+.cm-line.bob-gap-row .cm-formatting-list .list-bullet {
+  color: transparent;
+  opacity: 0;
+}
+.cm-line.bob-gap-row .cm-formatting-list::before {
+  content: "\25CB";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 0.92em;
+  line-height: 1;
+  color: var(--text-muted, #8b8fa3);
+}
+.cm-line.bob-gap-row:is(.cm-active, .cm-activeLine) .cm-formatting-list {
+  color: var(--text-normal);
+}
+.cm-line.bob-gap-row:is(.cm-active, .cm-activeLine) .cm-formatting-list .list-bullet {
+  color: var(--text-normal);
+  opacity: 1;
+}
+.cm-line.bob-gap-row:is(.cm-active, .cm-activeLine) .cm-formatting-list::before {
+  display: none;
+}
+
+/* Reading: the ring owns the native list-marker slot. */
+.markdown-preview-view li.bob-gap-row::marker {
+  content: "\25CB  ";
+  color: var(--text-muted, #8b8fa3);
+}
+.markdown-preview-view li.bob-gap-row > .list-bullet {
+  color: transparent;
+  opacity: 0;
+}
+
+.bob-gap-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-inline: 0.35em 0.1em;
+  border-radius: 999px;
+  padding-inline: 0.45em;
+  font-size: 0.82em;
+  line-height: 1.6;
+  white-space: nowrap;
+  vertical-align: baseline;
+  user-select: none;
+  cursor: default;
+  font-variant-numeric: tabular-nums;
+  print-color-adjust: exact;
+  color: var(--text-muted, #8b8fa3);
+  outline: 1px solid color-mix(in srgb, var(--text-muted, #8b8fa3) 42%, transparent);
+  outline-offset: -1px;
+}
+
+.bob-gap-pill::after {
+  content: attr(data-bob-gap-pill);
+  line-height: 1.6;
+}
+
+.bob-gap-heading-chip {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 0.5em;
+  border-radius: 999px;
+  padding-inline: 0.5em;
+  font-size: 0.78em;
+  font-weight: 400;
+  line-height: 1.6;
+  white-space: nowrap;
+  vertical-align: baseline;
+  user-select: none;
+  cursor: default;
+  color: var(--text-muted, #8b8fa3);
+  background-color: color-mix(in srgb, var(--text-accent, #7c8aff) 8%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--text-accent, #7c8aff) 30%, transparent);
+  outline-offset: -1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bob-gap-heading-chip::after {
+  content: attr(data-bob-gap-heading-summary);
+  line-height: 1.6;
+}
+
+.bob-gap-ghosts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15em;
+  margin-block: 0.15em 0.25em;
+}
+
+.bob-gap-ghost {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 999px;
+  padding-inline: 0.55em;
+  font-size: 0.82em;
+  line-height: 1.7;
+  white-space: nowrap;
+  vertical-align: baseline;
+  user-select: none;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted, #8b8fa3);
+  outline: 1px dashed color-mix(in srgb, var(--text-muted, #8b8fa3) 55%, transparent);
+  outline-offset: -1px;
+}
+
+.bob-gap-ghost:hover {
+  color: var(--text-normal);
+  outline-style: solid;
+}
+
+body.bob-snooze-marks-off .bob-gap-pill,
+body.bob-snooze-marks-off .bob-gap-heading-chip,
+body.bob-snooze-marks-off .bob-gap-ghosts {
+  display: none;
+}
+
+body.bob-snooze-marks-off .bob-gap-row {
+  background: none;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bob-gap-pill,
+  .bob-gap-heading-chip,
+  .bob-gap-ghost {
+    animation: none;
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .bob-gap-pill,
+  .bob-gap-heading-chip,
+  .bob-gap-ghost {
+    color: CanvasText;
+    background: Canvas;
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+  .cm-line.bob-gap-row .cm-formatting-list::before {
+    content: "\25CB";
+    color: CanvasText;
+  }
+  .markdown-preview-view li.bob-gap-row::marker {
+    content: "\25CB  ";
+    color: CanvasText;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bob-progress-mark {
     animation: none;

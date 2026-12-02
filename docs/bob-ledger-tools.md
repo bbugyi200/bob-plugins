@@ -711,6 +711,21 @@ left it. Both prompts run only on desktop in today's daily note, stay silent
 on an older bob, and remember skips per session as `{ key: minutes }`: the
 same gap prompts again only after growing by a full threshold.
 
+## Gaps section paint
+
+The daily note's `## Gaps` section paints in Live Preview and Reading: a
+hollow ring replaces the bullet dot, the pin renders quiet `HH:MM`, and an
+extent pill (`11:15–13:15 · 2h 00m`) rides the row end, matched by source
+line with a `(pin, text)` fallback. The heading carries
+`gap_notes.display.summary` (`◦ 4 of 8 noted · …`); covered and outside rows
+stay muted with bob's reason label (`covered by MEET`, `before the first
+session`). Unnoted gaps at or above the threshold get quiet ghost rows
+(`＋ 14:15–14:50 · 35m`) after the last row; clicking one opens the Gap Note
+card. Paint is decoration only and never writes. Data comes from the Day
+Strip's stats fetch and cache for that day — the section never spawns bob
+per keystroke, and a cold cache still paints rings and pins. An older bob
+(without `gap_notes`) degrades to the same structural paint.
+
 ## Gmail archive receipts
 
 Closed Gmail tasks may show `⤓ archived <day>` chips when linked mail notes

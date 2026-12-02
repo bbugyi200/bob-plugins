@@ -416,6 +416,9 @@
   "278a-plugin-snooze-row-paint.js",
   "278b-plugin-snooze-row-paint-reading.js",
   "278c-plugin-snooze-row-paint-history.js",
+  "278d-plugin-gap-section-model.js",
+  "278e-plugin-gap-section-paint.js",
+  "278f-plugin-gap-section-paint-reading.js",
   "278-plugin-relation-model.js",
   "280-plugin-dependency-render.js",
   "281-plugin-blocks-render.js",
@@ -584,5 +587,6 @@
   "390-gap-notes-model-exports.js",
   "391-minute-ticker-exports.js",
   "392-burst-refresh-exports.js",
-  "393-gap-notes-exports.js"
+  "393-gap-notes-exports.js",
+  "394-gap-section-exports.js"
 ]
