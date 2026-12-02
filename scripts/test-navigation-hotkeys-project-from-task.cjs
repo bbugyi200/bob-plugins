@@ -174,6 +174,24 @@ test("buildProjectSeedFromChildBullets routes mixed child blocks to tasks, secti
   ]);
 });
 
+test("buildProjectSeedFromChildBullets moves a direct-child reopen log under the project task", () => {
+  const result = helpers.buildProjectSeedFromChildBullets(
+    [
+      "\t- 📬 **REOPEN LOG**",
+      "\t\t- _2026-11-01 09:00_ — bounced",
+    ],
+    "2026-08-12",
+  );
+
+  assert.equal(result.lossless, true);
+  assert.deepEqual(result.taskLines, []);
+  assert.deepEqual(result.sections, []);
+  assert.deepEqual(result.managedLogLines, [
+    "\t- 📬 **REOPEN LOG**",
+    "\t\t- _2026-11-01 09:00_ — bounced",
+  ]);
+});
+
 test("buildProjectSeedFromChildBullets moves a direct-child work log under the project task", () => {
   const result = helpers.buildProjectSeedFromChildBullets(
     [
@@ -379,6 +397,25 @@ test("parseManagedTaskLogParentBullet accepts sixteen spellings, blockquotes, an
     helpers.parseManagedTaskLogParentBullet("\t- 🛠️ **WORK LOG** trailing"),
     null,
   );
+
+  const reopenSpellings = [
+    "\t- 📬 **REOPEN LOG**",
+    "\t- 📬 **REOPEN LOG:**",
+    "\t- **REOPEN LOG**",
+    "\t- **REOPEN LOG:**",
+    "\t- 📬 **Reopen log**",
+    "\t- 📬 **Reopen log:**",
+    "\t- **Reopen log**",
+    "\t- **Reopen log:**",
+  ];
+  for (const line of reopenSpellings) {
+    const parsed = helpers.parseManagedTaskLogParentBullet(line);
+    assert.deepEqual(
+      { indent: parsed.indent, marker: parsed.marker, kind: parsed.kind },
+      { indent: "\t", marker: "-", kind: helpers.MANAGED_TASK_LOG_KIND_REOPEN },
+      line,
+    );
+  }
 });
 
 test("Rotten Log markers, history reading, formatting, and generic insertion", () => {
@@ -435,6 +472,14 @@ test("parseManagedTaskLogParentBullet rejects emoji/label mismatches like parse_
   );
   assert.equal(
     helpers.parseManagedTaskLogParentBullet("\t- 🛠️ **SCHEDULE LOG**"),
+    null,
+  );
+  assert.equal(
+    helpers.parseManagedTaskLogParentBullet("\t- 📬 **WORK LOG**"),
+    null,
+  );
+  assert.equal(
+    helpers.parseManagedTaskLogParentBullet("\t- 🛠️ **REOPEN LOG**"),
     null,
   );
 
@@ -1137,9 +1182,9 @@ test("getProjectFromTaskNoticeText reports moved log kinds in a fixed order", ()
       "Ship_widget",
       0,
       0,
-      ["work", "schedule", "work", "rotten", "unknown"],
+      ["work", "schedule", "work", "rotten", "reopen", "unknown"],
     ),
-    'Created project Ship_widget from task "Ship the widget" (task removed from Area; schedule log moved; work log moved; rotten log moved)',
+    'Created project Ship_widget from task "Ship the widget" (task removed from Area; schedule log moved; work log moved; rotten log moved; reopen log moved)',
   );
   assert.equal(
     helpers.getProjectFromTaskNoticeText(

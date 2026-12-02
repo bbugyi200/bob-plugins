@@ -903,7 +903,8 @@ function taskSplitClassifyChild(line, drawerHeader) {
   }
   if (
     taskSplitCancelLogLine(text) ||
-    parseManagedTaskLogParentBullet(text) !== null
+    parseManagedTaskLogParentBullet(text) !== null ||
+    taskReqIsGmailWireBullet(text)
   ) {
     return { kind: "managed" };
   }

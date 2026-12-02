@@ -149,6 +149,17 @@ function parseManagedTaskLogParentBullet(line) {
     });
   }
 
+  const reopenMatch = REOPEN_LOG_PARENT_RE.exec(text);
+  if (reopenMatch) {
+    const { indent, marker, emoji } = reopenMatch.groups;
+    return Object.freeze({
+      indent,
+      marker,
+      hasEmoji: Boolean(emoji),
+      kind: MANAGED_TASK_LOG_KIND_REOPEN,
+    });
+  }
+
   return null;
 }
 

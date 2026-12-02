@@ -23060,6 +23060,31 @@ function taskReqIsDrawerTitle(title) {
   }
 }
 
+function taskReqLedgerLinkOnlyBullet(line) {
+  const text = String(line == null ? "" : line);
+  const trimmed = text.replace(/^[ \t]+/, "");
+  const marker = trimmed[0];
+  if (marker !== "-" && marker !== "*" && marker !== "+") return null;
+  const after = trimmed.slice(1);
+  if (after === "" || (after[0] !== " " && after[0] !== "\t")) return null;
+  const content = after.trim();
+  if (!content.startsWith("[[") || !content.endsWith("]]")) return null;
+  const inner = content.slice(2, -2);
+  return !inner.includes("[[") && !inner.includes("]]") ? inner : null;
+}
+
+function taskReqLedgerIsGmailWire(line) {
+  const inner = taskReqLedgerLinkOnlyBullet(line);
+  if (inner === null) return false;
+  const beforePipe = String(inner).split("|")[0];
+  const unescaped = beforePipe.endsWith("\\") ? beforePipe.slice(0, -1) : beforePipe;
+  const beforeHash = unescaped.split("#")[0];
+  const trimmed = beforeHash.trim();
+  const rooted = trimmed.startsWith("/") ? trimmed.slice(1) : trimmed;
+  const target = rooted.trim();
+  return target.startsWith("mail/");
+}
+
 function taskReqIsStructuralContainer(line) {
   try {
     const item = taskReqListItem(line);
@@ -23069,7 +23094,9 @@ function taskReqIsStructuralContainer(line) {
     if (/^🧱\s*\*\*MOVED:\*\*/u.test(body)) return true;
     if (/^(?:⛓️\s*)?\*\*(?:DEPENDS ON|BLOCKS|SUB-PROJECTS|LINKS|LINKED FROM)(?::)?\*\*/i.test(body)) return true;
     if (body.startsWith("❌") && body.includes("CANCEL LOG")) return true;
+    if (/^(?:📬\s*)?\*\*(?:REOPEN LOG|Reopen log)(?::)?\*\*$/.test(body)) return true;
     if (/^(?:🗓️?\s*|🛠️\s*|🥀\uFE0F?\s*)?\*\*(?:SCHEDULE|WORK|ROTTEN) LOG(?::)?\*\*$/.test(body)) return true;
+    if (taskReqLedgerIsGmailWire(line)) return true;
     return false;
   } catch (error) {
     return false;

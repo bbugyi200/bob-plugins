@@ -2,7 +2,7 @@
 
 `vectors.json` is the single source of truth for the recursive requirement
 recognizer in bob-cli (`src/native/task_reqs.rs`, contract
-`docs/task-requirements.md` §1–§2). Its cases are `RQ1`–`RQ22`, covering:
+`docs/task-requirements.md` §1–§2). Its cases are `RQ1`–`RQ25`, covering:
 
 - every positive and negative position (notes, drawers, managed lines, logs,
   notebook-adjacent rows, fences inside list items, quotes, pasted checklists);
@@ -17,6 +17,9 @@ recognizer in bob-cli (`src/native/task_reqs.rs`, contract
 - trailing `^anchor` capture and clean text;
 - whole-token `#task` matching (`#tasks` and `#taskbar` are not tasks).
 - bold drawer headers that keep their checkbox children out of reqs.
+- checkboxes below direct Gmail wires, which remain ordinary checklists.
+- a checkbox nested under a REOPEN LOG entry, which is not a req.
+- a link-only mail bullet under a req, which is a wire rather than a req note.
 
 Bob-cli owns this file; the Obsidian twins copy it byte for byte. A behavior
 change edits the contract and this fixture together.
@@ -46,7 +49,7 @@ change edits the contract and this fixture together.
 
 # Layout and writer vectors
 
-`layout.json` (`RL1`–`RL61`) and `writes.json` (`RW1`–`RW57`) pin the task
+`layout.json` (`RL1`–`RL65`) and `writes.json` (`RW1`–`RW69`) pin the task
 block layout module (`src/native/task_block_layout.rs`, contract
 `docs/task-requirements.md` §3). bob-cli owns both files; each plugin copies
 them byte for byte after updating bob-cli first. A behavior change edits the
@@ -55,6 +58,11 @@ with `\n` plus a trailing newline (`eol: "crlf"` joins with `\r\n`), and every
 line number is 1-based. `RL53`–`RL61` and `RW54`–`RW57` pin a req-owning
 `^prj` task's `## Notes` home (slots, tidy, note homes, first-req scoop,
 req→note, CRLF); `RL61` also proves a bold `**Notes**` drawer is reused.
+`RL62`–`RL63` pin the `^prj` `## Notes` home before its first requirement.
+`RL64`–`RL65` and `RW69` pin Gmail wire preservation through layout checks,
+tidy, and the first-req scoop; `RL65` also covers the managed REOPEN LOG.
+`RW35` and `RW58`–`RW68` pin the Ctrl+] drawer lift: any recognized drawer
+entry becomes a req, and a drawer the gesture empties loses its header.
 
 ## `layout.json`
 
@@ -70,12 +78,13 @@ req→note, CRLF); `RL61` also proves a bold `**Notes**` drawer is reused.
   that is not open), else `{lines, moves, notes_filed, notes_created}`. Applying
   tidy to its own output must give `null`.
 - `note_homes[]`: `expect` is `{home: "loose", line, indent}`,
-  `{home: "notes", line}` (the existing `NOTES` drawer), or
+  `{home: "notes", line}` (the existing `**Notes**` drawer), or
   `{home: "new-notes"}`.
 
 ## `writes.json`
 
-`date` is the day every Cancel Log entry carries. Each case adds `op` and its
+`date` is the gesture's field date. `stamp` (`YYYY-MM-DD HH:MM`) is the lead
+every new Cancel Log entry carries. Each case adds `op` and its
 inputs, plus an optional `preimage` that replaces the expected text of the
 target line (a mismatch must refuse as `req_stale`):
 
@@ -89,6 +98,6 @@ target line (a mismatch must refuse as `req_stale`):
   relative indentation). `expect`: `{lines, first_line, line_count, scooped,
   notes_created}`.
 
-Every `expect` is either that object or `{refused: code}`. The `NOTES` drawer
+Every `expect` is either that object or `{refused: code}`. The `**Notes**` drawer
 is created only when a note lands in it (`notes_drawer_birth =
 with_first_note`).

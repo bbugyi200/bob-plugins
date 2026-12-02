@@ -376,6 +376,7 @@ const MANAGED_TASK_LOG_KIND_SCHEDULE = "schedule";
 const MANAGED_TASK_LOG_KIND_WORK = "work";
 const MANAGED_TASK_LOG_KIND_CANCEL = "cancel";
 const MANAGED_TASK_LOG_KIND_ROTTEN = "rotten";
+const MANAGED_TASK_LOG_KIND_REOPEN = "reopen";
 
 // Managed "schedule log" child bullet, e.g. `  - 🗓️ **SCHEDULE LOG**`, with a
 // newest-first list of `*<from> → <to>* — <reason>` entries nested one level
@@ -448,6 +449,12 @@ const ROTTEN_LOG_PARENT_RE = buildManagedTaskLogParentRe(
   `${ROTTEN_LOG_EMOJI}\\uFE0F?`,
   [ROTTEN_LOG_LABEL, "Rotten log"],
 );
+const REOPEN_LOG_EMOJI = "📬";
+const REOPEN_LOG_LABEL = "REOPEN LOG";
+const REOPEN_LOG_PARENT_RE = buildManagedTaskLogParentRe(REOPEN_LOG_EMOJI, [
+  REOPEN_LOG_LABEL,
+  "Reopen log",
+]);
 // Managed Rotten Log entry grammar (`docs/freshness.md` §2a): one rung
 // event per line — a counted keep (`kept N× in <Rung>` / `kept N× at
 // <Level>`), a Stay (`stayed in <Rung> after N keeps`), a step
@@ -3113,6 +3120,17 @@ function parseManagedTaskLogParentBullet(line) {
       marker,
       hasEmoji: Boolean(emoji),
       kind: MANAGED_TASK_LOG_KIND_ROTTEN,
+    });
+  }
+
+  const reopenMatch = REOPEN_LOG_PARENT_RE.exec(text);
+  if (reopenMatch) {
+    const { indent, marker, emoji } = reopenMatch.groups;
+    return Object.freeze({
+      indent,
+      marker,
+      hasEmoji: Boolean(emoji),
+      kind: MANAGED_TASK_LOG_KIND_REOPEN,
     });
   }
 
@@ -19658,6 +19676,9 @@ function getProjectFromTaskNoticeText(
   }
   if (kindSet.has(MANAGED_TASK_LOG_KIND_ROTTEN)) {
     details.push("rotten log moved");
+  }
+  if (kindSet.has(MANAGED_TASK_LOG_KIND_REOPEN)) {
+    details.push("reopen log moved");
   }
 
   return `Created project${projectSuffix} from task "${taskText}" (${details.join("; ")})`;
@@ -60601,7 +60622,8 @@ function taskSplitClassifyChild(line, drawerHeader) {
   }
   if (
     taskSplitCancelLogLine(text) ||
-    parseManagedTaskLogParentBullet(text) !== null
+    parseManagedTaskLogParentBullet(text) !== null ||
+    taskReqIsGmailWireBullet(text)
   ) {
     return { kind: "managed" };
   }
@@ -62052,8 +62074,12 @@ function taskSplitSelectCandidates(candidates, lines, selection, owner, options)
       const error = taskSplitValidateCandidates(candidates, [found]);
       return { selected: error ? null : [found], error };
     }
-    const raw = lines[index] == null ? "" : String(lines[index]);
+    const raw = taskSplitStripEnding(
+      lines[index] == null ? "" : String(lines[index]),
+    );
     if (
+      parseManagedTaskLogParentBullet(raw) !== null ||
+      taskReqIsGmailWireBullet(raw) ||
       raw.includes("DEPENDS ON") ||
       raw.includes("BLOCKS:") ||
       raw.includes("LINKS:") ||
@@ -62062,6 +62088,7 @@ function taskSplitSelectCandidates(candidates, lines, selection, owner, options)
       raw.includes("WORK LOG") ||
       raw.includes("ROTTEN LOG") ||
       raw.includes("CANCEL LOG") ||
+      raw.includes("REOPEN LOG") ||
       raw.trimStart().startsWith("- (**")
     ) {
       return {
@@ -156421,7 +156448,7 @@ module.exports.helpers = {
   MANAGED_TASK_LOG_KIND_SCHEDULE,
   MANAGED_TASK_LOG_KIND_WORK,
   MANAGED_TASK_LOG_KIND_CANCEL,
-  MANAGED_TASK_LOG_KIND_ROTTEN,
+  MANAGED_TASK_LOG_KIND_ROTTEN, MANAGED_TASK_LOG_KIND_REOPEN,
   SCHEDULE_LOG_EMOJI,
   SCHEDULE_LOG_LABEL,
   CANCEL_LOG_EMOJI,

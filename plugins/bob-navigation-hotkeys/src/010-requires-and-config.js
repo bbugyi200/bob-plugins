@@ -356,6 +356,7 @@ const MANAGED_TASK_LOG_KIND_SCHEDULE = "schedule";
 const MANAGED_TASK_LOG_KIND_WORK = "work";
 const MANAGED_TASK_LOG_KIND_CANCEL = "cancel";
 const MANAGED_TASK_LOG_KIND_ROTTEN = "rotten";
+const MANAGED_TASK_LOG_KIND_REOPEN = "reopen";
 
 // Managed "schedule log" child bullet, e.g. `  - 🗓️ **SCHEDULE LOG**`, with a
 // newest-first list of `*<from> → <to>* — <reason>` entries nested one level
@@ -428,6 +429,12 @@ const ROTTEN_LOG_PARENT_RE = buildManagedTaskLogParentRe(
   `${ROTTEN_LOG_EMOJI}\\uFE0F?`,
   [ROTTEN_LOG_LABEL, "Rotten log"],
 );
+const REOPEN_LOG_EMOJI = "📬";
+const REOPEN_LOG_LABEL = "REOPEN LOG";
+const REOPEN_LOG_PARENT_RE = buildManagedTaskLogParentRe(REOPEN_LOG_EMOJI, [
+  REOPEN_LOG_LABEL,
+  "Reopen log",
+]);
 // Managed Rotten Log entry grammar (`docs/freshness.md` §2a): one rung
 // event per line — a counted keep (`kept N× in <Rung>` / `kept N× at
 // <Level>`), a Stay (`stayed in <Rung> after N keeps`), a step

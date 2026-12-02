@@ -558,8 +558,12 @@ function taskSplitSelectCandidates(candidates, lines, selection, owner, options)
       const error = taskSplitValidateCandidates(candidates, [found]);
       return { selected: error ? null : [found], error };
     }
-    const raw = lines[index] == null ? "" : String(lines[index]);
+    const raw = taskSplitStripEnding(
+      lines[index] == null ? "" : String(lines[index]),
+    );
     if (
+      parseManagedTaskLogParentBullet(raw) !== null ||
+      taskReqIsGmailWireBullet(raw) ||
       raw.includes("DEPENDS ON") ||
       raw.includes("BLOCKS:") ||
       raw.includes("LINKS:") ||
@@ -568,6 +572,7 @@ function taskSplitSelectCandidates(candidates, lines, selection, owner, options)
       raw.includes("WORK LOG") ||
       raw.includes("ROTTEN LOG") ||
       raw.includes("CANCEL LOG") ||
+      raw.includes("REOPEN LOG") ||
       raw.trimStart().startsWith("- (**")
     ) {
       return {

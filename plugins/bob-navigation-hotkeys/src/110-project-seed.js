@@ -876,6 +876,9 @@ function getProjectFromTaskNoticeText(
   if (kindSet.has(MANAGED_TASK_LOG_KIND_ROTTEN)) {
     details.push("rotten log moved");
   }
+  if (kindSet.has(MANAGED_TASK_LOG_KIND_REOPEN)) {
+    details.push("reopen log moved");
+  }
 
   return `Created project${projectSuffix} from task "${taskText}" (${details.join("; ")})`;
 }
