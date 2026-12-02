@@ -13454,10 +13454,6 @@ function createWarmCandidateReader(callbacks = {}) {
         params.explicitSources instanceof Map
           ? params.explicitSources
           : new Map();
-      // Cold document consumers may need the note bodies they are already
-      // required to read. Return those bodies to that one caller without
-      // retaining a second copy in the reader's long-lived verified index.
-      const includeContents = params.includeContents === true;
       let concurrency = Math.floor(
         params.concurrency == null
           ? WARM_CANDIDATE_PARALLEL_LIMIT
@@ -13474,7 +13470,6 @@ function createWarmCandidateReader(callbacks = {}) {
         facts: new Map(),
         failures: [],
         readPaths: [],
-        ...(includeContents ? { contents: new Map() } : {}),
         reused: 0,
         generation: passGeneration,
         ...extra,
@@ -13545,7 +13540,6 @@ function createWarmCandidateReader(callbacks = {}) {
 
       const staged = new Map();
       const stagedFailures = new Map();
-      const stagedContents = new Map();
       const scoreOf = (path) => {
         try {
           const score = prioritize(hints.get(path), path);
@@ -13563,9 +13557,6 @@ function createWarmCandidateReader(callbacks = {}) {
         }
         try {
           staged.set(path, recognizeContent(text, path));
-          if (includeContents) {
-            stagedContents.set(path, text);
-          }
           stagedFailures.delete(path);
         } catch (error) {
           staged.delete(path);
@@ -13578,8 +13569,7 @@ function createWarmCandidateReader(callbacks = {}) {
 
       const queue = eligible.filter(
         (path) =>
-          !overlay.has(path) &&
-          (includeContents || !facts.has(path) || dirty.has(path)),
+          !overlay.has(path) && (!facts.has(path) || dirty.has(path)),
       );
       queue.sort((left, right) => {
         const delta = scoreOf(right) - scoreOf(left);
@@ -13627,7 +13617,6 @@ function createWarmCandidateReader(callbacks = {}) {
           readPaths.push(outcome.path);
           if (outcome.failed || typeof outcome.text !== "string") {
             staged.delete(outcome.path);
-            stagedContents.delete(outcome.path);
             stagedFailures.set(
               outcome.path,
               outcome.message || "note could not be read",
@@ -13639,13 +13628,9 @@ function createWarmCandidateReader(callbacks = {}) {
               outcome.path,
               recognizeContent(outcome.text, outcome.path),
             );
-            if (includeContents) {
-              stagedContents.set(outcome.path, outcome.text);
-            }
             stagedFailures.delete(outcome.path);
           } catch (error) {
             staged.delete(outcome.path);
-            stagedContents.delete(outcome.path);
             stagedFailures.set(
               outcome.path,
               error && error.message ? error.message : String(error),
@@ -13680,13 +13665,9 @@ function createWarmCandidateReader(callbacks = {}) {
       }
 
       const published = new Map();
-      const publishedContents = includeContents ? new Map() : null;
       for (const path of eligible) {
         if (facts.has(path)) {
           published.set(path, facts.get(path));
-        }
-        if (includeContents && stagedContents.has(path)) {
-          publishedContents.set(path, stagedContents.get(path));
         }
       }
       const failureList = [...failures]
@@ -13706,7 +13687,6 @@ function createWarmCandidateReader(callbacks = {}) {
         facts: published,
         failures: failureList,
         readPaths,
-        ...(includeContents ? { contents: publishedContents } : {}),
         reused,
         generation: passGeneration,
       };

@@ -190,19 +190,27 @@ class TaskStatusCyclerDependencyIdsMixin {
     const reader = this.getDependencyCandidateReader();
     if (!reader) return null;
     const params = options && typeof options === "object" ? options : {};
-    const explicitSources = new Map(
-      this.getDependencyCandidateOpenBuffers(params.context || {}),
-    );
-    if (params.explicitSources instanceof Map) {
-      for (const [path, text] of params.explicitSources) {
-        explicitSources.set(path, text);
+    const collectExplicitSources = () => {
+      const explicitSources = new Map(
+        this.getDependencyCandidateOpenBuffers(params.context || {}),
+      );
+      if (params.explicitSources instanceof Map) {
+        for (const [path, text] of params.explicitSources) {
+          explicitSources.set(path, text);
+        }
       }
-    }
+      return explicitSources;
+    };
     try {
-      return await reader.ensureContentInventory({
-        explicitSources,
-        ...(params.includeContents === true ? { includeContents: true } : {}),
+      let inventory = await reader.ensureContentInventory({
+        explicitSources: collectExplicitSources(),
       });
+      if (inventory && inventory.superseded && !inventory.aborted) {
+        inventory = await reader.ensureContentInventory({
+          explicitSources: collectExplicitSources(),
+        });
+      }
+      return inventory;
     } catch (_error) {
       return null;
     }

@@ -821,6 +821,81 @@ test("dependency ID uniqueness sees hidden duplicates in content", async () => {
   assert.deepEqual([...ambiguous], ["abc123"]);
 });
 
+test("successor discovery retries a superseded inventory once", async () => {
+  const sources = {
+    "Owner.md": "- [x] #task Owner [id:: Owner__owner] ^owner\n",
+    "Dependent.md": [
+      "- [ ] #task Dependent [dependsOn:: Owner__owner] ^dependent",
+      "  - ⛓️ **DEPENDS ON:** [[Owner#^owner]]",
+    ].join("\n"),
+  };
+  for (let index = 0; index < 8; index += 1) {
+    sources[`unrelated-${index}.md`] = `Unrelated prose ${index}.\n`;
+  }
+  const harness = createInMemoryObsidianApp(sources);
+  const vault = harness.app.vault;
+  const listeners = new Set();
+  vault.on = (eventName, callback) => {
+    const ref = { eventName, callback };
+    listeners.add(ref);
+    return ref;
+  };
+  vault.offref = (ref) => listeners.delete(ref);
+  const originalModify = vault.modify.bind(vault);
+  vault.modify = async (file, text) => {
+    await originalModify(file, text);
+    for (const ref of listeners) {
+      if (ref.eventName === "modify") ref.callback(file);
+    }
+  };
+
+  let bodyReads = 0;
+  let invalidated = false;
+  const originalCachedRead = vault.cachedRead.bind(vault);
+  vault.cachedRead = async (file) => {
+    bodyReads += 1;
+    const text = await originalCachedRead(file);
+    if (!invalidated) {
+      invalidated = true;
+      await vault.modify(file, text);
+    }
+    return text;
+  };
+
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.app = harness.app;
+  let legacyScans = 0;
+  const readCold = plugin.readSuccessorColdDocuments.bind(plugin);
+  plugin.readSuccessorColdDocuments = async (...args) => {
+    legacyScans += 1;
+    return readCold(...args);
+  };
+
+  const pool = await plugin.buildSuccessorPool(
+    new Set(["Owner__owner"]),
+    {},
+    new Map(),
+  );
+
+  assert.equal(invalidated, true);
+  assert.equal(pool.warm, true);
+  assert.ok(
+    pool.tasks.some(
+      (task) =>
+        task.path === "Dependent.md" &&
+        Array.isArray(task.dependsOn) &&
+        task.dependsOn.includes("Owner__owner"),
+    ),
+    "the complete retry keeps the dependent candidate",
+  );
+  assert.equal(legacyScans, 0);
+  const eligibleNotes = Object.keys(sources).length;
+  assert.ok(
+    bodyReads < eligibleNotes * 2 + 1,
+    "retry avoids a second complete vault pass before candidate reads",
+  );
+});
+
 test("blocked recovery finds a dependent omitted by the warm Tasks cache", async () => {
   const root = "- [x] #task Root [id:: root] ^root";
   const dependent = "- [?] #task Dependent [dependsOn:: root] ^dependent";

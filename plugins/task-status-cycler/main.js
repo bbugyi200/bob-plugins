@@ -19926,10 +19926,6 @@ function createWarmCandidateReader(callbacks = {}) {
         params.explicitSources instanceof Map
           ? params.explicitSources
           : new Map();
-      // Cold document consumers may need the note bodies they are already
-      // required to read. Return those bodies to that one caller without
-      // retaining a second copy in the reader's long-lived verified index.
-      const includeContents = params.includeContents === true;
       let concurrency = Math.floor(
         params.concurrency == null
           ? WARM_CANDIDATE_PARALLEL_LIMIT
@@ -19946,7 +19942,6 @@ function createWarmCandidateReader(callbacks = {}) {
         facts: new Map(),
         failures: [],
         readPaths: [],
-        ...(includeContents ? { contents: new Map() } : {}),
         reused: 0,
         generation: passGeneration,
         ...extra,
@@ -20017,7 +20012,6 @@ function createWarmCandidateReader(callbacks = {}) {
 
       const staged = new Map();
       const stagedFailures = new Map();
-      const stagedContents = new Map();
       const scoreOf = (path) => {
         try {
           const score = prioritize(hints.get(path), path);
@@ -20035,9 +20029,6 @@ function createWarmCandidateReader(callbacks = {}) {
         }
         try {
           staged.set(path, recognizeContent(text, path));
-          if (includeContents) {
-            stagedContents.set(path, text);
-          }
           stagedFailures.delete(path);
         } catch (error) {
           staged.delete(path);
@@ -20050,8 +20041,7 @@ function createWarmCandidateReader(callbacks = {}) {
 
       const queue = eligible.filter(
         (path) =>
-          !overlay.has(path) &&
-          (includeContents || !facts.has(path) || dirty.has(path)),
+          !overlay.has(path) && (!facts.has(path) || dirty.has(path)),
       );
       queue.sort((left, right) => {
         const delta = scoreOf(right) - scoreOf(left);
@@ -20099,7 +20089,6 @@ function createWarmCandidateReader(callbacks = {}) {
           readPaths.push(outcome.path);
           if (outcome.failed || typeof outcome.text !== "string") {
             staged.delete(outcome.path);
-            stagedContents.delete(outcome.path);
             stagedFailures.set(
               outcome.path,
               outcome.message || "note could not be read",
@@ -20111,13 +20100,9 @@ function createWarmCandidateReader(callbacks = {}) {
               outcome.path,
               recognizeContent(outcome.text, outcome.path),
             );
-            if (includeContents) {
-              stagedContents.set(outcome.path, outcome.text);
-            }
             stagedFailures.delete(outcome.path);
           } catch (error) {
             staged.delete(outcome.path);
-            stagedContents.delete(outcome.path);
             stagedFailures.set(
               outcome.path,
               error && error.message ? error.message : String(error),
@@ -20152,13 +20137,9 @@ function createWarmCandidateReader(callbacks = {}) {
       }
 
       const published = new Map();
-      const publishedContents = includeContents ? new Map() : null;
       for (const path of eligible) {
         if (facts.has(path)) {
           published.set(path, facts.get(path));
-        }
-        if (includeContents && stagedContents.has(path)) {
-          publishedContents.set(path, stagedContents.get(path));
         }
       }
       const failureList = [...failures]
@@ -20178,7 +20159,6 @@ function createWarmCandidateReader(callbacks = {}) {
         facts: published,
         failures: failureList,
         readPaths,
-        ...(includeContents ? { contents: publishedContents } : {}),
         reused,
         generation: passGeneration,
       };
@@ -21262,19 +21242,27 @@ class TaskStatusCyclerDependencyIdsMixin {
     const reader = this.getDependencyCandidateReader();
     if (!reader) return null;
     const params = options && typeof options === "object" ? options : {};
-    const explicitSources = new Map(
-      this.getDependencyCandidateOpenBuffers(params.context || {}),
-    );
-    if (params.explicitSources instanceof Map) {
-      for (const [path, text] of params.explicitSources) {
-        explicitSources.set(path, text);
+    const collectExplicitSources = () => {
+      const explicitSources = new Map(
+        this.getDependencyCandidateOpenBuffers(params.context || {}),
+      );
+      if (params.explicitSources instanceof Map) {
+        for (const [path, text] of params.explicitSources) {
+          explicitSources.set(path, text);
+        }
       }
-    }
+      return explicitSources;
+    };
     try {
-      return await reader.ensureContentInventory({
-        explicitSources,
-        ...(params.includeContents === true ? { includeContents: true } : {}),
+      let inventory = await reader.ensureContentInventory({
+        explicitSources: collectExplicitSources(),
       });
+      if (inventory && inventory.superseded && !inventory.aborted) {
+        inventory = await reader.ensureContentInventory({
+          explicitSources: collectExplicitSources(),
+        });
+      }
+      return inventory;
     } catch (_error) {
       return null;
     }
@@ -23350,42 +23338,6 @@ class TaskStatusCyclerSuccessorsMixin {
           MARKDOWN_EXTENSION_RE.test(file.path) &&
           !isExcludedSuccessorVaultPath(file.path),
       );
-      const explicitSources = new Map();
-      for (const [path, editor] of openEditors) {
-        try {
-          const text = editor.getValue();
-          if (typeof text === "string") explicitSources.set(path, text);
-        } catch (_error) {
-          // Failed buffer reads fall back to the vault read below.
-        }
-      }
-      const inventory = await this.getDependencyCandidateInventory({
-        context: context || {},
-        explicitSources,
-        includeContents: true,
-      });
-      const candidateReader = this.getDependencyCandidateReader();
-      if (
-        inventory &&
-        inventory.complete &&
-        inventory.contents instanceof Map &&
-        !inventory.aborted &&
-        !inventory.superseded &&
-        candidateReader &&
-        candidateReader.generation === inventory.generation
-      ) {
-        complete = inventory.complete === true;
-        for (const file of files) {
-          const text = inventory.contents.get(file.path);
-          if (typeof text !== "string") {
-            complete = false;
-            continue;
-          }
-          documents.push({ path: file.path, text });
-          if (cache && !cache.has(file.path)) cache.set(file.path, text);
-        }
-        return { documents, complete };
-      }
       for (const file of files) {
         try {
           const editor = openEditors.get(file.path);

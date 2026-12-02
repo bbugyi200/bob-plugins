@@ -72,9 +72,10 @@ function freshnessTasks(count, noteTaskCount = 80) {
 
 function monitorReads(vault) {
   const originalRead = vault.cachedRead.bind(vault);
-  const stats = { bodyReads: 0, inFlight: 0, peakConcurrentReads: 0 };
+  const stats = { bodyReads: 0, bodyPaths: new Set(), inFlight: 0, peakConcurrentReads: 0 };
   vault.cachedRead = async (file) => {
     stats.bodyReads += 1;
+    if (file && file.path) stats.bodyPaths.add(file.path);
     stats.inFlight += 1;
     stats.peakConcurrentReads = Math.max(stats.peakConcurrentReads, stats.inFlight);
     try {
@@ -87,8 +88,41 @@ function monitorReads(vault) {
   return stats;
 }
 
+function addModifyEvents(vault, writeFallback = null) {
+  const listeners = new Map();
+  vault.on = (eventName, callback) => {
+    const refs = listeners.get(eventName) || new Set();
+    const ref = { eventName, callback };
+    refs.add(ref);
+    listeners.set(eventName, refs);
+    return ref;
+  };
+  vault.offref = (ref) => {
+    const refs = listeners.get(ref && ref.eventName);
+    if (refs) refs.delete(ref);
+  };
+  vault.trigger = (eventName, ...args) => {
+    for (const ref of listeners.get(eventName) || []) {
+      ref.callback(...args);
+    }
+  };
+  const originalModify = typeof vault.modify === "function"
+    ? vault.modify.bind(vault)
+    : null;
+  vault.modify = async (file, text) => {
+    if (originalModify) await originalModify(file, text);
+    else if (writeFallback) await writeFallback(file, text);
+    else throw new Error("benchmark vault has no note writer");
+    vault.trigger("modify", file);
+  };
+  return vault.modify;
+}
+
 function navigationHarness(notes) {
   const { plugin, store } = navigation.stubPlugin(notes);
+  const modify = addModifyEvents(plugin.app.vault, (file, text) => {
+    store.set(file.path, text);
+  });
   const reads = monitorReads(plugin.app.vault);
   const owner = notes["Owner.md"];
   plugin.collectStageBufferNotes = () => new Map([["Owner.md", owner]]);
@@ -112,19 +146,26 @@ function navigationHarness(notes) {
     await pending;
     return modal.vaultStage;
   };
-  return { modal, open, plugin, reads, refresh, store };
+  return { modal, modify, open, plugin, reads, refresh, store };
 }
 
 function cyclerHarness(notes) {
   const appHarness = cycler.createInMemoryObsidianApp(notes);
   const plugin = new cycler.TaskStatusCyclerPlugin();
   plugin.app = appHarness.app;
+  const modify = addModifyEvents(plugin.app.vault);
   const reads = monitorReads(plugin.app.vault);
   return {
     appHarness,
+    modify,
     plugin,
     reads,
-    scan: async () => plugin.readSuccessorColdDocuments({}, new Map()),
+    warm: async () => plugin.buildSuccessorPool(
+      new Set(["Owner__owner"]),
+      {},
+      new Map(),
+    ),
+    coldFallback: async () => plugin.readSuccessorColdDocuments({}, new Map()),
   };
 }
 
@@ -160,45 +201,71 @@ async function measured(fn) {
   return { durationMs: performance.now() - start, result };
 }
 
+function runAccess(harness) {
+  if (harness.open) return harness.open();
+  if (harness.warm) return harness.warm();
+  return harness.scan();
+}
+
 async function readPassBenchmark(createHarness, notes, samples) {
   const firstAccess = [];
   for (let index = 0; index < samples; index += 1) {
     const harness = createHarness(notes);
-    const outcome = await measured(() => harness.open ? harness.open() : harness.scan());
-    firstAccess.push({ durationMs: outcome.durationMs, bodyReads: harness.reads.bodyReads, peakConcurrentReads: harness.reads.peakConcurrentReads });
+    const outcome = await measured(() => runAccess(harness));
+    firstAccess.push({ durationMs: outcome.durationMs, bodyReads: harness.reads.bodyReads, uniqueBodyPaths: harness.reads.bodyPaths.size, peakConcurrentReads: harness.reads.peakConcurrentReads, ...(typeof outcome.result?.warm === "boolean" ? { poolWarm: outcome.result.warm } : {}) });
   }
 
   const repeatHarness = createHarness(notes);
-  await (repeatHarness.open ? repeatHarness.open() : repeatHarness.scan());
+  await runAccess(repeatHarness);
   const repeatAccess = [];
   for (let index = 0; index < samples; index += 1) {
     repeatHarness.reads.bodyReads = 0;
+    repeatHarness.reads.bodyPaths.clear();
     repeatHarness.reads.peakConcurrentReads = 0;
-    const outcome = await measured(() => repeatHarness.refresh ? repeatHarness.refresh() : repeatHarness.scan());
-    repeatAccess.push({ durationMs: outcome.durationMs, bodyReads: repeatHarness.reads.bodyReads, peakConcurrentReads: repeatHarness.reads.peakConcurrentReads });
+    const outcome = await measured(() => repeatHarness.refresh ? repeatHarness.refresh() : runAccess(repeatHarness));
+    repeatAccess.push({ durationMs: outcome.durationMs, bodyReads: repeatHarness.reads.bodyReads, uniqueBodyPaths: repeatHarness.reads.bodyPaths.size, peakConcurrentReads: repeatHarness.reads.peakConcurrentReads, ...(typeof outcome.result?.warm === "boolean" ? { poolWarm: outcome.result.warm } : {}) });
   }
 
   const changedHarness = createHarness(notes);
-  await (changedHarness.open ? changedHarness.open() : changedHarness.scan());
+  await runAccess(changedHarness);
   const oneNoteChanges = [];
   for (let index = 0; index < samples; index += 1) {
     const changedPath = "notes/unrelated-0000.md";
     const revisedText = `Changed unrelated prose record ${index}.\n`;
-    if (changedHarness.store) changedHarness.store.set(changedPath, revisedText);
-    else await changedHarness.appHarness.app.vault.modify({ path: changedPath }, revisedText);
+    await changedHarness.modify({ path: changedPath }, revisedText);
     changedHarness.reads.bodyReads = 0;
+    changedHarness.reads.bodyPaths.clear();
     changedHarness.reads.peakConcurrentReads = 0;
-    const outcome = await measured(() => changedHarness.refresh ? changedHarness.refresh() : changedHarness.scan());
-    oneNoteChanges.push({ durationMs: outcome.durationMs, bodyReads: changedHarness.reads.bodyReads, peakConcurrentReads: changedHarness.reads.peakConcurrentReads });
+    const outcome = await measured(() => changedHarness.refresh ? changedHarness.refresh() : runAccess(changedHarness));
+    oneNoteChanges.push({ durationMs: outcome.durationMs, bodyReads: changedHarness.reads.bodyReads, uniqueBodyPaths: changedHarness.reads.bodyPaths.size, peakConcurrentReads: changedHarness.reads.peakConcurrentReads, ...(typeof outcome.result?.warm === "boolean" ? { poolWarm: outcome.result.warm } : {}) });
   }
   return { firstAccess, repeatAccess, oneNoteChanges };
+}
+
+async function coldFallbackBenchmark(createHarness, notes, samples) {
+  const observations = [];
+  for (let index = 0; index < samples; index += 1) {
+    const harness = createHarness(notes);
+    const outcome = await measured(() => harness.coldFallback());
+    observations.push({
+      durationMs: outcome.durationMs,
+      bodyReads: harness.reads.bodyReads,
+      uniqueBodyPaths: harness.reads.bodyPaths.size,
+      peakConcurrentReads: harness.reads.peakConcurrentReads,
+    });
+  }
+  return observations;
 }
 
 function summarizeReadPhase(samples) {
   return {
     timing: percentileSummary(samples.map((sample) => sample.durationMs)),
     bodyReads: { min: Math.min(...samples.map((sample) => sample.bodyReads)), max: Math.max(...samples.map((sample) => sample.bodyReads)) },
+    uniqueBodyPaths: { min: Math.min(...samples.map((sample) => sample.uniqueBodyPaths)), max: Math.max(...samples.map((sample) => sample.uniqueBodyPaths)) },
     peakConcurrentReads: Math.max(...samples.map((sample) => sample.peakConcurrentReads)),
+    ...(samples.some((sample) => typeof sample.poolWarm === "boolean")
+      ? { poolWarm: samples.every((sample) => sample.poolWarm === true) }
+      : {}),
   };
 }
 
@@ -283,9 +350,10 @@ async function runBenchmark(options = {}) {
     const fixtureFingerprint = crypto.createHash("sha256").update(JSON.stringify({ unrelatedNotes, connectedGraph: Object.keys(notes).filter((path) => ["Owner.md", "Prerequisite.md", "Dependent.md"].includes(path)), freshnessTasks: taskCount })).digest("hex");
     const navigationResults = await readPassBenchmark(navigationHarness, notes, samples);
     const cyclerResults = await readPassBenchmark(cyclerHarness, notes, samples);
+    const cyclerColdFallback = await coldFallbackBenchmark(cyclerHarness, notes, samples);
     const freshnessResults = runFreshnessBenchmark(taskCount, samples);
     return {
-      schemaVersion: 1,
+      schemaVersion: 2,
       generatedAt: new Date().toISOString(),
       host: os.hostname(),
       provenance: {
@@ -297,7 +365,8 @@ async function runBenchmark(options = {}) {
       fixture: { unrelatedNotes, connectedGraphNotes: 3, connectedGraphTasks: 3, freshnessTasks: taskCount, freshnessNoteCount: Math.ceil(taskCount / 80), fingerprint: fixtureFingerprint },
       measurements: {
         navigation: Object.fromEntries(Object.entries(navigationResults).map(([phase, values]) => [phase, summarizeReadPhase(values)])),
-        cycler: Object.fromEntries(Object.entries(cyclerResults).map(([phase, values]) => [phase, summarizeReadPhase(values)])),
+        cyclerWarm: Object.fromEntries(Object.entries(cyclerResults).map(([phase, values]) => [phase, summarizeReadPhase(values)])),
+        cyclerColdFallback: { fullScan: summarizeReadPhase(cyclerColdFallback) },
         freshness: Object.fromEntries(Object.entries(freshnessResults).map(([phase, values]) => [phase, summarizeFreshnessPhase(values)])),
       },
     };
@@ -317,7 +386,7 @@ function markdownReport(report) {
     "| System | Phase | Median ms | p95 ms | Body reads | Peak concurrent reads | Row adaptations | Evaluations |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
   ];
-  for (const system of ["navigation", "cycler", "freshness"]) {
+  for (const system of ["navigation", "cyclerWarm", "cyclerColdFallback", "freshness"]) {
     for (const [phase, value] of Object.entries(report.measurements[system])) {
       rows.push(`| ${system} | ${phase} | ${value.timing.medianMs} | ${value.timing.p95Ms} | ${value.bodyReads?.max ?? "—"} | ${value.peakConcurrentReads ?? "—"} | ${value.rowAdaptations?.max ?? "—"} | ${value.freshnessEvaluations?.max ?? "—"} |`);
     }

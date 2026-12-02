@@ -57,12 +57,13 @@ plugin performance budgets. The real-Obsidian profiler is the separate
 `npm run benchmark:dependency-gestures -- --samples 10 --output <file>.json` writes a
 sanitized JSON report and a sibling Markdown table for a deterministic synthetic
 fixture: 1,200 unrelated notes, a three-task cross-note dependency graph, and 12,000
-freshness rows. It drives the navigation dependency stage, the cycler successor cold
-read, and the ledger freshness queue, counts, and lints through their existing test
-harnesses, and reports body reads, peak concurrent reads, row adaptations, freshness
-evaluations, and median/p95 timings for first access, repeat access, and one-note
-changes. Counters are test-harness instrumentation; no plugin API changes. Its smaller
-smoke (`scripts/test-dependency-gestures-incremental-benchmark.cjs`) runs in `test:perf`.
+freshness rows. Through test harnesses, it measures navigation's dependency stage, the
+cycler's warm successor discovery and separate cold-fallback row, and ledger freshness
+APIs. One-note changes use vault modify events. It reports body reads, peak concurrency,
+row adaptations, freshness evaluations, and median/p95 timings for first, repeat, and
+one-note-change access. Counters are test-harness instrumentation; no plugin API changes.
+Its smaller smoke (`scripts/test-dependency-gestures-incremental-benchmark.cjs`) runs in
+`test:perf`.
 
 Unit and perf processes load `scripts/hermetic-bob-env.cjs` first
 (`node --test --require`, and every plugin-booting `scripts/*harness*.cjs`).

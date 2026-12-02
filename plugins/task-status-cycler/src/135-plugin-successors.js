@@ -291,42 +291,6 @@ class TaskStatusCyclerSuccessorsMixin {
           MARKDOWN_EXTENSION_RE.test(file.path) &&
           !isExcludedSuccessorVaultPath(file.path),
       );
-      const explicitSources = new Map();
-      for (const [path, editor] of openEditors) {
-        try {
-          const text = editor.getValue();
-          if (typeof text === "string") explicitSources.set(path, text);
-        } catch (_error) {
-          // Failed buffer reads fall back to the vault read below.
-        }
-      }
-      const inventory = await this.getDependencyCandidateInventory({
-        context: context || {},
-        explicitSources,
-        includeContents: true,
-      });
-      const candidateReader = this.getDependencyCandidateReader();
-      if (
-        inventory &&
-        inventory.complete &&
-        inventory.contents instanceof Map &&
-        !inventory.aborted &&
-        !inventory.superseded &&
-        candidateReader &&
-        candidateReader.generation === inventory.generation
-      ) {
-        complete = inventory.complete === true;
-        for (const file of files) {
-          const text = inventory.contents.get(file.path);
-          if (typeof text !== "string") {
-            complete = false;
-            continue;
-          }
-          documents.push({ path: file.path, text });
-          if (cache && !cache.has(file.path)) cache.set(file.path, text);
-        }
-        return { documents, complete };
-      }
       for (const file of files) {
         try {
           const editor = openEditors.get(file.path);
