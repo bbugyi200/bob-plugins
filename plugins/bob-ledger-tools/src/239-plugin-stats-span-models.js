@@ -306,6 +306,33 @@ function statsSpanFormatMinutes(minutes) {
   }
 }
 
+function statsSpanDecodeNotes(raw) {
+  try {
+    if (typeof dayRibbonDecodeNotes === "function") return dayRibbonDecodeNotes(raw);
+    return [];
+  } catch (error) {
+    return [];
+  }
+}
+
+function statsSpanPinFor(target) {
+  try {
+    if (typeof dayRibbonPinFor === "function") return dayRibbonPinFor(target) || "";
+    return "";
+  } catch (error) {
+    return "";
+  }
+}
+
+function statsSpanNotesSuffix(notes) {
+  try {
+    if (typeof dayRibbonNotesSuffix === "function") return dayRibbonNotesSuffix(notes);
+    return "";
+  } catch (error) {
+    return "";
+  }
+}
+
 function statsSpanRankedGaps(daySpan) {
   try {
     const segments = daySpan && Array.isArray(daySpan.segments) ? daySpan.segments : [];
@@ -313,15 +340,20 @@ function statsSpanRankedGaps(daySpan) {
       .filter((segment) => segment && segment.kind === "gap" && statsFinite(segment.rank))
       .slice()
       .sort((a, b) => a.rank - b.rank || String(a.start || "").localeCompare(String(b.start || "")))
-      .map((segment) => ({
-        rank: segment.rank,
-        start: typeof segment.start === "string" ? segment.start : "",
-        end: typeof segment.end === "string" ? segment.end : "",
-        minutes: statsFinite(segment.minutes) ? segment.minutes : null,
-        display: statsSpanFormatMinutes(segment.minutes),
-        fill: typeof segment.fill === "string" ? segment.fill : "",
-        labelled: segment.labelled === true,
-      }));
+      .map((segment) => {
+        const notes = statsSpanDecodeNotes(segment.notes);
+        return {
+          rank: segment.rank,
+          start: typeof segment.start === "string" ? segment.start : "",
+          end: typeof segment.end === "string" ? segment.end : "",
+          minutes: statsFinite(segment.minutes) ? segment.minutes : null,
+          display: statsSpanFormatMinutes(segment.minutes),
+          fill: typeof segment.fill === "string" ? segment.fill : "",
+          labelled: segment.labelled === true,
+          notes,
+          pin: statsSpanPinFor({ notes, start: segment.start }),
+        };
+      });
   } catch (error) {
     return [];
   }
@@ -331,6 +363,7 @@ function statsSpanOpenGap(daySpan) {
   try {
     const live = daySpan && daySpan.live && typeof daySpan.live === "object" ? daySpan.live : null;
     if (!live || (live.kind !== "open_gap" && live.kind !== "open")) return null;
+    const notes = statsSpanDecodeNotes(live.notes);
     return {
       kind: "open_gap",
       since: typeof live.since === "string" ? live.since : "",
@@ -340,7 +373,36 @@ function statsSpanOpenGap(daySpan) {
       hint: daySpan.display && typeof daySpan.display.openHint === "string"
         ? daySpan.display.openHint
         : (daySpan.display && typeof daySpan.display.open_hint === "string" ? daySpan.display.open_hint : ""),
+      notes,
+      pin: statsSpanPinFor({ notes, since: live.since, start: live.since }),
     };
+  } catch (error) {
+    return null;
+  }
+}
+
+function statsSpanByNoteRows(report) {
+  try {
+    const source = report && report.gap_time && Array.isArray(report.gap_time.by_note)
+      ? report.gap_time.by_note
+      : null;
+    if (!source) return null;
+    const rows = [];
+    for (const row of source) {
+      if (!row || typeof row !== "object") continue;
+      const phrase = typeof row.phrase === "string" ? row.phrase.trim() : "";
+      if (!phrase) continue;
+      rows.push({
+        phrase,
+        count: statsFinite(row.count) ? row.count : 0,
+        minutes: statsFinite(row.minutes) ? row.minutes : 0,
+        display: typeof row.display === "string" && row.display
+          ? row.display
+          : statsSpanFormatMinutes(row.minutes || 0),
+        unnoted: phrase === "unnoted",
+      });
+    }
+    return rows.length ? rows : null;
   } catch (error) {
     return null;
   }

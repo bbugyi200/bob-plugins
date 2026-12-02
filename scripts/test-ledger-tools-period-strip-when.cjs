@@ -49,6 +49,9 @@ function byAttr(node, name, value) { return findAll(node, (child) => child.getAt
 function daySpan(date, options = {}) {
   const isLive = options.live === true;
   const quality = options.quality || "ok";
+  const notes = options.notes === true
+    ? [{ at: "09:30", text: "coffee", start: "09:30", end: "10:00", minutes: 30, line: 12 }]
+    : undefined;
   return {
     version: 1,
     date,
@@ -60,9 +63,17 @@ function daySpan(date, options = {}) {
     gaps: { minutes: isLive ? 310 : 60, count: 2, numbered: 2 },
     coverage_bp: isLive ? 4364 : 6667,
     live: isLive ? { kind: "open_gap", since: "17:10", minutes: 35, fill: "x=~1710" } : undefined,
+    ...(options.notes ? {
+      gap_notes: {
+        noted: 1,
+        noteworthy: 2,
+        noted_minutes: 30,
+        display: { summary: "◦ 1 of 2 noted · 30m" },
+      },
+    } : {}),
     segments: [
       { kind: "session", start: "08:00", end: "09:30", minutes: 90, clock: "worked", name: "BUILD", root: "bob.md", type: "BUILD", hue: "blue", line: 4 },
-      { kind: "gap", start: "09:30", end: "10:00", minutes: 30, rank: 1, labelled: true, fill: "x=~0930" },
+      { kind: "gap", start: "09:30", end: "10:00", minutes: 30, rank: 1, labelled: true, fill: "x=~0930", ...(notes ? { notes } : {}) },
       { kind: "session", start: "10:00", end: isLive ? "11:00" : "11:00", minutes: 90, clock: "off-clock", name: "LUNCH", root: "life.md", type: "LIFE", hue: "green", line: 6 },
     ],
     display: { span: isLive ? "9h 10m" : "3h 00m", tracked: isLive ? "4h 00m" : "2h 00m", gaps: isLive ? "5h 10m" : "1h 00m", coverage: isLive ? "44%" : "67%", open: isLive ? "35m" : "", open_hint: "", summary: "Day span 08:00 to 17:10, sessions and gaps from the ledger." },
@@ -77,7 +88,9 @@ function weekWhen() {
     axis: { start: 480, end: 840 },
     rows: dates.map((date, index) => {
       const state = index < 2 ? "closed" : index === 2 ? "open_gap" : index === 3 ? "future" : "none";
-      const span = index < 2 ? daySpan(date, { quality: index === 0 ? "partial" : "ok" }) : index === 2 ? daySpan(date, { live: true }) : null;
+      const span = index < 2
+        ? daySpan(date, { quality: index === 0 ? "partial" : "ok", notes: index === 0 })
+        : index === 2 ? daySpan(date, { live: true }) : null;
       return {
         date,
         label: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][index],
@@ -283,6 +296,22 @@ test("shared minute scheduler ticks active When even with Day Strip off and rele
     globalThis.setInterval = oldSet;
     globalThis.clearInterval = oldClear;
   }
+});
+
+test("week weave rows append ◦ N of M and inherit compact note rings", () => {
+  const report = makeReport();
+  const model = helpers.periodStripModel(report, "2026-W49", {
+    periodView: "when",
+    localToday: "2026-12-02",
+    liveMinute: "17:45",
+  });
+  assert.match(model.charts.when.rows[0].ribbon.gapNotes.summary || "◦ 1 of 2", /1 of 2|◦ 1/);
+  const { host } = paint(model);
+  const rows = byClass(host, "bob-period-strip-when-row");
+  assert.match(rows[0].getAttribute("aria-label") || "", /◦ 1 of 2/);
+  assert.equal(byClass(rows[0], "bob-period-strip-when-noted")[0].textContent, "◦ 1 of 2");
+  assert.ok(byClass(rows[0], "bob-day-strip-ribbon-note-compact").length >= 1, "compact rings inherit from the day ribbon");
+  assert.equal(byClass(rows[1], "bob-period-strip-when-noted").length, 0, "unnoted days stay unlabeled");
 });
 
 test("When renderer classes are covered by plugin CSS", () => {

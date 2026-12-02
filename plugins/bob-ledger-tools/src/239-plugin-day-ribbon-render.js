@@ -104,6 +104,81 @@ function dayRibbonGapLabel(segment, domainMinutes) {
   }
 }
 
+// Hollow ring at each attached note's slice midpoint. Hidden when the
+// slice is narrower than the ring plus 2 px at the 540 px reference
+// width; the tooltip still carries the note. Compact week rows use the
+// 3.5 px ring.
+function dayRibbonNoteRingPx(compact) {
+  return compact === true ? 3.5 : 5;
+}
+
+function dayRibbonNoteSliceMinutes(note, gapStart, gapEnd) {
+  try {
+    if (note && typeof note.minutes === "number" && Number.isFinite(note.minutes) && note.minutes > 0) {
+      return note.minutes;
+    }
+    const start = dayRibbonMinutes(note && note.start);
+    const end = dayRibbonMinutes(note && note.end);
+    const lo = start === null ? gapStart : Math.max(start, gapStart);
+    const hi = end === null ? gapEnd : Math.min(end, gapEnd);
+    return hi > lo ? hi - lo : 0;
+  } catch (error) {
+    return 0;
+  }
+}
+
+function dayRibbonNoteRingVisible(note, domainMinutes, compact, gapStart, gapEnd) {
+  try {
+    if (!(domainMinutes > 0)) return false;
+    const slice = dayRibbonNoteSliceMinutes(note, gapStart, gapEnd);
+    if (!(slice > 0)) return false;
+    return (slice / domainMinutes) * 540 >= dayRibbonNoteRingPx(compact) + 2;
+  } catch (error) {
+    return false;
+  }
+}
+
+function dayRibbonAppendNoteRings(doc, part, notes, rangeStart, rangeEnd, domainMinutes, compact) {
+  try {
+    if (!part) return;
+    const list = Array.isArray(notes) ? notes : [];
+    if (!list.length) return;
+    const gapStart = rangeStart;
+    const gapEnd = rangeEnd;
+    if (!(gapEnd > gapStart)) return;
+    for (const note of list) {
+      if (!dayRibbonNoteRingVisible(note, domainMinutes, compact, gapStart, gapEnd)) continue;
+      const noteStart = dayRibbonMinutes(note && note.start);
+      const noteEnd = dayRibbonMinutes(note && note.end);
+      const lo = noteStart === null ? gapStart : Math.max(noteStart, gapStart);
+      const hi = noteEnd === null ? gapEnd : Math.min(noteEnd, gapEnd);
+      const mid = lo + (hi > lo ? (hi - lo) / 2 : 0);
+      const leftPct = ((mid - gapStart) / (gapEnd - gapStart)) * 100;
+      const ring = statsEl(doc, "span", {
+        class: "bob-day-strip-ribbon-note" + (compact ? " bob-day-strip-ribbon-note-compact" : ""),
+        "aria-hidden": "true",
+      });
+      if (ring && ring.style) ring.style.left = String(leftPct) + "%";
+      dayStripAppend(part, ring);
+    }
+  } catch (error) {
+    // Rings are decoration; a failure never drops the gap.
+  }
+}
+
+function dayRibbonOpenNote(target, ribbon, handlers) {
+  try {
+    const date = ribbon && ribbon.daySpan && typeof ribbon.daySpan.date === "string"
+      ? ribbon.daySpan.date
+      : "";
+    const pin = typeof dayRibbonPinFor === "function" ? dayRibbonPinFor(target) : "";
+    if (!date || !pin) return;
+    if (handlers && typeof handlers.openGapNote === "function") handlers.openGapNote({ date, pin });
+  } catch (error) {
+    // Opening the card is best-effort.
+  }
+}
+
 function dayRibbonFlashCopied(doc, anchor, text) {
   try {
     if (!doc || typeof doc.createElement !== "function") return;
@@ -256,7 +331,7 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
         // Tooltip text is best-effort.
       }
     };
-    const activateIndex = (index, viaKeyboard) => {
+    const activateIndex = (index, viaKeyboard, event) => {
       try {
         if (record) record.ribbonSelected = index;
         const total = segments.length + (ribbon.live && ribbon.live.kind === "open_gap" ? 1 : 0);
@@ -280,11 +355,11 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
         if (safe < segments.length) {
           const segment = segments[safe];
           showTip(segment.tooltip || "");
-          if (!viaKeyboard) dayRibbonActivateSegment(segment, ribbon, handlers, node, showTip);
+          if (!viaKeyboard) dayRibbonActivateSegment(segment, ribbon, handlers, node, showTip, event);
           return;
         }
         showTip(ribbon.live && ribbon.live.tooltip ? ribbon.live.tooltip : "");
-        if (!viaKeyboard) dayRibbonActivateOpenGap(ribbon, handlers, node, showTip);
+        if (!viaKeyboard) dayRibbonActivateOpenGap(ribbon, handlers, node, showTip, event);
       } catch (error) {
         // Activation is best-effort.
       }
@@ -336,6 +411,9 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
         const labelText = dayRibbonGapLabel(segment, domainMinutes);
         if (labelText) dayStripAppend(part, statsEl(doc, "span", { class: "bob-day-strip-ribbon-label" }, labelText));
       }
+      if (isGap) {
+        dayRibbonAppendNoteRings(doc, part, segment.notes, clampedStart, clampedEnd, domainMinutes, compact);
+      }
       if (interactive && part && typeof part.addEventListener === "function") {
         part.addEventListener("mouseenter", () => showTip(segment.tooltip || ""));
         part.addEventListener("mouseleave", () => {
@@ -350,7 +428,7 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
           } catch (error) {
             // Stop is best-effort.
           }
-          activateIndex(index, false);
+          activateIndex(index, false, event);
         });
       }
       dayStripAppend(track, part);
@@ -372,6 +450,15 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
           thread.style.left = String((Math.max(sinceMin, domain.start) - domain.start) / domainMinutes * 100) + "%";
           thread.style.width = String((Math.min(nowMin, domain.end) - Math.max(sinceMin, domain.start)) / domainMinutes * 100) + "%";
         }
+        dayRibbonAppendNoteRings(
+          doc,
+          thread,
+          ribbon.live && ribbon.live.notes,
+          Math.max(sinceMin, domain.start),
+          Math.min(nowMin, domain.end),
+          domainMinutes,
+          compact,
+        );
         if (interactive && thread && typeof thread.addEventListener === "function") {
           thread.addEventListener("mouseenter", () => showTip(ribbon.live.tooltip || ""));
           thread.addEventListener("mouseleave", () => showTip(""));
@@ -381,7 +468,7 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
             } catch (error) {
               // Stop is best-effort.
             }
-            activateIndex(segments.length, false);
+            activateIndex(segments.length, false, event);
           });
         }
         dayStripAppend(track, thread);
@@ -428,7 +515,8 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
         try {
           if (!event || (event.key !== "ArrowLeft" && event.key !== "ArrowRight" &&
             event.key !== "Home" && event.key !== "End" &&
-            event.key !== "Enter" && event.key !== " ")) return;
+            event.key !== "Enter" && event.key !== " " &&
+            event.key !== "n" && event.key !== "N")) return;
           if (event.preventDefault) event.preventDefault();
           if (event.stopPropagation) event.stopPropagation();
           const total = segments.length + (ribbon.live && ribbon.live.kind === "open_gap" ? 1 : 0);
@@ -438,9 +526,21 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
           else if (event.key === "ArrowLeft") current = current < 0 ? total - 1 : Math.max(0, current - 1);
           else if (event.key === "Home") current = 0;
           else if (event.key === "End") current = total - 1;
-          else {
+          else if (event.key === "n" || event.key === "N") {
             if (current < 0) current = 0;
-            activateIndex(current, false);
+            if (record) record.ribbonSelected = current;
+            activateIndex(current, true);
+            if (current < segments.length) {
+              if (segments[current] && segments[current].kind === "gap") {
+                dayRibbonOpenNote(segments[current], ribbon, handlers);
+              }
+            } else {
+              dayRibbonOpenNote(ribbon.live, ribbon, handlers);
+            }
+            return;
+          } else {
+            if (current < 0) current = 0;
+            activateIndex(current, false, event);
             return;
           }
           if (record) record.ribbonSelected = current;
@@ -466,25 +566,29 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
   }
 }
 
-function dayRibbonActivateSegment(segment, ribbon, handlers, anchor, showTip) {
+function dayRibbonActivateSegment(segment, ribbon, handlers, anchor, showTip, event) {
   try {
     if (!segment) return;
     if (segment.kind === "gap") {
       const fill = typeof segment.fill === "string" ? segment.fill : "";
-      if (ribbon && ribbon.isToday && fill) {
-        dayRibbonCopyText(handlers, fill).then((result) => {
-          try {
-            if (result && result.ok === true) {
-              dayRibbonFlashCopied(anchor && anchor.ownerDocument ? anchor.ownerDocument : null, anchor, "Copied ✓");
-              if (showTip) showTip(segment.tooltip + " · copied");
-            } else if (showTip) {
-              showTip(segment.tooltip + " · copy unavailable");
-            }
-          } catch (error) {
-            // Flash is best-effort.
-          }
-        });
+      const alt = Boolean(event && event.altKey);
+      const canCopy = Boolean(ribbon && ribbon.isToday && fill);
+      if (alt || !canCopy) {
+        dayRibbonOpenNote(segment, ribbon, handlers);
+        return;
       }
+      dayRibbonCopyText(handlers, fill).then((result) => {
+        try {
+          if (result && result.ok === true) {
+            dayRibbonFlashCopied(anchor && anchor.ownerDocument ? anchor.ownerDocument : null, anchor, "Copied ✓");
+            if (showTip) showTip(segment.tooltip + " · copied");
+          } else if (showTip) {
+            showTip(segment.tooltip + " · copy unavailable");
+          }
+        } catch (error) {
+          // Flash is best-effort.
+        }
+      });
       return;
     }
     if (segment.kind === "session" && typeof segment.line === "number" && handlers &&
@@ -575,27 +679,38 @@ function dayStripRibbonLedgerHandlers(plugin, record) {
       }
       return null;
     },
+    openGapNote: (args) => {
+      try {
+        if (plugin && typeof plugin.gapNotesOpen === "function") plugin.gapNotesOpen(args);
+      } catch (error) {
+        // Opening the card is best-effort.
+      }
+    },
   };
 }
 
-function dayRibbonActivateOpenGap(ribbon, handlers, anchor, showTip) {
+function dayRibbonActivateOpenGap(ribbon, handlers, anchor, showTip, event) {
   try {
     const live = ribbon && ribbon.live ? ribbon.live : null;
     const fill = live && typeof live.fill === "string" ? live.fill : "";
-    if (ribbon && ribbon.isToday && fill) {
-      dayRibbonCopyText(handlers, fill).then((result) => {
-        try {
-          if (result && result.ok === true) {
-            dayRibbonFlashCopied(anchor && anchor.ownerDocument ? anchor.ownerDocument : null, anchor, "Copied ✓");
-            if (showTip) showTip((live.tooltip || "Open gap") + " · copied");
-          } else if (showTip) {
-            showTip((live.tooltip || "Open gap") + " · copy unavailable");
-          }
-        } catch (error) {
-          // Flash is best-effort.
-        }
-      });
+    const alt = Boolean(event && event.altKey);
+    const canCopy = Boolean(ribbon && ribbon.isToday && fill);
+    if (alt || !canCopy) {
+      dayRibbonOpenNote(live, ribbon, handlers);
+      return;
     }
+    dayRibbonCopyText(handlers, fill).then((result) => {
+      try {
+        if (result && result.ok === true) {
+          dayRibbonFlashCopied(anchor && anchor.ownerDocument ? anchor.ownerDocument : null, anchor, "Copied ✓");
+          if (showTip) showTip((live.tooltip || "Open gap") + " · copied");
+        } else if (showTip) {
+          showTip((live.tooltip || "Open gap") + " · copy unavailable");
+        }
+      } catch (error) {
+        // Flash is best-effort.
+      }
+    });
   } catch (error) {
     // Activation is best-effort.
   }

@@ -54,7 +54,11 @@ function periodStripWhenAxis(doc, model) {
 function periodStripWhenRowLabel(row) {
   const quality = row.quality === "partial" ? " · doubtful data" : "";
   const coverage = row.coverageDisplay && row.coverageDisplay !== "–" ? " · " + row.coverageDisplay + " tracked" : " · coverage " + (row.coverageDisplay || "–");
-  return (row.label || row.date) + coverage + quality + (row.summary ? " · " + row.summary : "");
+  const noted = typeof dayRibbonNotedOfLabel === "function"
+    ? dayRibbonNotedOfLabel(row && row.ribbon && row.ribbon.gapNotes)
+    : "";
+  const notedPart = noted ? " · " + noted : "";
+  return (row.label || row.date) + coverage + notedPart + quality + (row.summary ? " · " + row.summary : "");
 }
 
 function periodStripRenderWhenWeave(doc, model, handlers) {
@@ -85,8 +89,17 @@ function periodStripRenderWhenWeave(doc, model, handlers) {
       class: "bob-period-strip-when-coverage" + (row.quality === "partial" ? " bob-period-strip-when-warning" : ""),
       title: label,
     }, coverageText);
+    const noted = typeof dayRibbonNotedOfLabel === "function"
+      ? dayRibbonNotedOfLabel(row.ribbon && row.ribbon.gapNotes)
+      : "";
     node.appendChild(dayLabel);
     if (track) node.appendChild(track);
+    if (noted && coverage && typeof coverage.appendChild === "function") {
+      coverage.appendChild(statsEl(doc, "span", {
+        class: "bob-period-strip-when-noted",
+        title: noted,
+      }, noted));
+    }
     node.appendChild(coverage);
     periodStripPartsActivate(node, (newLeaf, alt) => {
       if (record) record.whenSelectedId = row.id;

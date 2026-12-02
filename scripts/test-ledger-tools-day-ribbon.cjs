@@ -520,6 +520,112 @@ test("overlapping sessions respect geometry instead of adding minutes", () => {
   assert.ok(byAttribute(root, "data-ribbon-kind", "session").length >= 5);
 });
 
+function lunchNote() {
+  return { at: "11:30", text: "lunch + school pickup", start: "11:30", end: "12:55", minutes: 85, line: 20 };
+}
+
+function attachGapNotes(report, extra = {}) {
+  const block = report.day_spans[0];
+  const labelled = block.segments.find((segment) => segment.kind === "gap" && segment.labelled);
+  if (labelled) labelled.notes = extra.notes || [lunchNote()];
+  if (extra.tiny) {
+    const tiny = block.segments.find((segment) => segment.kind === "gap" && segment.minutes === 4);
+    if (tiny) {
+      tiny.notes = [{ at: "08:00", text: "blip", start: "08:00", end: "08:04", minutes: 4, line: 21 }];
+    }
+  }
+  if (extra.live && block.live) {
+    block.live.notes = extra.liveNotes || [
+      { at: "17:10", text: "wind down", start: "17:10", end: "17:45", minutes: 35, line: 22 },
+    ];
+  }
+  block.gap_notes = extra.gapNotes || {
+    noted: extra.noted || 1,
+    noteworthy: extra.noteworthy || 3,
+    noted_minutes: 85,
+    display: { summary: "◦ 1 of 3 noted · 1h 25m" },
+  };
+  return report;
+}
+
+test("noted gaps append tooltip text, GAPS caption, and hollow rings", () => {
+  const model = ribbonModel(attachGapNotes(ribbonReport("openGap"), { live: true, tiny: true }));
+  const gap = model.ribbon.segments.find((segment) => segment.kind === "gap" && segment.labelled);
+  assert.equal(gap.tooltip, "Gap 11:30–12:55 · 1h 25m · ◦ lunch + school pickup · click to copy x=~1130");
+  assert.match(model.ribbon.live.tooltip, /◦ wind down/);
+  const gaps = model.facts.find((fact) => fact.id === "gaps");
+  assert.equal(gaps.caption, "◦ 1 noted");
+  const { root } = paintRibbon(model);
+  assert.equal(byClass(root, "bob-day-strip-caption")[0].textContent, "◦ 1 noted");
+  const labelled = byAttribute(root, "data-ribbon-kind", "gap").find((node) =>
+    (node.getAttribute("title") || "").includes("lunch + school pickup"));
+  assert.ok(labelled, "the noted labelled gap paints");
+  assert.equal(byClass(labelled, "bob-day-strip-ribbon-note").length, 1, "a wide slice wears a ring");
+  const tiny = byAttribute(root, "data-ribbon-kind", "gap").find((node) =>
+    (node.getAttribute("title") || "").includes("blip"));
+  assert.ok(tiny, "the four-minute noted gap still has a tooltip");
+  assert.equal(byClass(tiny, "bob-day-strip-ribbon-note").length, 0, "a slice narrower than the ring stays unmarked");
+  assert.ok(byClass(root, "bob-day-strip-ribbon-note").length >= 2, "the open thread also wears a ring");
+  assert.equal(helpers.dayRibbonNoteRingVisible(
+    { minutes: 4, start: "08:00", end: "08:04" }, 575, false,
+    helpers.dayRibbonMinutes("08:00"), helpers.dayRibbonMinutes("08:04"),
+  ), false);
+  const past = ribbonPastModel(attachGapNotes(ribbonPastReport("closed")));
+  assert.equal(past.facts.find((fact) => fact.id === "gaps").caption, "◦ 1 noted");
+  const pastGap = past.ribbon.segments.find((segment) => segment.kind === "gap" && segment.labelled);
+  assert.equal(pastGap.tooltip, "Gap 11:30–12:55 · 1h 25m · ◦ lunch + school pickup");
+});
+
+test("Alt+Click, keyboard n, and past-day clicks open the gap note card", () => {
+  const opened = [];
+  const copied = [];
+  const model = ribbonModel(attachGapNotes(ribbonReport("openGap")));
+  const record = {};
+  const { root } = paintRibbon(model, {
+    openGapNote: (args) => opened.push(args),
+    copyText: (text) => { copied.push(text); return Promise.resolve({ ok: true }); },
+  }, record);
+  const gap = byAttribute(root, "data-ribbon-kind", "gap").find((node) =>
+    (node.getAttribute("title") || "").includes("lunch + school pickup"));
+  gap.dispatch("click", {});
+  assert.deepEqual(copied, ["x=~1130"], "today's plain click still copies the fill");
+  assert.equal(opened.length, 0);
+  gap.dispatch("click", { altKey: true });
+  assert.deepEqual(opened, [{ date: DAY, pin: "1130" }]);
+  const ribbon = byClass(root, "bob-day-strip-ribbon")[0];
+  const gapIndex = model.ribbon.segments.findIndex((segment) => segment.kind === "gap" && segment.labelled);
+  record.ribbonSelected = gapIndex;
+  ribbon.dispatch("keydown", { key: "n" });
+  assert.equal(opened.length, 2);
+  assert.deepEqual(opened[1], { date: DAY, pin: "1130" });
+
+  const pastOpened = [];
+  const pastCopied = [];
+  const pastModel = ribbonPastModel(attachGapNotes(ribbonPastReport("closed")));
+  const pastPaint = paintRibbon(pastModel, {
+    openGapNote: (args) => pastOpened.push(args),
+    copyText: (text) => { pastCopied.push(text); return Promise.resolve({ ok: true }); },
+  });
+  const pastGap = byAttribute(pastPaint.root, "data-ribbon-kind", "gap").find((node) =>
+    (node.getAttribute("title") || "").includes("lunch + school pickup"));
+  pastGap.dispatch("click", {});
+  assert.deepEqual(pastCopied, [], "past days have no fill to copy");
+  assert.deepEqual(pastOpened, [{ date: PAST_DAY, pin: "1130" }]);
+});
+
+test("dedup key includes gap notes so the caption and rings repaint", () => {
+  const report = attachGapNotes(ribbonReport("closed"));
+  const model = ribbonModel(report);
+  const base = helpers.dayRibbonDedupKey(model.ribbon, "both", true, "17:45");
+  report.day_spans[0].segments.find((segment) => segment.kind === "gap" && segment.labelled).notes[0].text = "changed";
+  const changed = ribbonModel(report);
+  assert.notEqual(helpers.dayRibbonDedupKey(changed.ribbon, "both", true, "17:45"), base);
+  report.day_spans[0].gap_notes.noted = 2;
+  const recounted = ribbonModel(report);
+  assert.notEqual(helpers.dayRibbonDedupKey(recounted.ribbon, "both", true, "17:45"),
+    helpers.dayRibbonDedupKey(changed.ribbon, "both", true, "17:45"));
+});
+
 test("ribbon toggle defaults on and repaints from cache without writes", () => {
   const Ribbon = helpers.BobLedgerToolsDayRibbonMixin;
   const plugin = new Ribbon();

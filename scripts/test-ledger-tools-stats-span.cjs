@@ -434,3 +434,58 @@ test("clock lens does not change span geometry, and live open-gap copy follows a
   assert.equal(options.clock, "worked");
   assert.equal(options.range, "2026-11-29..2026-11-29");
 });
+
+test("Stats gap family shows note text, Add/Edit chips, and Where the gaps went", async () => {
+  await withMissingConfig(async () => {
+    const app = makeFreshnessApp({ tasks: [] });
+    const plugin = new LedgerToolsPlugin(app, {});
+    plugin.onload();
+    const opened = [];
+    plugin.gapNotesOpen = (args) => opened.push(args);
+    plugin.gapNotesSupport = { checked: true, supported: true };
+    try {
+      const report = clone(spanFixture);
+      const gap = report.day_spans.find((block) => block.date === "2026-11-29")
+        .segments.find((segment) => segment.kind === "gap");
+      gap.notes = [{ at: "09:00", text: "lunch + school pickup", start: "09:00", end: "10:00", minutes: 60, line: 18 }];
+      report.gap_time.top_gaps[0].notes = gap.notes;
+      report.gap_time.by_note = [
+        { phrase: "lunch + school pickup", count: 1, minutes: 60 },
+        { phrase: "unnoted", count: 0, minutes: 0 },
+      ];
+      const doc = fakeDoc();
+      const el = fakeContainer(doc);
+      const view = { el, sourcePath: "dash_stats.md", fence: { focus: "gaps" } };
+      plugin.statsViewStateFor("dash_stats.md").focus = "gaps";
+      plugin.statsViewStateFor("dash_stats.md").pinnedDay = "2026-11-29";
+      plugin.renderStatsResult(view, { report, stale: false });
+      assert.match(el.text, /◦ lunch \+ school pickup/);
+      assert.match(el.text, /Where the gaps went/);
+      assert.match(el.text, /unnoted/);
+      const edit = el.querySelector("[data-stats-span-note=\"edit\"]");
+      assert.ok(edit, "a noted gap offers Edit note");
+      assert.equal(edit.getAttribute("data-stats-span-pin"), "0900");
+      edit.dispatch("click");
+      assert.deepEqual(opened, [{ date: "2026-11-29", pin: "0900" }]);
+
+      plugin.statsViewStateFor("dash_stats.md").pinnedDay = "2026-12-01";
+      plugin.renderStatsResult(view, { report, stale: false });
+      const add = el.querySelector("[data-stats-span-note=\"add\"]");
+      assert.ok(add, "an unnoted open gap offers Add note for any day");
+      add.dispatch("click");
+      assert.deepEqual(opened[1], { date: "2026-12-01", pin: "0815" });
+
+      plugin.gapNotesSupport = { checked: true, supported: false };
+      plugin.renderStatsResult(view, { report, stale: false });
+      assert.equal(el.querySelector("[data-stats-span-note]"), null, "known-unsupported bob hides the chips");
+
+      delete report.gap_time.by_note;
+      plugin.gapNotesSupport = { checked: true, supported: true };
+      plugin.statsViewStateFor("dash_stats.md").pinnedDay = "2026-11-29";
+      plugin.renderStatsResult(view, { report, stale: false });
+      assert.doesNotMatch(el.text, /Where the gaps went/, "older bob without by_note omits the insight list");
+    } finally {
+      plugin.onunload();
+    }
+  });
+});

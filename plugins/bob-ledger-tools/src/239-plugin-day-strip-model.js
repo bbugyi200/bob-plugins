@@ -242,6 +242,7 @@ function dayStripBuildFact(metric, report, day, dateWords) {
     mark,
     ref,
     hint: null,
+    caption: null,
     value: point && typeof point.value === "number" ? point.value : null,
     provisional: Boolean(point && point.provisional === true),
   };
@@ -477,6 +478,7 @@ function dayStripModel(report, day, context) {
         mark: null,
         ref: dayStripBlankRef(),
         hint: null,
+        caption: null,
         value: null,
         provisional: false,
       }));
@@ -544,6 +546,17 @@ function dayStripModel(report, day, context) {
       }
     } catch (hintError) {
       // An open-gap hint failure never breaks the strip.
+    }
+    try {
+      const caption = typeof dayRibbonNotedCaption === "function"
+        ? dayRibbonNotedCaption(ribbon && ribbon.gapNotes)
+        : "";
+      if (caption) {
+        const gapsFact = facts.find((fact) => fact && fact.id === "gaps");
+        if (gapsFact) gapsFact.caption = caption;
+      }
+    } catch (captionError) {
+      // A noted caption failure never breaks the strip.
     }
     return {
       state: "ready",

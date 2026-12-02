@@ -61510,6 +61510,7 @@ function dayStripBuildFact(metric, report, day, dateWords) {
     mark,
     ref,
     hint: null,
+    caption: null,
     value: point && typeof point.value === "number" ? point.value : null,
     provisional: Boolean(point && point.provisional === true),
   };
@@ -61745,6 +61746,7 @@ function dayStripModel(report, day, context) {
         mark: null,
         ref: dayStripBlankRef(),
         hint: null,
+        caption: null,
         value: null,
         provisional: false,
       }));
@@ -61812,6 +61814,17 @@ function dayStripModel(report, day, context) {
       }
     } catch (hintError) {
       // An open-gap hint failure never breaks the strip.
+    }
+    try {
+      const caption = typeof dayRibbonNotedCaption === "function"
+        ? dayRibbonNotedCaption(ribbon && ribbon.gapNotes)
+        : "";
+      if (caption) {
+        const gapsFact = facts.find((fact) => fact && fact.id === "gaps");
+        if (gapsFact) gapsFact.caption = caption;
+      }
+    } catch (captionError) {
+      // A noted caption failure never breaks the strip.
     }
     return {
       state: "ready",
@@ -61919,6 +61932,7 @@ function dayRibbonSelectDaySpan(report, day) {
       gaps: block.gaps && typeof block.gaps === "object" ? block.gaps : null,
       coverageBp: typeof block.coverage_bp === "number" && Number.isFinite(block.coverage_bp) ? block.coverage_bp : null,
       live: block.live && typeof block.live === "object" ? block.live : null,
+      gapNotes: dayRibbonDecodeGapNotes(block),
       segments,
       display: {
         span: typeof display.span === "string" ? display.span : "",
@@ -61987,9 +62001,129 @@ function dayRibbonSegmentKind(segment) {
   }
 }
 
+// Additive Gap Note slices from bob's `segments[].notes` / `live.notes`.
+// Unknown or empty payloads degrade to [] so older bob stays silent.
+function dayRibbonDecodeNotes(raw) {
+  try {
+    if (!Array.isArray(raw)) return [];
+    const notes = [];
+    for (const note of raw) {
+      if (!note || typeof note !== "object") continue;
+      const at = typeof note.at === "string" ? note.at : "";
+      const text = typeof note.text === "string" ? note.text.trim() : "";
+      if (!at || !text) continue;
+      const start = typeof note.start === "string" ? note.start : "";
+      const end = typeof note.end === "string" ? note.end : "";
+      const minutes = typeof note.minutes === "number" && Number.isFinite(note.minutes) ? note.minutes : 0;
+      const line = typeof note.line === "number" && Number.isFinite(note.line) ? note.line : null;
+      notes.push({ at, text, start, end, minutes, line });
+    }
+    return notes;
+  } catch (error) {
+    return [];
+  }
+}
+
+function dayRibbonDecodeGapNotes(block) {
+  try {
+    const source = block && block.gap_notes && typeof block.gap_notes === "object" ? block.gap_notes : null;
+    if (!source) return null;
+    const noted = typeof source.noted === "number" && Number.isFinite(source.noted) ? source.noted : 0;
+    const noteworthy = typeof source.noteworthy === "number" && Number.isFinite(source.noteworthy)
+      ? source.noteworthy
+      : 0;
+    if (!(noted > 0) && !(noteworthy > 0)) return null;
+    const display = source.display && typeof source.display === "object" ? source.display : {};
+    return {
+      noted,
+      noteworthy,
+      notedMinutes: typeof source.noted_minutes === "number" && Number.isFinite(source.noted_minutes)
+        ? source.noted_minutes
+        : 0,
+      summary: typeof display.summary === "string" ? display.summary : "",
+    };
+  } catch (error) {
+    return null;
+  }
+}
+
+function dayRibbonNotesSuffix(notes) {
+  try {
+    const texts = (Array.isArray(notes) ? notes : [])
+      .map((note) => note && typeof note.text === "string" ? note.text.trim() : "")
+      .filter(Boolean);
+    if (!texts.length) return "";
+    return " · ◦ " + texts.join(" · ◦ ");
+  } catch (error) {
+    return "";
+  }
+}
+
+function dayRibbonNotedCaption(gapNotes) {
+  try {
+    if (!gapNotes || !(gapNotes.noted > 0)) return "";
+    return "◦ " + gapNotes.noted + " noted";
+  } catch (error) {
+    return "";
+  }
+}
+
+function dayRibbonNotedOfLabel(gapNotes) {
+  try {
+    if (!gapNotes || !(gapNotes.noted > 0)) return "";
+    if (gapNotes.noteworthy > 0) return "◦ " + gapNotes.noted + " of " + gapNotes.noteworthy;
+    return dayRibbonNotedCaption(gapNotes);
+  } catch (error) {
+    return "";
+  }
+}
+
+function dayRibbonPinFromClock(clock) {
+  try {
+    const raw = typeof clock === "string" ? clock : "";
+    if (!raw) return "";
+    if (typeof gapNotesParsePin === "function") {
+      const minutes = gapNotesParsePin(raw);
+      if (minutes !== null && typeof gapNotesFormatHhmm === "function") return gapNotesFormatHhmm(minutes);
+    }
+    const match = /^(\d{1,2}):(\d{2})$/.exec(raw) || /^(\d{3,4})$/.exec(raw);
+    if (!match) return "";
+    if (match[2] !== undefined) {
+      return String(Number(match[1])).padStart(2, "0") + match[2];
+    }
+    return match[1].padStart(4, "0");
+  } catch (error) {
+    return "";
+  }
+}
+
+function dayRibbonPinFor(target) {
+  try {
+    const notes = target && Array.isArray(target.notes) ? target.notes : [];
+    const first = notes.find((note) => note && note.at);
+    const clock = first && first.at
+      ? first.at
+      : (target && (target.start || target.since) ? (target.start || target.since) : "");
+    return dayRibbonPinFromClock(clock);
+  } catch (error) {
+    return "";
+  }
+}
+
+function dayRibbonNotesKey(notes) {
+  try {
+    return (Array.isArray(notes) ? notes : [])
+      .map((note) => (note && note.at ? note.at : "") + ":" + (note && note.text ? note.text : ""))
+      .join("/");
+  } catch (error) {
+    return "";
+  }
+}
+
 // Exact tooltip copy deck from the Gap Time design. Today appends the
 // `click to copy` suffix only when a fill exists. The open-gap tooltip
-// explains that it counts once the next session starts.
+// explains that it counts once the next session starts. Noted gaps
+// insert `· ◦ <text>` before the fill suffix.
 function dayRibbonGapTooltip(segment, isToday) {
   try {
     const start = segment && typeof segment.start === "string" ? segment.start : "";
@@ -62001,6 +62135,7 @@ function dayRibbonGapTooltip(segment, isToday) {
       ? Math.floor(minutes / 60) + "h " + String(minutes % 60).padStart(2, "0") + "m"
       : minutes + "m";
     let text = "Gap " + start + "–" + end + (display ? " · " + display : "");
+    text += dayRibbonNotesSuffix(segment && segment.notes);
     const fill = segment && typeof segment.fill === "string" ? segment.fill : "";
     if (isToday && fill) text += " · click to copy " + fill;
     return text;
@@ -62018,6 +62153,7 @@ function dayRibbonOpenTooltip(live, isToday) {
       : minutes + "m";
     let text = "Open gap since " + since + (display ? " · " + display : "") +
       " · counts once the next session starts";
+    text += dayRibbonNotesSuffix(live && live.notes);
     const fill = live && typeof live.fill === "string" ? live.fill : "";
     if (isToday && fill) text += " · click to copy " + fill;
     return text;
@@ -62085,6 +62221,7 @@ function dayRibbonBuild(report, day, context) {
       if (!segment || typeof segment !== "object") return null;
       const kind = dayRibbonSegmentKind(segment);
       if (!kind) return null;
+      const notes = kind === "gap" ? dayRibbonDecodeNotes(segment.notes) : [];
       return {
         index,
         kind,
@@ -62101,14 +62238,19 @@ function dayRibbonBuild(report, day, context) {
         labelled: segment.labelled === true,
         running: segment.running === true,
         rank: typeof segment.rank === "number" ? segment.rank : null,
-        tooltip: kind === "gap" ? dayRibbonGapTooltip(segment, isToday) : dayRibbonSessionTooltip(segment, isToday),
+        notes,
+        tooltip: kind === "gap"
+          ? dayRibbonGapTooltip({ ...segment, notes }, isToday)
+          : dayRibbonSessionTooltip(segment, isToday),
       };
     }).filter(Boolean);
     const openHint = dayRibbonOpenHint(daySpan, day, localToday);
     const live = daySpan.live && typeof daySpan.live === "object" ? daySpan.live : null;
+    const liveNotes = live ? dayRibbonDecodeNotes(live.notes) : [];
     const openTooltip = live && (live.kind === "open_gap" || live.kind === "open") && isToday
-      ? dayRibbonOpenTooltip(live, isToday)
+      ? dayRibbonOpenTooltip({ ...live, notes: liveNotes }, isToday)
       : "";
+    const gapNotes = daySpan.gapNotes || dayRibbonDecodeGapNotes(daySpan);
     return {
       present: true,
       daySpan,
@@ -62121,6 +62263,7 @@ function dayRibbonBuild(report, day, context) {
       quality: daySpan.quality,
       segments,
       openHint,
+      gapNotes: gapNotes || null,
       live: live
         ? {
           kind: typeof live.kind === "string" ? live.kind : "",
@@ -62128,6 +62271,7 @@ function dayRibbonBuild(report, day, context) {
           minutes: typeof live.minutes === "number" && Number.isFinite(live.minutes) ? live.minutes : null,
           fill: typeof live.fill === "string" ? live.fill : "",
           line: typeof live.line === "number" && Number.isFinite(live.line) ? live.line : null,
+          notes: liveNotes,
           tooltip: openTooltip,
         }
         : null,
@@ -62160,8 +62304,10 @@ function dayRibbonDedupKey(ribbon, view, ribbonEnabled, liveMinuteOverride) {
       daySpan.span ? daySpan.span.start + "-" + daySpan.span.end : "",
       segments.map((segment) =>
         [segment.kind, segment.start, segment.end, segment.clock, segment.fill || "",
-          segment.labelled ? "L" : "", segment.running ? "R" : "", segment.line === null ? "" : segment.line].join(",")).join(";"),
-      live ? [live.kind, live.since, live.minutes, live.fill || ""].join(",") : "",
+          segment.labelled ? "L" : "", segment.running ? "R" : "", segment.line === null ? "" : segment.line,
+          dayRibbonNotesKey(segment.notes)].join(",")).join(";"),
+      live ? [live.kind, live.since, live.minutes, live.fill || "", dayRibbonNotesKey(live.notes)].join(",") : "",
+      ribbon.gapNotes ? [ribbon.gapNotes.noted, ribbon.gapNotes.noteworthy].join(",") : "",
       liveMinute,
       daySpan.display ? [daySpan.display.coverage, daySpan.display.gaps, daySpan.display.open].join(",") : "",
       warnings.map((warning) =>
@@ -62484,6 +62630,33 @@ function statsSpanFormatMinutes(minutes) {
   }
 }
 
+function statsSpanDecodeNotes(raw) {
+  try {
+    if (typeof dayRibbonDecodeNotes === "function") return dayRibbonDecodeNotes(raw);
+    return [];
+  } catch (error) {
+    return [];
+  }
+}
+
+function statsSpanPinFor(target) {
+  try {
+    if (typeof dayRibbonPinFor === "function") return dayRibbonPinFor(target) || "";
+    return "";
+  } catch (error) {
+    return "";
+  }
+}
+
+function statsSpanNotesSuffix(notes) {
+  try {
+    if (typeof dayRibbonNotesSuffix === "function") return dayRibbonNotesSuffix(notes);
+    return "";
+  } catch (error) {
+    return "";
+  }
+}
+
 function statsSpanRankedGaps(daySpan) {
   try {
     const segments = daySpan && Array.isArray(daySpan.segments) ? daySpan.segments : [];
@@ -62491,15 +62664,20 @@ function statsSpanRankedGaps(daySpan) {
       .filter((segment) => segment && segment.kind === "gap" && statsFinite(segment.rank))
       .slice()
       .sort((a, b) => a.rank - b.rank || String(a.start || "").localeCompare(String(b.start || "")))
-      .map((segment) => ({
-        rank: segment.rank,
-        start: typeof segment.start === "string" ? segment.start : "",
-        end: typeof segment.end === "string" ? segment.end : "",
-        minutes: statsFinite(segment.minutes) ? segment.minutes : null,
-        display: statsSpanFormatMinutes(segment.minutes),
-        fill: typeof segment.fill === "string" ? segment.fill : "",
-        labelled: segment.labelled === true,
-      }));
+      .map((segment) => {
+        const notes = statsSpanDecodeNotes(segment.notes);
+        return {
+          rank: segment.rank,
+          start: typeof segment.start === "string" ? segment.start : "",
+          end: typeof segment.end === "string" ? segment.end : "",
+          minutes: statsFinite(segment.minutes) ? segment.minutes : null,
+          display: statsSpanFormatMinutes(segment.minutes),
+          fill: typeof segment.fill === "string" ? segment.fill : "",
+          labelled: segment.labelled === true,
+          notes,
+          pin: statsSpanPinFor({ notes, start: segment.start }),
+        };
+      });
   } catch (error) {
     return [];
   }
@@ -62509,6 +62687,7 @@ function statsSpanOpenGap(daySpan) {
   try {
     const live = daySpan && daySpan.live && typeof daySpan.live === "object" ? daySpan.live : null;
     if (!live || (live.kind !== "open_gap" && live.kind !== "open")) return null;
+    const notes = statsSpanDecodeNotes(live.notes);
     return {
       kind: "open_gap",
       since: typeof live.since === "string" ? live.since : "",
@@ -62518,7 +62697,36 @@ function statsSpanOpenGap(daySpan) {
       hint: daySpan.display && typeof daySpan.display.openHint === "string"
         ? daySpan.display.openHint
         : (daySpan.display && typeof daySpan.display.open_hint === "string" ? daySpan.display.open_hint : ""),
+      notes,
+      pin: statsSpanPinFor({ notes, since: live.since, start: live.since }),
     };
+  } catch (error) {
+    return null;
+  }
+}
+
+function statsSpanByNoteRows(report) {
+  try {
+    const source = report && report.gap_time && Array.isArray(report.gap_time.by_note)
+      ? report.gap_time.by_note
+      : null;
+    if (!source) return null;
+    const rows = [];
+    for (const row of source) {
+      if (!row || typeof row !== "object") continue;
+      const phrase = typeof row.phrase === "string" ? row.phrase.trim() : "";
+      if (!phrase) continue;
+      rows.push({
+        phrase,
+        count: statsFinite(row.count) ? row.count : 0,
+        minutes: statsFinite(row.minutes) ? row.minutes : 0,
+        display: typeof row.display === "string" && row.display
+          ? row.display
+          : statsSpanFormatMinutes(row.minutes || 0),
+        unnoted: phrase === "unnoted",
+      });
+    }
+    return rows.length ? rows : null;
   } catch (error) {
     return null;
   }
@@ -63388,6 +63596,13 @@ function dayStripRenderRibbon(doc, model, handlers, record) {
       copyText: handlers && typeof handlers.copyText === "function" ? handlers.copyText : null,
       copyApi: handlers && handlers.copyApi ? handlers.copyApi : null,
       themeHueFor: handlers && typeof handlers.themeHueFor === "function" ? handlers.themeHueFor : null,
+      openGapNote: (args) => {
+        try {
+          if (handlers && typeof handlers.openGapNote === "function") handlers.openGapNote(args);
+        } catch (error) {
+          // Ribbon note hand-off is best-effort.
+        }
+      },
     };
     return dayRibbonRenderNode(doc, ribbon, view, ribbonHandlers, record, liveMinute);
   } catch (error) {
@@ -63439,7 +63654,14 @@ function dayStripRenderFact(doc, fact, model, handlers, arrive) {
     }
   }
   dayStripAppend(node, value);
-  dayStripAppend(node, dayStripRenderRef(doc, fact));
+  const refNode = dayStripRenderRef(doc, fact);
+  if (fact.caption && refNode) {
+    dayStripAppend(refNode, statsEl(doc, "span", {
+      class: "bob-day-strip-caption",
+      title: fact.caption,
+    }, fact.caption));
+  }
+  dayStripAppend(node, refNode);
   dayStripActivate(node, (newLeaf) => {
     if (typeof handlers.openStats === "function") {
       handlers.openStats({ day: model.day, metric: fact.id, panel: undefined, clock: "worked", newLeaf });
@@ -63929,6 +64151,81 @@ function dayRibbonGapLabel(segment, domainMinutes) {
   }
 }
 
+// Hollow ring at each attached note's slice midpoint. Hidden when the
+// slice is narrower than the ring plus 2 px at the 540 px reference
+// width; the tooltip still carries the note. Compact week rows use the
+// 3.5 px ring.
+function dayRibbonNoteRingPx(compact) {
+  return compact === true ? 3.5 : 5;
+}
+
+function dayRibbonNoteSliceMinutes(note, gapStart, gapEnd) {
+  try {
+    if (note && typeof note.minutes === "number" && Number.isFinite(note.minutes) && note.minutes > 0) {
+      return note.minutes;
+    }
+    const start = dayRibbonMinutes(note && note.start);
+    const end = dayRibbonMinutes(note && note.end);
+    const lo = start === null ? gapStart : Math.max(start, gapStart);
+    const hi = end === null ? gapEnd : Math.min(end, gapEnd);
+    return hi > lo ? hi - lo : 0;
+  } catch (error) {
+    return 0;
+  }
+}
+
+function dayRibbonNoteRingVisible(note, domainMinutes, compact, gapStart, gapEnd) {
+  try {
+    if (!(domainMinutes > 0)) return false;
+    const slice = dayRibbonNoteSliceMinutes(note, gapStart, gapEnd);
+    if (!(slice > 0)) return false;
+    return (slice / domainMinutes) * 540 >= dayRibbonNoteRingPx(compact) + 2;
+  } catch (error) {
+    return false;
+  }
+}
+
+function dayRibbonAppendNoteRings(doc, part, notes, rangeStart, rangeEnd, domainMinutes, compact) {
+  try {
+    if (!part) return;
+    const list = Array.isArray(notes) ? notes : [];
+    if (!list.length) return;
+    const gapStart = rangeStart;
+    const gapEnd = rangeEnd;
+    if (!(gapEnd > gapStart)) return;
+    for (const note of list) {
+      if (!dayRibbonNoteRingVisible(note, domainMinutes, compact, gapStart, gapEnd)) continue;
+      const noteStart = dayRibbonMinutes(note && note.start);
+      const noteEnd = dayRibbonMinutes(note && note.end);
+      const lo = noteStart === null ? gapStart : Math.max(noteStart, gapStart);
+      const hi = noteEnd === null ? gapEnd : Math.min(noteEnd, gapEnd);
+      const mid = lo + (hi > lo ? (hi - lo) / 2 : 0);
+      const leftPct = ((mid - gapStart) / (gapEnd - gapStart)) * 100;
+      const ring = statsEl(doc, "span", {
+        class: "bob-day-strip-ribbon-note" + (compact ? " bob-day-strip-ribbon-note-compact" : ""),
+        "aria-hidden": "true",
+      });
+      if (ring && ring.style) ring.style.left = String(leftPct) + "%";
+      dayStripAppend(part, ring);
+    }
+  } catch (error) {
+    // Rings are decoration; a failure never drops the gap.
+  }
+}
+
+function dayRibbonOpenNote(target, ribbon, handlers) {
+  try {
+    const date = ribbon && ribbon.daySpan && typeof ribbon.daySpan.date === "string"
+      ? ribbon.daySpan.date
+      : "";
+    const pin = typeof dayRibbonPinFor === "function" ? dayRibbonPinFor(target) : "";
+    if (!date || !pin) return;
+    if (handlers && typeof handlers.openGapNote === "function") handlers.openGapNote({ date, pin });
+  } catch (error) {
+    // Opening the card is best-effort.
+  }
+}
+
 function dayRibbonFlashCopied(doc, anchor, text) {
   try {
     if (!doc || typeof doc.createElement !== "function") return;
@@ -64081,7 +64378,7 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
         // Tooltip text is best-effort.
       }
     };
-    const activateIndex = (index, viaKeyboard) => {
+    const activateIndex = (index, viaKeyboard, event) => {
       try {
         if (record) record.ribbonSelected = index;
         const total = segments.length + (ribbon.live && ribbon.live.kind === "open_gap" ? 1 : 0);
@@ -64105,11 +64402,11 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
         if (safe < segments.length) {
           const segment = segments[safe];
           showTip(segment.tooltip || "");
-          if (!viaKeyboard) dayRibbonActivateSegment(segment, ribbon, handlers, node, showTip);
+          if (!viaKeyboard) dayRibbonActivateSegment(segment, ribbon, handlers, node, showTip, event);
           return;
         }
         showTip(ribbon.live && ribbon.live.tooltip ? ribbon.live.tooltip : "");
-        if (!viaKeyboard) dayRibbonActivateOpenGap(ribbon, handlers, node, showTip);
+        if (!viaKeyboard) dayRibbonActivateOpenGap(ribbon, handlers, node, showTip, event);
       } catch (error) {
         // Activation is best-effort.
       }
@@ -64161,6 +64458,9 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
         const labelText = dayRibbonGapLabel(segment, domainMinutes);
         if (labelText) dayStripAppend(part, statsEl(doc, "span", { class: "bob-day-strip-ribbon-label" }, labelText));
       }
+      if (isGap) {
+        dayRibbonAppendNoteRings(doc, part, segment.notes, clampedStart, clampedEnd, domainMinutes, compact);
+      }
       if (interactive && part && typeof part.addEventListener === "function") {
         part.addEventListener("mouseenter", () => showTip(segment.tooltip || ""));
         part.addEventListener("mouseleave", () => {
@@ -64175,7 +64475,7 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
           } catch (error) {
             // Stop is best-effort.
           }
-          activateIndex(index, false);
+          activateIndex(index, false, event);
         });
       }
       dayStripAppend(track, part);
@@ -64197,6 +64497,15 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
           thread.style.left = String((Math.max(sinceMin, domain.start) - domain.start) / domainMinutes * 100) + "%";
           thread.style.width = String((Math.min(nowMin, domain.end) - Math.max(sinceMin, domain.start)) / domainMinutes * 100) + "%";
         }
+        dayRibbonAppendNoteRings(
+          doc,
+          thread,
+          ribbon.live && ribbon.live.notes,
+          Math.max(sinceMin, domain.start),
+          Math.min(nowMin, domain.end),
+          domainMinutes,
+          compact,
+        );
         if (interactive && thread && typeof thread.addEventListener === "function") {
           thread.addEventListener("mouseenter", () => showTip(ribbon.live.tooltip || ""));
           thread.addEventListener("mouseleave", () => showTip(""));
@@ -64206,7 +64515,7 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
             } catch (error) {
               // Stop is best-effort.
             }
-            activateIndex(segments.length, false);
+            activateIndex(segments.length, false, event);
           });
         }
         dayStripAppend(track, thread);
@@ -64253,7 +64562,8 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
         try {
           if (!event || (event.key !== "ArrowLeft" && event.key !== "ArrowRight" &&
             event.key !== "Home" && event.key !== "End" &&
-            event.key !== "Enter" && event.key !== " ")) return;
+            event.key !== "Enter" && event.key !== " " &&
+            event.key !== "n" && event.key !== "N")) return;
           if (event.preventDefault) event.preventDefault();
           if (event.stopPropagation) event.stopPropagation();
           const total = segments.length + (ribbon.live && ribbon.live.kind === "open_gap" ? 1 : 0);
@@ -64263,9 +64573,21 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
           else if (event.key === "ArrowLeft") current = current < 0 ? total - 1 : Math.max(0, current - 1);
           else if (event.key === "Home") current = 0;
           else if (event.key === "End") current = total - 1;
-          else {
+          else if (event.key === "n" || event.key === "N") {
             if (current < 0) current = 0;
-            activateIndex(current, false);
+            if (record) record.ribbonSelected = current;
+            activateIndex(current, true);
+            if (current < segments.length) {
+              if (segments[current] && segments[current].kind === "gap") {
+                dayRibbonOpenNote(segments[current], ribbon, handlers);
+              }
+            } else {
+              dayRibbonOpenNote(ribbon.live, ribbon, handlers);
+            }
+            return;
+          } else {
+            if (current < 0) current = 0;
+            activateIndex(current, false, event);
             return;
           }
           if (record) record.ribbonSelected = current;
@@ -64291,25 +64613,29 @@ function dayRibbonRenderNode(doc, ribbon, view, handlers, record, liveMinute, op
   }
 }
 
-function dayRibbonActivateSegment(segment, ribbon, handlers, anchor, showTip) {
+function dayRibbonActivateSegment(segment, ribbon, handlers, anchor, showTip, event) {
   try {
     if (!segment) return;
     if (segment.kind === "gap") {
       const fill = typeof segment.fill === "string" ? segment.fill : "";
-      if (ribbon && ribbon.isToday && fill) {
-        dayRibbonCopyText(handlers, fill).then((result) => {
-          try {
-            if (result && result.ok === true) {
-              dayRibbonFlashCopied(anchor && anchor.ownerDocument ? anchor.ownerDocument : null, anchor, "Copied ✓");
-              if (showTip) showTip(segment.tooltip + " · copied");
-            } else if (showTip) {
-              showTip(segment.tooltip + " · copy unavailable");
-            }
-          } catch (error) {
-            // Flash is best-effort.
-          }
-        });
+      const alt = Boolean(event && event.altKey);
+      const canCopy = Boolean(ribbon && ribbon.isToday && fill);
+      if (alt || !canCopy) {
+        dayRibbonOpenNote(segment, ribbon, handlers);
+        return;
       }
+      dayRibbonCopyText(handlers, fill).then((result) => {
+        try {
+          if (result && result.ok === true) {
+            dayRibbonFlashCopied(anchor && anchor.ownerDocument ? anchor.ownerDocument : null, anchor, "Copied ✓");
+            if (showTip) showTip(segment.tooltip + " · copied");
+          } else if (showTip) {
+            showTip(segment.tooltip + " · copy unavailable");
+          }
+        } catch (error) {
+          // Flash is best-effort.
+        }
+      });
       return;
     }
     if (segment.kind === "session" && typeof segment.line === "number" && handlers &&
@@ -64400,27 +64726,38 @@ function dayStripRibbonLedgerHandlers(plugin, record) {
       }
       return null;
     },
+    openGapNote: (args) => {
+      try {
+        if (plugin && typeof plugin.gapNotesOpen === "function") plugin.gapNotesOpen(args);
+      } catch (error) {
+        // Opening the card is best-effort.
+      }
+    },
   };
 }
 
-function dayRibbonActivateOpenGap(ribbon, handlers, anchor, showTip) {
+function dayRibbonActivateOpenGap(ribbon, handlers, anchor, showTip, event) {
   try {
     const live = ribbon && ribbon.live ? ribbon.live : null;
     const fill = live && typeof live.fill === "string" ? live.fill : "";
-    if (ribbon && ribbon.isToday && fill) {
-      dayRibbonCopyText(handlers, fill).then((result) => {
-        try {
-          if (result && result.ok === true) {
-            dayRibbonFlashCopied(anchor && anchor.ownerDocument ? anchor.ownerDocument : null, anchor, "Copied ✓");
-            if (showTip) showTip((live.tooltip || "Open gap") + " · copied");
-          } else if (showTip) {
-            showTip((live.tooltip || "Open gap") + " · copy unavailable");
-          }
-        } catch (error) {
-          // Flash is best-effort.
-        }
-      });
+    const alt = Boolean(event && event.altKey);
+    const canCopy = Boolean(ribbon && ribbon.isToday && fill);
+    if (alt || !canCopy) {
+      dayRibbonOpenNote(live, ribbon, handlers);
+      return;
     }
+    dayRibbonCopyText(handlers, fill).then((result) => {
+      try {
+        if (result && result.ok === true) {
+          dayRibbonFlashCopied(anchor && anchor.ownerDocument ? anchor.ownerDocument : null, anchor, "Copied ✓");
+          if (showTip) showTip((live.tooltip || "Open gap") + " · copied");
+        } else if (showTip) {
+          showTip((live.tooltip || "Open gap") + " · copy unavailable");
+        }
+      } catch (error) {
+        // Flash is best-effort.
+      }
+    });
   } catch (error) {
     // Activation is best-effort.
   }
@@ -64868,6 +65205,7 @@ class BobLedgerToolsStatsSpanMixin {
       this.statsPanelSpanSizes(doc, working, section);
       this.statsPanelSpanHours(doc, working, section);
       this.statsPanelSpanTopGaps(doc, view, working, section);
+      this.statsPanelSpanByNote(doc, working, section);
       return true;
     } catch (error) {
       return false;
@@ -64988,6 +65326,43 @@ class BobLedgerToolsStatsSpanMixin {
     return button;
   }
 
+  statsSpanGapNotesChipsVisible() {
+    try {
+      const cache = this.gapNotesSupport;
+      if (cache && cache.checked === true && cache.supported === false) return false;
+      return true;
+    } catch (error) {
+      return true;
+    }
+  }
+
+  statsPanelSpanNoteChip(doc, view, target, host, focusKey) {
+    try {
+      if (!host || !this.statsSpanGapNotesChipsVisible()) return;
+      const date = target && typeof target.date === "string" ? target.date : "";
+      const pin = target && typeof target.pin === "string" ? target.pin : "";
+      if (!date || !pin) return;
+      const notes = target && Array.isArray(target.notes) ? target.notes : [];
+      const editing = notes.some((note) => note && typeof note.text === "string" && note.text.trim());
+      const kind = editing ? "edit" : "add";
+      const button = statsEl(doc, "button", {
+        class: "bob-stats-chip bob-stats-span-note",
+        type: "button",
+        "data-stats-focus-key": focusKey,
+        "data-stats-span-note": kind,
+        "data-stats-span-pin": pin,
+      }, editing ? "Edit note" : "Add note");
+      button.addEventListener("click", (event) => {
+        if (event && event.preventDefault) event.preventDefault();
+        if (event && event.stopPropagation) event.stopPropagation();
+        if (typeof this.gapNotesOpen === "function") this.gapNotesOpen({ date, pin });
+      });
+      host.appendChild(button);
+    } catch (error) {
+      // Note chips are best-effort.
+    }
+  }
+
   statsPanelSpanGaps(doc, view, detail, openGap, wrap) {
     const gaps = Array.isArray(detail.gaps) ? detail.gaps : [];
     if (!gaps.length && !openGap) {
@@ -64999,11 +65374,17 @@ class BobLedgerToolsStatsSpanMixin {
       const item = statsEl(doc, "li", { class: "bob-stats-span-gap" });
       const rank = statsFinite(gap.rank) ? "~" + gap.rank + " " : "";
       const range = (gap.start || "") + (gap.end ? "–" + gap.end : "");
+      const notes = typeof statsSpanNotesSuffix === "function" ? statsSpanNotesSuffix(gap.notes) : "";
       item.appendChild(statsEl(doc, "span", { class: "bob-stats-span-gap-text" },
-        rank + range + (gap.display ? " · " + gap.display : "")));
+        rank + range + (gap.display ? " · " + gap.display : "") + notes));
       if (detail.isToday && gap.fill) {
         item.appendChild(this.statsPanelSpanCopyButton(doc, view, gap.fill, "Copy fill", "span-copy-" + gap.rank));
       }
+      this.statsPanelSpanNoteChip(doc, view, {
+        date: detail.date,
+        pin: gap.pin,
+        notes: gap.notes,
+      }, item, "span-note-" + gap.rank);
       list.appendChild(item);
     }
     wrap.appendChild(list);
@@ -65018,13 +65399,20 @@ class BobLedgerToolsStatsSpanMixin {
       class: "bob-stats-span-open-minutes",
       "data-stats-span-open-minutes": "true",
     }, openGap.display || statsSpanFormatMinutes(openGap.minutes));
+    const notes = typeof statsSpanNotesSuffix === "function" ? statsSpanNotesSuffix(openGap.notes) : "";
     row.appendChild(statsEl(doc, "span", { class: "bob-stats-span-open-label" },
       "Open gap since " + (openGap.since || "now") + " · "));
     row.appendChild(minutes);
     if (openGap.hint) row.appendChild(statsEl(doc, "span", { class: "bob-stats-span-open-hint" }, " · " + openGap.hint));
+    if (notes) row.appendChild(statsEl(doc, "span", { class: "bob-stats-span-gap-note" }, notes));
     if (detail.isToday && openGap.fill) {
       row.appendChild(this.statsPanelSpanCopyButton(doc, view, openGap.fill, "Copy fill", "span-copy-open"));
     }
+    this.statsPanelSpanNoteChip(doc, view, {
+      date: detail.date,
+      pin: openGap.pin,
+      notes: openGap.notes,
+    }, row, "span-note-open");
     wrap.appendChild(row);
   }
 
@@ -65117,19 +65505,46 @@ class BobLedgerToolsStatsSpanMixin {
       const date = typeof row.date === "string" ? row.date : "";
       const range = (row.start || "") + (row.end ? "–" + row.end : "");
       const display = typeof row.display === "string" && row.display ? row.display : statsSpanFormatMinutes(row.minutes);
+      const notes = typeof statsSpanDecodeNotes === "function" ? statsSpanDecodeNotes(row.notes) : [];
+      const suffix = typeof statsSpanNotesSuffix === "function" ? statsSpanNotesSuffix(notes) : "";
+      const pin = typeof statsSpanPinFor === "function"
+        ? statsSpanPinFor({ notes, start: row.start })
+        : "";
       const item = this.statsPanelDayCell(doc, view, report, {
         date,
         className: "bob-stats-span-top-row",
         focusKey: "span-top:" + date + ":" + (row.start || ""),
-        label: date + " " + range + " " + display,
-        text: date + " · " + range + " · " + display,
+        label: date + " " + range + " " + display + suffix,
+        text: date + " · " + range + " · " + display + suffix,
         innerClass: "bob-stats-span-top-text",
       });
+      this.statsPanelSpanNoteChip(doc, view, { date, pin, notes }, item, "span-top-note:" + date + ":" + (row.start || ""));
       list.appendChild(item);
     }
     wrap.appendChild(list);
     section.appendChild(wrap);
     return wrap;
+  }
+
+  statsPanelSpanByNote(doc, report, section) {
+    try {
+      const rows = typeof statsSpanByNoteRows === "function" ? statsSpanByNoteRows(report) : null;
+      if (!rows) return null;
+      const wrap = statsEl(doc, "div", { class: "bob-stats-panel-group bob-stats-span-by-note" });
+      wrap.appendChild(statsEl(doc, "div", { class: "bob-stats-panel-heading" }, "Where the gaps went"));
+      const list = statsEl(doc, "ul", { class: "bob-stats-span-by-note-list", "aria-label": "Where the gaps went" });
+      for (const row of rows) {
+        const item = statsEl(doc, "li", {
+          class: "bob-stats-span-by-note-row" + (row.unnoted ? " bob-stats-span-by-note-unnoted" : ""),
+        }, row.phrase + " — " + row.display + (row.count ? " · " + row.count : ""));
+        list.appendChild(item);
+      }
+      wrap.appendChild(list);
+      section.appendChild(wrap);
+      return wrap;
+    } catch (error) {
+      return null;
+    }
   }
 }
 // ---- src/239-plugin-stats-span-host.js ----
@@ -72520,7 +72935,11 @@ function periodStripWhenAxis(doc, model) {
 function periodStripWhenRowLabel(row) {
   const quality = row.quality === "partial" ? " · doubtful data" : "";
   const coverage = row.coverageDisplay && row.coverageDisplay !== "–" ? " · " + row.coverageDisplay + " tracked" : " · coverage " + (row.coverageDisplay || "–");
-  return (row.label || row.date) + coverage + quality + (row.summary ? " · " + row.summary : "");
+  const noted = typeof dayRibbonNotedOfLabel === "function"
+    ? dayRibbonNotedOfLabel(row && row.ribbon && row.ribbon.gapNotes)
+    : "";
+  const notedPart = noted ? " · " + noted : "";
+  return (row.label || row.date) + coverage + notedPart + quality + (row.summary ? " · " + row.summary : "");
 }
 
 function periodStripRenderWhenWeave(doc, model, handlers) {
@@ -72551,8 +72970,17 @@ function periodStripRenderWhenWeave(doc, model, handlers) {
       class: "bob-period-strip-when-coverage" + (row.quality === "partial" ? " bob-period-strip-when-warning" : ""),
       title: label,
     }, coverageText);
+    const noted = typeof dayRibbonNotedOfLabel === "function"
+      ? dayRibbonNotedOfLabel(row.ribbon && row.ribbon.gapNotes)
+      : "";
     node.appendChild(dayLabel);
     if (track) node.appendChild(track);
+    if (noted && coverage && typeof coverage.appendChild === "function") {
+      coverage.appendChild(statsEl(doc, "span", {
+        class: "bob-period-strip-when-noted",
+        title: noted,
+      }, noted));
+    }
     node.appendChild(coverage);
     periodStripPartsActivate(node, (newLeaf, alt) => {
       if (record) record.whenSelectedId = row.id;
@@ -235841,6 +236269,13 @@ try {
       dayRibbonMinutes,
       dayRibbonSelectDaySpan,
       dayRibbonOpenHint,
+      dayRibbonDecodeNotes,
+      dayRibbonDecodeGapNotes,
+      dayRibbonNotesSuffix,
+      dayRibbonNotedCaption,
+      dayRibbonNotedOfLabel,
+      dayRibbonPinFor,
+      dayRibbonNoteRingVisible,
       dayRibbonGapTooltip,
       dayRibbonOpenTooltip,
       dayRibbonSessionTooltip,
@@ -235879,6 +236314,10 @@ try {
       statsSpanRankedGaps,
       statsSpanOpenGap,
       statsSpanLiveOpenGap,
+      statsSpanByNoteRows,
+      statsSpanNotesSuffix,
+      statsSpanDecodeNotes,
+      statsSpanPinFor,
       statsSpanWarnings,
       statsSpanOverlap,
       statsSpanDetailModel,

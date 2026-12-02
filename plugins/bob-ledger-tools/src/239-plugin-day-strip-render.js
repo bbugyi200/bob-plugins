@@ -380,6 +380,13 @@ function dayStripRenderRibbon(doc, model, handlers, record) {
       copyText: handlers && typeof handlers.copyText === "function" ? handlers.copyText : null,
       copyApi: handlers && handlers.copyApi ? handlers.copyApi : null,
       themeHueFor: handlers && typeof handlers.themeHueFor === "function" ? handlers.themeHueFor : null,
+      openGapNote: (args) => {
+        try {
+          if (handlers && typeof handlers.openGapNote === "function") handlers.openGapNote(args);
+        } catch (error) {
+          // Ribbon note hand-off is best-effort.
+        }
+      },
     };
     return dayRibbonRenderNode(doc, ribbon, view, ribbonHandlers, record, liveMinute);
   } catch (error) {
@@ -431,7 +438,14 @@ function dayStripRenderFact(doc, fact, model, handlers, arrive) {
     }
   }
   dayStripAppend(node, value);
-  dayStripAppend(node, dayStripRenderRef(doc, fact));
+  const refNode = dayStripRenderRef(doc, fact);
+  if (fact.caption && refNode) {
+    dayStripAppend(refNode, statsEl(doc, "span", {
+      class: "bob-day-strip-caption",
+      title: fact.caption,
+    }, fact.caption));
+  }
+  dayStripAppend(node, refNode);
   dayStripActivate(node, (newLeaf) => {
     if (typeof handlers.openStats === "function") {
       handlers.openStats({ day: model.day, metric: fact.id, panel: undefined, clock: "worked", newLeaf });

@@ -68,6 +68,7 @@ class BobLedgerToolsStatsSpanMixin {
       this.statsPanelSpanSizes(doc, working, section);
       this.statsPanelSpanHours(doc, working, section);
       this.statsPanelSpanTopGaps(doc, view, working, section);
+      this.statsPanelSpanByNote(doc, working, section);
       return true;
     } catch (error) {
       return false;
@@ -188,6 +189,43 @@ class BobLedgerToolsStatsSpanMixin {
     return button;
   }
 
+  statsSpanGapNotesChipsVisible() {
+    try {
+      const cache = this.gapNotesSupport;
+      if (cache && cache.checked === true && cache.supported === false) return false;
+      return true;
+    } catch (error) {
+      return true;
+    }
+  }
+
+  statsPanelSpanNoteChip(doc, view, target, host, focusKey) {
+    try {
+      if (!host || !this.statsSpanGapNotesChipsVisible()) return;
+      const date = target && typeof target.date === "string" ? target.date : "";
+      const pin = target && typeof target.pin === "string" ? target.pin : "";
+      if (!date || !pin) return;
+      const notes = target && Array.isArray(target.notes) ? target.notes : [];
+      const editing = notes.some((note) => note && typeof note.text === "string" && note.text.trim());
+      const kind = editing ? "edit" : "add";
+      const button = statsEl(doc, "button", {
+        class: "bob-stats-chip bob-stats-span-note",
+        type: "button",
+        "data-stats-focus-key": focusKey,
+        "data-stats-span-note": kind,
+        "data-stats-span-pin": pin,
+      }, editing ? "Edit note" : "Add note");
+      button.addEventListener("click", (event) => {
+        if (event && event.preventDefault) event.preventDefault();
+        if (event && event.stopPropagation) event.stopPropagation();
+        if (typeof this.gapNotesOpen === "function") this.gapNotesOpen({ date, pin });
+      });
+      host.appendChild(button);
+    } catch (error) {
+      // Note chips are best-effort.
+    }
+  }
+
   statsPanelSpanGaps(doc, view, detail, openGap, wrap) {
     const gaps = Array.isArray(detail.gaps) ? detail.gaps : [];
     if (!gaps.length && !openGap) {
@@ -199,11 +237,17 @@ class BobLedgerToolsStatsSpanMixin {
       const item = statsEl(doc, "li", { class: "bob-stats-span-gap" });
       const rank = statsFinite(gap.rank) ? "~" + gap.rank + " " : "";
       const range = (gap.start || "") + (gap.end ? "–" + gap.end : "");
+      const notes = typeof statsSpanNotesSuffix === "function" ? statsSpanNotesSuffix(gap.notes) : "";
       item.appendChild(statsEl(doc, "span", { class: "bob-stats-span-gap-text" },
-        rank + range + (gap.display ? " · " + gap.display : "")));
+        rank + range + (gap.display ? " · " + gap.display : "") + notes));
       if (detail.isToday && gap.fill) {
         item.appendChild(this.statsPanelSpanCopyButton(doc, view, gap.fill, "Copy fill", "span-copy-" + gap.rank));
       }
+      this.statsPanelSpanNoteChip(doc, view, {
+        date: detail.date,
+        pin: gap.pin,
+        notes: gap.notes,
+      }, item, "span-note-" + gap.rank);
       list.appendChild(item);
     }
     wrap.appendChild(list);
@@ -218,13 +262,20 @@ class BobLedgerToolsStatsSpanMixin {
       class: "bob-stats-span-open-minutes",
       "data-stats-span-open-minutes": "true",
     }, openGap.display || statsSpanFormatMinutes(openGap.minutes));
+    const notes = typeof statsSpanNotesSuffix === "function" ? statsSpanNotesSuffix(openGap.notes) : "";
     row.appendChild(statsEl(doc, "span", { class: "bob-stats-span-open-label" },
       "Open gap since " + (openGap.since || "now") + " · "));
     row.appendChild(minutes);
     if (openGap.hint) row.appendChild(statsEl(doc, "span", { class: "bob-stats-span-open-hint" }, " · " + openGap.hint));
+    if (notes) row.appendChild(statsEl(doc, "span", { class: "bob-stats-span-gap-note" }, notes));
     if (detail.isToday && openGap.fill) {
       row.appendChild(this.statsPanelSpanCopyButton(doc, view, openGap.fill, "Copy fill", "span-copy-open"));
     }
+    this.statsPanelSpanNoteChip(doc, view, {
+      date: detail.date,
+      pin: openGap.pin,
+      notes: openGap.notes,
+    }, row, "span-note-open");
     wrap.appendChild(row);
   }
 
@@ -317,18 +368,45 @@ class BobLedgerToolsStatsSpanMixin {
       const date = typeof row.date === "string" ? row.date : "";
       const range = (row.start || "") + (row.end ? "–" + row.end : "");
       const display = typeof row.display === "string" && row.display ? row.display : statsSpanFormatMinutes(row.minutes);
+      const notes = typeof statsSpanDecodeNotes === "function" ? statsSpanDecodeNotes(row.notes) : [];
+      const suffix = typeof statsSpanNotesSuffix === "function" ? statsSpanNotesSuffix(notes) : "";
+      const pin = typeof statsSpanPinFor === "function"
+        ? statsSpanPinFor({ notes, start: row.start })
+        : "";
       const item = this.statsPanelDayCell(doc, view, report, {
         date,
         className: "bob-stats-span-top-row",
         focusKey: "span-top:" + date + ":" + (row.start || ""),
-        label: date + " " + range + " " + display,
-        text: date + " · " + range + " · " + display,
+        label: date + " " + range + " " + display + suffix,
+        text: date + " · " + range + " · " + display + suffix,
         innerClass: "bob-stats-span-top-text",
       });
+      this.statsPanelSpanNoteChip(doc, view, { date, pin, notes }, item, "span-top-note:" + date + ":" + (row.start || ""));
       list.appendChild(item);
     }
     wrap.appendChild(list);
     section.appendChild(wrap);
     return wrap;
+  }
+
+  statsPanelSpanByNote(doc, report, section) {
+    try {
+      const rows = typeof statsSpanByNoteRows === "function" ? statsSpanByNoteRows(report) : null;
+      if (!rows) return null;
+      const wrap = statsEl(doc, "div", { class: "bob-stats-panel-group bob-stats-span-by-note" });
+      wrap.appendChild(statsEl(doc, "div", { class: "bob-stats-panel-heading" }, "Where the gaps went"));
+      const list = statsEl(doc, "ul", { class: "bob-stats-span-by-note-list", "aria-label": "Where the gaps went" });
+      for (const row of rows) {
+        const item = statsEl(doc, "li", {
+          class: "bob-stats-span-by-note-row" + (row.unnoted ? " bob-stats-span-by-note-unnoted" : ""),
+        }, row.phrase + " — " + row.display + (row.count ? " · " + row.count : ""));
+        list.appendChild(item);
+      }
+      wrap.appendChild(list);
+      section.appendChild(wrap);
+      return wrap;
+    } catch (error) {
+      return null;
+    }
   }
 }

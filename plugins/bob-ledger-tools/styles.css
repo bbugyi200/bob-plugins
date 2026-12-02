@@ -5957,7 +5957,8 @@ body:not(.bob-block-marks) .bob-dep-chip-box > .bob-block-mark {
 
 .bob-stats-span-gaps,
 .bob-stats-span-top-list,
-.bob-stats-span-warnings {
+.bob-stats-span-warnings,
+.bob-stats-span-by-note-list {
   list-style: none;
   margin: 0.25rem 0 0;
   padding: 0;
@@ -5965,13 +5966,18 @@ body:not(.bob-block-marks) .bob-dep-chip-box > .bob-block-mark {
 
 .bob-stats-span-gap,
 .bob-stats-span-top-row,
-.bob-stats-span-warning {
+.bob-stats-span-warning,
+.bob-stats-span-by-note-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem 0.55rem;
   margin: 0.15rem 0;
   font-variant-numeric: tabular-nums;
+}
+
+.bob-stats-span-by-note-unnoted {
+  color: var(--text-muted);
 }
 
 .bob-stats-span-top-row {
@@ -7833,6 +7839,10 @@ body:not(.bob-root-marks) .bob-root-mark-native {
 .bob-day-strip-ref[data-ref-state="short"] .bob-day-strip-ref-num {
   font-weight: 450;
 }
+.bob-day-strip-caption {
+  color: var(--text-muted);
+  font-weight: 450;
+}
 @media (forced-colors: active) {
   .bob-day-strip-ref {
     color: CanvasText;
@@ -8219,6 +8229,32 @@ span.bob-day-strip-ribbon-warning[role="link"] {
   height: 1px;
   background: var(--text-faint);
   border-radius: 0;
+  overflow: visible;
+}
+
+.bob-day-strip-ribbon-note {
+  position: absolute;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  box-sizing: border-box;
+  transform: translate(-50%, -50%);
+  border: 1.25px solid var(--text-muted);
+  border-radius: 50%;
+  background: var(--background-primary);
+  pointer-events: none;
+}
+
+.bob-day-strip-ribbon-note-compact {
+  width: 3.5px;
+  height: 3.5px;
+}
+
+.bob-day-strip-ribbon-gap:hover .bob-day-strip-ribbon-note,
+.bob-day-strip-ribbon-open:hover .bob-day-strip-ribbon-note,
+.bob-day-strip-ribbon-segment[data-selected="true"] .bob-day-strip-ribbon-note,
+.bob-day-strip-ribbon-open[data-selected="true"] .bob-day-strip-ribbon-note {
+  border-color: var(--text-normal);
 }
 
 .bob-day-strip-ribbon-label {
@@ -8235,11 +8271,13 @@ span.bob-day-strip-ribbon-warning[role="link"] {
 }
 
 .bob-day-strip-ribbon-open {
+  position: absolute;
   top: 3px;
   height: 1px;
   background: repeating-linear-gradient(to right, var(--interactive-accent) 0 3px, transparent 3px 5px);
   opacity: 0.55;
   border-radius: 0;
+  overflow: visible;
 }
 
 .bob-day-strip-ribbon-now {
@@ -8297,6 +8335,10 @@ span.bob-day-strip-ribbon-warning[role="link"] {
   }
   .bob-day-strip-ribbon-label {
     color: GrayText;
+    background: Canvas;
+  }
+  .bob-day-strip-ribbon-note {
+    border-color: CanvasText;
     background: Canvas;
   }
 }
@@ -9571,6 +9613,7 @@ body.bob-task-anatomy-marks .markdown-preview-view span[data-bob-anatomy-source-
 .bob-period-strip-when-column:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
 .bob-period-strip-when-day { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bob-period-strip-when-coverage { min-width: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.bob-period-strip-when-noted { margin-left: 0.35em; color: var(--text-muted); }
 .bob-period-strip-when-warning { color: var(--text-warning, var(--text-muted)); }
 .bob-day-strip-ribbon-compact { min-width: 0; margin: 0; }
 .bob-day-strip-ribbon-track-compact { height: 4px; margin: 0; }

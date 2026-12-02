@@ -426,7 +426,8 @@ working minutes: the root-parent legend with `so far · HH:MM` over the
 root-parent bar, then a type legend over the full-width type bar separating
 the strip from the badges — painted from bob's Stats report; it never writes
 the vault. The sixth fact is GAPS: settled uncovered minutes inside the day's
-span, with bob's typical line unchanged. The top-lane switch cycles both
+span, with bob's typical line unchanged. When at least one gap is noted, a
+quiet `◦ N noted` caption sits beside that typical. The top-lane switch cycles both
 bars → root parents only → types only for every daily note at once; the choice
 is remembered on this device. Closed review shows a green check, red ✕, or
 yellow In Progress half-ring while today's review stays open. The roots bar
@@ -444,9 +445,12 @@ Place one explicitly with a `bob-day-stats` fence in any note, optionally with
 The ribbon paints one `day_span`: sessions are beads in the lane hue,
 off-clock beads keep that identity dashed, gaps are neutral hairlines labelled
 only where bob marks them `labelled`, the open gap is a dashed accent thread
-to a now tick, and the running bead ends at now. No span, or an older bob
+to a now tick, and the running bead ends at now. A noted gap wears a hollow
+ring (`◦`) centred on that note's slice (hidden when the slice is narrower
+than the ring plus 2 px); the tooltip still carries `· ◦ <text>`. No span, or an older bob
 without `day_spans`, means no ribbon. Hovering shows the Gap Time tooltip;
-clicking a gap (today only) copies its `x=~HHMM` fill, clicking a session
+clicking a gap today copies its `x=~HHMM` fill, Alt+Click or keyboard `n` opens
+the Gap Note card, a past-day gap click opens the card, clicking a session
 opens its ledger line, and blank track opens Stats with D pinned and `gaps`
 focused. One `role="img"` tab stop with bob's summary: Left/Right walk,
 Enter acts, `◆` warning rows jump to the ledger line. A 60-second clock
@@ -454,7 +458,8 @@ advances only the live edge from `as_of` while a live current-day ribbon is
 visible. `Toggle Day ribbon` and `stats.day_ribbon` (default true) hide the
 ribbon while leaving GAPS available, repainting from cache.
 
-Strips add When: aligned week ribbons and clipped period spans. The per-device view is separate from Day Strip visibility; live weeks share its timer. Navigation opens days/ranges; Alt+Enter opens Stats with `gaps` focused. Older Bob falls back to supported charts.
+Strips add When: aligned week ribbons and clipped period spans. Week rows
+inherit the compact rings and append `◦ N of M` when any gap is noted. The per-device view is separate from Day Strip visibility; live weeks share its timer. Navigation opens days/ranges; Alt+Enter opens Stats with `gaps` focused. Older Bob falls back to supported charts.
 
 Week `bob-period-parts` Days Summary shows each day's `**Headline:**` instead of mostly shares. Text wraps to two lines; hover shows the full text. Planned future headlines stay faint. Day columns include headlines in their strip tooltips. Older bob keeps mostly shares and omits headline tooltip text.
 
@@ -482,7 +487,9 @@ in a dashed off-clock tail and off-clock sessions get a dashed edge. Total sums
 session minutes, so overlapping sessions count twice; neither occupied nor free
 time. Focusing **Gaps** or **Coverage** draws clock-blind span bars (day-span
 height, tracked solid below, gap bare above) and a Gap time family with ranked
-day gaps, today's copy fill, size buckets, and a 24-hour heatmap. Values: [Bob Stats page](https://bobs-org.github.io/stats/). The `★` type
+day gaps (note text after each range, `Add note` / `Edit note` beside Copy fill
+for any day), today's copy fill, size buckets, a 24-hour heatmap, and a
+compact Where the gaps went list from `gap_time.by_note` when present. Values: [Bob Stats page](https://bobs-org.github.io/stats/). The `★` type
 line of the plan block renders the same pills. The read-only
 `bob-reading-board` shows Reading / Next / Ready / Snoozed lanes from
 `bob ref list` JSON. `bob` supplies wake dates and waiting-on reasons. Cards offer the
