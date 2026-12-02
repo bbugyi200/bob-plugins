@@ -227,6 +227,55 @@ function copyChipLiveChipsForLine(lineText, lineFrom, docOffsetBase, tree, table
   return out;
 }
 
+// Resolve a chip host's current span from the live document. CodeMirror may
+// reuse a widget DOM across equal widgets without notifying anyone, so the
+// spans a gesture handler closed over can lag the rendered position after an
+// edit above the chip. Anchor on the DOM node's present document offset and
+// re-scan its line; the exact-span verification downstream still refuses
+// anything that moved, so a failed anchor only falls back to the cached
+// spans and preserves today's fail-closed behavior.
+function copyChipLiveAnchorSpan(view, dom) {
+  try {
+    if (!view || !view.state || !view.state.doc || !dom) return null;
+    if (typeof view.posAtDOM !== "function") return null;
+    const doc = view.state.doc;
+    let pos = null;
+    try {
+      pos = view.posAtDOM(dom);
+    } catch (error) {
+      return null;
+    }
+    if (!Number.isFinite(Number(pos))) return null;
+    let line = null;
+    try {
+      if (typeof doc.lineAt !== "function") return null;
+      line = doc.lineAt(Number(pos));
+    } catch (error) {
+      return null;
+    }
+    if (!line || typeof line.text !== "string") return null;
+    let chips = null;
+    try {
+      chips = chipLiveChipsForLine(line.text, line.from, null);
+    } catch (error) {
+      return null;
+    }
+    if (!Array.isArray(chips) || chips.length === 0) return null;
+    const at = Number(pos);
+    for (const chip of chips) {
+      try {
+        if (!chip || !Number.isFinite(Number(chip.from)) || !Number.isFinite(Number(chip.to))) continue;
+        if (at >= Number(chip.from) && at <= Number(chip.to)) return { from: chip.from, to: chip.to };
+      } catch (error) {
+        continue;
+      }
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
 let CopyChipLiveWidgetClass = null;
 function copyChipEnsureLiveWidget() {
   if (CopyChipLiveWidgetClass) return CopyChipLiveWidgetClass;
@@ -259,7 +308,41 @@ function copyChipEnsureLiveWidget() {
         }
       }
 
+      // Follow a mapped decoration range after an edit moved the span. The
+      // incremental pass maps retained decorations through the ChangeSet but
+      // reuses the widget instance, so cached spans go stale for Alt+Click
+      // opens (which verify the exact span) while content reads keep working.
+      resync(from, to) {
+        try {
+          if (!Number.isFinite(Number(from)) || !Number.isFinite(Number(to))) return false;
+          const changed = this.spanFrom !== from || this.spanTo !== to;
+          this.spanFrom = from;
+          this.spanTo = to;
+          if (this.model && typeof this.model === "object") {
+            this.model.from = from;
+            this.model.to = to;
+          }
+          return changed;
+        } catch (error) {
+          return false;
+        }
+      }
+
       ignoreEvent() {
+        return true;
+      }
+
+      // A rebuild that only moved the span keeps this DOM when the widgets
+      // compare equal. Refresh the position bookkeeping so DOM lookups keep
+      // working. No repaint: position comes from the decoration range.
+      updateDOM(dom) {
+        try {
+          if (typeof copyChipNoteWidgetPosition === "function") {
+            copyChipNoteWidgetPosition(dom, this.spanFrom, this.spanTo);
+          }
+        } catch (error) {
+          // Position bookkeeping is best-effort.
+        }
         return true;
       }
 
@@ -346,6 +429,21 @@ function copyChipEnsureLiveWidget() {
                   const shouldEdit = copyChipLiveGestureShouldEdit(start, getPos(event), gestureOpts);
                   const should = copyChipLiveGestureShouldCopy(start, getPos(event), gestureOpts);
                   widget.gesture = null;
+                  // The closure spans can lag the rendered position when
+                  // CodeMirror reused this DOM across equal widgets, so
+                  // anchor the open on the live document and keep the cached
+                  // spans only as a fail-closed fallback.
+                  let openFrom = widget.spanFrom;
+                  let openTo = widget.spanTo;
+                  try {
+                    const anchored = copyChipLiveAnchorSpan(view, host);
+                    if (anchored) {
+                      openFrom = anchored.from;
+                      openTo = anchored.to;
+                    }
+                  } catch (error) {
+                    // Anchor failure keeps the cached spans.
+                  }
                   if (shouldEdit) {
                     try {
                       event.preventDefault();
@@ -356,8 +454,8 @@ function copyChipEnsureLiveWidget() {
                       copyChipAuthorOpenFromWidget(
                         widget.plugin,
                         view,
-                        widget.spanFrom,
-                        widget.spanTo,
+                        openFrom,
+                        openTo,
                         { label: widget.label, text: widget.text },
                       );
                     } catch (error) {

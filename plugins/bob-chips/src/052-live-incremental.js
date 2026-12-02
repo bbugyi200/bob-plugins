@@ -171,6 +171,43 @@ function copyChipDecorationRange(decoration, from, to) {
   return null;
 }
 
+// Point reused widgets at their mapped ranges after an edit. Mapping moves
+// the decoration range but keeps the widget instance, whose cached spans
+// (and the run mount/edit context derived from them) would otherwise verify
+// the pre-edit slice and refuse Alt+Click opens. Unmoved widgets are a
+// no-op: no repaint, no budget cost.
+function copyChipSyncMappedWidgetSpans(decorations, doc) {
+  try {
+    if (!decorations || !doc) return;
+    const walk = (from, to, value) => {
+      try {
+        const widget =
+          (value && value.spec && value.spec.widget) || (value && value.widget) || null;
+        if (!widget || typeof widget !== "object" || typeof widget.resync !== "function") return;
+        const first = copyChipLineAt(doc, from);
+        if (!first) return;
+        if (Number.isFinite(Number(widget.lineFrom))) {
+          widget.resync(from, to, first.from, first.number - 1);
+        } else {
+          widget.resync(from, to);
+        }
+      } catch (error) {
+        // One bad widget never breaks the pass.
+      }
+    };
+    if (typeof decorations.between === "function") {
+      const end = Number.isFinite(doc.length) ? doc.length : Number.MAX_SAFE_INTEGER;
+      decorations.between(0, end, walk);
+    } else if (Array.isArray(decorations.adds)) {
+      for (const range of decorations.adds) {
+        if (range) walk(range.from, range.to, range.value);
+      }
+    }
+  } catch (error) {
+    // Span sync never breaks the update.
+  }
+}
+
 function copyChipMapAndReplaceDecorations(decorations, changes, replacementSpans, additions) {
   try {
     let mapped = decorations;
@@ -362,6 +399,7 @@ function copyChipUpdateLiveDecorations(previous, update, plugin, instance) {
       additions,
     });
     const next = copyChipMapAndReplaceDecorations(previous, changes, replacementSpans, additions);
+    if (update.docChanged) copyChipSyncMappedWidgetSpans(next, doc);
     instance.visibleSpans = currentSpans;
     if (!update.docChanged && update.viewportChanged) instance.syntaxTree = copyChipLiveSyntaxTree(view);
     copyChipLiveCounters.incrementalUpdates += 1;

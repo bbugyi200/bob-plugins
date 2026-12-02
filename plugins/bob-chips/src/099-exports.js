@@ -143,6 +143,8 @@ module.exports.helpers = {
   copyChipSelectionDirtyLineNumbers,
   copyChipChangedLineNumbers,
   copyChipMapAndReplaceDecorations,
+  copyChipSyncMappedWidgetSpans,
+  copyChipLiveAnchorSpan,
   copyChipLiveCountersReset,
   copyChipLiveCountersSnapshot,
   copyChipReadingShouldSkip,
