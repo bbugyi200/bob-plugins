@@ -32,7 +32,7 @@ test("viewport fixture is a long synthetic current-day bank note with each probe
   ]) assert.ok(fixture.main.includes(token), "fixture is missing " + token);
   assert.match(fixture.target, /probe_state: before/);
   assert.match(fixture.target, /\[id:: viewport-target\]/);
-  assert.equal(fixtureLib.bankDayHeading("2026-12-02").startsWith("## "), true);
+  assert.equal(fixtureLib.bankDayHeading("2026-12-02"), "## Wed Dec 2");
 });
 
 test("canonical snapshots preserve order and compare data and widget labels without exposing them", () => {

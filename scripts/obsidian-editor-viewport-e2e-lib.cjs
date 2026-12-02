@@ -26,9 +26,16 @@ function bankNotePath(iso) {
 }
 
 function bankDayHeading(iso) {
-  const { year, month, day } = localDateParts(iso);
-  const date = new Date(year, month - 1, day, 12, 0, 0);
-  return `## ${date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}`;
+  const { day } = localDateParts(iso);
+  const date = new Date(`${normalizeIsoDate(iso)}T12:00:00Z`);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    weekday: "short",
+    month: "short",
+    timeZone: "UTC",
+  }).formatToParts(date);
+  const weekday = parts.find((part) => part.type === "weekday")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  return `## ${weekday} ${month} ${day}`;
 }
 
 function targetNote() {
