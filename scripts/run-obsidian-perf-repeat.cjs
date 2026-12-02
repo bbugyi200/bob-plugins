@@ -42,13 +42,14 @@ const HELP = [
   "Usage: node scripts/run-obsidian-perf-repeat.cjs OPTIONS",
   "",
   "Run comparable Obsidian profiler samples from one private vault snapshot.",
-  "Default mode runs two full three-scenario matrices; background-only runs five focused samples.",
+  "Default mode runs two full three-scenario matrices; with --compare-plugin-root it runs one matrix per checkout.",
+  "Background-only runs five focused samples, or five per checkout with --compare-plugin-root.",
   "It publishes nothing unless every run passes and its provenance matches.",
   "",
   "Options:",
   "  -g, --background-only           Run five all-enabled background samples with a 70000 ms idle window",
   "  -b, --bob-binary PATH           Bob executable (required)",
-  "  -c, --compare-plugin-root PATH  Second plugin checkout for a matched background comparison",
+  "  -c, --compare-plugin-root PATH  Second plugin checkout for a matched baseline comparison",
   "  -e, --executable PATH           Obsidian Electron executable (required)",
   "  -f, --fixture-date DATE         Freeze the daily-note date (default: today)",
   "  -h, --help                      Print this help and exit",
@@ -58,7 +59,8 @@ const HELP = [
   "",
   `Full mode uses ${RUNS} measured samples and ${WARMUPS} warmups per supported operation.`,
   `Background-only mode records ${BACKGROUND_RUNS} samples and skips gesture preparation and execution.`,
-  "Matched comparison (--compare-plugin-root, background-only) freezes one snapshot and records five samples per checkout.",
+  "Matched comparison (--compare-plugin-root) freezes one snapshot and records one full three-scenario matrix per checkout.",
+  "With --background-only, matched comparison records five all-enabled background samples per checkout instead.",
   `Before each matrix, the 1-minute host load average must remain below ${MAX_LOAD} for ${REQUIRED_LOW_LOAD_CHECKS} checks; waiting is bounded to 120 minutes.`,
 ].join("\n");
 const SHARED_COMPARISON_FIELDS = Object.freeze([
@@ -74,6 +76,12 @@ const SHARED_COMPARISON_FIELDS = Object.freeze([
   "provenance.bobExecutableSha256",
   "provenance.toolSourceSha256",
 ]);
+const MATCHED_GESTURE_FIELDS = Object.freeze([
+  ...SHARED_COMPARISON_FIELDS,
+  "configuration.measurementRuns",
+  "configuration.warmups",
+]);
+const MATRIX_OUTPUT_STEM = "obsidian-perf-matrix";
 const PLUGIN_CPU_IDS = Object.freeze(["bob-ledger-tools", "bob-command-mode", "bob-navigation-hotkeys", "task-status-cycler"]);
 
 function parseArgs(argv) {
@@ -98,7 +106,6 @@ function parseArgs(argv) {
     else throw new Error(`unknown option ${token}`);
   }
   if (args.fixtureDate && !profiler.isValidDateStamp(args.fixtureDate)) throw new Error("--fixture-date must be a real date in YYYY-MM-DD format");
-  if (args.comparePluginRoot && !args.backgroundOnly) throw new Error("--compare-plugin-root requires --background-only");
   if (!args.help) {
     for (const key of ["bobBinary", "executable", "outputDir", "vault"]) if (!args[key]) throw new Error(`--${key === "bobBinary" ? "bob-binary" : key === "outputDir" ? "output-dir" : key} is required`);
   }
@@ -432,21 +439,241 @@ function backgroundComparisonMarkdown(report) {
   return `${lines.join("\n")}\n`;
 }
 
-function assertOutputFilesAvailable(outputDir, backgroundOnly = false, compare = false) {
-  fs.mkdirSync(outputDir, { recursive: true, mode: 0o700 });
-  const names = backgroundOnly
-    ? (compare
-      ? [
-        "obsidian-perf-background-baseline.json", "obsidian-perf-background-baseline.md",
-        "obsidian-perf-background-final.json", "obsidian-perf-background-final.md",
-        "obsidian-perf-background-comparison.json", "obsidian-perf-background-comparison.md",
-      ]
-      : [`${BACKGROUND_OUTPUT_STEM}.json`, `${BACKGROUND_OUTPUT_STEM}.md`])
-    : [
+function matchedIdentityFor(report) {
+  return Object.fromEntries(MATCHED_GESTURE_FIELDS.map((field) => [field, getPath(report, field)]));
+}
+
+function assertGestureMatrixIntegrity(report, label) {
+  if (report.schemaVersion !== 1) throw new Error(`${label} must use report schema v1`);
+  if (report.profileMode === "background-only") throw new Error(`${label} is a background profile, not a gesture matrix`);
+  const expectedScenarios = support.SCENARIO_NAMES;
+  if (!Array.isArray(report.scenarios) || JSON.stringify(report.scenarios.map((scenario) => scenario.id)) !== JSON.stringify(expectedScenarios)) {
+    throw new Error(`${label} is missing the full scenario set`);
+  }
+  for (const scenario of report.scenarios) {
+    for (const operation of scenario.operations.supported) {
+      const row = scenario.measurements.steadyState[operation];
+      if (!row || !Array.isArray(row.samplesMs) || row.samplesMs.length < RUNS || row.summary.count !== row.samplesMs.length) {
+        throw new Error(`${label} has incomplete samples for ${scenario.id}/${operation}`);
+      }
+    }
+  }
+  const privacy = report.privacy || {};
+  if (Object.values(privacy).some((value) => value !== false)) throw new Error(`${label} did not affirm all report privacy checks`);
+}
+
+function assertComparableMatchedReports(baseline, final) {
+  const left = matchedIdentityFor(baseline);
+  const right = matchedIdentityFor(final);
+  const required = ["input.effectiveDay", "input.fingerprint", "input.configurationFingerprint", "input.profileFixtureFingerprint", "provenance.obsidianVersion", "provenance.bobExecutableSha256", "provenance.toolSourceSha256"];
+  if (required.some((key) => left[key] == null || left[key] === "")) throw new Error("matched gesture matrices are missing required provenance fields");
+  const mismatches = MATCHED_GESTURE_FIELDS.filter((field) => JSON.stringify(left[field]) !== JSON.stringify(right[field]));
+  if (mismatches.length) throw new Error(`matched gesture matrices do not share provenance: ${mismatches.join(", ")}`);
+  assertGestureMatrixIntegrity(baseline, "baseline matrix");
+  assertGestureMatrixIntegrity(final, "final matrix");
+  if (!baseline.provenance?.pluginSourceSha || !final.provenance?.pluginSourceSha) throw new Error("matched gesture comparison is missing plugin source SHAs");
+  return left;
+}
+
+function listDifference(before, after) {
+  const previous = new Set(before || []);
+  const next = new Set(after || []);
+  return {
+    added: [...next].filter((id) => !previous.has(id)).sort(),
+    removed: [...previous].filter((id) => !next.has(id)).sort(),
+  };
+}
+
+function windowPrefix(scenarioId, operation) {
+  return `${scenarioId}:${operation}:`;
+}
+
+function longTasksForOperation(scenario, operation) {
+  const prefix = windowPrefix(scenario.id, operation);
+  const byWindow = scenario.longTasks && scenario.longTasks.byWindow || {};
+  const rows = Object.entries(byWindow).filter(([window]) => window.startsWith(prefix)).map(([, stats]) => stats);
+  if (!rows.length) return { count: 0, totalMs: 0, maxMs: 0 };
+  return {
+    count: rows.reduce((sum, row) => sum + Number(row.count || 0), 0),
+    totalMs: Number(rows.reduce((sum, row) => sum + Number(row.totalMs || 0), 0).toFixed(3)),
+    maxMs: Math.max(0, ...rows.map((row) => Number(row.maxMs || 0))),
+  };
+}
+
+function cpuTotalsForOperation(scenario, operation) {
+  const prefix = windowPrefix(scenario.id, operation);
+  const totals = new Map();
+  for (const sample of scenario.cpuAttributionByWindow || []) {
+    if (!String(sample.operation || "").startsWith(prefix)) continue;
+    if (sample.phase && sample.phase !== "steady-state" && sample.phase !== "first-use") continue;
+    for (const bucket of sample.selfTime || []) totals.set(bucket.bucket, (totals.get(bucket.bucket) || 0) + Number(bucket.selfTimeMs || 0));
+  }
+  const ordered = [...totals.entries()].sort((a, b) => b[1] - a[1]);
+  const total = ordered.reduce((sum, [, ms]) => sum + ms, 0);
+  const unknown = totals.get("unknown") || 0;
+  return {
+    topBuckets: ordered.slice(0, 8).map(([bucket, selfTimeMs]) => ({ bucket, selfTimeMs: Number(selfTimeMs.toFixed(3)) })),
+    pluginBuckets: ordered.filter(([bucket]) => bucket.startsWith("plugin:")).map(([bucket, selfTimeMs]) => ({ bucket, selfTimeMs: Number(selfTimeMs.toFixed(3)) })),
+    unknownSelfTimeMs: Number(unknown.toFixed(3)),
+    totalSelfTimeMs: Number(total.toFixed(3)),
+    unknownFraction: total ? Number((unknown / total).toFixed(4)) : 0,
+  };
+}
+
+function measuredDelta(before, after) {
+  return {
+    baseline: before,
+    final: after,
+    delta: Number.isFinite(before) && Number.isFinite(after) ? Number((after - before).toFixed(3)) : null,
+    deltaPercent: percentChange(before, after),
+  };
+}
+
+function ablationDifference(report) {
+  const allEnabled = report.scenarios.find((scenario) => scenario.id === "all-enabled");
+  const ablated = report.scenarios.find((scenario) => scenario.id === "without-metadata-menu-and-copy-chips");
+  if (!allEnabled || !ablated) return null;
+  return {
+    removedFromAllEnabled: allEnabled.enablement.enabledPluginIds.filter((id) => !ablated.enablement.enabledPluginIds.includes(id)),
+    absentByDesignIds: ablated.enablement.absentByDesignIds || [],
+  };
+}
+
+function matrixComparisonReport(baseline, final) {
+  const sharedIdentity = assertComparableMatchedReports(baseline, final);
+  const scenarios = baseline.scenarios.map((left, index) => {
+    const right = final.scenarios[index];
+    const operations = left.operations.supported.map((operation) => {
+      const firstStats = left.measurements.steadyState[operation].summary;
+      const secondStats = right.measurements.steadyState[operation].summary;
+      const firstUseBefore = left.measurements.firstUseMs && left.measurements.firstUseMs[operation];
+      const firstUseAfter = right.measurements.firstUseMs && right.measurements.firstUseMs[operation];
+      return {
+        operation,
+        firstUseMs: measuredDelta(firstUseBefore, firstUseAfter),
+        medianMs: measuredDelta(firstStats.medianMs, secondStats.medianMs),
+        p95Ms: measuredDelta(firstStats.p95Ms, secondStats.p95Ms),
+        longTasks: { baseline: longTasksForOperation(left, operation), final: longTasksForOperation(right, operation) },
+        cpu: { baseline: cpuTotalsForOperation(left, operation), final: cpuTotalsForOperation(right, operation) },
+      };
+    });
+    return {
+      id: left.id,
+      metadataIndexWaitMs: measuredDelta(left.startup.metadataIndexWaitMs, right.startup.metadataIndexWaitMs),
+      longTasksOverall: { baseline: left.longTasks.overall, final: right.longTasks.overall },
+      pluginSet: {
+        enabled: listDifference(left.enablement.enabledPluginIds, right.enablement.enabledPluginIds),
+        loaded: listDifference(left.enablement.loadedPluginIds, right.enablement.loadedPluginIds),
+      },
+      operations,
+    };
+  });
+  return {
+    schemaVersion: 1,
+    tool: "obsidian-perf-matrix-compare",
+    generatedAt: new Date().toISOString(),
+    sharedIdentity,
+    baselinePluginSha: baseline.provenance.pluginSourceSha,
+    finalPluginSha: final.provenance.pluginSourceSha,
+    baselineBuildHashes: baseline.provenance.managedBuildHashes || {},
+    finalBuildHashes: final.provenance.managedBuildHashes || {},
+    disclosures: [
+      "Baseline-versus-final also includes concurrent bob-cli-s9.14/bob-cli-s9.16 work and unrelated features landed between the two SHAs.",
+      "Per-plugin CPU attribution narrows that; per-editor causal claims rest on the synthetic A/B.",
+      "This comparison never infers a speedup from the ablation scenarios.",
+    ],
+    pluginSetDifference: scenarios.map((scenario) => ({ scenario: scenario.id, ...scenario.pluginSet })),
+    ablation: { baseline: ablationDifference(baseline), final: ablationDifference(final) },
+    scenarios,
+    privacy: { noteTextIncluded: false, noteNamesIncluded: false, absolutePrivatePathsIncluded: false, rawProfilesIncluded: false, errorsIncluded: false },
+  };
+}
+
+function matrixComparisonMarkdown(report) {
+  const fmt = (value) => (value == null || !Number.isFinite(value) ? "n/a" : Number.isInteger(value) ? String(value) : Number(value).toFixed(2));
+  const delta = (value) => (value == null ? "n/a" : `${value}%`);
+  const lines = [
+    "# Obsidian profiler matched gesture comparison",
+    "",
+    `Fixture date: ${report.sharedIdentity["input.effectiveDay"]}; input SHA-256: ${report.sharedIdentity["input.fingerprint"]}.`,
+    `Bob: ${report.sharedIdentity["provenance.bobVersion"]}; Obsidian: ${report.sharedIdentity["provenance.obsidianVersion"]}; tool SHA-256: ${report.sharedIdentity["provenance.toolSourceSha256"]}.`,
+    `Baseline plugin SHA: ${report.baselinePluginSha}; final plugin SHA: ${report.finalPluginSha}.`,
+    "One full three-scenario matrix per checkout shares frozen input, Bob, Obsidian, fixture date, and profiler tool. Plugin source SHA and managed build hashes may differ.",
+    "CPU values are leaf-frame self time. Long Tasks are strictly over 50 ms. This comparison never infers a speedup from the ablation scenarios.",
+    "",
+    "| Scenario | Operation | First use baseline (ms) | First use final (ms) | First use change | Median baseline (ms) | Median final (ms) | Median change | p95 baseline (ms) | p95 final (ms) | p95 change |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+  ];
+  for (const scenario of report.scenarios) {
+    for (const row of scenario.operations) {
+      lines.push(`| ${scenario.id} | ${row.operation} | ${fmt(row.firstUseMs.baseline)} | ${fmt(row.firstUseMs.final)} | ${delta(row.firstUseMs.deltaPercent)} | ${fmt(row.medianMs.baseline)} | ${fmt(row.medianMs.final)} | ${delta(row.medianMs.deltaPercent)} | ${fmt(row.p95Ms.baseline)} | ${fmt(row.p95Ms.final)} | ${delta(row.p95Ms.deltaPercent)} |`);
+    }
+  }
+  lines.push("", "| Scenario | Operation | Long Tasks baseline | Long Tasks final | Unknown fraction baseline | Unknown fraction final |", "| --- | --- | ---: | ---: | ---: | ---: |");
+  for (const scenario of report.scenarios) {
+    for (const row of scenario.operations) {
+      lines.push(`| ${scenario.id} | ${row.operation} | ${row.longTasks.baseline.count} | ${row.longTasks.final.count} | ${(row.cpu.baseline.unknownFraction * 100).toFixed(1)}% | ${(row.cpu.final.unknownFraction * 100).toFixed(1)}% |`);
+    }
+  }
+  lines.push("", "| Scenario | metadataIndexWaitMs baseline | metadataIndexWaitMs final | Change |", "| --- | ---: | ---: | ---: |");
+  for (const scenario of report.scenarios) {
+    lines.push(`| ${scenario.id} | ${fmt(scenario.metadataIndexWaitMs.baseline)} | ${fmt(scenario.metadataIndexWaitMs.final)} | ${delta(scenario.metadataIndexWaitMs.deltaPercent)} |`);
+  }
+  lines.push("", "## Top attributed CPU buckets", "");
+  for (const scenario of report.scenarios) {
+    for (const row of scenario.operations) {
+      const describe = (side) => (row.cpu[side].topBuckets.length ? row.cpu[side].topBuckets.map((bucket) => `${bucket.bucket} ${fmt(bucket.selfTimeMs)} ms`).join(", ") : "no CPU samples");
+      lines.push(`- **${scenario.id}/${row.operation} baseline:** ${describe("baseline")}; unknown ${(row.cpu.baseline.unknownFraction * 100).toFixed(1)}%.`);
+      lines.push(`- **${scenario.id}/${row.operation} final:** ${describe("final")}; unknown ${(row.cpu.final.unknownFraction * 100).toFixed(1)}%.`);
+    }
+  }
+  lines.push("", "## Plugin-set difference", "");
+  for (const row of report.pluginSetDifference) {
+    const enabled = `enabled +${row.enabled.added.join(", ") || "none"} / -${row.enabled.removed.join(", ") || "none"}`;
+    const loaded = `loaded +${row.loaded.added.join(", ") || "none"} / -${row.loaded.removed.join(", ") || "none"}`;
+    lines.push(`- **${row.scenario}:** ${enabled}; ${loaded}.`);
+  }
+  const ablation = report.ablation && report.ablation.baseline;
+  if (ablation) {
+    lines.push("", "## Actual ablation", "", `The enabled-plugin difference from all-enabled to the ablation is: ${ablation.removedFromAllEnabled.join(", ") || "none"}. Absent-by-design plugins: ${ablation.absentByDesignIds.join(", ") || "none"}. This reports scenario composition only; it does not attribute a speedup to plugin removal.`, "");
+  }
+  lines.push("## Plugin build hashes", "", "| Plugin | Baseline main.js SHA-256 | Final main.js SHA-256 |", "| --- | --- | --- |");
+  const pluginIds = [...new Set([...Object.keys(report.baselineBuildHashes), ...Object.keys(report.finalBuildHashes)])].sort();
+  for (const id of pluginIds) {
+    lines.push(`| ${id} | ${(report.baselineBuildHashes[id] && report.baselineBuildHashes[id].main) || "unavailable"} | ${(report.finalBuildHashes[id] && report.finalBuildHashes[id].main) || "unavailable"} |`);
+  }
+  lines.push("", "## Disclosures", "");
+  for (const item of report.disclosures) lines.push(`- ${item}`);
+  lines.push("");
+  return `${lines.join("\n")}\n`;
+}
+
+function publishedReportNames(backgroundOnly = false, compare = false) {
+  if (backgroundOnly && compare) {
+    return [
+      "obsidian-perf-background-baseline.json", "obsidian-perf-background-baseline.md",
+      "obsidian-perf-background-final.json", "obsidian-perf-background-final.md",
+      "obsidian-perf-background-comparison.json", "obsidian-perf-background-comparison.md",
+    ];
+  }
+  if (backgroundOnly) return [`${BACKGROUND_OUTPUT_STEM}.json`, `${BACKGROUND_OUTPUT_STEM}.md`];
+  if (compare) {
+    return [
+      `${MATRIX_OUTPUT_STEM}-baseline.json`, `${MATRIX_OUTPUT_STEM}-baseline.md`,
+      `${MATRIX_OUTPUT_STEM}-final.json`, `${MATRIX_OUTPUT_STEM}-final.md`,
+      `${MATRIX_OUTPUT_STEM}-comparison.json`, `${MATRIX_OUTPUT_STEM}-comparison.md`,
+    ];
+  }
+  return [
     `${OUTPUT_STEM}-1.json`, `${OUTPUT_STEM}-1.md`,
     `${OUTPUT_STEM}-2.json`, `${OUTPUT_STEM}-2.md`,
     `${OUTPUT_STEM}-comparison.json`, `${OUTPUT_STEM}-comparison.md`,
   ];
+}
+
+function assertOutputFilesAvailable(outputDir, backgroundOnly = false, compare = false) {
+  fs.mkdirSync(outputDir, { recursive: true, mode: 0o700 });
+  const names = publishedReportNames(backgroundOnly, compare);
   const files = names.map((name) => path.join(outputDir, name));
   const existing = files.filter((file) => fs.existsSync(file));
   if (existing.length) throw new Error("output directory already contains one or more repeat report files; choose a new directory");
@@ -514,7 +741,7 @@ function validatePrerequisites(args) {
   if (/unable to find Obsidian/i.test(`${obsidian.stdout || ""}\n${obsidian.stderr || ""}`)) throw new Error("pass the Obsidian Electron executable, not the CLI shim");
 }
 
-function launchMatrix(args, snapshot, reportPath, runNumber, pluginRoot = args.pluginRoot) {
+function launchMatrix(args, snapshot, reportPath, runLabel, pluginRoot = args.pluginRoot) {
   const profilerPath = path.join(repoRoot, "scripts", "obsidian-perf.cjs");
   const fixtureDate = args.fixtureDate;
   const argv = [
@@ -526,12 +753,12 @@ function launchMatrix(args, snapshot, reportPath, runNumber, pluginRoot = args.p
     ...(pluginRoot ? ["--plugin-root", pluginRoot] : []),
   ];
   console.log(args.backgroundOnly
-    ? `Starting background profile sample ${runNumber} of ${BACKGROUND_RUNS} (${BACKGROUND_IDLE_MS} ms requested idle).`
-    : `Starting full profiler matrix ${runNumber} of 2 (${RUNS} measured samples, ${WARMUPS} warmups).`);
+    ? `Starting background profile sample ${runLabel} of ${BACKGROUND_RUNS} (${BACKGROUND_IDLE_MS} ms requested idle).`
+    : `Starting full profiler matrix ${runLabel} (${RUNS} measured samples, ${WARMUPS} warmups).`);
   return new Promise((resolve, reject) => {
     let child;
     try { child = spawn("xvfb-run", argv, { cwd: repoRoot, stdio: "inherit", detached: true }); }
-    catch (error) { reject(new Error(`profiler matrix ${runNumber} could not start (${error.code || "spawn-error"})`)); return; }
+    catch (error) { reject(new Error(`profiler matrix ${runLabel} could not start (${error.code || "spawn-error"})`)); return; }
     let settled = false;
     const finish = async (error, value) => {
       if (settled) return;
@@ -545,10 +772,10 @@ function launchMatrix(args, snapshot, reportPath, runNumber, pluginRoot = args.p
       else if (error) reject(error);
       else resolve(value);
     };
-    const onError = (error) => { void finish(new Error(`profiler matrix ${runNumber} could not start (${error.code || "spawn-error"})`)); };
+    const onError = (error) => { void finish(new Error(`profiler matrix ${runLabel} could not start (${error.code || "spawn-error"})`)); };
     const onClose = (code, signal) => code === 0
       ? void finish(null, { code, signal })
-      : void finish(new Error(`profiler matrix ${runNumber} failed (exit=${code == null ? "none" : code}, signal=${signal || "none"})`));
+      : void finish(new Error(`profiler matrix ${runLabel} failed (exit=${code == null ? "none" : code}, signal=${signal || "none"})`));
     const onInterrupt = () => { try { process.kill(-child.pid, "SIGINT"); } catch {} void finish(new Error("repeat profiling was interrupted by SIGINT")); };
     const onTerminate = () => { try { process.kill(-child.pid, "SIGTERM"); } catch {} void finish(new Error("repeat profiling was interrupted by SIGTERM")); };
     child.once("error", onError);
@@ -584,8 +811,12 @@ async function run(args) {
   const outputFiles = assertOutputFilesAvailable(outputDir, args.backgroundOnly, compare);
   validatePrerequisites(args);
   args.fixtureDate ||= profiler.dateStamp(new Date());
-  if (args.pluginRoot) args.pluginRoot = profiler.resolvePluginRoot(args.pluginRoot);
-  if (args.comparePluginRoot) args.comparePluginRoot = profiler.resolvePluginRoot(args.comparePluginRoot);
+  if (args.comparePluginRoot) {
+    args.pluginRoot = profiler.resolvePluginRoot(args.pluginRoot || repoRoot);
+    args.comparePluginRoot = profiler.resolvePluginRoot(args.comparePluginRoot);
+  } else if (args.pluginRoot) {
+    args.pluginRoot = profiler.resolvePluginRoot(args.pluginRoot);
+  }
   const root = safePrivateRoot();
   let error = null;
   try {
@@ -622,6 +853,33 @@ async function run(args) {
       writePublishedFiles(outputFiles, outputs);
       console.log(`Published matched baseline and final background samples to ${outputDir}.`);
       return { files: outputFiles, comparison };
+    }
+    if (compare) {
+      const collectMatrix = async (pluginRoot, label) => {
+        await waitForStableLoad();
+        const reportPath = path.join(root, `${label}.json`);
+        await launchMatrix(args, snapshot, reportPath, label, pluginRoot);
+        const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+        const markdown = fs.readFileSync(path.join(root, `${label}.md`), "utf8");
+        const frozenAfter = support.hashFiles(snapshot, () => true);
+        if (frozenBefore.sha256 !== frozenAfter.sha256 || frozenBefore.fileCount !== frozenAfter.fileCount) throw new Error(`frozen vault input changed during ${label} matrix`);
+        return { report, markdown };
+      };
+      const baseline = await collectMatrix(args.pluginRoot, "baseline");
+      const final = await collectMatrix(args.comparePluginRoot, "final");
+      const identity = assertComparableMatchedReports(baseline.report, final.report);
+      const comparison = matrixComparisonReport(baseline.report, final.report);
+      const comparisonMd = matrixComparisonMarkdown(comparison);
+      const forbidden = [sourceVault, root, os.homedir(), os.tmpdir(), args.pluginRoot, args.comparePluginRoot, "PRIVATE_SYNTHETIC_OBSIDIAN_PERF_SENTINEL", "Bob profiler fixed sentence."];
+      const outputs = [
+        JSON.stringify(baseline.report, null, 2), baseline.markdown,
+        JSON.stringify(final.report, null, 2), final.markdown,
+        JSON.stringify(comparison, null, 2), comparisonMd,
+      ];
+      for (const content of outputs) assertNoPrivateData(content, forbidden);
+      writePublishedFiles(outputFiles, outputs);
+      console.log(`Published matched baseline and final gesture matrices to ${outputDir}.`);
+      return { files: outputFiles, identity, comparison };
     }
     const runs = [];
     const runCount = args.backgroundOnly ? BACKGROUND_RUNS : 2;
@@ -701,12 +959,15 @@ module.exports = {
   BACKGROUND_RUNS,
   HELP,
   IDENTITY_FIELDS,
+  MATCHED_GESTURE_FIELDS,
+  MATRIX_OUTPUT_STEM,
   MAX_LOAD,
   RUNS,
   SHARED_COMPARISON_FIELDS,
   WARMUPS,
   assertComparableReports,
   assertComparableBackgroundReports,
+  assertComparableMatchedReports,
   assertNoPrivateData,
   assertSharedComparisonIdentity,
   aggregateBackgroundReports,
@@ -717,8 +978,11 @@ module.exports = {
   comparisonMarkdown,
   comparisonSummary,
   identityFor,
+  matrixComparisonMarkdown,
+  matrixComparisonReport,
   parseArgs,
   pluginSelfTime,
+  publishedReportNames,
   stopChild,
   waitForStableLoad,
 };

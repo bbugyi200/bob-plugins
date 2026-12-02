@@ -13,13 +13,18 @@ function makeScenario(id) {
     id,
     enablement: {
       enabledPluginIds: id === "without-metadata-menu-and-copy-chips" ? ["ledger-tools"] : ["ledger-tools", "metadata-menu"],
+      loadedPluginIds: id === "without-metadata-menu-and-copy-chips" ? ["ledger-tools"] : ["ledger-tools", "metadata-menu"],
       absentByDesignIds: ["metadata-menu", "bob-copy-chips"],
     },
     operations: { supported: ["open_today"] },
-    measurements: { steadyState: { open_today: { samplesMs: Array(10).fill(12), summary: { count: 10, minMs: 11, medianMs: 12, p95Ms: 14 } } } },
-    startup: { coldProcessLaunchMs: 600, rendererReloadToPluginsReadyMs: 250, idleCpuAttribution: [{ selfTimeMs: 2 }] },
-    longTasks: { overall: { count: 1 } },
-    cpuAttributionByWindow: [{ phase: "steady-state", selfTime: [{ bucket: "plugin:ledger-tools", selfTimeMs: 4 }, { bucket: "unknown", selfTimeMs: 1 }] }],
+    measurements: {
+      firstUsePhase: "first-use",
+      firstUseMs: { open_today: 18 },
+      steadyState: { open_today: { samplesMs: Array(10).fill(12), summary: { count: 10, minMs: 11, medianMs: 12, p95Ms: 14 } } },
+    },
+    startup: { coldProcessLaunchMs: 600, rendererReloadToPluginsReadyMs: 250, idleCpuAttribution: [{ selfTimeMs: 2 }], metadataIndexWaitMs: 98000 },
+    longTasks: { overall: { count: 1, totalMs: 60, maxMs: 60 }, byWindow: { [`${id}:open_today:steady-state:1`]: { count: 1, totalMs: 12, maxMs: 12 } } },
+    cpuAttributionByWindow: [{ operation: `${id}:open_today:steady-state:1`, phase: "steady-state", selfTime: [{ bucket: "plugin:ledger-tools", selfTimeMs: 4 }, { bucket: "unknown", selfTimeMs: 1 }] }],
   };
 }
 
@@ -98,10 +103,16 @@ test("background repeat CLI selects five focused samples and a full idle minute"
   const compared = repeat.parseArgs(["-g", "-p", "/baseline", "-c", "/final", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"]);
   assert.equal(compared.pluginRoot, "/baseline");
   assert.equal(compared.comparePluginRoot, "/final");
-  assert.throws(
-    () => repeat.parseArgs(["-c", "/final", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"]),
-    /--compare-plugin-root requires --background-only/u,
-  );
+  const gestureCompare = repeat.parseArgs(["-c", "/final", "-p", "/baseline", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"]);
+  assert.equal(gestureCompare.backgroundOnly, false);
+  assert.equal(gestureCompare.pluginRoot, "/baseline");
+  assert.equal(gestureCompare.comparePluginRoot, "/final");
+  assert.match(repeat.HELP, /one full three-scenario matrix per checkout/u);
+  assert.deepEqual(repeat.publishedReportNames(false, true), [
+    "obsidian-perf-matrix-baseline.json", "obsidian-perf-matrix-baseline.md",
+    "obsidian-perf-matrix-final.json", "obsidian-perf-matrix-final.md",
+    "obsidian-perf-matrix-comparison.json", "obsidian-perf-matrix-comparison.md",
+  ]);
   const optionNames = [...repeat.HELP.matchAll(/^  -[a-z], --([a-z-]+)/gmu)].map((match) => match[1]);
   assert.deepEqual(optionNames, optionNames.slice().sort());
 });
@@ -217,4 +228,43 @@ test("comparison summary records median changes and sanitized scans reject priva
   assert.match(markdown, /unknown 20\.0%/u);
   assert.doesNotThrow(() => repeat.assertNoPrivateData("safe summary", ["/private/vault"]));
   assert.throws(() => repeat.assertNoPrivateData("contains /private/vault", ["/private/vault"]), /private path/);
+});
+
+test("matched gesture comparison allows plugin SHA drift and reports first use, Long Tasks, and index wait", () => {
+  const baseline = makeReport();
+  const final = makeReport();
+  final.provenance.pluginSourceSha = "final-sha";
+  final.provenance.managedBuildHashes = { "ledger-tools": { main: "final-build-sha" } };
+  final.scenarios[0].measurements.firstUseMs.open_today = 24;
+  final.scenarios[0].measurements.steadyState.open_today.summary.medianMs = 15;
+  final.scenarios[0].measurements.steadyState.open_today.summary.p95Ms = 18;
+  final.scenarios[0].startup.metadataIndexWaitMs = 88000;
+  final.scenarios[0].enablement.enabledPluginIds = ["ledger-tools", "metadata-menu", "bob-chips"];
+  final.scenarios[0].enablement.loadedPluginIds = ["ledger-tools", "metadata-menu", "bob-chips"];
+  const comparison = repeat.matrixComparisonReport(baseline, final);
+  assert.equal(comparison.baselinePluginSha, "source-sha");
+  assert.equal(comparison.finalPluginSha, "final-sha");
+  assert.equal(comparison.scenarios[0].operations[0].firstUseMs.deltaPercent, 33.33);
+  assert.equal(comparison.scenarios[0].operations[0].medianMs.deltaPercent, 25);
+  assert.equal(comparison.scenarios[0].operations[0].p95Ms.deltaPercent, 28.57);
+  assert.equal(comparison.scenarios[0].operations[0].longTasks.baseline.count, 1);
+  assert.equal(comparison.scenarios[0].operations[0].cpu.baseline.unknownFraction, 0.2);
+  assert.equal(comparison.scenarios[0].metadataIndexWaitMs.baseline, 98000);
+  assert.equal(comparison.scenarios[0].metadataIndexWaitMs.final, 88000);
+  assert.deepEqual(comparison.pluginSetDifference[0].enabled.added, ["bob-chips"]);
+  const markdown = repeat.matrixComparisonMarkdown(comparison);
+  assert.match(markdown, /matched gesture comparison/u);
+  assert.match(markdown, /First use baseline/u);
+  assert.match(markdown, /metadataIndexWaitMs/u);
+  assert.match(markdown, /never infers a speedup from the ablation/u);
+  assert.match(markdown, /bob-chips/u);
+  assert.match(markdown, /unknown 20\.0%/u);
+  assert.doesNotThrow(() => repeat.assertNoPrivateData(JSON.stringify(comparison) + markdown, ["/private/vault"]));
+  final.provenance.bobExecutableSha256 = "different-bob";
+  assert.throws(() => repeat.assertComparableMatchedReports(baseline, final), /bobExecutableSha256/u);
+  const incomplete = makeReport();
+  incomplete.provenance.pluginSourceSha = "final-sha";
+  incomplete.scenarios[0].measurements.steadyState.open_today.samplesMs.pop();
+  incomplete.scenarios[0].measurements.steadyState.open_today.summary.count = 9;
+  assert.throws(() => repeat.assertComparableMatchedReports(baseline, incomplete), /incomplete samples/u);
 });

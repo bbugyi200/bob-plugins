@@ -322,7 +322,7 @@ runs pass, the private snapshot stays unchanged, and the aggregate passes the pa
 fixture privacy scan. Use `sase artifact create` to publish the sanitized reports; never
 publish the private snapshot or raw CPU profiles.
 
-For a matched baseline-versus-final comparison, reuse the same driver with
+For a matched baseline-versus-final background comparison, reuse the same driver with
 `--background-only`, `--plugin-root` pointing at reconstructed pre-runtime-change
 plugin builds, and `--compare-plugin-root` pointing at the final checkout. The
 driver freezes one private snapshot, records five samples per checkout, and
@@ -350,6 +350,33 @@ The comparison Markdown reports median and p95 for cold start, census reload,
 idle CPU, Long Tasks, and per-plugin self time. Noisy or unchanged metrics stay
 in the table. Deterministic publication, config-read, minute-timer, inactive-chip,
 and burst-lane counts are package-test gates, not live-profile inferences.
+
+For a matched baseline-versus-final gesture comparison, omit `--background-only`.
+`--plugin-root` is the baseline checkout and `--compare-plugin-root` is the final
+checkout. The driver freezes one private snapshot and fixture date, applies the
+below-5 load gate before each matrix, and writes
+`obsidian-perf-matrix-baseline.json/.md`, `-final.json/.md`, and
+`-comparison.json/.md`. Frozen input, Bob, Obsidian, fixture date, and
+profiler-tool hashes must match. Plugin source SHA and managed build hashes may
+differ and are reported. Reconstruct the baseline with `git worktree`. Do not
+rewind the shared checkout or deploy baseline builds.
+
+```bash
+node scripts/run-obsidian-perf-repeat.cjs \
+  --plugin-root <baseline-worktree> \
+  --compare-plugin-root <final-checkout> \
+  --vault ~/bob \
+  --executable /snap/obsidian/current/app/obsidian \
+  --bob-binary <bob-binary> \
+  --output-dir /tmp/obsidian-perf-matrix-compare \
+  --fixture-date YYYY-MM-DD
+```
+
+The comparison reports per scenario and operation: first use, median and p95
+with deltas, Long Tasks, top attributed CPU buckets, the unknown fraction,
+`metadataIndexWaitMs`, and the actual plugin-set difference. It never infers a
+speedup from the ablation scenarios. A pair can take several hours; run it
+under `/sase_monitor`.
 
 ## Plugin bundle and editor CPU budgets
 
