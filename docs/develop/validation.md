@@ -676,6 +676,7 @@ at rest and under a trusted CDP hover, the tooltip shows about 0.4 s after
 the hover, a trusted click turns the well green, and a `ref/` chip wears
 the copy well. Hover captures force `:hover` through DevTools.
 `scripts/test-command-chips-look.cjs` statically checks the run styles.
+`scripts/obsidian-command-mode-status-chip-e2e.cjs` is the matching Command Mode status-chip acceptance (reveal, ticking clock, settle fade).
 
 ## Copy chip preview and e2e
 

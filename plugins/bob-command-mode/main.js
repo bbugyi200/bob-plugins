@@ -3359,7 +3359,12 @@ class BobCommandModePlugin extends Plugin {
     this.commandModeStartStatusChip();
     void this.commandModeRefreshCatalog("load");
     this.commandModeRunner.adoptUnfinished();
-    this.commandModeSyncStatusChip();
+    try {
+      this.commandModeSyncStatusChip();
+    } catch (error) {
+      // An adopted live run must never make onload throw; the timer warns once.
+      this.commandModeWarnChipTimer(error);
+    }
   }
 
   onunload() {
@@ -3587,14 +3592,30 @@ class BobCommandModePlugin extends Plugin {
     }
   }
 
+  commandModeWarnChipTimer(error) {
+    if (this.commandModeChipTimerWarned) return;
+    this.commandModeChipTimerWarned = true;
+    try {
+      if (typeof console !== "undefined" && typeof console.warn === "function") {
+        console.warn("[bob-command-mode] status chip timer", error);
+      }
+    } catch (warnError) {
+      // Warning is best effort.
+    }
+  }
+
   commandModeChipTimerHost() {
     const injected = this.commandModeChipTimers;
     const fallbackNow = () => Date.now();
+    // Blink's Window timers throw "Illegal invocation" when called with a
+    // plain-object receiver. Call the globals as plain functions so the
+    // receiver stays undefined/globalThis. Lookups stay late so tests can
+    // still swap the globals between host creation and the timer call.
     const fallback = {
-      setInterval: typeof setInterval === "function" ? setInterval : null,
-      clearInterval: typeof clearInterval === "function" ? clearInterval : () => {},
-      setTimeout: typeof setTimeout === "function" ? setTimeout : null,
-      clearTimeout: typeof clearTimeout === "function" ? clearTimeout : () => {},
+      setInterval: typeof setInterval === "function" ? (fn, ms) => setInterval(fn, ms) : null,
+      clearInterval: (id) => { if (typeof clearInterval === "function") clearInterval(id); },
+      setTimeout: typeof setTimeout === "function" ? (fn, ms) => setTimeout(fn, ms) : null,
+      clearTimeout: (id) => { if (typeof clearTimeout === "function") clearTimeout(id); },
       now: fallbackNow,
     };
     if (!injected || typeof injected !== "object") return fallback;
@@ -3660,9 +3681,15 @@ class BobCommandModePlugin extends Plugin {
     if (this.commandModeStatusTimer) return;
     const host = this.commandModeChipTimerHost();
     if (!host || typeof host.setInterval !== "function") return;
-    this.commandModeStatusTimer = host.setInterval(() => {
-      this.commandModeSyncStatusChip();
-    }, cmChipPollMs());
+    try {
+      this.commandModeStatusTimer = host.setInterval(() => {
+        this.commandModeSyncStatusChip();
+      }, cmChipPollMs());
+    } catch (error) {
+      this.commandModeStatusTimer = null;
+      this.commandModeWarnChipTimer(error);
+      return;
+    }
     this.commandModeUnrefHandle(this.commandModeStatusTimer);
   }
 
@@ -3673,11 +3700,18 @@ class BobCommandModePlugin extends Plugin {
     const host = this.commandModeChipTimerHost();
     if (!host || typeof host.setTimeout !== "function") return;
     this.commandModeStatusTimeoutMs = delay;
-    this.commandModeStatusTimeout = host.setTimeout(() => {
+    try {
+      this.commandModeStatusTimeout = host.setTimeout(() => {
+        this.commandModeStatusTimeout = null;
+        this.commandModeStatusTimeoutMs = null;
+        this.commandModeSyncStatusChip();
+      }, delay);
+    } catch (error) {
       this.commandModeStatusTimeout = null;
       this.commandModeStatusTimeoutMs = null;
-      this.commandModeSyncStatusChip();
-    }, delay);
+      this.commandModeWarnChipTimer(error);
+      return;
+    }
     this.commandModeUnrefHandle(this.commandModeStatusTimeout);
   }
 

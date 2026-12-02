@@ -682,6 +682,146 @@ test("terminal settle uses a one-shot expiry and then clears every handle", () =
   }
 });
 
+function installBlinkStrictGlobals(queues) {
+  const originals = {
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+    setInterval: globalThis.setInterval,
+    clearInterval: globalThis.clearInterval,
+  };
+  let nextId = 1;
+  function checkReceiver(receiver) {
+    if (receiver !== undefined && receiver !== globalThis) {
+      throw new TypeError("Illegal invocation");
+    }
+  }
+  globalThis.setTimeout = function (fn, ms) {
+    checkReceiver(this);
+    const handle = { id: nextId++, fn, ms: Number(ms) || 0, kind: "timeout", due: queues.now + (Number(ms) || 0) };
+    queues.timeouts.push(handle);
+    return handle;
+  };
+  globalThis.clearTimeout = function (handle) {
+    checkReceiver(this);
+    const index = queues.timeouts.indexOf(handle);
+    if (index >= 0) queues.timeouts.splice(index, 1);
+  };
+  globalThis.setInterval = function (fn, ms) {
+    checkReceiver(this);
+    const handle = { id: nextId++, fn, ms: Number(ms) || 0, kind: "interval" };
+    queues.intervals.push(handle);
+    return handle;
+  };
+  globalThis.clearInterval = function (handle) {
+    checkReceiver(this);
+    const index = queues.intervals.indexOf(handle);
+    if (index >= 0) queues.intervals.splice(index, 1);
+  };
+  return () => {
+    globalThis.setTimeout = originals.setTimeout;
+    globalThis.clearTimeout = originals.clearTimeout;
+    globalThis.setInterval = originals.setInterval;
+    globalThis.clearInterval = originals.clearInterval;
+  };
+}
+
+function startFallbackChipPlugin(queues) {
+  const app = makeApp();
+  const plugin = new BobCommandModePlugin(app);
+  const chip = new DomLikeElement("status-bar-item");
+  const live = [];
+  plugin.commandModeChipTimers = { now: () => queues.now };
+  plugin.commandModeRunner = {
+    activeRecords: () => live.slice(),
+    dispose() {},
+  };
+  plugin.commandModeStickyNotices = new Map();
+  plugin.addStatusBarItem = () => chip;
+  plugin.commandModeStartStatusChip();
+  return { plugin, chip, live };
+}
+
+test("fallback timer host survives Blink strict receivers (reveal, poll, settle, hide)", () => {
+  const restoreDom = installDomLikeDocument();
+  const queues = { now: NOW, intervals: [], timeouts: [] };
+  const restoreGlobals = installBlinkStrictGlobals(queues);
+  try {
+    const { plugin, chip, live } = startFallbackChipPlugin(queues);
+    live.push({ ...run("first", 0), started_at: new Date(queues.now).toISOString() });
+    plugin.commandModeFireEvent(helpers.CM_RUN_STARTED_EVENT, { runId: "first", outcome: "queued" });
+    assert.equal(chip.style.display, "none");
+    assert.equal(plugin.commandModeStatusTimer, null);
+    assert.equal(queues.timeouts.length, 1);
+    assert.equal(queues.timeouts[0].ms, helpers.CM_CHIP_REVEAL_MS);
+    queues.now += helpers.CM_CHIP_REVEAL_MS;
+    for (const handle of [...queues.timeouts]) {
+      if (handle.due <= queues.now) {
+        queues.timeouts.splice(queues.timeouts.indexOf(handle), 1);
+        handle.fn();
+      }
+    }
+    assert.equal(chip.style.display, "");
+    assert.equal(queues.intervals.length, 1);
+    assert.equal(queues.intervals[0].ms, helpers.CM_CHIP_POLL_MS);
+    assert.equal(queues.timeouts.length, 0);
+    live.length = 0;
+    plugin.commandModeFireEvent(helpers.CM_RUN_FINISHED_EVENT, { runId: "first", outcome: "completed" });
+    assert.equal(queues.intervals.length, 0);
+    assert.equal(queues.timeouts.length, 1);
+    queues.now += helpers.CM_CHIP_SETTLE_MS - helpers.CM_CHIP_LEAVE_MS;
+    for (const handle of [...queues.timeouts]) {
+      if (handle.due <= queues.now) {
+        queues.timeouts.splice(queues.timeouts.indexOf(handle), 1);
+        handle.fn();
+      }
+    }
+    assert.ok(chip.classList.contains("is-leaving"));
+    queues.now += helpers.CM_CHIP_LEAVE_MS;
+    for (const handle of [...queues.timeouts]) {
+      if (handle.due <= queues.now) {
+        queues.timeouts.splice(queues.timeouts.indexOf(handle), 1);
+        handle.fn();
+      }
+    }
+    assert.equal(chip.style.display, "none");
+    assert.equal(plugin.commandModeStatusTimer, null);
+    assert.equal(plugin.commandModeStatusTimeout, null);
+    plugin.onunload();
+  } finally {
+    restoreGlobals();
+    restoreDom();
+  }
+});
+
+test("fallback path paints an old sequence immediately and arms the poll", () => {
+  const restoreDom = installDomLikeDocument();
+  const queues = { now: NOW, intervals: [], timeouts: [] };
+  const restoreGlobals = installBlinkStrictGlobals(queues);
+  try {
+    const { plugin, chip, live } = startFallbackChipPlugin(queues);
+    const sequence = {
+      id: "seq-fallback", total: 2, index: 1,
+      startedAtMs: queues.now - helpers.CM_CHIP_REVEAL_MS - 100,
+      steps: [{ title: "First" }, { title: "Second" }],
+      results: [],
+    };
+    plugin.commandModeSequenceSnapshots = () => [sequence];
+    live.push({
+      ...run("step-1", helpers.CM_CHIP_REVEAL_MS + 100, { title: "First" }),
+      started_at: new Date(queues.now - helpers.CM_CHIP_REVEAL_MS - 100).toISOString(),
+      sequence: { id: "seq-fallback", index: 1 },
+    });
+    plugin.commandModeFireEvent(helpers.CM_RUN_STARTED_EVENT, { runId: "step-1", outcome: "running" });
+    assert.equal(chip.style.display, "");
+    assert.equal(queues.intervals.length, 1);
+    assert.equal(queues.intervals[0].ms, helpers.CM_CHIP_POLL_MS);
+    plugin.onunload();
+  } finally {
+    restoreGlobals();
+    restoreDom();
+  }
+});
+
 test("unload clears chip handles without disposing into a process kill", () => {
   const restore = installDomLikeDocument();
   try {
