@@ -50,13 +50,11 @@ class BobLedgerToolsTodayLocationMixin {
     return labels;
   }
 
-  // Rebuild the cache from daily-note text. When the key set changes,
-  // every open Tasks query re-reads via TODAY_RELOAD_EVENT and the
-  // bob-plan blocks re-render (debounced, like the existing re-render).
-  // Becoming ready for the current day (including an empty TODAY set)
-  // also schedules that refresh so daily section badges can leave `–`.
-  // A details-only change refreshes Today marks without a Tasks reload.
-  // Returns true when the membership keys changed.
+  // Rebuild the cache from daily-note text. When keys change, open Tasks queries
+  // re-read via TODAY_RELOAD_EVENT and bob-plan blocks re-render (debounced).
+  // Becoming ready for today (even with no TODAY items) schedules that refresh,
+  // so daily section badges can leave `–`. Details-only changes refresh Today
+  // marks without a Tasks reload. Returns true when membership keys changed.
   rebuildTodayCache(content, dailyPath, now = new Date()) {
     if (!this.todayCache || !(this.todayCache.rank instanceof Map)) {
       this.todayCache = emptyTodayCache();
