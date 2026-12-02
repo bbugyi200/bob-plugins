@@ -315,22 +315,30 @@ Preview caches fence/frontmatter context per document and updates dirty visible 
 repeated viewport and selection updates. Fixture setup and first-use measurements stay
 outside steady-state batches. Listener errors fail the gate.
 
-Enforcement retains best-of-batch CPU policy: 3 warmups and 7 measured batches of 20
-operations, with `process.cpuUsage` elapsed time divided by batch size. The checked-in
-typing and cursor ceilings are each 14 ms per update, based on three unchanged athena
-runs of the corrected workload on Node 20.19.2 (64 CPUs, load averages 2.0/2.1/2.8).
-Run bests were 10.91/11.12/10.54 ms for typing and 10.72/10.53/11.04 ms for cursor;
-the ceiling is max baseline best × 1.25, rounded up to 0.5 ms. Min, median, and p95
-remain diagnostics beside the enforced best. The earlier 2.5/13.5 ms values used a
-narrower synthetic workload and are not comparable. The expanded workload is
-calibrated separately and never relaxes these historical ceilings. A deliberately
-expensive update must still fail the gate.
+Enforcement uses best-of-batch CPU time: 3 warmups and 7 measured batches of 20
+operations, with `process.cpuUsage()` divided by batch size. The checked-in
+historical ceilings are 13 ms for typing and 4.5 ms for cursor plus scroll.
+They come from three unchanged-tree athena runs on Node 22.14.0, 64 CPUs,
+plugin SHA `33490e2e64e2d69011af008809572895b8f1be5a`, and run-start load
+values 4.43/4.27/4.21. Historical typing run-bests were 9.83/9.48/10.06 ms;
+cursor run-bests were 3.04/3.22/3.10 ms. Applying max run-best × 1.25,
+rounded up to 0.5 ms, gives 13 ms and 4.5 ms. Both are below the prior
+14 ms ceilings. Full per-run min/best/median/p95, first-use results, and
+counter records are in the [editor performance inventory](editor-performance.md#synthetic-cpu-calibration).
 
-Lower or change a ceiling only with new measured evidence and a
-deliberate JSON or test edit that records the SHA, host, fixture, and
-samples. A failing gate stays failing until that reviewed evidence
-exists. Production editor paths stay unchanged. Later optimization
-phases may lower ceilings after they publish that evidence.
+The expanded workload has separate enforced best-of-batch ceilings: typing
+47 ms, cursor plus scroll 28 ms, pure selection 1.5 ms, and viewport-only
+movement 27 ms. They use the same max run-best × 1.25 rule and do not relax
+the historical limits. Expanded run bests were typing 37.27/35.94/33.98 ms,
+cursor plus scroll 21.66/22.04/21.53 ms, pure selection 0.96/0.87/0.83 ms,
+and viewport-only 21.38/20.97/21.52 ms. Min, median, p95, and first-use
+remain diagnostics in the linked inventory. A deliberately expensive update
+must still fail the legacy gate.
+
+Change a ceiling only with reviewed measurements that record the SHA, host,
+fixture, load, and samples. The bob-ledger-tools and bob-chips bundle entries
+were reviewed; only bob-ledger-tools needed a new byte baseline and ceiling.
+Unrelated plugin ceilings stay unchanged. Production editor paths stay unchanged.
 
 The offline wrapper `scripts/test-obsidian-frontmatter-ownership-spike.cjs`
 is part of `npm test`. It checks fixtures, the S1 verdict, and page-source

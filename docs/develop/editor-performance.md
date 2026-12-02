@@ -148,3 +148,51 @@ decoration reuse. Provider-specific test files remain the source of representati
 output for renderer states that require explicit mail, clock, task, or relation data.
 The validation guide records the CPU measurement method and the separate real-Obsidian
 acceptance commands.
+
+## Synthetic CPU calibration
+
+Three unchanged-tree runs were collected on athena at plugin SHA
+`33490e2e64e2d69011af008809572895b8f1be5a`, Node `v22.14.0`, 64 CPUs, and
+`process.cpuUsage()`. The checkout SHA and clean status were identical before
+and after. The run-start 1-minute load values were 4.43, 4.27, and 4.21
+(the gate requires below 5). Each workload used three warmups and seven
+measured batches of 20 operations. Historical fixtures used a 2,000-line
+daily note with 180 chips plus a 127-line bank note; expanded fixtures used
+2,008 daily lines plus 127 bank lines, with home and far visible ranges.
+
+Historical results are best-of-batch gate inputs; selection and viewport
+medians/p95 remain diagnostic. Values are milliseconds per operation.
+
+| Run | Typing best / median / p95 | Cursor + scroll best / median / p95 | Selection median / p95 | Viewport median / p95 | First use, extensions + daily update | Load: run-start; test 1/5/15m |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 9.83 / 10.60 / 18.91 | 3.04 / 3.23 / 3.79 | 0.31 / 0.60 | 3.09 / 3.84 | 60.38 ms | 4.43; 4.0 / 5.3 / 4.7 |
+| 2 | 9.48 / 11.85 / 14.14 | 3.22 / 3.41 / 4.48 | 0.33 / 0.70 | 3.32 / 3.93 | 54.72 ms | 4.27; 4.1 / 5.3 / 4.7 |
+| 3 | 10.06 / 11.50 / 16.16 | 3.10 / 3.43 / 3.73 | 0.34 / 0.48 | 3.28 / 4.06 | 60.62 ms | 4.21; 4.2 / 5.2 / 4.7 |
+
+The historical ceilings use `max(run best) × 1.25`, rounded up to 0.5 ms:
+typing is `10.06 × 1.25 = 12.575 → 13 ms`; cursor plus scroll is
+`3.22 × 1.25 = 4.025 → 4.5 ms`. Both remain below the previous 14 ms
+ceilings. The legacy workload passed, so this calibration did not trigger a
+hotspot change.
+
+The expanded workload is budgeted separately with the same formula. Each
+cell reports min / best / median / p95, in milliseconds per operation.
+
+| Run | Typing | Cursor + scroll | Pure selection | Viewport only | First use: typing / selection / viewport / cursor + scroll |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 37.27 / 37.27 / 40.01 / 43.06 | 21.66 / 21.66 / 22.21 / 23.24 | 0.96 / 0.96 / 1.04 / 1.24 | 21.38 / 21.38 / 22.80 / 26.17 | 122.67 / 54.73 / 76.96 / 75.33 ms |
+| 2 | 35.94 / 35.94 / 39.30 / 42.22 | 22.04 / 22.04 / 22.77 / 24.88 | 0.87 / 0.87 / 0.96 / 1.03 | 20.97 / 20.97 / 22.68 / 23.90 | 112.89 / 53.84 / 74.44 / 73.88 ms |
+| 3 | 33.98 / 33.98 / 38.50 / 45.43 | 21.53 / 21.53 / 22.53 / 23.04 | 0.83 / 0.83 / 0.94 / 1.05 | 21.52 / 21.52 / 22.30 / 24.28 | 114.24 / 57.55 / 74.80 / 73.92 ms |
+
+The resulting expanded best-of-batch ceilings are typing 47 ms, cursor plus
+scroll 28 ms, pure selection 1.5 ms, and viewport-only 27 ms. These are
+enforced separately from the historical 13 ms and 4.5 ms ceilings; first-use
+costs are reported but are not steady-state budgets.
+
+The expanded movement counters stayed at one initial full-text materialization
+and 2,008 common-line scans. Selection reported 59 provider evaluations and
+one unaffected-decoration reuse; viewport reported 82 provider evaluations
+and one reuse. Assertions compare movement counters with the initial snapshot:
+selection adds no materialization or common-line scan, viewport adds no
+materialization and stays within one scan per daily line, and
+selection-independent providers retain their decoration objects.

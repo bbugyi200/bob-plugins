@@ -588,6 +588,15 @@ const EXPANDED_HOTSPOTS = [
   "createPomodoroHomeChipExtension",
 ];
 
+// Expanded ceilings use max run-best × 1.25, rounded up to 0.5 ms, from the
+// three unchanged-tree athena runs recorded in docs/develop/editor-performance.md.
+const EXPANDED_BUDGETS_MS = Object.freeze({
+  typing: 47,
+  cursorAndScroll: 28,
+  selection: 1.5,
+  viewport: 27,
+});
+
 const ALL_HOTSPOTS = [...HISTORICAL_HOTSPOTS, ...EXPANDED_HOTSPOTS];
 
 function fakeApp() {
@@ -913,10 +922,23 @@ test("expanded editor workload registers and paints migrated renderer families",
     }
   }, { warmups: 3, samples: 7 }));
   const format = (summary) => `${summary.min.toFixed(2)}/${summary.best.toFixed(2)}/${summary.median.toFixed(2)}/${summary.p95.toFixed(2)}`;
+  const expandedResults = [
+    ["typing", typing],
+    ["cursor+scroll", cursor],
+    ["selection", selection],
+    ["viewport", viewport],
+  ];
+  for (const [name, summary] of expandedResults) {
+    const budgetName = name === "cursor+scroll" ? "cursorAndScroll" : name;
+    assert.ok(
+      summary.best <= EXPANDED_BUDGETS_MS[budgetName],
+      `${name} expanded best ${summary.best.toFixed(2)} ms/op exceeds ${EXPANDED_BUDGETS_MS[budgetName]} ms/op`,
+    );
+  }
   const sha = require("node:child_process")
     .execSync("git rev-parse HEAD", { encoding: "utf8", cwd: require("node:path").resolve(__dirname, "..") })
     .trim();
-  console.log(`[expanded-budgets] min/best/median/p95 ms per op; typing ${format(typing)}; cursor+scroll ${format(cursor)}; selection ${format(selection)}; viewport ${format(viewport)}; first-use ms ${JSON.stringify(Object.fromEntries(Object.entries(firstUse).map(([name, value]) => [name, Number(value.toFixed(2))])))}; fixture ${dailyLines.length} daily + ${bankLines.length} bank lines; clock ${cpuClockSource()}; load ${os.loadavg().map((value) => value.toFixed(1)).join("/")} on ${os.cpus().length} CPUs; node ${process.version} host ${os.hostname()} sha ${sha}`);
+  console.log(`[expanded-budgets] min/best/median/p95 ms per op; typing ${format(typing)}; cursor+scroll ${format(cursor)}; selection ${format(selection)}; viewport ${format(viewport)}; ceilings ms/op ${JSON.stringify(EXPANDED_BUDGETS_MS)}; first-use ms ${JSON.stringify(Object.fromEntries(Object.entries(firstUse).map(([name, value]) => [name, Number(value.toFixed(2))])))}; fixture ${dailyLines.length} daily + ${bankLines.length} bank lines; clock ${cpuClockSource()}; load ${os.loadavg().map((value) => value.toFixed(1)).join("/")} on ${os.cpus().length} CPUs; node ${process.version} host ${os.hostname()} sha ${sha}`);
 });
 
 test("priority marks reuse shared facts and update only changed visible lines", () => {
@@ -1556,21 +1578,17 @@ function dispatchViewport(instances, updateListeners, view) {
   for (const { listener } of updateListeners) listener(update);
 }
 
-// Budgets: max baseline best x 1.25, rounded UP to the next 0.5 ms.
-// Historical budget evidence (athena, Node 22.14.0, SHA 460476d8, 2000-line
-// daily note with 183 chips + 126-line bank note, batch 20 ops across two
-// daily views and one bank view, 3 warmups, 7 samples per run):
-//   typing bests: 1.92 / 1.69 / 1.66 / 1.66 ms per op -> 1.92*1.25=2.40 -> 2.5 ms
-//   cursor bests: 10.76 / 8.24 / 8.17 / 8.14 ms per op -> 10.76*1.25=13.45 -> 13.5 ms
-// Current calibration (unchanged tree, athena, Node 20.19.2, process.cpuUsage,
-// load averages 2.0/2.1/2.8, 64 CPUs; 3 warmups and 7 batches of 20 ops each):
-//   typing per-run bests 10.91 / 11.12 / 10.54 ms/op -> 11.12*1.25=13.90 -> 14 ms
-//   cursor per-run bests 10.72 / 10.53 / 11.04 ms/op -> 11.04*1.25=13.80 -> 14 ms
+// Legacy ceilings: max run-best x 1.25, rounded UP to the next 0.5 ms.
+// Calibration (unchanged tree, athena, Node 22.14.0, SHA
+// 33490e2e64e2d69011af008809572895b8f1be5a, 64 CPUs; run-start load1
+// 4.43/4.27/4.21; 3 warmups and 7 batches of 20 ops each):
+//   typing run bests 9.83 / 9.48 / 10.06 -> 10.06*1.25=12.575 -> 13 ms
+//   cursor run bests 3.04 / 3.22 / 3.10 -> 3.22*1.25=4.025 -> 4.5 ms
 // These runs use production registration paths, persistent editor instances,
 // actual document transitions, and home/far viewport crossings. The previous
 // 2.5/13.5 ms budgets used a narrower synthetic workload and are not comparable.
-const TYPING_BUDGET_MS = 14;
-const CURSOR_BUDGET_MS = 14;
+const TYPING_BUDGET_MS = 13;
+const CURSOR_BUDGET_MS = 4.5;
 
 test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => {
   const { lines: dailyLines, chips } = buildDailyLines();
