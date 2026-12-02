@@ -33,6 +33,60 @@ function makeDailyNote() {
   return { lines, chips };
 }
 
+function attachDocLines(doc, lines, starts) {
+  doc.lines = lines.length;
+  doc.line = (number) => {
+    const index = number - 1;
+    return {
+      text: lines[index],
+      from: starts[index],
+      to: starts[index] + lines[index].length,
+      number,
+    };
+  };
+  return doc;
+}
+
+function textDoc(lines) {
+  const text = lines.join("\n");
+  const starts = [];
+  let offset = 0;
+  for (const line of lines) {
+    starts.push(offset);
+    offset += line.length + 1;
+  }
+  const lineAt = (pos) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= pos) lo = mid;
+      else hi = mid - 1;
+    }
+    return {
+      text: lines[lo],
+      from: starts[lo],
+      to: starts[lo] + lines[lo].length,
+      number: lo + 1,
+    };
+  };
+  return attachDocLines({
+    toString: () => text,
+    length: text.length,
+    lineAt,
+    sliceString: (a, b) => text.slice(a, b),
+  }, lines, starts);
+}
+
+function emptyChanges() {
+  return {
+    mapPos(pos) {
+      return pos;
+    },
+    iterChangedRanges() {},
+  };
+}
+
 function fakeViewFor(lines, visibleFrom, visibleTo) {
   const text = lines.join("\n");
   const starts = [];
@@ -41,23 +95,27 @@ function fakeViewFor(lines, visibleFrom, visibleTo) {
     starts.push(offset);
     offset += line.length + 1;
   }
-  const doc = {
+  const lineAt = (pos) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= pos) lo = mid;
+      else hi = mid - 1;
+    }
+    return {
+      text: lines[lo],
+      from: starts[lo],
+      to: starts[lo] + lines[lo].length,
+      number: lo + 1,
+    };
+  };
+  const doc = attachDocLines({
     toString: () => text,
     length: text.length,
-    lineAt(pos) {
-      let index = 0;
-      for (let i = 0; i < starts.length; i += 1) {
-        if (starts[i] <= pos) index = i;
-        else break;
-      }
-      return {
-        text: lines[index],
-        from: starts[index],
-        to: starts[index] + lines[index].length,
-        number: index + 1,
-      };
-    },
-  };
+    lineAt,
+    sliceString: (a, b) => text.slice(a, b),
+  }, lines, starts);
   return {
     state: {
       doc,
@@ -78,25 +136,12 @@ test("2,000-line daily note with 200 chips fits the 35 ms CPU budget", () => {
     total += helpers.copyChipLiveChipsForLine(line, 0, 0, null).length;
   }
   assert.equal(total, 200);
-  const { lines: noteLines } = { lines: noteLinesAlias(lines) };
-  function noteLinesAlias(value) {
-    return value;
-  }
+  const doc = textDoc(lines);
+  const view = perfView(doc, 0, 199);
+  helpers.copyChipLiveCountersReset();
   const makeRun = () => () => {
-    // Simulate one Live Preview rebuild over a wide viewport (200 lines).
-    const view = fakeViewFor(noteLines, 0, 199);
-    let found = 0;
-    for (const range of view.visibleRanges) {
-      let pos = range.from;
-      let guard = 0;
-      while (pos <= range.to && guard < 10000) {
-        guard += 1;
-        const line = view.state.doc.lineAt(pos);
-        found += helpers.copyChipLiveChipsForLine(line.text, line.from, line.from, null).length;
-        if (line.to >= range.to) break;
-        pos = line.to + 1;
-      }
-    }
+    const set = helpers.copyChipBuildLiveDecorations(view, null);
+    const found = (set && set.adds ? set.adds : []).length;
     if (found !== 20) throw new Error("expected 20 chips in the first 200 lines, saw " + found);
   };
   const { cpuSamples, wallSamples } = sampleCpuWork(makeRun, { warmups: 3, samples: 7 });
@@ -193,7 +238,7 @@ function mixedView(lines, visibleTo) {
   };
   return {
     state: {
-      doc: { toString: () => text, length: text.length, lineAt, sliceString: (a, b) => text.slice(a, b) },
+      doc: attachDocLines({ toString: () => text, length: text.length, lineAt, sliceString: (a, b) => text.slice(a, b) }, lines, starts),
       sliceDoc: (a, b) => text.slice(a, b),
       selection: { ranges: [] },
       field: (field) => (field === editorLivePreviewField ? true : field === editorInfoField ? { file: { path: "daily/2026-11-20.md" } } : null),
@@ -284,4 +329,104 @@ test("mixed discovery stays inside the viewport and re-resolves only on a new ca
   const whole = paintMixed(mixedView(lines, lines.length - 1), plugin);
   assert.deepEqual(whole, { total: 400, runs: 200 }, "the fenced run span stays code");
   assert.equal(engine.resolveCalls, 6);
+});
+
+function perfState(doc, extras = {}) {
+  const cursor = Number.isFinite(extras.cursor) ? extras.cursor : 0;
+  const ranges = Array.isArray(extras.ranges) ? extras.ranges : [{ from: cursor, to: cursor }];
+  return {
+    doc,
+    selection: { ranges },
+    field(field) {
+      if (field === editorLivePreviewField) return true;
+      if (field === editorInfoField) return { file: { path: extras.path || "daily/2026-11-19.md" } };
+      return null;
+    },
+  };
+}
+
+function perfView(doc, visibleFrom, visibleTo) {
+  const first = doc.line(visibleFrom + 1);
+  const last = doc.line(visibleTo + 1);
+  return {
+    state: perfState(doc),
+    visibleRanges: [{ from: first.from, to: last.to }],
+    dom: { ownerDocument: new FakeDocument() },
+    dispatch() {},
+  };
+}
+
+test("real builder repeated viewport and selection updates stay inside the 35 ms budget", () => {
+  const { lines } = makeDailyNote();
+  const doc = textDoc(lines);
+  helpers.copyChipLiveCountersReset();
+  const view = perfView(doc, 0, 199);
+  const decorations = helpers.copyChipBuildLiveDecorations(view, null);
+  assert.ok((decorations.adds || []).length >= 20, "the home viewport paints copy chips");
+  const afterBuild = helpers.copyChipLiveCountersSnapshot();
+  assert.equal(afterBuild.fullTextMaterializations, 0);
+  assert.equal(afterBuild.fenceContextBuilds, 1);
+
+  const farFrom = 1800;
+  const farTo = 1999;
+  const homeChip = doc.line(3);
+  const selectState = perfState(doc, { ranges: [{ from: homeChip.from + 1, to: homeChip.from + 1 }] });
+  const empty = emptyChanges();
+  const homeFirst = doc.line(1);
+  const homeLast = doc.line(200);
+  const farFirst = doc.line(farFrom + 1);
+  const farLast = doc.line(farTo + 1);
+  const makeRun = () => {
+    let current = decorations;
+    const local = {
+      visibleSpans: helpers.copyChipVisibleLineSpans(doc, view.visibleRanges),
+      syntaxTree: null,
+    };
+    const localView = perfView(doc, 0, 199);
+    return () => {
+      const startState = localView.state;
+      localView.state = selectState;
+      current = helpers.copyChipUpdateLiveDecorations(current, {
+        docChanged: false,
+        viewportChanged: false,
+        selectionSet: true,
+        view: localView,
+        state: selectState,
+        startState,
+        changes: empty,
+        transactions: [],
+      }, null, local);
+      localView.visibleRanges = [{ from: farFirst.from, to: farLast.to }];
+      current = helpers.copyChipUpdateLiveDecorations(current, {
+        docChanged: false,
+        viewportChanged: true,
+        selectionSet: false,
+        view: localView,
+        state: localView.state,
+        startState: localView.state,
+        changes: empty,
+        transactions: [],
+      }, null, local);
+      localView.visibleRanges = [{ from: homeFirst.from, to: homeLast.to }];
+      localView.state = perfState(doc);
+      current = helpers.copyChipUpdateLiveDecorations(current, {
+        docChanged: false,
+        viewportChanged: true,
+        selectionSet: true,
+        view: localView,
+        state: localView.state,
+        startState: selectState,
+        changes: empty,
+        transactions: [],
+      }, null, local);
+    };
+  };
+  const { cpuSamples, wallSamples } = sampleCpuWork(makeRun, { warmups: 3, samples: 7 });
+  assert.ok(
+    isWithinCpuBudget(cpuSamples, BUDGET_MS),
+    cpuBudgetDiagnostic("copy-chips incremental viewport/selection", cpuSamples, wallSamples, BUDGET_MS),
+  );
+  const after = helpers.copyChipLiveCountersSnapshot();
+  assert.equal(after.fullTextMaterializations, 0, "selection and viewport updates never stringify the note");
+  assert.equal(after.fenceContextBuilds, 1, "one document identity keeps one fence index");
 });

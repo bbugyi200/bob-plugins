@@ -468,7 +468,29 @@ function copyChipEnsureLiveWidget() {
   }
 }
 
-function copyChipBuildLiveDecorations(view, plugin) {
+function copyChipLiveCollectLine(line, context, tree, selections, found) {
+  try {
+    if (!line || typeof line.text !== "string") return;
+    const lineNo = typeof line.number === "number" ? line.number : null;
+    if (Number.isInteger(lineNo) && context && context.excluded(lineNo)) return;
+    if (copyChipLiveLineIsIndentedCode(line.text)) return;
+    copyChipLiveCounters.lineDiscoveries += 1;
+    const chips = chipLiveChipsForLine(line.text, line.from, tree, undefined);
+    for (const chip of chips) {
+      try {
+        if (copyChipLiveShouldReveal(chip.from, chip.to, selections)) continue;
+        chip.line = Number.isInteger(lineNo) ? lineNo - 1 : null;
+        found.push(chip);
+      } catch (error) {
+        continue;
+      }
+    }
+  } catch (error) {
+    // One bad line never breaks the pass.
+  }
+}
+
+function copyChipBuildLiveDecorations(view, plugin, options) {
   try {
     if (
       !view ||
@@ -479,6 +501,8 @@ function copyChipBuildLiveDecorations(view, plugin) {
     ) {
       return null;
     }
+    const opts = options && typeof options === "object" ? options : {};
+    const additions = Array.isArray(opts.additions) ? opts.additions : null;
     let live = false;
     try {
       live =
@@ -490,21 +514,21 @@ function copyChipBuildLiveDecorations(view, plugin) {
     }
     if (!live) return CopyChipsDecoration.none;
     const doc = view.state.doc;
-    if (!doc || typeof doc.lineAt !== "function" || typeof doc.sliceString !== "function") {
+    if (!doc || typeof doc.lineAt !== "function") {
       return CopyChipsDecoration.none;
     }
+    const context = copyChipDocumentContext(doc);
     let tree = null;
     try {
-      if (typeof CopyChipsSyntaxTree === "function") tree = CopyChipsSyntaxTree(view.state);
-      else if (CopyChipsSyntaxTree && typeof CopyChipsSyntaxTree.resolveInner === "function") {
-        tree = CopyChipsSyntaxTree;
-      }
+      tree = copyChipLiveSyntaxTree(view);
     } catch (error) {
       tree = null;
     }
     let selections = [];
     try {
-      if (view.state.selection && Array.isArray(view.state.selection.ranges)) {
+      if (Array.isArray(opts.selections)) {
+        selections = opts.selections;
+      } else if (view.state.selection && Array.isArray(view.state.selection.ranges)) {
         selections = view.state.selection.ranges.map((range) => ({
           from: range.from,
           to: range.to,
@@ -513,71 +537,58 @@ function copyChipBuildLiveDecorations(view, plugin) {
     } catch (error) {
       selections = [];
     }
-    // Full-document line split only feeds fence/frontmatter state; chip
-    // discovery stays inside visibleRanges.
-    let allLines = null;
-    try {
-      allLines = doc.toString().split("\n");
-    } catch (error) {
-      allLines = null;
-    }
     const seen = new Set();
     const found = [];
-    const ranges = Array.isArray(view.visibleRanges) ? view.visibleRanges : [];
-    for (const range of ranges) {
-      try {
-        if (!range || typeof range.from !== "number" || typeof range.to !== "number") continue;
-        let pos = Math.max(0, range.from);
-        const end = Math.min(range.to, typeof doc.length === "number" ? doc.length : range.to);
-        let guard = 0;
-        while (pos <= end && guard < 10000) {
-          guard += 1;
-          let line = null;
-          try {
-            line = doc.lineAt(pos);
-          } catch (error) {
-            break;
-          }
-          if (!line || typeof line.text !== "string") break;
-          const lineNo = typeof line.number === "number" ? line.number - 1 : null;
+    if (Array.isArray(opts.lineNumbers)) {
+      for (const number of opts.lineNumbers) {
+        try {
+          if (!Number.isInteger(number) || number < 1) continue;
+          const line = copyChipDocLine(doc, number);
+          if (!line) continue;
           const key = line.from + ":" + line.to;
-          if (!seen.has(key)) {
-            seen.add(key);
-            let fenced = false;
-            try {
-              if (allLines && Number.isInteger(lineNo)) {
-                fenced =
-                  copyChipCursorLineIsFenced(allLines, lineNo) ||
-                  copyChipCursorInFrontmatter(allLines, lineNo);
-              }
-            } catch (error) {
-              fenced = false;
-            }
-            if (!fenced && !copyChipLiveLineIsIndentedCode(line.text)) {
-              const chips = chipLiveChipsForLine(line.text, line.from, tree, undefined);
-              for (const chip of chips) {
-                try {
-                  if (copyChipLiveShouldReveal(chip.from, chip.to, selections)) continue;
-                  chip.line = lineNo;
-                  found.push(chip);
-                } catch (error) {
-                  continue;
-                }
-              }
-            }
-          }
-          if (line.to >= end || line.to < pos) break;
-          pos = line.to + 1;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          copyChipLiveCollectLine(line, context, tree, selections, found);
+        } catch (error) {
+          continue;
         }
-      } catch (error) {
-        continue;
+      }
+    } else {
+      copyChipLiveCounters.fullRebuilds += 1;
+      const ranges = Array.isArray(view.visibleRanges) ? view.visibleRanges : [];
+      for (const range of ranges) {
+        try {
+          if (!range || typeof range.from !== "number" || typeof range.to !== "number") continue;
+          let pos = Math.max(0, range.from);
+          const end = Math.min(range.to, typeof doc.length === "number" ? doc.length : range.to);
+          let guard = 0;
+          while (pos <= end && guard < 10000) {
+            guard += 1;
+            let line = null;
+            try {
+              line = doc.lineAt(pos);
+            } catch (error) {
+              break;
+            }
+            if (!line || typeof line.text !== "string") break;
+            const key = line.from + ":" + line.to;
+            if (!seen.has(key)) {
+              seen.add(key);
+              copyChipLiveCollectLine(line, context, tree, selections, found);
+            }
+            if (line.to >= end || line.to < pos) break;
+            pos = line.to + 1;
+          }
+        } catch (error) {
+          continue;
+        }
       }
     }
     found.sort((a, b) => a.from - b.from);
     const WidgetClass = copyChipEnsureLiveWidget();
     if (!WidgetClass) return CopyChipsDecoration.none;
     const RunWidgetClass = typeof commandChipEnsureLiveWidget === "function" ? commandChipEnsureLiveWidget() : null;
-    const builder = new CopyChipsRangeSetBuilder();
+    const builder = additions ? null : new CopyChipsRangeSetBuilder();
     for (const chip of found) {
       try {
         let widget = null;
@@ -602,11 +613,17 @@ function copyChipBuildLiveDecorations(view, plugin) {
             plugin: plugin || null,
           });
         }
-        builder.add(chip.from, chip.to, CopyChipsDecoration.replace({ widget }));
+        const decoration = CopyChipsDecoration.replace({ widget });
+        if (builder) builder.add(chip.from, chip.to, decoration);
+        if (additions) {
+          const range = copyChipDecorationRange(decoration, chip.from, chip.to);
+          if (range) additions.push(range);
+        }
       } catch (error) {
         continue;
       }
     }
+    if (additions) return additions;
     try {
       return builder.finish();
     } catch (error) {
@@ -674,6 +691,8 @@ function copyChipCreateLiveExtension(plugin) {
     const PluginClass = class {
       constructor(view) {
         this.view = view;
+        this.visibleSpans = [];
+        this.syntaxTree = null;
         try {
           if (host && host.copyChipEditorViews instanceof Set) {
             host.copyChipEditorViews.add(view);
@@ -683,6 +702,9 @@ function copyChipCreateLiveExtension(plugin) {
         }
         try {
           this.decorations = copyChipBuildLiveDecorations(view, host);
+          const doc = view && view.state && view.state.doc;
+          this.visibleSpans = copyChipVisibleLineSpans(doc, view && view.visibleRanges);
+          this.syntaxTree = copyChipLiveSyntaxTree(view);
         } catch (error) {
           this.decorations = CopyChipsDecoration.none;
         }
@@ -691,7 +713,7 @@ function copyChipCreateLiveExtension(plugin) {
       update(update) {
         try {
           if (copyChipLiveShouldRebuild(update)) {
-            this.decorations = copyChipBuildLiveDecorations(update.view, host);
+            this.decorations = copyChipUpdateLiveDecorations(this.decorations, update, host, this);
           }
         } catch (error) {
           // Keep the previous valid decorations on failure.

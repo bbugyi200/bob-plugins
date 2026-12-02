@@ -301,7 +301,10 @@ It exercises actual insertion/deletion document transitions and cursor movement 
 persistent editor instances, including a viewport-boundary move, with a 2,000-line
 synthetic daily note and a bank note. Coverage asserts useful output for task-requirement,
 ledger-type, block, mail, Gmail, bank, Pomodoro-theme, calendar-event and event-time
-renderers, plus command-chip live preview and the title-slot listener. Fixture setup and
+renderers, plus command-chip live preview and the title-slot listener. bob-chips Live
+Preview caches fence/frontmatter context per document and updates dirty visible
+spans; `scripts/test-copy-chips-live-preview-performance.cjs` exercises the real
+builder plus repeated viewport and selection updates. Fixture setup and
 the first-use measurement stay outside the steady-state batches. Listener errors fail
 the gate.
 

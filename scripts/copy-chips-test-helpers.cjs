@@ -95,6 +95,31 @@ function fakeSetIcon(el, name) {
 
 class StubWidgetType {}
 
+class StubDecorationSet {
+  constructor(adds = []) {
+    this._decorations = true;
+    this.adds = adds.slice().sort((a, b) => a.from - b.from || a.to - b.to);
+    this._decorationNone = this.adds.length === 0;
+  }
+
+  map(changes) {
+    if (!changes || typeof changes.mapPos !== "function") return this;
+    return new StubDecorationSet(this.adds.map((range) => ({
+      ...range,
+      from: changes.mapPos(range.from, -1),
+      to: changes.mapPos(range.to, 1),
+    })));
+  }
+
+  update({ filterFrom = 0, filterTo = Number.MAX_SAFE_INTEGER, filter, add = [] } = {}) {
+    const keep = this.adds.filter((range) => {
+      const examined = range.from <= filterTo && range.to >= filterFrom;
+      return !examined || typeof filter !== "function" || filter(range.from, range.to, range.value);
+    });
+    return new StubDecorationSet([...keep, ...add]);
+  }
+}
+
 class StubRangeSetBuilder {
   constructor() {
     this.adds = [];
@@ -105,15 +130,25 @@ class StubRangeSetBuilder {
   }
 
   finish() {
-    return { _decorations: true, adds: this.adds.slice() };
+    return new StubDecorationSet(this.adds.slice());
   }
 }
 
+function stubDecoration(kind, spec) {
+  return {
+    [`_decoration${kind}`]: true,
+    ...spec,
+    range(from, to) {
+      return { from, to, value: this };
+    },
+  };
+}
+
 const StubDecoration = {
-  none: { _decorationNone: true },
-  replace: (spec) => ({ _decorationReplace: true, ...spec }),
-  mark: (spec) => ({ _decorationMark: true, ...spec }),
-  widget: (spec) => ({ _decorationWidget: true, ...spec }),
+  none: new StubDecorationSet([]),
+  replace: (spec) => stubDecoration("Replace", spec),
+  mark: (spec) => stubDecoration("Mark", spec),
+  widget: (spec) => stubDecoration("Widget", spec),
 };
 
 const StubStateEffect = {
