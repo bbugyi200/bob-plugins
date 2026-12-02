@@ -106,7 +106,18 @@ class BobLedgerToolsRootCardFootMixin {
 
   rootCardFootExtra(path, model) {
     try {
-      return propertyCardFootAdapterExtra(path, this.rootCardFootSpec(path, model));
+      const filePath = vaultRootPathText(path);
+      const extra = propertyCardFootAdapterExtra(path, this.rootCardFootSpec(filePath, model));
+      try {
+        extra.cabinetDigest = propertyCardCabinetHostDigest?.(
+          this, filePath, this.rootCardSourceCache?.get?.(filePath),
+        ) || "";
+      } catch (_) { extra.cabinetDigest = ""; }
+      try {
+        const derived = propertyCardCabinetDerivedDigest?.(this, filePath) || "";
+        if (derived) extra.cabinetDigest = `${extra.cabinetDigest || ""}\n${derived}`;
+      } catch (_) {}
+      return extra;
     } catch (_) {
       return propertyCardFootAdapterExtra(path, {
         path: vaultRootPathText(path), inventory: propertyCardFootAdapterPendingInventory(), stamp: null,

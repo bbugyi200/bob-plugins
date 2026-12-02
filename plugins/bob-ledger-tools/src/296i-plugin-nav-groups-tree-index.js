@@ -173,7 +173,7 @@ class BobLedgerToolsNavGroupsTreeMixin {
   }
 
   navGroupsTreeBuildTables() {
-    const empty = { nodes: new Map(), rings: new Map(), tours: new Map() };
+    const empty = { nodes: new Map(), rings: new Map(), tours: new Map(), children: new Map() };
     try {
       let files = [];
       try {
@@ -197,7 +197,8 @@ class BobLedgerToolsNavGroupsTreeMixin {
       const resolveLink = (target, fromPath) => this.navGroupsTreeResolveLink(target, fromPath);
       navGroupsTreeResolveParents(nodes, resolveLink, classifyMemo);
       const rings = navGroupsTreeBuildRings(nodes);
-      return { nodes, rings, tours: navGroupsTreeBuildTours(nodes, rings) };
+      const children = navGroupsTreeBuildDirectChildren(nodes);
+      return { nodes, rings, tours: navGroupsTreeBuildTours(nodes, rings), children };
     } catch (_) {
       return empty;
     }
@@ -213,6 +214,7 @@ class BobLedgerToolsNavGroupsTreeMixin {
         nodes: built.nodes,
         rings: built.rings,
         tours: built.tours,
+        children: built.children,
         builtGeneration: this.navGroupsTreeGeneration,
       };
       try {
@@ -220,7 +222,7 @@ class BobLedgerToolsNavGroupsTreeMixin {
       } catch (_) {}
       return this.navGroupsTreeTables;
     } catch (_) {
-      return { nodes: new Map(), rings: new Map(), tours: new Map(), builtGeneration: 0 };
+      return { nodes: new Map(), rings: new Map(), tours: new Map(), children: new Map(), builtGeneration: 0 };
     }
   }
 
@@ -284,6 +286,48 @@ class BobLedgerToolsNavGroupsTreeMixin {
             label = member.path;
           }
           rows.push(Object.freeze({ path: member.path, label: String(label) }));
+        } catch (_) {}
+      }
+      return Object.freeze(rows);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Read every direct child of a path from the shared, warm tree snapshot.
+  // Unlike navGroupsTreeChildrenOf this includes notes outside the walkable
+  // species. Excluded paths never enter the child buckets. Synchronous,
+  // never scans the vault on paint, never writes, never spawns.
+  navGroupsTreeDirectChildrenOf(parentPath) {
+    try {
+      const fresh = typeof this.navGroupsTreeTablesFresh === "function"
+        ? this.navGroupsTreeTablesFresh() === true
+        : false;
+      if (!fresh) {
+        try { this.navGroupsTreeScheduleWarm?.(); } catch (_) {}
+        return null;
+      }
+      let normalized = "";
+      try {
+        normalized = typeof navGroupsNormalizePath === "function"
+          ? navGroupsNormalizePath(parentPath)
+          : String(parentPath || "");
+      } catch (_) {}
+      if (!normalized) return Object.freeze([]);
+      const buckets = this.navGroupsTreeTables?.children;
+      const bucket = buckets && typeof buckets.get === "function" ? buckets.get(normalized) || [] : [];
+      const rows = [];
+      for (const node of bucket) {
+        try {
+          if (!node || typeof node.path !== "string" || !node.path || node.excluded === true) continue;
+          const label = typeof node.childLabel === "string" && node.childLabel
+            ? node.childLabel
+            : (typeof navGroupsTreeStem === "function" ? navGroupsTreeStem(node.path) : node.path);
+          rows.push(Object.freeze({
+            path: node.path,
+            label: String(label),
+            kind: typeof node.kind === "string" ? node.kind : null,
+          }));
         } catch (_) {}
       }
       return Object.freeze(rows);

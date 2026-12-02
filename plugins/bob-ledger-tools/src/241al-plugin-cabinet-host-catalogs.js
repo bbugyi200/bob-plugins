@@ -223,13 +223,17 @@ function propertyCardCabinetHostApply(plugin, kind, context = {}) {
     const path = String(context.path || "");
     const species = String(context.species || "");
     const source = typeof context.source === "string" ? context.source : null;
-    if (!path || (species !== "area" && species !== "project") || source === null || source.trim() === "") return null;
+    const isRootAreasHost = kind === "areas" && species === "root"
+      && typeof vaultRootIsPath === "function" && vaultRootIsPath(path);
+    if (!path || (species !== "area" && species !== "project" && !isRootAreasHost)
+      || source === null || source.trim() === "") return null;
     const scans = propertyCardCatalogRegions(source);
     const scan = scans?.[kind] || { regions: [], damage: null };
     const region = !scan.damage && Array.isArray(scan.regions) ? scan.regions[0] || null : null;
     const hidePlan = propertyCardCatalogRegionForHide(source, kind);
     const state = propertyCardCabinetHostReportState(plugin, kind);
     const catalog = propertyCardCabinetHostCatalog(state, kind, path);
+    if (isRootAreasHost && areasReportPath(catalog?.path) !== "root.md") return null;
     const rows = propertyCardCabinetHostReportRows(plugin, kind, state, path);
     const tally = propertyCardCabinetHostReportTally(kind, state, path, rows);
     const stored = propertyCardCabinetHostSourceCounts(region, kind);
@@ -354,7 +358,11 @@ function propertyCardCabinetHostDigest(plugin, path, source) {
 function propertyCardCabinetHostDigestCompute(plugin, path, currentSource) {
   try {
     let species = "area";
-    try { species = plugin?.homeCardCardModelFor?.(path, currentSource)?.kind || species; } catch (_) {}
+    try {
+      species = typeof vaultRootIsPath === "function" && vaultRootIsPath(path)
+        ? "root"
+        : (plugin?.homeCardCardModelFor?.(path, currentSource)?.kind || species);
+    } catch (_) {}
     const digests = [];
     for (const kind of PROPERTY_CARD_HOST_CATALOG_KINDS) {
       const applied = propertyCardCabinetHostApply(plugin, kind, { path, species, source: currentSource });

@@ -45472,6 +45472,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupNotebookCatalog(); this.setupAlbumCatalog(); this.setupProjectsCatalog(); this.setupAreasCatalog(); this.setupAlbumRecords(); this.setupNotebookHeader(); this.setupAlbumHeader(); this.setupHomeCard(); this.setupProseNoteCard?.(); this.setupRecordSheet?.(); this.setupIntentionCard?.(); this.setupIntentionUpdate?.(); this.setupIntentionCardEditor?.(); this.setupIntentionCardNavigation?.(); this.setupRecordUpdate?.(); this.setupPropertyUpdate?.(); this.setupRecordCard?.(); this.setupPropertyEditorEntrypoints?.(); this.setupPropertyEditorSettingsEntrypoints?.(); this.setupPropertyCapabilityRouting?.(); this.setupSubscriptionSurfaces(); this.setupAlbumSchemaEntrypoints?.(); this.setupAlbumYamlExcursion?.();
     this.setupCabinetHostCatalogs?.();
     this.setupCabinetProse?.();
+    this.setupCabinetBranches?.();
     this.setupNotebookCard?.();
     this.setupRootCard?.();
     this.setupRefNoteCard?.();
@@ -45693,7 +45694,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     try { propertyCardFrontmatterReleaseAll(); } catch (_) {}
     try { propertyCardSettledCacheReset(); } catch (_) {}
     try {
-      this.teardownAlbumRecords(); this.teardownAreasCatalog(); this.teardownProjectsCatalog(); this.teardownAlbumCatalog(); this.teardownNotebookCatalog(); this.teardownCabinetProse?.(); this.teardownAreasData(); this.teardownNotebookData(); this.teardownAlbumData(); this.teardownProjectsData();
+      this.teardownAlbumRecords(); this.teardownAreasCatalog(); this.teardownProjectsCatalog(); this.teardownAlbumCatalog(); this.teardownNotebookCatalog(); this.teardownCabinetBranches?.(); this.teardownCabinetProse?.(); this.teardownAreasData(); this.teardownNotebookData(); this.teardownAlbumData(); this.teardownProjectsData();
     } catch (error) {
       // Notebook catalog/data and album data teardown is best-effort.
     }
@@ -84676,13 +84677,17 @@ function propertyCardCabinetHostApply(plugin, kind, context = {}) {
     const path = String(context.path || "");
     const species = String(context.species || "");
     const source = typeof context.source === "string" ? context.source : null;
-    if (!path || (species !== "area" && species !== "project") || source === null || source.trim() === "") return null;
+    const isRootAreasHost = kind === "areas" && species === "root"
+      && typeof vaultRootIsPath === "function" && vaultRootIsPath(path);
+    if (!path || (species !== "area" && species !== "project" && !isRootAreasHost)
+      || source === null || source.trim() === "") return null;
     const scans = propertyCardCatalogRegions(source);
     const scan = scans?.[kind] || { regions: [], damage: null };
     const region = !scan.damage && Array.isArray(scan.regions) ? scan.regions[0] || null : null;
     const hidePlan = propertyCardCatalogRegionForHide(source, kind);
     const state = propertyCardCabinetHostReportState(plugin, kind);
     const catalog = propertyCardCabinetHostCatalog(state, kind, path);
+    if (isRootAreasHost && areasReportPath(catalog?.path) !== "root.md") return null;
     const rows = propertyCardCabinetHostReportRows(plugin, kind, state, path);
     const tally = propertyCardCabinetHostReportTally(kind, state, path, rows);
     const stored = propertyCardCabinetHostSourceCounts(region, kind);
@@ -84807,7 +84812,11 @@ function propertyCardCabinetHostDigest(plugin, path, source) {
 function propertyCardCabinetHostDigestCompute(plugin, path, currentSource) {
   try {
     let species = "area";
-    try { species = plugin?.homeCardCardModelFor?.(path, currentSource)?.kind || species; } catch (_) {}
+    try {
+      species = typeof vaultRootIsPath === "function" && vaultRootIsPath(path)
+        ? "root"
+        : (plugin?.homeCardCardModelFor?.(path, currentSource)?.kind || species);
+    } catch (_) {}
     const digests = [];
     for (const kind of PROPERTY_CARD_HOST_CATALOG_KINDS) {
       const applied = propertyCardCabinetHostApply(plugin, kind, { path, species, source: currentSource });
@@ -107779,6 +107788,7 @@ const PROPERTY_CARD_CABINET_KINDS = Object.freeze({
   prose: Object.freeze({ noun: "Prose", role: "content", rank: 45, defaultOpen: false }),
   records: Object.freeze({ noun: "Records", role: "content", rank: 50, defaultOpen: false }),
   outline: Object.freeze({ noun: "Outline", role: "content", rank: 60, defaultOpen: false }),
+  branches: Object.freeze({ noun: "Branches", role: "content", rank: 65, defaultOpen: false }),
   schema: Object.freeze({ noun: "Schema", role: "config", rank: 70, defaultOpen: false }),
   setup: Object.freeze({ noun: "Setup", role: "config", rank: 80, defaultOpen: false }),
   properties: Object.freeze({ noun: "Properties", role: "properties", rank: 100, defaultOpen: false }),
@@ -134965,6 +134975,7 @@ class BobLedgerToolsRootCardMixin {
       return JSON.stringify([
         model,
         extra?.footDigest || "",
+        extra?.cabinetDigest || "",
         extra?.footOpen === true,
         extra?.editorAvailable === true,
         extra?.keyLive === true,
@@ -135360,7 +135371,18 @@ class BobLedgerToolsRootCardFootMixin {
 
   rootCardFootExtra(path, model) {
     try {
-      return propertyCardFootAdapterExtra(path, this.rootCardFootSpec(path, model));
+      const filePath = vaultRootPathText(path);
+      const extra = propertyCardFootAdapterExtra(path, this.rootCardFootSpec(filePath, model));
+      try {
+        extra.cabinetDigest = propertyCardCabinetHostDigest?.(
+          this, filePath, this.rootCardSourceCache?.get?.(filePath),
+        ) || "";
+      } catch (_) { extra.cabinetDigest = ""; }
+      try {
+        const derived = propertyCardCabinetDerivedDigest?.(this, filePath) || "";
+        if (derived) extra.cabinetDigest = `${extra.cabinetDigest || ""}\n${derived}`;
+      } catch (_) {}
+      return extra;
     } catch (_) {
       return propertyCardFootAdapterExtra(path, {
         path: vaultRootPathText(path), inventory: propertyCardFootAdapterPendingInventory(), stamp: null,
@@ -140226,6 +140248,427 @@ class BobLedgerToolsCabinetProseMixin {
     try {
       if (typeof cabinetProseTeardownPlugin === "function") cabinetProseTeardownPlugin(this);
     } catch (_) {}
+    return true;
+  }
+}
+// ---- src/241td-plugin-cabinet-branches.js ----
+// Derived Branches cabinet on the path-canonical Root Card. It indexes every
+// direct child through nav-groups' warm tree snapshot, then leaves LIFE and
+// TIME their own rows. Painting is local and passive: no scan, write, or bob
+// spawn.
+const CABINET_BRANCHES_KIND = "branches";
+const CABINET_BRANCHES_PATH = "root.md";
+const CABINET_BRANCHES_WARM_LIMIT = 64;
+const cabinetBranchesLastDigests = new Map();
+const cabinetBranchesWarmChildren = new Map();
+
+function cabinetBranchesPath(value) {
+  try {
+    if (typeof vaultRootPathText === "function") return vaultRootPathText(value);
+    return String(value || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
+  } catch (_) {
+    return "";
+  }
+}
+
+function cabinetBranchesLabel(child) {
+  try {
+    if (typeof child?.label === "string" && child.label.trim()) return child.label.trim();
+    return cabinetBranchesPath(child?.path).split("/").pop().replace(/\.md$/i, "");
+  } catch (_) {
+    return "";
+  }
+}
+
+function cabinetBranchesChildDek(plugin, childPath) {
+  try {
+    const app = plugin?.app;
+    const file = app?.vault?.getAbstractFileByPath?.(childPath);
+    if (!file) return "";
+    const cache = app?.metadataCache?.getFileCache?.(file);
+    const fm = cache?.frontmatter && typeof cache.frontmatter === "object" && !Array.isArray(cache.frontmatter)
+      ? cache.frontmatter : {};
+    return typeof proseNoteCardOneLine === "function"
+      ? proseNoteCardOneLine(fm.summary) || ""
+      : String(fm.summary || "").split(/\r?\n/, 1)[0].trim();
+  } catch (_) {
+    return "";
+  }
+}
+
+function cabinetBranchesCompare(left, right) {
+  const a = String(left?.label || "").toLowerCase();
+  const b = String(right?.label || "").toLowerCase();
+  if (a < b) return -1;
+  if (a > b) return 1;
+  const aPath = String(left?.path || "");
+  const bPath = String(right?.path || "");
+  return aPath < bPath ? -1 : aPath > bPath ? 1 : 0;
+}
+
+// A cold index reuses the last warm snapshot; a host never seen warm has no
+// cabinet. The index carries kind so local area notes can stay in LIFE.
+function cabinetBranchesReadChildren(plugin, path) {
+  try {
+    const hostPath = cabinetBranchesPath(path);
+    if (!plugin || hostPath !== CABINET_BRANCHES_PATH
+      || typeof plugin.navGroupsTreeDirectChildrenOf !== "function") return null;
+    const indexed = plugin.navGroupsTreeDirectChildrenOf(hostPath);
+    if (!Array.isArray(indexed)) {
+      const warm = cabinetBranchesWarmChildren.get(hostPath);
+      return Array.isArray(warm) ? warm : null;
+    }
+    const children = [];
+    for (const row of indexed) {
+      try {
+        const childPath = cabinetBranchesPath(row?.path);
+        if (!childPath || childPath === "all_time.md" || row?.kind === "area") continue;
+        children.push(Object.freeze({
+          path: childPath,
+          label: cabinetBranchesLabel({ ...row, path: childPath }),
+          kind: typeof row?.kind === "string" ? row.kind : null,
+          dek: cabinetBranchesChildDek(plugin, childPath),
+        }));
+      } catch (_) {}
+    }
+    children.sort(cabinetBranchesCompare);
+    const snapshot = Object.freeze(children);
+    try {
+      cabinetBranchesWarmChildren.delete(hostPath);
+      cabinetBranchesWarmChildren.set(hostPath, snapshot);
+      while (cabinetBranchesWarmChildren.size > CABINET_BRANCHES_WARM_LIMIT) {
+        cabinetBranchesWarmChildren.delete(cabinetBranchesWarmChildren.keys().next().value);
+      }
+    } catch (_) {}
+    return snapshot;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetBranchesDigestOf(children) {
+  try {
+    if (!Array.isArray(children) || children.length === 0) return "";
+    return children.map((child) => JSON.stringify([
+      child?.path || "", child?.label || "", child?.dek || "",
+    ])).join("\n");
+  } catch (_) {
+    return "";
+  }
+}
+
+function cabinetBranchesSummaryFor(children) {
+  try {
+    const rows = Array.isArray(children) ? children : [];
+    const count = rows.length;
+    if (count === 0) return "Branches";
+    const prefix = `${count} ${count === 1 ? "note" : "notes"} · `;
+    const max = 96;
+    let summary = prefix;
+    for (let index = 0; index < rows.length; index += 1) {
+      const label = cabinetBranchesLabel(rows[index]);
+      const part = `${index ? ", " : ""}${label}`;
+      if (summary.length + part.length > max) {
+        const room = Math.max(0, max - summary.length - 1);
+        summary += `${part.slice(0, room)}…`;
+        break;
+      }
+      summary += part;
+    }
+    return summary;
+  } catch (_) {
+    return "Branches";
+  }
+}
+
+function cabinetBranchesMissingCount(children) {
+  try {
+    return (Array.isArray(children) ? children : []).reduce((count, child) => count + (child?.dek ? 0 : 1), 0);
+  } catch (_) {
+    return 0;
+  }
+}
+
+function cabinetBranchesAttentionFor(missing) {
+  try {
+    const count = Number(missing);
+    if (!Number.isInteger(count) || count <= 0) return null;
+    return {
+      icon: "⚠",
+      word: "no summary",
+      count,
+      title: count === 1
+        ? "1 direct root child needs a one-line summary"
+        : `${count} direct root children need a one-line summary`,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetBranchesProblemsFor(missing) {
+  const count = Number(missing);
+  return Number.isInteger(count) && count > 0 ? `summary-missing:${count}` : "";
+}
+
+function cabinetBranchesAppliesFor(plugin, context = {}) {
+  try {
+    const path = cabinetBranchesPath(context.path);
+    if (context.species !== "root" || path !== CABINET_BRANCHES_PATH
+      || typeof vaultRootIsPath !== "function" || !vaultRootIsPath(path)) return null;
+    const children = cabinetBranchesReadChildren(plugin, path);
+    if (!Array.isArray(children)) return null;
+    const digest = cabinetBranchesDigestOf(children);
+    cabinetBranchesLastDigests.set(path, digest);
+    if (children.length === 0) return null;
+    const missing = cabinetBranchesMissingCount(children);
+    return {
+      summary: cabinetBranchesSummaryFor(children),
+      count: children.length,
+      attention: cabinetBranchesAttentionFor(missing),
+      problems: cabinetBranchesProblemsFor(missing),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetBranchesPaintKeyFor(plugin, path) {
+  try {
+    const hostPath = cabinetBranchesPath(path);
+    if (hostPath !== CABINET_BRANCHES_PATH) return "branches-empty";
+    const digest = cabinetBranchesDigestOf(cabinetBranchesReadChildren(plugin, hostPath));
+    return digest ? `branches:${digest.length}:${digest}` : "branches-empty";
+  } catch (_) {
+    return "branches-empty";
+  }
+}
+
+function cabinetBranchesOpenSummary(plugin, childPath, hostPath) {
+  try {
+    if (!plugin || !childPath || typeof plugin.apiNotebookOpenSummary !== "function") return false;
+    void plugin.apiNotebookOpenSummary(childPath, hostPath || CABINET_BRANCHES_PATH);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function cabinetBranchesBuildBody(plugin, options = {}) {
+  try {
+    const doc = options.doc || null;
+    const container = options.container || null;
+    const path = cabinetBranchesPath(options.path);
+    if (!plugin || !doc || !container || path !== CABINET_BRANCHES_PATH) return;
+    while (container.firstChild) {
+      try { container.removeChild(container.firstChild); } catch (_) { break; }
+    }
+    const children = cabinetBranchesReadChildren(plugin, path);
+    if (!Array.isArray(children) || children.length === 0) {
+      const line = propertyCardCabinetRenderFailureLine?.(doc, "No branches yet");
+      if (line) container.appendChild(line);
+      return;
+    }
+    cabinetBranchesLastDigests.set(path, cabinetBranchesDigestOf(children));
+    const list = propertyCardCabinetCreateEl?.(doc, "ul", "bob-cabinet-branches-list") || null;
+    if (!list) return;
+    for (const child of children) {
+      try {
+        const label = cabinetBranchesLabel(child);
+        const row = doc.createElement("li");
+        row.setAttribute("class", "bob-cabinet-branches-row");
+        const link = doc.createElement("a");
+        link.setAttribute("class", "internal-link");
+        link.setAttribute("data-href", child.path);
+        link.setAttribute("href", child.path);
+        propertyCardCabinetSetText?.(link, label);
+        row.appendChild(link);
+        if (child.dek) {
+          const dek = doc.createElement("span");
+          dek.setAttribute("class", "bob-cabinet-branches-dek");
+          propertyCardCabinetSetText?.(dek, ` — ${child.dek}`);
+          row.appendChild(dek);
+        } else {
+          const ghost = doc.createElement("button");
+          ghost.setAttribute("class", "bob-cabinet-branches-add-summary");
+          ghost.setAttribute("type", "button");
+          ghost.setAttribute("aria-label", `Add summary to ${label}`);
+          ghost.setAttribute("title", "Open this note and edit its summary");
+          propertyCardCabinetSetText?.(ghost, "＋ Add summary");
+          ghost.addEventListener?.("click", (event) => {
+            try { event?.preventDefault?.(); } catch (_) {}
+            try { event?.stopPropagation?.(); } catch (_) {}
+            cabinetBranchesOpenSummary(plugin, child.path, path);
+          });
+          row.appendChild(ghost);
+        }
+        list.appendChild(row);
+      } catch (_) {}
+    }
+    container.appendChild(list);
+    propertyCardCabinetBindBodyLinks?.(container, path, plugin);
+  } catch (_) {}
+}
+
+function cabinetBranchesHandleBuilt(plugin) {
+  try {
+    const mounts = typeof propertyCardCabinetMounts !== "undefined" ? propertyCardCabinetMounts : null;
+    if (!plugin || !mounts || typeof mounts[Symbol.iterator] !== "function") return 0;
+    const children = cabinetBranchesReadChildren(plugin, CABINET_BRANCHES_PATH);
+    const digest = cabinetBranchesDigestOf(children);
+    const stale = cabinetBranchesLastDigests.get(CABINET_BRANCHES_PATH) === null;
+    const affected = [];
+    for (const mount of Array.from(mounts)) {
+      try {
+        if (mount?.plugin !== plugin || cabinetBranchesPath(mount.path) !== CABINET_BRANCHES_PATH) continue;
+        const last = mount.__bobBranchesLastDigest == null ? "" : String(mount.__bobBranchesLastDigest);
+        if (stale || digest !== last) affected.push(mount);
+      } catch (_) {}
+    }
+    let requested = 0;
+    for (const mount of affected) {
+      try {
+        const ok = propertyCardCabinetRequestRepaint?.(mount.view, CABINET_BRANCHES_PATH, CABINET_BRANCHES_KIND) === true;
+        if (!ok) continue;
+        mount.__bobBranchesLastDigest = digest;
+        requested += 1;
+      } catch (_) {}
+    }
+    if (requested || !stale) cabinetBranchesLastDigests.set(CABINET_BRANCHES_PATH, digest);
+    return requested;
+  } catch (_) {
+    return 0;
+  }
+}
+
+function cabinetBranchesScheduleMountedReconcile(plugin) {
+  try {
+    const reconcile = () => { try { cabinetBranchesHandleBuilt(plugin); } catch (_) {} };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(reconcile);
+    else if (typeof setTimeout === "function") setTimeout(reconcile, 0);
+    else reconcile();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function cabinetBranchesClearMountDigests(plugin) {
+  try {
+    const mounts = typeof propertyCardCabinetMounts !== "undefined" ? propertyCardCabinetMounts : null;
+    if (!mounts || typeof mounts[Symbol.iterator] !== "function") return false;
+    for (const mount of Array.from(mounts)) {
+      if (plugin && mount?.plugin !== plugin) continue;
+      try { delete mount.__bobBranchesLastDigest; } catch (_) { mount.__bobBranchesLastDigest = undefined; }
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function cabinetBranchesClearLastDigests() {
+  try { cabinetBranchesLastDigests.clear(); } catch (_) {}
+  try { cabinetBranchesWarmChildren.clear(); } catch (_) {}
+  try { cabinetBranchesClearMountDigests(null); } catch (_) {}
+  return true;
+}
+
+function cabinetBranchesResetForTests() {
+  return cabinetBranchesClearLastDigests();
+}
+
+function cabinetBranchesRegisterProvider(plugin) {
+  try {
+    if (!plugin || typeof plugin !== "object" || typeof propertyCardRegisterCabinetProvider !== "function") return () => false;
+    if (typeof plugin.cabinetBranchesUnregister === "function") return plugin.cabinetBranchesUnregister;
+    const provider = {
+      derived: true,
+      applies: (context) => cabinetBranchesAppliesFor(plugin, context || {}),
+      paintKey: (path) => cabinetBranchesPaintKeyFor(plugin, path),
+      onStackMounted: () => cabinetBranchesScheduleMountedReconcile(plugin),
+      buildBody: ({ doc, path, container }) => cabinetBranchesBuildBody(plugin, { doc, path, container }),
+    };
+    const unregister = propertyCardRegisterCabinetProvider(plugin, CABINET_BRANCHES_KIND, provider);
+    if (typeof unregister !== "function") return () => false;
+    let onChangeRelease = null;
+    let onBuiltRelease = null;
+    try {
+      onChangeRelease = plugin.navGroupsTreeOnChange?.(() => {
+        cabinetBranchesLastDigests.set(CABINET_BRANCHES_PATH, null);
+        cabinetBranchesClearMountDigests(plugin);
+        plugin.navGroupsTreeScheduleWarm?.();
+      }) || null;
+    } catch (_) {}
+    try {
+      onBuiltRelease = plugin.navGroupsTreeOnBuilt?.(() => cabinetBranchesHandleBuilt(plugin)) || null;
+    } catch (_) {}
+    const scheduleDelayedReconcile = (delays, forceRebuild = false) => {
+      for (const delay of delays) {
+        setTimeout(() => {
+          try {
+            if (forceRebuild) plugin.navGroupsTreeBumpGeneration?.();
+            if (plugin.navGroupsTreeTablesFresh?.() !== true) plugin.navGroupsTreeScheduleWarm?.();
+            else if (forceRebuild) plugin.navGroupsTreeScheduleWarm?.();
+            cabinetBranchesScheduleMountedReconcile(plugin);
+          } catch (_) {}
+        }, delay);
+      }
+    };
+    try {
+      const metadataCache = plugin.app?.metadataCache;
+      if (metadataCache && typeof metadataCache.on === "function") {
+        const ref = metadataCache.on("changed", () => cabinetBranchesScheduleMountedReconcile(plugin));
+        if (ref) plugin.registerEvent?.(ref);
+      }
+    } catch (_) {}
+    try {
+      const vault = plugin.app?.vault;
+      if (vault && typeof vault.on === "function") {
+        for (const event of ["create", "delete", "rename"]) {
+          const ref = vault.on(event, () => scheduleDelayedReconcile([1200], true));
+          if (ref) plugin.registerEvent?.(ref);
+        }
+      }
+    } catch (_) {}
+    const release = () => {
+      let ok = false;
+      try { ok = unregister() === true; } catch (_) {}
+      try { onChangeRelease?.(); } catch (_) {}
+      try { onBuiltRelease?.(); } catch (_) {}
+      if (ok) cabinetBranchesClearLastDigests();
+      try { if (plugin.cabinetBranchesUnregister === release) plugin.cabinetBranchesUnregister = null; } catch (_) {}
+      return ok;
+    };
+    plugin.cabinetBranchesUnregister = release;
+    return release;
+  } catch (_) {
+    return () => false;
+  }
+}
+
+function cabinetBranchesTeardownPlugin(plugin) {
+  try {
+    const release = plugin?.cabinetBranchesUnregister;
+    if (typeof release === "function") {
+      plugin.cabinetBranchesUnregister = null;
+      release();
+    }
+  } catch (_) {}
+  try { propertyCardCabinetProvidersReleasePlugin?.(plugin); } catch (_) {}
+}
+
+class BobLedgerToolsCabinetBranchesMixin {
+  setupCabinetBranches() {
+    if (this.cabinetBranchesSetupDone === true) return false;
+    this.cabinetBranchesSetupDone = true;
+    try { cabinetBranchesRegisterProvider(this); } catch (_) {}
+    return true;
+  }
+
+  teardownCabinetBranches() {
+    this.cabinetBranchesSetupDone = false;
+    try { cabinetBranchesTeardownPlugin(this); } catch (_) {}
     return true;
   }
 }
@@ -213499,6 +213942,26 @@ function navGroupsTreeLabelFor(kind, path, frontmatter, fileCache, stem) {
   }
 }
 
+// A direct-child cabinet can include notes outside the walkable card
+// species. Its label follows the shared title/alias/stem rule without
+// changing the labels used by typed sibling rings.
+function navGroupsTreeChildLabel(path, frontmatter) {
+  try {
+    const fm = frontmatter && typeof frontmatter === "object" && !Array.isArray(frontmatter)
+      ? frontmatter
+      : {};
+    const title = typeof proseNoteCardOneLine === "function"
+      ? proseNoteCardOneLine(fm.title)
+      : navGroupsTreePlainTitle(fm.title);
+    if (title) return title;
+    const alias = navGroupsTreeFirstAlias(fm);
+    if (alias) return alias;
+    return navGroupsTreeStem(path);
+  } catch (_) {
+    return navGroupsTreeStem(path);
+  }
+}
+
 // Project lanes come from the metadata cache: the cache.blocks.prj line
 // names a source line, and the listItems entry on that line carries the
 // checkbox char. x, X, or - is closed; anything else (including a missing
@@ -213638,6 +214101,7 @@ function navGroupsTreeNodeFor(path, fileCache, today, kindOfType) {
     const label = kind
       ? navGroupsTreeLabelFor(kind, normalized, frontmatter, cache, scan.stem)
       : scan.stem;
+    const childLabel = navGroupsTreeChildLabel(normalized, frontmatter);
     let parentRaw = null;
     try {
       parentRaw = Object.prototype.hasOwnProperty.call(frontmatter, "parent")
@@ -213649,9 +214113,12 @@ function navGroupsTreeNodeFor(path, fileCache, today, kindOfType) {
     return {
       path: normalized,
       kind,
+      excluded: scan.excluded === true,
       lane,
       label,
       folded: navGroupsTreeFolded(label),
+      childLabel,
+      childFolded: navGroupsTreeFolded(childLabel),
       stem: scan.stem,
       parentRaw,
       parentStatus: "missing",
@@ -213824,6 +214291,37 @@ function navGroupsTreeBuildRings(nodes) {
     for (const ring of rings.values()) ring.sort(navGroupsTreeCompareMembers);
   } catch (_) {}
   return rings;
+}
+
+// The Branches cabinet needs every direct child, including ordinary notes
+// outside the area/project/notebook/prose rings. Build this path-keyed map
+// alongside those rings so paint reads one indexed parent bucket.
+function navGroupsTreeBuildDirectChildren(nodes) {
+  const children = new Map();
+  try {
+    for (const node of nodes.values()) {
+      try {
+        if (!node || node.excluded === true) continue;
+        if (node.parentStatus !== "ok" && node.parentStatus !== "sentinel") continue;
+        const parentPath = typeof node.parentPath === "string" ? node.parentPath : "";
+        if (!parentPath) continue;
+        if (!children.has(parentPath)) children.set(parentPath, []);
+        children.get(parentPath).push(node);
+      } catch (_) {}
+    }
+    for (const rows of children.values()) {
+      rows.sort((left, right) => {
+        const a = typeof left?.childFolded === "string" ? left.childFolded : "";
+        const b = typeof right?.childFolded === "string" ? right.childFolded : "";
+        if (a < b) return -1;
+        if (a > b) return 1;
+        const aPath = typeof left?.path === "string" ? left.path : "";
+        const bPath = typeof right?.path === "string" ? right.path : "";
+        return aPath < bPath ? -1 : aPath > bPath ? 1 : 0;
+      });
+    }
+  } catch (_) {}
+  return children;
 }
 
 // Outline key for one occupied parent: the (kindRank, foldedLabel, path)
@@ -214340,7 +214838,7 @@ class BobLedgerToolsNavGroupsTreeMixin {
   }
 
   navGroupsTreeBuildTables() {
-    const empty = { nodes: new Map(), rings: new Map(), tours: new Map() };
+    const empty = { nodes: new Map(), rings: new Map(), tours: new Map(), children: new Map() };
     try {
       let files = [];
       try {
@@ -214364,7 +214862,8 @@ class BobLedgerToolsNavGroupsTreeMixin {
       const resolveLink = (target, fromPath) => this.navGroupsTreeResolveLink(target, fromPath);
       navGroupsTreeResolveParents(nodes, resolveLink, classifyMemo);
       const rings = navGroupsTreeBuildRings(nodes);
-      return { nodes, rings, tours: navGroupsTreeBuildTours(nodes, rings) };
+      const children = navGroupsTreeBuildDirectChildren(nodes);
+      return { nodes, rings, tours: navGroupsTreeBuildTours(nodes, rings), children };
     } catch (_) {
       return empty;
     }
@@ -214380,6 +214879,7 @@ class BobLedgerToolsNavGroupsTreeMixin {
         nodes: built.nodes,
         rings: built.rings,
         tours: built.tours,
+        children: built.children,
         builtGeneration: this.navGroupsTreeGeneration,
       };
       try {
@@ -214387,7 +214887,7 @@ class BobLedgerToolsNavGroupsTreeMixin {
       } catch (_) {}
       return this.navGroupsTreeTables;
     } catch (_) {
-      return { nodes: new Map(), rings: new Map(), tours: new Map(), builtGeneration: 0 };
+      return { nodes: new Map(), rings: new Map(), tours: new Map(), children: new Map(), builtGeneration: 0 };
     }
   }
 
@@ -214451,6 +214951,48 @@ class BobLedgerToolsNavGroupsTreeMixin {
             label = member.path;
           }
           rows.push(Object.freeze({ path: member.path, label: String(label) }));
+        } catch (_) {}
+      }
+      return Object.freeze(rows);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Read every direct child of a path from the shared, warm tree snapshot.
+  // Unlike navGroupsTreeChildrenOf this includes notes outside the walkable
+  // species. Excluded paths never enter the child buckets. Synchronous,
+  // never scans the vault on paint, never writes, never spawns.
+  navGroupsTreeDirectChildrenOf(parentPath) {
+    try {
+      const fresh = typeof this.navGroupsTreeTablesFresh === "function"
+        ? this.navGroupsTreeTablesFresh() === true
+        : false;
+      if (!fresh) {
+        try { this.navGroupsTreeScheduleWarm?.(); } catch (_) {}
+        return null;
+      }
+      let normalized = "";
+      try {
+        normalized = typeof navGroupsNormalizePath === "function"
+          ? navGroupsNormalizePath(parentPath)
+          : String(parentPath || "");
+      } catch (_) {}
+      if (!normalized) return Object.freeze([]);
+      const buckets = this.navGroupsTreeTables?.children;
+      const bucket = buckets && typeof buckets.get === "function" ? buckets.get(normalized) || [] : [];
+      const rows = [];
+      for (const node of bucket) {
+        try {
+          if (!node || typeof node.path !== "string" || !node.path || node.excluded === true) continue;
+          const label = typeof node.childLabel === "string" && node.childLabel
+            ? node.childLabel
+            : (typeof navGroupsTreeStem === "function" ? navGroupsTreeStem(node.path) : node.path);
+          rows.push(Object.freeze({
+            path: node.path,
+            label: String(label),
+            kind: typeof node.kind === "string" ? node.kind : null,
+          }));
         } catch (_) {}
       }
       return Object.freeze(rows);
@@ -235251,6 +235793,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsAreasCatalogMixin,
   BobLedgerToolsCabinetHostCatalogsMixin,
   BobLedgerToolsCabinetProseMixin,
+  BobLedgerToolsCabinetBranchesMixin,
   BobLedgerToolsWorkspaceScrollGuardMixin,
   BobLedgerToolsAlbumRecordsMixin,
   BobLedgerToolsAlbumHeaderMixin,
@@ -240654,6 +241197,30 @@ try {
       cabinetProseRegisterProvider,
       cabinetProseTeardownPlugin,
       BobLedgerToolsCabinetProseMixin,
+    });
+  }
+} catch (_) {}
+// ---- src/374k-exports-cabinet-branches.js ----
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      CABINET_BRANCHES_KIND,
+      cabinetBranchesPath,
+      cabinetBranchesChildDek,
+      cabinetBranchesReadChildren,
+      cabinetBranchesDigestOf,
+      cabinetBranchesSummaryFor,
+      cabinetBranchesMissingCount,
+      cabinetBranchesAttentionFor,
+      cabinetBranchesAppliesFor,
+      cabinetBranchesPaintKeyFor,
+      cabinetBranchesOpenSummary,
+      cabinetBranchesBuildBody,
+      cabinetBranchesHandleBuilt,
+      cabinetBranchesResetForTests,
+      cabinetBranchesRegisterProvider,
+      cabinetBranchesTeardownPlugin,
+      BobLedgerToolsCabinetBranchesMixin,
     });
   }
 } catch (_) {}

@@ -367,6 +367,26 @@ function navGroupsTreeLabelFor(kind, path, frontmatter, fileCache, stem) {
   }
 }
 
+// A direct-child cabinet can include notes outside the walkable card
+// species. Its label follows the shared title/alias/stem rule without
+// changing the labels used by typed sibling rings.
+function navGroupsTreeChildLabel(path, frontmatter) {
+  try {
+    const fm = frontmatter && typeof frontmatter === "object" && !Array.isArray(frontmatter)
+      ? frontmatter
+      : {};
+    const title = typeof proseNoteCardOneLine === "function"
+      ? proseNoteCardOneLine(fm.title)
+      : navGroupsTreePlainTitle(fm.title);
+    if (title) return title;
+    const alias = navGroupsTreeFirstAlias(fm);
+    if (alias) return alias;
+    return navGroupsTreeStem(path);
+  } catch (_) {
+    return navGroupsTreeStem(path);
+  }
+}
+
 // Project lanes come from the metadata cache: the cache.blocks.prj line
 // names a source line, and the listItems entry on that line carries the
 // checkbox char. x, X, or - is closed; anything else (including a missing
@@ -506,6 +526,7 @@ function navGroupsTreeNodeFor(path, fileCache, today, kindOfType) {
     const label = kind
       ? navGroupsTreeLabelFor(kind, normalized, frontmatter, cache, scan.stem)
       : scan.stem;
+    const childLabel = navGroupsTreeChildLabel(normalized, frontmatter);
     let parentRaw = null;
     try {
       parentRaw = Object.prototype.hasOwnProperty.call(frontmatter, "parent")
@@ -517,9 +538,12 @@ function navGroupsTreeNodeFor(path, fileCache, today, kindOfType) {
     return {
       path: normalized,
       kind,
+      excluded: scan.excluded === true,
       lane,
       label,
       folded: navGroupsTreeFolded(label),
+      childLabel,
+      childFolded: navGroupsTreeFolded(childLabel),
       stem: scan.stem,
       parentRaw,
       parentStatus: "missing",
@@ -692,6 +716,37 @@ function navGroupsTreeBuildRings(nodes) {
     for (const ring of rings.values()) ring.sort(navGroupsTreeCompareMembers);
   } catch (_) {}
   return rings;
+}
+
+// The Branches cabinet needs every direct child, including ordinary notes
+// outside the area/project/notebook/prose rings. Build this path-keyed map
+// alongside those rings so paint reads one indexed parent bucket.
+function navGroupsTreeBuildDirectChildren(nodes) {
+  const children = new Map();
+  try {
+    for (const node of nodes.values()) {
+      try {
+        if (!node || node.excluded === true) continue;
+        if (node.parentStatus !== "ok" && node.parentStatus !== "sentinel") continue;
+        const parentPath = typeof node.parentPath === "string" ? node.parentPath : "";
+        if (!parentPath) continue;
+        if (!children.has(parentPath)) children.set(parentPath, []);
+        children.get(parentPath).push(node);
+      } catch (_) {}
+    }
+    for (const rows of children.values()) {
+      rows.sort((left, right) => {
+        const a = typeof left?.childFolded === "string" ? left.childFolded : "";
+        const b = typeof right?.childFolded === "string" ? right.childFolded : "";
+        if (a < b) return -1;
+        if (a > b) return 1;
+        const aPath = typeof left?.path === "string" ? left.path : "";
+        const bPath = typeof right?.path === "string" ? right.path : "";
+        return aPath < bPath ? -1 : aPath > bPath ? 1 : 0;
+      });
+    }
+  } catch (_) {}
+  return children;
 }
 
 // Outline key for one occupied parent: the (kindRank, foldedLabel, path)

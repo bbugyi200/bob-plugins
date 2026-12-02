@@ -258,6 +258,28 @@ test("-0 toggles Properties and a numbered digit toggles its rung; both disarm",
   } finally { f.cleanup(); }
 });
 
+test("Root Card -1 is Branches, -2 is Areas, and -- follows that order", () => {
+  const f = fixture(["areas", "branches"], { path: "root.md" });
+  try {
+    arm(f);
+    assert.deepEqual(f.plugin.pushes.at(-1).text.chips.map(({ key, noun }) => [key, noun]), [
+      ["0", "Properties"], ["1", "Branches"], ["2", "Areas"],
+    ]);
+
+    pressArmed(f, "1");
+    assert.equal(H.propertyCardCabinetIsOpen(f.path, "branches"), true);
+    arm(f);
+    pressArmed(f, "2");
+    assert.equal(H.propertyCardCabinetIsOpen(f.path, "areas"), true);
+
+    dashStep(f);
+    assert.equal(H.propertyCardCabinetIsOpen(f.path, "areas"), false, "the first drain step closes the highest open cabinet");
+    assert.equal(H.propertyCardCabinetIsOpen(f.path, "branches"), true);
+    dashStep(f);
+    assert.equal(H.propertyCardCabinetIsOpen(f.path, "branches"), false);
+  } finally { f.cleanup(); }
+});
+
 test("-- follows the resolver up and down for one, two, and five rung stacks", () => {
   const available = ["areas", "projects", "notebooks", "albums", "prose"];
   for (const count of [1, 2, 5]) {

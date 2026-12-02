@@ -62,6 +62,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsAreasCatalogMixin,
   BobLedgerToolsCabinetHostCatalogsMixin,
   BobLedgerToolsCabinetProseMixin,
+  BobLedgerToolsCabinetBranchesMixin,
   BobLedgerToolsWorkspaceScrollGuardMixin,
   BobLedgerToolsAlbumRecordsMixin,
   BobLedgerToolsAlbumHeaderMixin,

@@ -44,6 +44,31 @@ Property Editor covers it the same way it covers any unknown `note_kind`.
 Source mode, embeds, hover, canvas, print, mobile, uncertain evidence,
 failed mounts, and unload keep or restore native Properties.
 
+## Cabinets
+
+The stack is Areas (when Bob's Areas report lists a `root.md` catalog),
+Branches, then Properties. The stored `[!areas]` callout stays in `root.md`;
+the working Areas cabinet absorbs its rendered section and reuses the usual
+Sync and problem handling. Before the report names `root.md`, that cabinet is
+absent.
+
+Branches is derived from every direct child whose `parent:` resolves to
+`root.md`, except `all_time.md` (shown in TIME), notes whose local `type:` is
+`[[area]]` (shown in LIFE), and the shared `_templates/`, `_conflicts/`, and
+`done/` path exclusions. Rows sort by folded label (title, else alias, else
+stem).
+Each shows the child's `summary:` or a `＋ Add summary` action that opens the
+Property Editor on that child's `summary`. The header gives the row count and
+the child labels; a `no summary +N` chip counts missing summaries. Branches
+stands in for no callout, has no Sync action, and never re-parents or writes
+notes. Warm data places each direct child in LIFE, TIME, or Branches once;
+cold data may leave a child out but never duplicates it.
+
+Properties is always cabinet `0`. Branches is `-1`; when Areas is present it
+is `-2`. The shared `--` ladder steps through the mounted stack. Configure
+root defaults with `cabinets: root:` in `config.yml`; Branches starts closed
+unless that block opens it. See [Cabinet Defaults](cabinets.md#defaults).
+
 ## Data and display rules
 
 `root.md` wins species immediately after `bank.md`, before path exclusions.

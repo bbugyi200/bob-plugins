@@ -128,7 +128,11 @@ test("stale plugin-data gate keys neither disable cabinets nor throw", async () 
 
 test("frozen kinds use canonical order and bottom-up contiguous numbering", () => {
   assert.equal(Object.isFrozen(H.PROPERTY_CARD_CABINET_KINDS), true);
+  assert.deepEqual(H.PROPERTY_CARD_CABINET_KINDS.branches, {
+    noun: "Branches", role: "content", rank: 65, defaultOpen: false,
+  });
   assert.deepEqual(H.propertyCardCabinetOrder(["setup", "areas", "albums", "areas", "properties"]), ["areas", "albums", "setup", "properties"]);
+  assert.deepEqual(H.propertyCardCabinetOrder(["schema", "branches", "areas", "properties"]), ["areas", "branches", "schema", "properties"]);
   assert.equal(H.propertyCardCabinetKindForFold("album"), "schema");
   assert.equal(H.propertyCardCabinetKindForFold("bank"), "setup");
   assert.equal(H.propertyCardCabinetKindForFold("prose"), "outline");
@@ -140,9 +144,13 @@ test("frozen kinds use canonical order and bottom-up contiguous numbering", () =
   assert.deepEqual(H.propertyCardCabinetNumbering(["schema", "records"]), [
     { kind: "records", number: 2 }, { kind: "schema", number: 1 },
   ]);
+  assert.deepEqual(H.propertyCardCabinetNumbering(["areas", "branches"]), [
+    { kind: "areas", number: 2 }, { kind: "branches", number: 1 },
+  ]);
   assert.equal(H.propertyCardCabinetDefaultOpen("records"), false);
   assert.equal(H.propertyCardCabinetDefaultOpen("areas"), false);
   assert.equal(H.propertyCardCabinetDefaultOpen("schema"), false);
+  assert.equal(H.propertyCardCabinetDefaultOpen("branches", { species: "root" }), false);
   assert.equal(H.propertyCardCabinetDefaultOpen("schema", { problems: "needs repair" }), false);
   assert.equal(H.propertyCardCabinetNumbering(["areas", "projects", "notebooks", "albums"]).some((row) => row.number === "q"), false);
 });

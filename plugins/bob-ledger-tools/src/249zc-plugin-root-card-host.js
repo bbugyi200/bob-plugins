@@ -345,6 +345,7 @@ class BobLedgerToolsRootCardMixin {
       return JSON.stringify([
         model,
         extra?.footDigest || "",
+        extra?.cabinetDigest || "",
         extra?.footOpen === true,
         extra?.editorAvailable === true,
         extra?.keyLive === true,

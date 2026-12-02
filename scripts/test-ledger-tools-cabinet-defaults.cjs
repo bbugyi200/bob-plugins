@@ -61,9 +61,28 @@ test("missing file, mobile, non-mapping block, and parse error all give closed e
 
   H.resetPropertyCardCabinetDefaultsCache();
   const absent = optsFor({ parsed: {}, configPath: "/tmp/bob-test/absent.yml" });
-  for (const kind of ["areas", "projects", "notebooks", "albums", "records", "outline", "schema", "setup", "properties"]) {
+  for (const kind of ["areas", "projects", "notebooks", "albums", "prose", "records", "outline", "branches", "schema", "setup", "properties"]) {
     assert.equal(H.propertyCardCabinetDefaultOpen(kind, { ...absent }), false, `${kind} closed with no config`);
   }
+});
+
+test("root Branches accepts its own default while remaining outside all defaults unless named", () => {
+  H.resetPropertyCardCabinetDefaultsCache();
+  const root = optsFor({
+    parsed: { cabinets: { root: { branches: "open" } } },
+    configPath: "/tmp/root-branches/config.yml",
+  });
+  assert.equal(H.propertyCardCabinetConfiguredOpen("root", "branches", root), true);
+  assert.equal(H.propertyCardCabinetConfiguredOpen("area", "branches", root), false);
+
+  H.resetPropertyCardCabinetDefaultsCache();
+  const all = optsFor({
+    parsed: { cabinets: { all: { branches: "open" } } },
+    configPath: "/tmp/all-branches/config.yml",
+  });
+  assert.equal(H.propertyCardCabinetConfiguredOpen("root", "branches", all), true);
+  assert.equal(H.propertyCardCabinetConfiguredOpen("project", "branches", all), true,
+    "the existing all card-type semantics still apply");
 });
 
 test("each precedence rung wins in order", () => {

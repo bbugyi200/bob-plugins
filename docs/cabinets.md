@@ -32,6 +32,7 @@ uses `--` as its rest keycap.
 | Prose | Prose | content | Area, Project, and Prose cards |
 | Records | Records | content | Album cards |
 | Outline | Outline | content | Prose cards |
+| Branches | Branches | content | Root Card |
 | Schema | Schema | config | Album cards |
 | Setup | Setup | config | The Bank card |
 | Properties | Properties | properties | Every card, always last |
@@ -87,6 +88,7 @@ paint.
 | Notebooks and Albums | Member rows, direct and nested, excluding 🧩 owner-group bullets |
 | Records | Leading integer on the stored `[!records]` head, or its `[[…]]` record rows |
 | Prose | Direct child prose notes |
+| Branches | Direct root children left after LIFE and TIME |
 | Outline, Schema, Setup, Properties | No count in v1; threshold rules resolve closed |
 
 ## Configuring defaults
@@ -109,10 +111,11 @@ cabinets:
 ```
 
 Card-type keys are the property-card kinds (`album`, `record`, `day`,
-`week`, `quarter`, `year`, `bank`, `area`, `project`, `notebook`, `prose`,
-`ref`) plus `all`, with `article` as an alias of `prose`. Cabinet keys are
-`areas`, `projects`, `notebooks`, `albums`, `prose`, `records`, `outline`,
-`schema`, `setup`, `properties`, plus `all`. `cabinets.prose.prose` means
+`week`, `quarter`, `year`, `bank`, `root`, `area`, `project`, `notebook`,
+`prose`, `ref`) plus `all`, with `article` as an alias of `prose`. Cabinet
+keys are `areas`, `projects`, `notebooks`, `albums`, `prose`, `records`,
+`outline`, `branches`, `schema`, `setup`, `properties`, plus `all`.
+`cabinets.prose.prose` means
 the Prose cabinet on prose cards. Values are `open`, `closed`, or a mapping
 with exactly one `open_up_to` key. Other mappings, bare numbers, quoted
 numbers, floats, negative numbers, and extra keys are invalid. Precedence,
@@ -122,9 +125,10 @@ threshold does not open the cabinet, a broader `open` rule does not apply. A
 valid pair a card never shows (for example `area.records`) is harmless.
 
 Thresholds are accepted for every cabinet kind, but v1 supplies counts only
-for Areas, Projects, Notebooks, Albums, Records, and Prose. Outline, Schema,
-Setup, and Properties have no count and therefore stay closed under a
-threshold rule. Avoid a broad `all: { all: { open_up_to: N } }` rule: it
+for Areas, Projects, Notebooks, Albums, Records, Prose, and Branches. Outline,
+Schema, Setup, and Properties have no count and therefore stay closed under a
+threshold rule. Branches has no `all:` default in Bryan's config, so it starts
+closed. Avoid a broad `all: { all: { open_up_to: N } }` rule: it
 applies to every cabinet and can open every counted collection at once.
 
 If `cabinets` is not a mapping, the whole block is ignored; a bad key or value

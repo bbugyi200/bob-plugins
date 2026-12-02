@@ -828,6 +828,7 @@ class FakeNode {
     this.firstChild = null;
     this.isConnected = true;
     this.nodeType = 1;
+    this.listeners = new Map();
   }
   get textContent() {
     return this.children.map((child) => child.textContent || "").join("");
@@ -850,7 +851,7 @@ class FakeNode {
     this.firstChild = this.children[0] || null;
     return child;
   }
-  addEventListener() {}
+  addEventListener(name, callback) { this.listeners.set(name, callback); }
   querySelectorAll(selector) {
     const out = [];
     const visit = (node) => {
@@ -863,3 +864,109 @@ class FakeNode {
     return out;
   }
 }
+
+function resetBranches() {
+  H.propertyCardCabinetProvidersResetForTests();
+  H.propertyCardCabinetStateResetForTests();
+  H.cabinetBranchesResetForTests();
+}
+
+test("Root Branches is exactly-once with LIFE and TIME, including a cold index window", () => {
+  resetBranches();
+  const h = makeHarness({
+    "root.md": { frontmatter: {} },
+    "body.md": { frontmatter: { type: "[[area]]", parent: "[[root]]" } },
+    "all_time.md": { frontmatter: { type: "[[all_time]]", parent: "[[root]]" } },
+    "type.md": { frontmatter: { type: "[[type]]", parent: "[[root]]", title: "Kinds", summary: "Note types." } },
+    "stray.md": { frontmatter: { parent: "[[root]]", aliases: ["Alpha"] } },
+    "_generated/tag_pages/topic/root.md": { frontmatter: { parent: "[[root]]", title: "Tag page" } },
+    "_templates/template.md": { frontmatter: { parent: "[[root]]" } },
+    "_conflicts/merge.md": { frontmatter: { parent: "[[root]]" } },
+    "done/old.md": { frontmatter: { parent: "[[root]]" } },
+  });
+  const resolveLink = h.app.metadataCache.getFirstLinkpathDest;
+  h.app.metadataCache.getFirstLinkpathDest = (target, source) => {
+    if (source === "_generated/tag_pages/topic/root.md" && target === "root") return { path: "root.md" };
+    return resolveLink(target, source);
+  };
+
+  assert.equal(H.cabinetBranchesAppliesFor(h.plugin, { path: "root.md", species: "root" }), null,
+    "a host never seen warm has no cabinet");
+  assert.equal(H.cabinetBranchesPaintKeyFor(h.plugin, "root.md"), "branches-empty");
+  warm(h.plugin);
+  const rootApplies = H.cabinetBranchesAppliesFor(h.plugin, { path: "root.md", species: "root" });
+  assert.deepEqual(rootApplies, {
+    summary: "2 notes · Alpha, Kinds",
+    count: 2,
+    attention: { icon: "⚠", word: "no summary", count: 1, title: "1 direct root child needs a one-line summary" },
+    problems: "summary-missing:1",
+  });
+  assert.equal(H.cabinetBranchesAppliesFor(h.plugin, { path: "sub/root.md", species: "root" }), null);
+  assert.equal(H.cabinetBranchesAppliesFor(h.plugin, { path: "root.md", species: "area" }), null);
+
+  const direct = h.plugin.navGroupsTreeDirectChildrenOf("root.md").map((row) => row.path);
+  assert.deepEqual(direct, ["stray.md", "type.md", "body.md", "all_time.md"].sort((left, right) => {
+    const labels = { "stray.md": "Alpha", "type.md": "Kinds", "body.md": "body", "all_time.md": "all_time" };
+    const a = labels[left].toLowerCase();
+    const b = labels[right].toLowerCase();
+    return a < b ? -1 : a > b ? 1 : left < right ? -1 : left > right ? 1 : 0;
+  }));
+  assert.ok(!direct.some((path) => path.includes("_generated")), "the namesake tag page is excluded even when its parent resolves to root.md");
+  assert.ok(!direct.some((path) => path.startsWith("_templates/") || path.startsWith("_conflicts/") || path.startsWith("done/")));
+
+  const life = ["body.md"];
+  const time = ["all_time.md"];
+  const branches = H.cabinetBranchesReadChildren(h.plugin, "root.md").map((row) => row.path);
+  assert.deepEqual(branches, ["stray.md", "type.md"]);
+  const placements = [...life, ...time, ...branches].reduce((counts, path) => {
+    counts.set(path, (counts.get(path) || 0) + 1);
+    return counts;
+  }, new Map());
+  assert.deepEqual([...placements.entries()].sort(), [["all_time.md", 1], ["body.md", 1], ["stray.md", 1], ["type.md", 1]]);
+
+  h.plugin.navGroupsTreeBumpGeneration();
+  const coldBranches = H.cabinetBranchesReadChildren(h.plugin, "root.md").map((row) => row.path);
+  assert.deepEqual(coldBranches, branches, "a cold repaint keeps its last warm Branches snapshot");
+  const coldPlacements = [...life, ...time, ...coldBranches].reduce((counts, path) => {
+    counts.set(path, (counts.get(path) || 0) + 1);
+    return counts;
+  }, new Map());
+  assert.ok([...coldPlacements.values()].every((count) => count <= 1));
+  resetBranches();
+});
+
+test("Branches body shows links, one-line deks, and the summary editor ghost without writes", () => {
+  resetBranches();
+  const h = makeHarness({
+    "root.md": { frontmatter: {} },
+    "type.md": { frontmatter: { type: "[[type]]", parent: "[[root]]", title: "Kinds", summary: "Kind catalog\nsecond line" } },
+    "stray.md": { frontmatter: { parent: "[[root]]", aliases: ["Alpha"] } },
+  });
+  warm(h.plugin);
+  const opened = [];
+  h.plugin.apiNotebookOpenSummary = (target, source) => { opened.push([target, source]); };
+  let writes = 0;
+  let spawns = 0;
+  h.app.vault.modify = () => { writes += 1; };
+  h.plugin.spawnBob = () => { spawns += 1; };
+
+  const doc = {
+    createElement: (tag) => new FakeNode(tag, doc),
+    createTextNode: (text) => ({ nodeType: 3, textContent: String(text), parentNode: null }),
+  };
+  const container = new FakeNode("div", doc);
+  H.cabinetBranchesBuildBody(h.plugin, { doc, path: "root.md", container });
+  const list = container.children.find((node) => node.tag === "ul");
+  assert.ok(list);
+  assert.equal(list.children.length, 2);
+  const rows = new Map(list.children.map((row) => [row.children[0].attrs["data-href"], row]));
+  assert.equal(rows.get("type.md").children[1].textContent, " — Kind catalog");
+  const ghost = rows.get("stray.md").children.find((node) => node.tag === "button");
+  assert.equal(ghost.textContent, "＋ Add summary");
+  assert.equal(ghost.attrs["aria-label"], "Add summary to Alpha");
+  ghost.listeners.get("click")({ preventDefault() {}, stopPropagation() {} });
+  assert.deepEqual(opened, [["stray.md", "root.md"]]);
+  assert.equal(writes, 0);
+  assert.equal(spawns, 0);
+  resetBranches();
+});

@@ -98,6 +98,34 @@ test("current empty catalogs disappear and non-property card species do not acqu
   }), null);
 });
 
+test("Areas on the Root Card require the report's exact root.md catalog", () => {
+  const source = "---\n---\n\n## Areas\n\n> [!areas]\n> - [[body]]\n";
+  const reportState = (catalogs) => ({
+    report: { catalogsByHostPath: new Map(catalogs), areasByPath: new Map() },
+    stale: false,
+    refreshing: false,
+    syncBusy: false,
+  });
+  const plugin = (catalogs) => ({ areasCatalogState: () => reportState(catalogs) });
+  const rootCatalog = {
+    path: "root.md", host: "root", kind: "root", state: "current",
+    rows: [{ path: "body.md", link: "body", depth: 0 }], issues: [],
+  };
+
+  const applied = H.propertyCardCabinetHostApply(plugin([["root.md", rootCatalog]]), "areas", {
+    path: "root.md", species: "root", source,
+  });
+  assert.ok(applied, "the report-listed root catalog receives the Areas provider");
+  assert.equal(applied.count, 1);
+
+  assert.equal(H.propertyCardCabinetHostApply(plugin([]), "areas", {
+    path: "root.md", species: "root", source,
+  }), null, "a callout alone cannot make the Root Card an Areas host");
+  assert.equal(H.propertyCardCabinetHostApply(plugin([["sub/root.md", rootCatalog]]), "areas", {
+    path: "sub/root.md", species: "root", source,
+  }), null, "a nested namesake is never the vault-root host");
+});
+
 test("provider installation registers each host catalog and digest follows report changes", () => {
   H.propertyCardCabinetProvidersResetForTests();
   const releases = [];
