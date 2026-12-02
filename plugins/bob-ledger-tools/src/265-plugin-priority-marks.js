@@ -277,6 +277,30 @@ class BobLedgerToolsPriorityMarksMixin {
       // One stat per check: missing-file errors become part of the
       // key so creation and deletion invalidate like edits do.
       let statKey = null;
+      let sharedSnapshot = null;
+      try {
+        if (typeof sharedConfigSnapshot === "function" && typeof sharedConfigFingerprint === "function") {
+          const fsForShared =
+            typeof planRequireOptionalNodeModule === "function"
+              ? planRequireOptionalNodeModule("fs")
+              : null;
+          if (fsForShared && typeof fsForShared.readFileSync === "function") {
+            const parseForShared = typeof parseYaml === "function" ? parseYaml : null;
+            try {
+              sharedSnapshot = sharedConfigSnapshot({ configPath, fsModule: fsForShared, parseYaml: parseForShared });
+            } catch (_error) {
+              sharedSnapshot = null;
+            }
+            if (sharedSnapshot && sharedSnapshot.fingerprint !== null && sharedSnapshot.fingerprint !== undefined) {
+              statKey = String(sharedSnapshot.fingerprint);
+              if (sharedSnapshot.status === "missing") statKey = "missing:ENOENT";
+            }
+          }
+        }
+      } catch (_error) {}
+      if (sharedSnapshot && sharedSnapshot.fingerprint !== null && sharedSnapshot.fingerprint !== undefined) {
+        // statKey already set from shared fingerprint; skip legacy stat.
+      } else {
       try {
         const fsModule =
           typeof planRequireOptionalNodeModule === "function"
@@ -299,6 +323,7 @@ class BobLedgerToolsPriorityMarksMixin {
       } catch (error) {
         statKey = null;
       }
+      }
       if (
         cached &&
         cached.path === configPath &&
@@ -310,6 +335,11 @@ class BobLedgerToolsPriorityMarksMixin {
       }
       let ladder = null;
       try {
+        if (sharedSnapshot && sharedSnapshot.status === "ok" && sharedSnapshot.parsed) {
+          ladder = coercePriorityLadder(sharedSnapshot.parsed);
+        } else if (sharedSnapshot && (sharedSnapshot.status === "missing" || sharedSnapshot.status === "invalid" || sharedSnapshot.status === "unreadable" || sharedSnapshot.status === "unstable" || sharedSnapshot.status === "unavailable")) {
+          ladder = null;
+        } else {
         const fsModule =
           typeof planRequireOptionalNodeModule === "function"
             ? planRequireOptionalNodeModule("fs")
@@ -321,6 +351,7 @@ class BobLedgerToolsPriorityMarksMixin {
         ) {
           const raw = fsModule.readFileSync(configPath, "utf8");
           ladder = coercePriorityLadder(parseYaml(raw));
+        }
         }
       } catch (error) {
         ladder = null;

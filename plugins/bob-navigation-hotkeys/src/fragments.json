@@ -1,8 +1,10 @@
 [
   "005-done-archive-path.js",
   "010-requires-and-config.js",
+  "011-shared-config-snapshot-twin.js",
   "015-prompt-block-id-naming.js",
   "020-config-load-and-tasks.js",
+  "020a-config-bullet-property.js",
   "021-relations-cancel-labels.js",
   "022-relations-close-labels.js",
   "030-bullet-blocks-and-logs.js",
@@ -356,5 +358,6 @@
   "745-snooze-card-commands.js",
   "746-snooze-card-exports.js",
   "747-section-map-exports.js",
-  "748-highlights-open-cue-exports.js"
+  "748-highlights-open-cue-exports.js",
+  "749-shared-config-snapshot-exports.js"
 ]

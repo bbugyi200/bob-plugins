@@ -515,6 +515,37 @@ function loadFreshnessConfig(options = {}) {
   if (!fsModule || typeof fsModule.readFileSync !== "function") {
     return { config: freshDefaults(), invalid: false, configPath };
   }
+  const yamlParser =
+    options.parseYaml === undefined ? parseYaml : options.parseYaml;
+  if (typeof yamlParser !== "function") {
+    return { config: freshDefaults(), invalid: false, configPath };
+  }
+  if (typeof sharedConfigSnapshot === "function") {
+    let snapshot = null;
+    try {
+      snapshot = sharedConfigSnapshot({ configPath, env: options.env, osModule: options.osModule, fsModule, parseYaml: yamlParser });
+    } catch (_error) {
+      snapshot = null;
+    }
+    if (snapshot) {
+      if (snapshot.status === "missing") {
+        return { config: freshDefaults(), invalid: false, configPath };
+      }
+      if (snapshot.status === "unavailable") {
+        return { config: freshDefaults(), invalid: false, configPath };
+      }
+      if (snapshot.status === "unreadable" || snapshot.status === "unstable") {
+        return { config: freshDefaults(), invalid: true, configPath };
+      }
+      if (snapshot.status === "invalid") {
+        return { config: freshDefaults(), invalid: true, configPath };
+      }
+      if (snapshot.status === "ok") {
+        const coerced = coerceFreshnessConfig(freshnessBlock(snapshot.parsed));
+        return { config: coerced.config, invalid: coerced.invalid, configPath };
+      }
+    }
+  }
   let rawConfig;
   try {
     rawConfig = fsModule.readFileSync(configPath, "utf8");
@@ -524,11 +555,6 @@ function loadFreshnessConfig(options = {}) {
       invalid: Boolean(error && error.code && error.code !== "ENOENT"),
       configPath,
     };
-  }
-  const yamlParser =
-    options.parseYaml === undefined ? parseYaml : options.parseYaml;
-  if (typeof yamlParser !== "function") {
-    return { config: freshDefaults(), invalid: false, configPath };
   }
   let parsed;
   try {

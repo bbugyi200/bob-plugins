@@ -1583,9 +1583,13 @@ test("config: cache hits until mtime or size changes", () => {
   });
   assert.equal(first.templates.length, 1);
   assert.equal(parseCount, 1);
+  // Same injected filesystem identity hits the shared snapshot (one read/parse
+  // per unchanged fingerprint). Distinct fake filesystems stay isolated by
+  // design (shared-config uses weak identity keys), so reuse the same object
+  // here; isolation is covered by test-shared-config-snapshot.cjs.
   const second = loadCopyCardTemplates({
     configPath: "/cache.yml",
-    fsModule: makeFs("copy:\n", { mtimeMs: 10, size: 8 }),
+    fsModule: firstFs,
     parseYaml,
   });
   assert.equal(parseCount, 1);

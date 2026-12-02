@@ -583,6 +583,12 @@ function getBulletPropertyHomeDir(osModule, env) {
 }
 
 function getBulletPropertyConfigPath(options = {}) {
+  if (typeof sharedConfigPath === "function") {
+    try {
+      if (typeof options.configPath === "string" && options.configPath) return options.configPath;
+      return sharedConfigPath(options);
+    } catch (_error) {}
+  }
   const env =
     options.env ||
     (typeof process !== "undefined" && process.env ? process.env : {});
@@ -990,6 +996,474 @@ function validateBulletPropertyConfig(config, options = {}) {
   });
 }
 
+// ---- src/011-shared-config-snapshot-twin.js ----
+// Shared config snapshot loader. Keep this fragment byte-identical in
+// bob-ledger-tools, bob-navigation-hotkeys, and task-status-cycler.
+// No cross-plugin imports: the three copies share one cache through a
+// versioned renderer-local registry on globalThis. Injected test
+// filesystem/parser identities stay isolated through weak keys; only the
+// current snapshot per path is retained with bounded path retention.
+const SHARED_CONFIG_TWIN_VERSION = 1;
+const SHARED_CONFIG_REGISTRY_SYMBOL = Symbol.for("bob.sharedConfig.snapshot.v1");
+const SHARED_CONFIG_MAX_PATHS = 32;
+const SHARED_CONFIG_RELATIVE_PATH = "bob/config.yml";
+
+function sharedConfigRequireOptionalNodeModule(name) {
+  try {
+    if (typeof require !== "function") return null;
+    return require(name);
+  } catch (_error) {
+    return null;
+  }
+}
+
+function sharedConfigTrimSlashes(value, side) {
+  const text = String(value || "");
+  if (side === "left") return text.replace(/^\/+/, "");
+  if (side === "right") return text.replace(/\/+$/, "");
+  return text.replace(/^\/+|\/+$/g, "");
+}
+
+function sharedConfigJoinPathSegments(firstSegment, ...restSegments) {
+  const first = sharedConfigTrimSlashes(firstSegment, "right");
+  const rest = restSegments
+    .map((segment) => sharedConfigTrimSlashes(segment, "both"))
+    .filter((segment) => segment.length > 0);
+  return [first, ...rest].filter((segment) => segment.length > 0).join("/");
+}
+
+function sharedConfigHomeDir(osModule, env) {
+  if (osModule && typeof osModule.homedir === "function") {
+    try {
+      const home = osModule.homedir();
+      if (typeof home === "string" && home.trim()) return home;
+    } catch (_error) {
+      // Fall through to $HOME below.
+    }
+  }
+  if (env && typeof env.HOME === "string" && env.HOME.trim()) return env.HOME;
+  return "~";
+}
+
+// Unified path precedence: explicit configPath, nonblank XDG_CONFIG_HOME,
+// os.homedir(), HOME, then the "~" fallback. Whitespace-only XDG/HOME values
+// are ignored; joining matches the four legacy resolvers.
+function sharedConfigPath(options = {}) {
+  try {
+    if (typeof options.configPath === "string" && options.configPath) return options.configPath;
+  } catch (_error) {}
+  const env = options.env || (typeof process !== "undefined" && process.env ? process.env : {});
+  const osModule = options.osModule === undefined
+    ? sharedConfigRequireOptionalNodeModule("os")
+    : options.osModule;
+  let xdg = null;
+  try {
+    if (env && typeof env.XDG_CONFIG_HOME === "string" && env.XDG_CONFIG_HOME.trim()) {
+      xdg = env.XDG_CONFIG_HOME;
+    }
+  } catch (_error) {
+    xdg = null;
+  }
+  let configHome = xdg;
+  if (!configHome) {
+    let homeDir = null;
+    try {
+      homeDir = sharedConfigHomeDir(osModule, env);
+    } catch (_error) {
+      homeDir = "~";
+    }
+    configHome = sharedConfigJoinPathSegments(homeDir, ".config");
+  }
+  return sharedConfigJoinPathSegments(configHome, SHARED_CONFIG_RELATIVE_PATH);
+}
+
+function sharedConfigRegistry() {
+  const existing = globalThis[SHARED_CONFIG_REGISTRY_SYMBOL];
+  if (existing && existing.version === SHARED_CONFIG_TWIN_VERSION) return existing;
+  const created = {
+    version: SHARED_CONFIG_TWIN_VERSION,
+    byFs: new WeakMap(),
+    fallback: new Map(),
+    nullParser: { label: "null-parser" },
+    counters: { stats: 0, reads: 0, parses: 0 },
+  };
+  try {
+    globalThis[SHARED_CONFIG_REGISTRY_SYMBOL] = created;
+  } catch (_error) {}
+  return created;
+}
+
+function sharedConfigParserKey(registry, parseFn) {
+  if (typeof parseFn === "function") return parseFn;
+  return registry.nullParser;
+}
+
+function sharedConfigPathMap(registry, fsModule, parseFn, create) {
+  const parserKey = sharedConfigParserKey(registry, parseFn);
+  if (fsModule !== null && (typeof fsModule === "object" || typeof fsModule === "function")) {
+    let byParser = null;
+    try {
+      byParser = registry.byFs.get(fsModule);
+    } catch (_error) {
+      byParser = null;
+    }
+    if (!byParser && create) {
+      byParser = new WeakMap();
+      try {
+        registry.byFs.set(fsModule, byParser);
+      } catch (_error) {}
+    }
+    if (!byParser) return null;
+    let pathMap = null;
+    try {
+      pathMap = byParser.get(parserKey);
+    } catch (_error) {
+      pathMap = null;
+    }
+    if (!pathMap && create) {
+      pathMap = new Map();
+      try {
+        byParser.set(parserKey, pathMap);
+      } catch (_error) {}
+    }
+    return pathMap;
+  }
+  if (!create) return registry.fallback.get(parserKey) || null;
+  let pathMap = registry.fallback.get(parserKey);
+  if (!pathMap) {
+    pathMap = new Map();
+    registry.fallback.set(parserKey, pathMap);
+  }
+  return pathMap;
+}
+
+// Fingerprint a config path: "mtime:size" plus ctime/inode when available so
+// atomic replacement and same-size rewrites invalidate. "missing" is a stable
+// cacheable key (callers re-stat every access so creation recovers). Null
+// means unknown (no statSync or a non-ENOENT stat failure): never cached.
+function sharedConfigFingerprint(fsModule, configPath) {
+  try {
+    if (!fsModule || typeof fsModule.statSync !== "function") return null;
+  } catch (_error) {
+    return null;
+  }
+  try {
+    const registry = sharedConfigRegistry();
+    try {
+      registry.counters.stats += 1;
+    } catch (_error) {}
+    const stat = fsModule.statSync(configPath);
+    const mtime = stat && stat.mtimeMs !== undefined && stat.mtimeMs !== null
+      ? stat.mtimeMs
+      : stat && stat.mtime !== undefined && stat.mtime !== null
+        ? Number(stat.mtime)
+        : "?";
+    const size = stat && stat.size !== undefined && stat.size !== null ? stat.size : "?";
+    const ctime = stat && stat.ctimeMs !== undefined && stat.ctimeMs !== null
+      ? stat.ctimeMs
+      : stat && stat.ctime !== undefined && stat.ctime !== null
+        ? Number(stat.ctime)
+        : null;
+    const ino = stat && stat.ino !== undefined && stat.ino !== null ? stat.ino : null;
+    if (ctime !== null && ctime !== "?" && ino !== null) return `${mtime}:${size}:${ctime}:${ino}`;
+    if (ctime !== null && ctime !== "?") return `${mtime}:${size}:${ctime}`;
+    if (ino !== null) return `${mtime}:${size}:${ino}`;
+    return `${mtime}:${size}`;
+  } catch (error) {
+    if (error && error.code === "ENOENT") return "missing";
+    return null;
+  }
+}
+
+function sharedConfigDeepFreeze(value, seen) {
+  if (!value || typeof value !== "object") return value;
+  try {
+    seen = seen || new Set();
+    if (seen.has(value)) return value;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const entry of value) sharedConfigDeepFreeze(entry, seen);
+    } else {
+      for (const key of Object.keys(value)) sharedConfigDeepFreeze(value[key], seen);
+    }
+    Object.freeze(value);
+  } catch (_error) {}
+  return value;
+}
+
+function sharedConfigRemember(pathMap, configPath, entry) {
+  try {
+    if (pathMap.has(configPath)) pathMap.delete(configPath);
+    while (pathMap.size >= SHARED_CONFIG_MAX_PATHS) {
+      const oldest = pathMap.keys().next();
+      if (oldest.done) break;
+      pathMap.delete(oldest.value);
+    }
+    pathMap.set(configPath, entry);
+  } catch (_error) {}
+}
+
+// Snapshot shape: { status, raw, parsed, parseError, fingerprint, statKey,
+// configPath, errorCode }. Status is one of ok/missing/unreadable/invalid/
+// unstable/unavailable. Parsed objects are deep-frozen so one caller cannot
+// mutate another caller's view. Callers map every non-ok status to their own
+// documented defaults; last-good is never served because the cache key is
+// the fingerprint itself.
+function sharedConfigSnapshot(options = {}) {
+  const env = options.env || (typeof process !== "undefined" && process.env ? process.env : {});
+  const osModule = options.osModule !== undefined
+    ? options.osModule
+    : sharedConfigRequireOptionalNodeModule("os");
+  let configPath = null;
+  try {
+    configPath = typeof options.configPath === "string" && options.configPath
+      ? options.configPath
+      : sharedConfigPath({ env, osModule });
+  } catch (_error) {
+    configPath = typeof options.configPath === "string" && options.configPath
+      ? options.configPath
+      : "bob/config.yml";
+  }
+  const fsModule = options.fsModule !== undefined
+    ? options.fsModule
+    : sharedConfigRequireOptionalNodeModule("fs");
+  if (!fsModule || typeof fsModule.readFileSync !== "function") {
+    return {
+      status: "unavailable", raw: undefined, parsed: undefined, parseError: undefined,
+      fingerprint: null, statKey: null, configPath, errorCode: "unavailable",
+    };
+  }
+  const hasParserOpt = Object.prototype.hasOwnProperty.call(options, "parseYaml");
+  let parseFn = null;
+  try {
+    if (hasParserOpt) {
+      parseFn = options.parseYaml;
+    } else if (typeof parseYaml !== "undefined") {
+      parseFn = parseYaml;
+    } else {
+      parseFn = null;
+    }
+  } catch (_error) {
+    parseFn = hasParserOpt ? options.parseYaml : null;
+  }
+  if (parseFn !== null && typeof parseFn !== "function") parseFn = null;
+  const registry = sharedConfigRegistry();
+  const pathMap = sharedConfigPathMap(registry, fsModule, parseFn, true);
+
+  const lookup = (fingerprint) => {
+    if (fingerprint === null || !pathMap) return null;
+    try {
+      const cached = pathMap.get(configPath);
+      if (cached && cached.fingerprint === fingerprint) return cached;
+    } catch (_error) {}
+    return null;
+  };
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const before = sharedConfigFingerprint(fsModule, configPath);
+    if (before !== null) {
+      const cached = lookup(before);
+      if (cached) return cached;
+    }
+    let raw = null;
+    try {
+      try {
+        registry.counters.reads += 1;
+      } catch (_error) {}
+      raw = fsModule.readFileSync(configPath, "utf8");
+    } catch (readError) {
+      const code = readError && readError.code ? String(readError.code) : "read-error";
+      if (code === "ENOENT" || (readError && readError.code === "ENOENT")) {
+        const missing = {
+          status: "missing", raw: undefined, parsed: undefined, parseError: readError,
+          fingerprint: "missing", statKey: "missing", configPath, errorCode: "missing",
+        };
+        if (before === "missing" && pathMap) sharedConfigRemember(pathMap, configPath, missing);
+        else if (before === null) { /* unknown stat: do not cache */ }
+        else {
+          const afterMissing = sharedConfigFingerprint(fsModule, configPath);
+          if (afterMissing === "missing" && pathMap) sharedConfigRemember(pathMap, configPath, missing);
+        }
+        return missing;
+      }
+      return {
+        status: "unreadable", raw: undefined, parsed: undefined, parseError: readError,
+        fingerprint: before, statKey: before, configPath, errorCode: code,
+      };
+    }
+    const after = sharedConfigFingerprint(fsModule, configPath);
+    if (before !== null && after !== null && before !== after) {
+      if (attempt === 0) continue;
+      return {
+        status: "unstable", raw: undefined, parsed: undefined, parseError: undefined,
+        fingerprint: after, statKey: after, configPath, errorCode: "unstable",
+      };
+    }
+    const fingerprint = after !== null ? after : before;
+    if (fingerprint === null) {
+      if (parseFn) {
+        try {
+          try {
+            registry.counters.parses += 1;
+          } catch (_error) {}
+          const parsed = parseFn(raw);
+          sharedConfigDeepFreeze(parsed);
+          return {
+            status: "ok", raw, parsed, parseError: undefined,
+            fingerprint: null, statKey: null, configPath, errorCode: null,
+          };
+        } catch (parseError) {
+          return {
+            status: "invalid", raw, parsed: undefined, parseError,
+            fingerprint: null, statKey: null, configPath, errorCode: "invalid",
+          };
+        }
+      }
+      return {
+        status: "ok", raw, parsed: undefined, parseError: undefined,
+        fingerprint: null, statKey: null, configPath, errorCode: null,
+      };
+    }
+    if (!parseFn) {
+      const entry = {
+        status: "ok", raw, parsed: undefined, parseError: undefined,
+        fingerprint, statKey: fingerprint, configPath, errorCode: null,
+      };
+      if (pathMap) sharedConfigRemember(pathMap, configPath, entry);
+      return entry;
+    }
+    let parsed = null;
+    try {
+      try {
+        registry.counters.parses += 1;
+      } catch (_error) {}
+      parsed = parseFn(raw);
+    } catch (parseError) {
+      const entry = {
+        status: "invalid", raw, parsed: undefined, parseError,
+        fingerprint, statKey: fingerprint, configPath, errorCode: "invalid",
+      };
+      if (pathMap) sharedConfigRemember(pathMap, configPath, entry);
+      return entry;
+    }
+    sharedConfigDeepFreeze(parsed);
+    const entry = {
+      status: "ok", raw, parsed, parseError: undefined,
+      fingerprint, statKey: fingerprint, configPath, errorCode: null,
+    };
+    if (pathMap) sharedConfigRemember(pathMap, configPath, entry);
+    return entry;
+  }
+  return {
+    status: "unstable", raw: undefined, parsed: undefined, parseError: undefined,
+    fingerprint: null, statKey: null, configPath, errorCode: "unstable",
+  };
+}
+
+function resetSharedConfigSnapshotCache() {
+  try {
+    const registry = sharedConfigRegistry();
+    try {
+      registry.byFs = new WeakMap();
+    } catch (_error) {}
+    try {
+      registry.fallback = new Map();
+    } catch (_error) {}
+    try {
+      registry.counters.stats = 0;
+      registry.counters.reads = 0;
+      registry.counters.parses = 0;
+    } catch (_error) {}
+  } catch (_error) {}
+}
+
+function sharedConfigTestCounters() {
+  try {
+    const registry = sharedConfigRegistry();
+    return { ...registry.counters };
+  } catch (_error) {
+    return { stats: 0, reads: 0, parses: 0 };
+  }
+}
+
+function sharedConfigSnapshotSafe(options) {
+  try {
+    if (typeof sharedConfigSnapshot !== "function") return null;
+    return sharedConfigSnapshot(options || {});
+  } catch (_error) {
+    return null;
+  }
+}
+
+function sharedConfigCacheKey(configPath, fingerprint) {
+  try {
+    if (fingerprint === null || fingerprint === undefined) return null;
+    return `${configPath}|${fingerprint}`;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// Shared boolean kill-switch fast path. Extract reads the boolean from parsed
+// YAML (or returns undefined for missing/invalid). Returns { handled, value,
+// key } when the snapshot decides; handled false means fall through to legacy.
+function sharedConfigBooleanViaSnapshot(args, extract, defaultValue) {
+  try {
+    const snapshot = sharedConfigSnapshotSafe(args);
+    if (!snapshot) return { handled: false };
+    if (snapshot.status === "ok" && snapshot.parsed) {
+      let value = defaultValue;
+      try {
+        const extracted = extract(snapshot.parsed);
+        if (typeof extracted === "boolean") value = extracted;
+        else if (extracted !== undefined && extracted !== null) value = defaultValue;
+      } catch (_error) {}
+      return { handled: true, value, key: sharedConfigCacheKey(args.configPath, snapshot.fingerprint) };
+    }
+    if (snapshot.status === "missing" || snapshot.status === "invalid") {
+      return { handled: true, value: defaultValue, key: sharedConfigCacheKey(args.configPath, snapshot.fingerprint) };
+    }
+    return { handled: false };
+  } catch (_error) {
+    return { handled: false };
+  }
+}
+
+// Shared raw-text fast path for scalar readers (cycler). Returns { handled,
+// raw, key } on stable ok, { handled, missing } on missing, else unhandled.
+function sharedConfigRawViaSnapshot(args) {
+  try {
+    const snapshot = sharedConfigSnapshotSafe(args);
+    if (!snapshot) return { handled: false };
+    if (snapshot.status === "ok" && typeof snapshot.raw === "string") {
+      return { handled: true, raw: snapshot.raw, key: sharedConfigCacheKey(args.configPath, snapshot.fingerprint) };
+    }
+    if (snapshot.status === "missing" || snapshot.status === "invalid" || snapshot.status === "unreadable") {
+      return { handled: true, missing: true, key: sharedConfigCacheKey(args.configPath, snapshot.fingerprint) };
+    }
+    return { handled: false };
+  } catch (_error) {
+    return { handled: false };
+  }
+}
+
+try {
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      SHARED_CONFIG_TWIN_VERSION,
+      SHARED_CONFIG_MAX_PATHS,
+      sharedConfigPath,
+      sharedConfigFingerprint,
+      sharedConfigSnapshot,
+      sharedConfigSnapshotSafe,
+      sharedConfigCacheKey,
+      sharedConfigBooleanViaSnapshot,
+      sharedConfigRawViaSnapshot,
+      resetSharedConfigSnapshotCache,
+      sharedConfigTestCounters,
+    });
+  }
+} catch (_error) {}
 // ---- src/015-prompt-block-id-naming.js ----
 // Prompt block-ID naming contract (plan 202610/task_block_id_prefill.md).
 // Pure functions only: no vault reads, no editor writes. Copy-small-helpers:
@@ -1472,9 +1946,15 @@ let blocksLinesConfigCache = { key: null, value: true };
 
 function resetBlocksLinesConfigCache() {
   blocksLinesConfigCache = { key: null, value: true };
+  if (typeof resetSharedConfigSnapshotCache === "function") { try { resetSharedConfigSnapshotCache(); } catch (_error) {} }
 }
 
 function blocksLinesConfigStatKey(fsModule, configPath) {
+  if (typeof sharedConfigFingerprint === "function") {
+    try {
+      return sharedConfigFingerprint(fsModule, configPath);
+    } catch (_error) {}
+  }
   try {
     if (!fsModule || typeof fsModule.statSync !== "function") return null;
     const stat = fsModule.statSync(configPath);
@@ -1495,6 +1975,25 @@ function loadBlocksLinesEnabled(options = {}) {
   const fsModule = options.fsModule === undefined ? requireOptionalNodeModule("fs") : options.fsModule;
   if (!fsModule || typeof fsModule.readFileSync !== "function") return true;
   const configPath = options.configPath || getBulletPropertyConfigPath({ env, osModule });
+  if (typeof sharedConfigSnapshot === "function") {
+    try {
+      const parseOpt = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+      const snapshot = sharedConfigSnapshot({ configPath, env, osModule, fsModule, parseYaml: typeof parseOpt === "function" ? parseOpt : null });
+      if (snapshot && (snapshot.status === "ok" || snapshot.status === "missing" || snapshot.status === "invalid")) {
+        let enabled = true;
+        try {
+          if (snapshot.status === "ok" && snapshot.parsed) {
+            const value = snapshot.parsed && snapshot.parsed.dependencies && snapshot.parsed.dependencies.blocks_lines;
+            if (typeof value === "boolean") enabled = value;
+          }
+        } catch (_error) {}
+        const fingerprint = snapshot.fingerprint;
+        const key = fingerprint == null ? null : `${configPath}|${fingerprint}`;
+        if (key != null) blocksLinesConfigCache = { key, value: enabled };
+        return enabled;
+      }
+    } catch (_error) {}
+  }
   const statKey = blocksLinesConfigStatKey(fsModule, configPath);
   const key = statKey == null ? null : `${configPath}|${statKey}`;
   if (key != null && blocksLinesConfigCache.key === key) return blocksLinesConfigCache.value;
@@ -1517,6 +2016,7 @@ let relationsLinkedFromLinesConfigCache = { key: null, value: true };
 
 function resetRelationsLinkedFromLinesConfigCache() {
   relationsLinkedFromLinesConfigCache = { key: null, value: true };
+  if (typeof resetSharedConfigSnapshotCache === "function") { try { resetSharedConfigSnapshotCache(); } catch (_error) {} }
 }
 
 // LINKED FROM kill switch (`docs/task-relations.md` §12). Missing, invalid,
@@ -1528,6 +2028,31 @@ function loadRelationsLinkedFromLinesEnabled(options = {}) {
   const fsModule = options.fsModule === undefined ? requireOptionalNodeModule("fs") : options.fsModule;
   if (!fsModule || typeof fsModule.readFileSync !== "function") return true;
   const configPath = options.configPath || getBulletPropertyConfigPath({ env, osModule });
+  if (typeof sharedConfigSnapshot === "function") {
+    try {
+      const parseOpt = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+      const snapshot = sharedConfigSnapshot({ configPath, env, osModule, fsModule, parseYaml: typeof parseOpt === "function" ? parseOpt : null });
+      if (snapshot && (snapshot.status === "ok" || snapshot.status === "missing" || snapshot.status === "invalid")) {
+        let enabled = true;
+        try {
+          if (snapshot.status === "ok" && snapshot.parsed) {
+            const value = snapshot.parsed && snapshot.parsed.relations && snapshot.parsed.relations.linked_from_lines;
+            if (typeof value === "boolean") enabled = value;
+            else if (value !== undefined && value !== null) {
+              enabled = true;
+              if (typeof console !== "undefined" && typeof console.warn === "function") {
+                console.warn("relations.linked_from_lines is invalid; treating as true");
+              }
+            }
+          }
+        } catch (_error) {}
+        const fingerprint = snapshot.fingerprint;
+        const key = fingerprint == null ? null : `${configPath}|${fingerprint}`;
+        if (key != null) relationsLinkedFromLinesConfigCache = { key, value: enabled };
+        return enabled;
+      }
+    } catch (_error) {}
+  }
   const statKey = blocksLinesConfigStatKey(fsModule, configPath);
   const key = statKey == null ? null : `${configPath}|${statKey}`;
   if (key != null && relationsLinkedFromLinesConfigCache.key === key) {
@@ -1559,6 +2084,7 @@ let relationsLinkedFromMentionsConfigCache = { key: null, value: false };
 
 function resetRelationsLinkedFromMentionsConfigCache() {
   relationsLinkedFromMentionsConfigCache = { key: null, value: false };
+  if (typeof resetSharedConfigSnapshotCache === "function") { try { resetSharedConfigSnapshotCache(); } catch (_error) {} }
 }
 
 // §19 mention kill switch (`docs/task-relations.md` §12). Missing, invalid,
@@ -1571,6 +2097,31 @@ function loadRelationsLinkedFromMentionsEnabled(options = {}) {
   const fsModule = options.fsModule === undefined ? requireOptionalNodeModule("fs") : options.fsModule;
   if (!fsModule || typeof fsModule.readFileSync !== "function") return false;
   const configPath = options.configPath || getBulletPropertyConfigPath({ env, osModule });
+  if (typeof sharedConfigSnapshot === "function") {
+    try {
+      const parseOpt = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+      const snapshot = sharedConfigSnapshot({ configPath, env, osModule, fsModule, parseYaml: typeof parseOpt === "function" ? parseOpt : null });
+      if (snapshot && (snapshot.status === "ok" || snapshot.status === "missing" || snapshot.status === "invalid")) {
+        let enabled = true;
+        try {
+          if (snapshot.status === "ok" && snapshot.parsed) {
+            const value = snapshot.parsed && snapshot.parsed.relations && snapshot.parsed.relations.linked_from_mentions;
+            if (typeof value === "boolean") enabled = value;
+            else if (value !== undefined && value !== null) {
+              enabled = true;
+              if (typeof console !== "undefined" && typeof console.warn === "function") {
+                console.warn("relations.linked_from_mentions is invalid; treating as true");
+              }
+            }
+          }
+        } catch (_error) {}
+        const fingerprint = snapshot.fingerprint;
+        const key = fingerprint == null ? null : `${configPath}|${fingerprint}`;
+        if (key != null) relationsLinkedFromMentionsConfigCache = { key, value: enabled };
+        return enabled;
+      }
+    } catch (_error) {}
+  }
   const statKey = blocksLinesConfigStatKey(fsModule, configPath);
   const key = statKey == null ? null : `${configPath}|${statKey}`;
   if (key != null && relationsLinkedFromMentionsConfigCache.key === key) {
@@ -1596,75 +2147,6 @@ function loadRelationsLinkedFromMentionsEnabled(options = {}) {
   }
   if (key != null) relationsLinkedFromMentionsConfigCache = { key, value: enabled };
   return enabled;
-}
-
-function loadBulletPropertyConfig(options = {}) {
-  const detailed = options.detailed === true;
-  const fail = (error, notice) => {
-    showBulletPropertyNotice(notice, options);
-    return detailed ? Object.freeze({ config: null, error }) : null;
-  };
-  const fsModule =
-    options.fsModule === undefined
-      ? requireOptionalNodeModule("fs")
-      : options.fsModule;
-  if (!fsModule || typeof fsModule.readFileSync !== "function") {
-    return fail("unreadable", BULLET_PROPERTY_CONFIG_MOBILE_NOTICE);
-  }
-
-  const configPath =
-    options.configPath ||
-    getBulletPropertyConfigPath({
-      env: options.env,
-      osModule: options.osModule,
-    });
-  let rawConfig;
-  try {
-    rawConfig = fsModule.readFileSync(configPath, "utf8");
-  } catch (error) {
-    if (error && error.code === "ENOENT") {
-      return fail(
-        "missing",
-        `Bullet property config not found: ${configPath}. Run chezmoi apply ~/.config/bob/config.yml.`,
-      );
-    }
-    return fail(
-      "unreadable",
-      `Could not read bullet property config: ${
-        error && error.message ? error.message : String(error)
-      }`,
-    );
-  }
-
-  const yamlParser =
-    options.parseYaml === undefined ? parseYaml : options.parseYaml;
-  if (typeof yamlParser !== "function") {
-    return fail("unreadable", "Bullet property config parser is unavailable");
-  }
-
-  let parsedConfig;
-  try {
-    parsedConfig = yamlParser(rawConfig);
-  } catch (error) {
-    return fail(
-      "invalid",
-      `Could not parse bullet property config: ${
-        error && error.message ? error.message : String(error)
-      }`,
-    );
-  }
-
-  const config = validateBulletPropertyConfig(parsedConfig, {
-    ...options,
-    configPath,
-  });
-  if (detailed) {
-    return Object.freeze({
-      config: config || null,
-      error: config ? null : "invalid",
-    });
-  }
-  return config;
 }
 
 function isBulletLine(line) {
@@ -2439,6 +2921,113 @@ function isDependencyLineWriterSeparators(linkSpan) {
 // blank lines past the last deeper-indented child are excluded. Mirrors
 // getProjectSourceTaskBlock but operates on a plain line array and returns only
 // the bounds. `parentLine` is a 0-based index into `lines`.
+// ---- src/020a-config-bullet-property.js ----
+// Bullet property config loader (split from 020 to stay under the fragment cap). Uses the shared snapshot.
+function loadBulletPropertyConfig(options = {}) {
+  const detailed = options.detailed === true;
+  const fail = (error, notice) => {
+    showBulletPropertyNotice(notice, options);
+    return detailed ? Object.freeze({ config: null, error }) : null;
+  };
+  const fsModule =
+    options.fsModule === undefined
+      ? requireOptionalNodeModule("fs")
+      : options.fsModule;
+  if (!fsModule || typeof fsModule.readFileSync !== "function") {
+    return fail("unreadable", BULLET_PROPERTY_CONFIG_MOBILE_NOTICE);
+  }
+
+  const configPath =
+    options.configPath ||
+    getBulletPropertyConfigPath({
+      env: options.env,
+      osModule: options.osModule,
+    });
+  const yamlParser =
+    options.parseYaml === undefined ? parseYaml : options.parseYaml;
+  if (typeof yamlParser !== "function") {
+    return fail("unreadable", "Bullet property config parser is unavailable");
+  }
+
+  if (typeof sharedConfigSnapshot === "function") {
+    let snapshot = null;
+    try {
+      snapshot = sharedConfigSnapshot({ configPath, env: options.env, osModule: options.osModule, fsModule, parseYaml: yamlParser });
+    } catch (_error) {
+      snapshot = null;
+    }
+    if (snapshot) {
+      if (snapshot.status === "missing") {
+        return fail(
+          "missing",
+          `Bullet property config not found: ${configPath}. Run chezmoi apply ~/.config/bob/config.yml.`,
+        );
+      }
+      if (snapshot.status === "unreadable" || snapshot.status === "unstable" || snapshot.status === "unavailable") {
+        return fail(
+          "unreadable",
+          `Could not read bullet property config: ${snapshot.errorCode || snapshot.status}`,
+        );
+      }
+      if (snapshot.status === "invalid") {
+        return fail(
+          "invalid",
+          `Could not parse bullet property config: ${snapshot.parseError && snapshot.parseError.message ? snapshot.parseError.message : String(snapshot.parseError || "invalid")}`,
+        );
+      }
+      if (snapshot.status === "ok") {
+        const config = validateBulletPropertyConfig(snapshot.parsed, { ...options, configPath });
+        if (detailed) {
+          return Object.freeze({ config: config || null, error: config ? null : "invalid" });
+        }
+        return config;
+      }
+    }
+  }
+
+  let rawConfig;
+  try {
+    rawConfig = fsModule.readFileSync(configPath, "utf8");
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      return fail(
+        "missing",
+        `Bullet property config not found: ${configPath}. Run chezmoi apply ~/.config/bob/config.yml.`,
+      );
+    }
+    return fail(
+      "unreadable",
+      `Could not read bullet property config: ${
+        error && error.message ? error.message : String(error)
+      }`,
+    );
+  }
+
+  let parsedConfig;
+  try {
+    parsedConfig = yamlParser(rawConfig);
+  } catch (error) {
+    return fail(
+      "invalid",
+      `Could not parse bullet property config: ${
+        error && error.message ? error.message : String(error)
+      }`,
+    );
+  }
+
+  const config = validateBulletPropertyConfig(parsedConfig, {
+    ...options,
+    configPath,
+  });
+  if (detailed) {
+    return Object.freeze({
+      config: config || null,
+      error: config ? null : "invalid",
+    });
+  }
+  return config;
+}
+
 // ---- src/021-relations-cancel-labels.js ----
 // `relations.cancel_labels` loader (`docs/task-relations.md` §17 CL2).
 // Missing/null/empty is a valid empty policy. Invalid containers warn once
@@ -2466,6 +3055,7 @@ function emptyRelationsCancelLabels() {
 }
 
 function resetRelationsCancelLabelsConfigCache() {
+  if (typeof resetSharedConfigSnapshotCache === "function") { try { resetSharedConfigSnapshotCache(); } catch (_error) {} }
   if (typeof resetRelationsCloseLabelsConfigCache === "function") {
     resetRelationsCloseLabelsConfigCache();
     return;
@@ -2533,8 +3123,28 @@ function loadRelationsCancelLabels(options = {}) {
   }
   const configPath =
     options.configPath || getBulletPropertyConfigPath({ env, osModule });
-  const statKey = blocksLinesConfigStatKey(fsModule, configPath);
-  const key = statKey == null ? null : `${configPath}|${statKey}`;
+  if (typeof sharedConfigSnapshot === "function") {
+    try {
+      const parseOpt = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+      const snapshot = sharedConfigSnapshot({ configPath, env, osModule, fsModule, parseYaml: typeof parseOpt === "function" ? parseOpt : null });
+      if (snapshot && (snapshot.status === "missing" || snapshot.status === "invalid" || snapshot.status === "unreadable" || snapshot.status === "unstable" || snapshot.status === "unavailable")) {
+        const fingerprint = snapshot.fingerprint;
+        const key = fingerprint == null ? null : `${configPath}|${fingerprint}`;
+        const empty = emptyRelationsCancelLabels();
+        if (key != null) relationsCancelLabelsConfigCache = { key, value: empty };
+        else relationsCancelLabelsConfigCache = { key: null, value: empty };
+        return empty;
+      }
+      if (snapshot && snapshot.status === "ok" && typeof snapshot.raw === "string") {
+        // Fall through to shared parsed path below by reusing snapshot raw/parsed.
+        // Mark shared use so the legacy read is skipped.
+        options = { ...options, __sharedRaw: snapshot.raw, __sharedParsed: snapshot.parsed, __sharedKey: snapshot.fingerprint == null ? null : `${configPath}|${snapshot.fingerprint}` };
+      }
+    } catch (_error) {}
+  }
+  const sharedKey = options.__sharedKey !== undefined ? options.__sharedKey : null;
+  const statKey = sharedKey !== null ? sharedKey.split("|").slice(1).join("|") || null : blocksLinesConfigStatKey(fsModule, configPath);
+  const key = options.__sharedKey !== undefined ? options.__sharedKey : (statKey == null ? null : `${configPath}|${statKey}`);
   if (key != null && relationsCancelLabelsConfigCache.key === key) {
     return relationsCancelLabelsConfigCache.value;
   }
@@ -2548,23 +3158,25 @@ function loadRelationsCancelLabels(options = {}) {
     return empty;
   };
 
-  let rawConfig;
-  try {
-    rawConfig = fsModule.readFileSync(configPath, "utf8");
-  } catch (_error) {
-    return storeEmpty();
-  }
+  let rawConfig = options.__sharedRaw !== undefined ? options.__sharedRaw : null;
+  let config = options.__sharedParsed !== undefined ? options.__sharedParsed : null;
+  if (rawConfig === null || config === null) {
+    try {
+      rawConfig = fsModule.readFileSync(configPath, "utf8");
+    } catch (_error) {
+      return storeEmpty();
+    }
 
-  const parse = options.parseYaml === undefined ? parseYaml : options.parseYaml;
-  if (typeof parse !== "function") {
-    return storeEmpty();
-  }
+    const parse = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+    if (typeof parse !== "function") {
+      return storeEmpty();
+    }
 
-  let config;
-  try {
-    config = parse(rawConfig);
-  } catch (_error) {
-    return storeEmpty();
+    try {
+      config = parse(rawConfig);
+    } catch (_error) {
+      return storeEmpty();
+    }
   }
 
   const warn = options.warn;
@@ -2718,6 +3330,7 @@ function relationSuccessorLabelForInverseKey(key, closeConfig) {
 }
 
 function resetRelationsCloseLabelsConfigCache() {
+  if (typeof resetSharedConfigSnapshotCache === "function") { try { resetSharedConfigSnapshotCache(); } catch (_error) {} }
   relationsCloseLabelsConfigCache = {
     key: null,
     value: emptyRelationsCloseLabels(),
@@ -2775,19 +3388,35 @@ function loadRelationsCloseLabels(options = {}) {
     return value;
   };
 
-  let rawConfig;
-  try {
-    rawConfig = fsModule.readFileSync(configPath, "utf8");
-  } catch (_error) {
-    return store(empty);
+  let rawConfig = null;
+  let config = null;
+  let sharedUsed = false;
+  if (typeof sharedConfigSnapshot === "function") {
+    try {
+      const parseOpt = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+      const snapshot = sharedConfigSnapshot({ configPath, env, osModule, fsModule, parseYaml: typeof parseOpt === "function" ? parseOpt : null });
+      if (snapshot && snapshot.status === "ok" && typeof snapshot.raw === "string") {
+        rawConfig = snapshot.raw;
+        config = snapshot.parsed;
+        sharedUsed = true;
+      } else if (snapshot && (snapshot.status === "missing" || snapshot.status === "invalid" || snapshot.status === "unreadable" || snapshot.status === "unstable" || snapshot.status === "unavailable")) {
+        return store(empty);
+      }
+    } catch (_error) {}
   }
-  const parse = options.parseYaml === undefined ? parseYaml : options.parseYaml;
-  if (typeof parse !== "function") return store(empty);
-  let config;
-  try {
-    config = parse(rawConfig);
-  } catch (_error) {
-    return store(empty);
+  if (!sharedUsed) {
+    try {
+      rawConfig = fsModule.readFileSync(configPath, "utf8");
+    } catch (_error) {
+      return store(empty);
+    }
+    const parse = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+    if (typeof parse !== "function") return store(empty);
+    try {
+      config = parse(rawConfig);
+    } catch (_error) {
+      return store(empty);
+    }
   }
 
   const relations = config && config.relations;
@@ -7159,6 +7788,16 @@ function mailCloseArchiveOn(app) {
     const fs = requireOptionalNodeModule("fs");
     if (!fs || typeof fs.readFileSync !== "function" || typeof parseYaml !== "function") return false;
     const configPath = getBulletPropertyConfigPath({});
+    if (typeof sharedConfigSnapshot === "function") {
+      try {
+        const snapshot = sharedConfigSnapshot({ configPath, fsModule: fs, parseYaml });
+        if (snapshot && snapshot.status === "ok" && snapshot.parsed) {
+          const config = snapshot.parsed;
+          return Boolean(config && config.gmail && config.gmail.sync && config.gmail.sync.archive === true);
+        }
+        return false;
+      } catch (_error) {}
+    }
     const config = parseYaml(fs.readFileSync(configPath, "utf8"));
     return Boolean(config && config.gmail && config.gmail.sync && config.gmail.sync.archive === true);
   } catch (_error) { return false; }
@@ -18752,6 +19391,7 @@ let copyCardTemplatesCache = { key: null, value: null };
 
 function resetCopyCardTemplatesCache() {
   copyCardTemplatesCache = { key: null, value: null };
+  if (typeof resetSharedConfigSnapshotCache === "function") { try { resetSharedConfigSnapshotCache(); } catch (_error) {} }
 }
 
 function copyCardTemplatesStatKey(fsModule, configPath) {
@@ -18800,6 +19440,57 @@ function loadCopyCardTemplates(options = {}) {
     return emptyCopyCardTemplates();
   }
 
+  if (typeof sharedConfigSnapshot === "function") {
+    try {
+      const parseOpt = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+      if (typeof parseOpt === "function") {
+        const snapshot = sharedConfigSnapshot({ configPath, env, osModule, fsModule, parseYaml: parseOpt });
+        if (snapshot && snapshot.status === "ok" && typeof snapshot.raw === "string") {
+          const rememberShared = (result) => {
+            const frozen = freezeCopyCardTemplatesResult(result);
+            const fingerprint = snapshot.fingerprint;
+            const cacheKey = fingerprint == null ? null : `${configPath}|${fingerprint}`;
+            if (cacheKey != null) {
+              copyCardTemplatesCache = { key: cacheKey, value: frozen };
+            }
+            return frozen;
+          };
+          if (!snapshot.raw.trim()) return rememberShared({ templates: [] });
+          try {
+            const parsed = snapshot.parsed;
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return rememberShared({ templates: [] });
+            if (!Object.prototype.hasOwnProperty.call(parsed, "copy")) return rememberShared({ templates: [] });
+            const copy = parsed.copy;
+            if (!copyCardPlainObject(copy)) return rememberShared({ templates: [], diagnostic: "copy must be a mapping" });
+            if (!Object.prototype.hasOwnProperty.call(copy, "templates")) return rememberShared({ templates: [] });
+            const templates = copy.templates;
+            if (templates === null || templates === undefined) return rememberShared({ templates: [], diagnostic: "copy.templates must be a list" });
+            if (!Array.isArray(templates)) return rememberShared({ templates: [], diagnostic: "copy.templates must be a list" });
+            if (templates.length === 0) return rememberShared({ templates: [] });
+            try {
+              return rememberShared({ templates: normalizeCopyCardTemplates(templates) });
+            } catch (_error) {
+              return rememberShared({ templates: [], diagnostic: "could not parse copy.templates" });
+            }
+          } catch (_error) {
+            return rememberShared({ templates: [], diagnostic: "could not parse copy.templates" });
+          }
+        }
+        if (snapshot && (snapshot.status === "missing" || snapshot.status === "invalid" || snapshot.status === "unreadable")) {
+          const fingerprint = snapshot.fingerprint;
+          const cacheKey = fingerprint == null ? null : `${configPath}|${fingerprint}`;
+          if (cacheKey != null && copyCardTemplatesCache.key === cacheKey) return copyCardTemplatesCache.value;
+          const rememberMiss = (result) => {
+            const frozen = freezeCopyCardTemplatesResult(result);
+            if (cacheKey != null) copyCardTemplatesCache = { key: cacheKey, value: frozen };
+            return frozen;
+          };
+          if (snapshot.status === "missing") return rememberMiss({ templates: [] });
+          return rememberMiss({ templates: [], diagnostic: snapshot.status === "invalid" ? "could not parse copy.templates" : "could not read copy.templates" });
+        }
+      }
+    } catch (_error) {}
+  }
   const statKey = copyCardTemplatesStatKey(fsModule, configPath);
   const cacheKey = statKey == null ? null : `${configPath}|${statKey}`;
   if (cacheKey != null && copyCardTemplatesCache.key === cacheKey) {
@@ -162706,3 +163397,22 @@ Object.assign(module.exports.helpers, {
   highlightsCueClaimsCursor,
   createDependencyNavApi,
 });
+// ---- src/749-shared-config-snapshot-exports.js ----
+// Shared config snapshot exports. Sibling fragment so the main exports file
+// stays under the fragment cap; keeps the twin's registry helpers available
+// to tests through the built bundle.
+if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
+  Object.assign(module.exports.helpers, {
+    SHARED_CONFIG_TWIN_VERSION,
+    SHARED_CONFIG_MAX_PATHS,
+    sharedConfigPath,
+    sharedConfigFingerprint,
+    sharedConfigSnapshot,
+    sharedConfigSnapshotSafe,
+    sharedConfigCacheKey,
+    sharedConfigBooleanViaSnapshot,
+    sharedConfigRawViaSnapshot,
+    resetSharedConfigSnapshotCache,
+    sharedConfigTestCounters,
+  });
+}

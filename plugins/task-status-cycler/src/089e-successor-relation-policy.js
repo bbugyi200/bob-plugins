@@ -191,6 +191,7 @@ function relationSuccessorLabelForInverseKey(key, closeConfig) {
 function resetRelationSuccessorLabelsCache() {
   relationSuccessorLabelsCache = { key: null, value: emptyRelationCloseLabels() };
   relationSuccessorLabelsWarnedKey = null;
+  if (typeof resetSharedConfigSnapshotCache === "function") { try { resetSharedConfigSnapshotCache(); } catch (_error) {} }
 }
 
 function emitRelationSuccessorLabelWarnings(messages, cacheKey, emit) {
@@ -230,19 +231,35 @@ function loadRelationSuccessorLabels(options = {}) {
     return value;
   };
 
-  let rawConfig;
-  try {
-    rawConfig = fsModule.readFileSync(configPath, "utf8");
-  } catch (_error) {
-    return store(empty);
+  let rawConfig = null;
+  let config = null;
+  let sharedUsed = false;
+  if (typeof sharedConfigSnapshot === "function") {
+    try {
+      const parseOpt = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+      const snapshot = sharedConfigSnapshot({ configPath, env, osModule, fsModule, parseYaml: typeof parseOpt === "function" ? parseOpt : null });
+      if (snapshot && snapshot.status === "ok" && typeof snapshot.raw === "string") {
+        rawConfig = snapshot.raw;
+        config = snapshot.parsed;
+        sharedUsed = true;
+      } else if (snapshot && (snapshot.status === "missing" || snapshot.status === "invalid" || snapshot.status === "unreadable" || snapshot.status === "unstable" || snapshot.status === "unavailable")) {
+        return store(empty);
+      }
+    } catch (_error) {}
   }
-  const parse = options.parseYaml === undefined ? parseYaml : options.parseYaml;
-  if (typeof parse !== "function") return store(empty);
-  let config;
-  try {
-    config = parse(rawConfig);
-  } catch (_error) {
-    return store(empty);
+  if (!sharedUsed) {
+    try {
+      rawConfig = fsModule.readFileSync(configPath, "utf8");
+    } catch (_error) {
+      return store(empty);
+    }
+    const parse = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+    if (typeof parse !== "function") return store(empty);
+    try {
+      config = parse(rawConfig);
+    } catch (_error) {
+      return store(empty);
+    }
   }
 
   const relations = config && config.relations;

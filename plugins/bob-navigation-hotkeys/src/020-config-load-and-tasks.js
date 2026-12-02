@@ -2,9 +2,15 @@ let blocksLinesConfigCache = { key: null, value: true };
 
 function resetBlocksLinesConfigCache() {
   blocksLinesConfigCache = { key: null, value: true };
+  if (typeof resetSharedConfigSnapshotCache === "function") { try { resetSharedConfigSnapshotCache(); } catch (_error) {} }
 }
 
 function blocksLinesConfigStatKey(fsModule, configPath) {
+  if (typeof sharedConfigFingerprint === "function") {
+    try {
+      return sharedConfigFingerprint(fsModule, configPath);
+    } catch (_error) {}
+  }
   try {
     if (!fsModule || typeof fsModule.statSync !== "function") return null;
     const stat = fsModule.statSync(configPath);
@@ -25,6 +31,25 @@ function loadBlocksLinesEnabled(options = {}) {
   const fsModule = options.fsModule === undefined ? requireOptionalNodeModule("fs") : options.fsModule;
   if (!fsModule || typeof fsModule.readFileSync !== "function") return true;
   const configPath = options.configPath || getBulletPropertyConfigPath({ env, osModule });
+  if (typeof sharedConfigSnapshot === "function") {
+    try {
+      const parseOpt = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+      const snapshot = sharedConfigSnapshot({ configPath, env, osModule, fsModule, parseYaml: typeof parseOpt === "function" ? parseOpt : null });
+      if (snapshot && (snapshot.status === "ok" || snapshot.status === "missing" || snapshot.status === "invalid")) {
+        let enabled = true;
+        try {
+          if (snapshot.status === "ok" && snapshot.parsed) {
+            const value = snapshot.parsed && snapshot.parsed.dependencies && snapshot.parsed.dependencies.blocks_lines;
+            if (typeof value === "boolean") enabled = value;
+          }
+        } catch (_error) {}
+        const fingerprint = snapshot.fingerprint;
+        const key = fingerprint == null ? null : `${configPath}|${fingerprint}`;
+        if (key != null) blocksLinesConfigCache = { key, value: enabled };
+        return enabled;
+      }
+    } catch (_error) {}
+  }
   const statKey = blocksLinesConfigStatKey(fsModule, configPath);
   const key = statKey == null ? null : `${configPath}|${statKey}`;
   if (key != null && blocksLinesConfigCache.key === key) return blocksLinesConfigCache.value;
@@ -47,6 +72,7 @@ let relationsLinkedFromLinesConfigCache = { key: null, value: true };
 
 function resetRelationsLinkedFromLinesConfigCache() {
   relationsLinkedFromLinesConfigCache = { key: null, value: true };
+  if (typeof resetSharedConfigSnapshotCache === "function") { try { resetSharedConfigSnapshotCache(); } catch (_error) {} }
 }
 
 // LINKED FROM kill switch (`docs/task-relations.md` §12). Missing, invalid,
@@ -58,6 +84,31 @@ function loadRelationsLinkedFromLinesEnabled(options = {}) {
   const fsModule = options.fsModule === undefined ? requireOptionalNodeModule("fs") : options.fsModule;
   if (!fsModule || typeof fsModule.readFileSync !== "function") return true;
   const configPath = options.configPath || getBulletPropertyConfigPath({ env, osModule });
+  if (typeof sharedConfigSnapshot === "function") {
+    try {
+      const parseOpt = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+      const snapshot = sharedConfigSnapshot({ configPath, env, osModule, fsModule, parseYaml: typeof parseOpt === "function" ? parseOpt : null });
+      if (snapshot && (snapshot.status === "ok" || snapshot.status === "missing" || snapshot.status === "invalid")) {
+        let enabled = true;
+        try {
+          if (snapshot.status === "ok" && snapshot.parsed) {
+            const value = snapshot.parsed && snapshot.parsed.relations && snapshot.parsed.relations.linked_from_lines;
+            if (typeof value === "boolean") enabled = value;
+            else if (value !== undefined && value !== null) {
+              enabled = true;
+              if (typeof console !== "undefined" && typeof console.warn === "function") {
+                console.warn("relations.linked_from_lines is invalid; treating as true");
+              }
+            }
+          }
+        } catch (_error) {}
+        const fingerprint = snapshot.fingerprint;
+        const key = fingerprint == null ? null : `${configPath}|${fingerprint}`;
+        if (key != null) relationsLinkedFromLinesConfigCache = { key, value: enabled };
+        return enabled;
+      }
+    } catch (_error) {}
+  }
   const statKey = blocksLinesConfigStatKey(fsModule, configPath);
   const key = statKey == null ? null : `${configPath}|${statKey}`;
   if (key != null && relationsLinkedFromLinesConfigCache.key === key) {
@@ -89,6 +140,7 @@ let relationsLinkedFromMentionsConfigCache = { key: null, value: false };
 
 function resetRelationsLinkedFromMentionsConfigCache() {
   relationsLinkedFromMentionsConfigCache = { key: null, value: false };
+  if (typeof resetSharedConfigSnapshotCache === "function") { try { resetSharedConfigSnapshotCache(); } catch (_error) {} }
 }
 
 // §19 mention kill switch (`docs/task-relations.md` §12). Missing, invalid,
@@ -101,6 +153,31 @@ function loadRelationsLinkedFromMentionsEnabled(options = {}) {
   const fsModule = options.fsModule === undefined ? requireOptionalNodeModule("fs") : options.fsModule;
   if (!fsModule || typeof fsModule.readFileSync !== "function") return false;
   const configPath = options.configPath || getBulletPropertyConfigPath({ env, osModule });
+  if (typeof sharedConfigSnapshot === "function") {
+    try {
+      const parseOpt = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+      const snapshot = sharedConfigSnapshot({ configPath, env, osModule, fsModule, parseYaml: typeof parseOpt === "function" ? parseOpt : null });
+      if (snapshot && (snapshot.status === "ok" || snapshot.status === "missing" || snapshot.status === "invalid")) {
+        let enabled = true;
+        try {
+          if (snapshot.status === "ok" && snapshot.parsed) {
+            const value = snapshot.parsed && snapshot.parsed.relations && snapshot.parsed.relations.linked_from_mentions;
+            if (typeof value === "boolean") enabled = value;
+            else if (value !== undefined && value !== null) {
+              enabled = true;
+              if (typeof console !== "undefined" && typeof console.warn === "function") {
+                console.warn("relations.linked_from_mentions is invalid; treating as true");
+              }
+            }
+          }
+        } catch (_error) {}
+        const fingerprint = snapshot.fingerprint;
+        const key = fingerprint == null ? null : `${configPath}|${fingerprint}`;
+        if (key != null) relationsLinkedFromMentionsConfigCache = { key, value: enabled };
+        return enabled;
+      }
+    } catch (_error) {}
+  }
   const statKey = blocksLinesConfigStatKey(fsModule, configPath);
   const key = statKey == null ? null : `${configPath}|${statKey}`;
   if (key != null && relationsLinkedFromMentionsConfigCache.key === key) {
@@ -126,75 +203,6 @@ function loadRelationsLinkedFromMentionsEnabled(options = {}) {
   }
   if (key != null) relationsLinkedFromMentionsConfigCache = { key, value: enabled };
   return enabled;
-}
-
-function loadBulletPropertyConfig(options = {}) {
-  const detailed = options.detailed === true;
-  const fail = (error, notice) => {
-    showBulletPropertyNotice(notice, options);
-    return detailed ? Object.freeze({ config: null, error }) : null;
-  };
-  const fsModule =
-    options.fsModule === undefined
-      ? requireOptionalNodeModule("fs")
-      : options.fsModule;
-  if (!fsModule || typeof fsModule.readFileSync !== "function") {
-    return fail("unreadable", BULLET_PROPERTY_CONFIG_MOBILE_NOTICE);
-  }
-
-  const configPath =
-    options.configPath ||
-    getBulletPropertyConfigPath({
-      env: options.env,
-      osModule: options.osModule,
-    });
-  let rawConfig;
-  try {
-    rawConfig = fsModule.readFileSync(configPath, "utf8");
-  } catch (error) {
-    if (error && error.code === "ENOENT") {
-      return fail(
-        "missing",
-        `Bullet property config not found: ${configPath}. Run chezmoi apply ~/.config/bob/config.yml.`,
-      );
-    }
-    return fail(
-      "unreadable",
-      `Could not read bullet property config: ${
-        error && error.message ? error.message : String(error)
-      }`,
-    );
-  }
-
-  const yamlParser =
-    options.parseYaml === undefined ? parseYaml : options.parseYaml;
-  if (typeof yamlParser !== "function") {
-    return fail("unreadable", "Bullet property config parser is unavailable");
-  }
-
-  let parsedConfig;
-  try {
-    parsedConfig = yamlParser(rawConfig);
-  } catch (error) {
-    return fail(
-      "invalid",
-      `Could not parse bullet property config: ${
-        error && error.message ? error.message : String(error)
-      }`,
-    );
-  }
-
-  const config = validateBulletPropertyConfig(parsedConfig, {
-    ...options,
-    configPath,
-  });
-  if (detailed) {
-    return Object.freeze({
-      config: config || null,
-      error: config ? null : "invalid",
-    });
-  }
-  return config;
 }
 
 function isBulletLine(line) {

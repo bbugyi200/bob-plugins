@@ -24,6 +24,7 @@ function emptyRelationsCancelLabels() {
 }
 
 function resetRelationsCancelLabelsConfigCache() {
+  if (typeof resetSharedConfigSnapshotCache === "function") { try { resetSharedConfigSnapshotCache(); } catch (_error) {} }
   if (typeof resetRelationsCloseLabelsConfigCache === "function") {
     resetRelationsCloseLabelsConfigCache();
     return;
@@ -91,8 +92,28 @@ function loadRelationsCancelLabels(options = {}) {
   }
   const configPath =
     options.configPath || getBulletPropertyConfigPath({ env, osModule });
-  const statKey = blocksLinesConfigStatKey(fsModule, configPath);
-  const key = statKey == null ? null : `${configPath}|${statKey}`;
+  if (typeof sharedConfigSnapshot === "function") {
+    try {
+      const parseOpt = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+      const snapshot = sharedConfigSnapshot({ configPath, env, osModule, fsModule, parseYaml: typeof parseOpt === "function" ? parseOpt : null });
+      if (snapshot && (snapshot.status === "missing" || snapshot.status === "invalid" || snapshot.status === "unreadable" || snapshot.status === "unstable" || snapshot.status === "unavailable")) {
+        const fingerprint = snapshot.fingerprint;
+        const key = fingerprint == null ? null : `${configPath}|${fingerprint}`;
+        const empty = emptyRelationsCancelLabels();
+        if (key != null) relationsCancelLabelsConfigCache = { key, value: empty };
+        else relationsCancelLabelsConfigCache = { key: null, value: empty };
+        return empty;
+      }
+      if (snapshot && snapshot.status === "ok" && typeof snapshot.raw === "string") {
+        // Fall through to shared parsed path below by reusing snapshot raw/parsed.
+        // Mark shared use so the legacy read is skipped.
+        options = { ...options, __sharedRaw: snapshot.raw, __sharedParsed: snapshot.parsed, __sharedKey: snapshot.fingerprint == null ? null : `${configPath}|${snapshot.fingerprint}` };
+      }
+    } catch (_error) {}
+  }
+  const sharedKey = options.__sharedKey !== undefined ? options.__sharedKey : null;
+  const statKey = sharedKey !== null ? sharedKey.split("|").slice(1).join("|") || null : blocksLinesConfigStatKey(fsModule, configPath);
+  const key = options.__sharedKey !== undefined ? options.__sharedKey : (statKey == null ? null : `${configPath}|${statKey}`);
   if (key != null && relationsCancelLabelsConfigCache.key === key) {
     return relationsCancelLabelsConfigCache.value;
   }
@@ -106,23 +127,25 @@ function loadRelationsCancelLabels(options = {}) {
     return empty;
   };
 
-  let rawConfig;
-  try {
-    rawConfig = fsModule.readFileSync(configPath, "utf8");
-  } catch (_error) {
-    return storeEmpty();
-  }
+  let rawConfig = options.__sharedRaw !== undefined ? options.__sharedRaw : null;
+  let config = options.__sharedParsed !== undefined ? options.__sharedParsed : null;
+  if (rawConfig === null || config === null) {
+    try {
+      rawConfig = fsModule.readFileSync(configPath, "utf8");
+    } catch (_error) {
+      return storeEmpty();
+    }
 
-  const parse = options.parseYaml === undefined ? parseYaml : options.parseYaml;
-  if (typeof parse !== "function") {
-    return storeEmpty();
-  }
+    const parse = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+    if (typeof parse !== "function") {
+      return storeEmpty();
+    }
 
-  let config;
-  try {
-    config = parse(rawConfig);
-  } catch (_error) {
-    return storeEmpty();
+    try {
+      config = parse(rawConfig);
+    } catch (_error) {
+      return storeEmpty();
+    }
   }
 
   const warn = options.warn;

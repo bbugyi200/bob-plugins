@@ -6,9 +6,15 @@ let relationIndexMentionsConfigCache = { key: null, value: false };
 
 function resetRelationIndexMentionsConfigCache() {
   relationIndexMentionsConfigCache = { key: null, value: false };
+  if (typeof resetSharedConfigSnapshotCache === "function") { try { resetSharedConfigSnapshotCache(); } catch (_error) {} }
 }
 
 function relationIndexMentionsStatKey(fsModule, configPath) {
+  if (typeof sharedConfigFingerprint === "function") {
+    try {
+      return sharedConfigFingerprint(fsModule, configPath);
+    } catch (_error) {}
+  }
   try {
     if (!fsModule || typeof fsModule.statSync !== "function") return null;
     const stat = fsModule.statSync(configPath);
@@ -37,6 +43,40 @@ function loadRelationIndexMentionsEnabled(options = {}) {
     } catch (error) { /* fall through to default */ }
   }
   if (!configPath) return false;
+  if (typeof sharedConfigSnapshot === "function") {
+    let snapshot = null;
+    try {
+      const parseOpt = options.parseYaml === undefined
+        ? (typeof parseYaml === "function" ? parseYaml : null)
+        : options.parseYaml;
+      snapshot = sharedConfigSnapshot({ configPath, env, osModule, fsModule, parseYaml: typeof parseOpt === "function" ? parseOpt : null });
+    } catch (_error) {
+      snapshot = null;
+    }
+    if (snapshot && (snapshot.status === "ok" || snapshot.status === "invalid" || snapshot.status === "missing")) {
+      let enabled = true;
+      try {
+        if (snapshot.status === "ok" && snapshot.parsed) {
+          const value = snapshot.parsed && snapshot.parsed.relations && snapshot.parsed.relations.linked_from_mentions;
+          if (typeof value === "boolean") enabled = value;
+          else if (value !== undefined && value !== null) {
+            enabled = true;
+            if (typeof console !== "undefined" && typeof console.warn === "function") {
+              console.warn("relations.linked_from_mentions is invalid; treating as true");
+            }
+          }
+        } else {
+          enabled = true;
+        }
+      } catch (_error) {
+        enabled = true;
+      }
+      const fingerprint = snapshot.fingerprint;
+      const key = fingerprint == null ? null : `${configPath}|${fingerprint}`;
+      if (key != null) relationIndexMentionsConfigCache = { key, value: enabled };
+      return enabled;
+    }
+  }
   const statKey = relationIndexMentionsStatKey(fsModule, configPath);
   const key = statKey == null ? null : `${configPath}|${statKey}`;
   if (key != null && relationIndexMentionsConfigCache.key === key) {

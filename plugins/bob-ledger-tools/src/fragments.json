@@ -1,6 +1,7 @@
 [
   "005-done-archive-path.js",
   "010-load-and-constants.js",
+  "011-shared-config-snapshot-twin.js",
   "015-editor-facts.js",
   "015a-editor-incremental.js",
   "015b-daily-context-incremental.js",
@@ -565,5 +566,6 @@
   "385-snooze-row-paint-exports.js",
   "386-snooze-plan-meter-exports.js",
   "387-snooze-facts-api.js",
-  "388-snooze-facts-exports.js"
+  "388-snooze-facts-exports.js",
+  "389-shared-config-snapshot-exports.js"
 ]

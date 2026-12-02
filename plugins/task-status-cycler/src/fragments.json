@@ -1,6 +1,7 @@
 [
   "005-done-archive-path.js",
   "010-core.js",
+  "011-shared-config-snapshot-twin.js",
   "020-schedule-and-logs.js",
   "030-task-toggles.js",
   "040-sections.js",
@@ -22,6 +23,7 @@
   "085e-successor-project-verdict.js",
   "086-successor-ids.js",
   "087-successor-place.js",
+  "087a-successor-keep-moving.js",
   "088-project-blocking.js",
   "089a-project-catalog-rows.js",
   "089-successor-project.js",
@@ -102,5 +104,6 @@
   "212-mail-close-exports.js",
   "213-task-settle-exports.js",
   "214-snooze-model-exports.js",
-  "215-warm-candidate-reader-exports.js"
+  "215-warm-candidate-reader-exports.js",
+  "216-shared-config-snapshot-exports.js"
 ]

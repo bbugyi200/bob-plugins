@@ -563,6 +563,12 @@ function getBulletPropertyHomeDir(osModule, env) {
 }
 
 function getBulletPropertyConfigPath(options = {}) {
+  if (typeof sharedConfigPath === "function") {
+    try {
+      if (typeof options.configPath === "string" && options.configPath) return options.configPath;
+      return sharedConfigPath(options);
+    } catch (_error) {}
+  }
   const env =
     options.env ||
     (typeof process !== "undefined" && process.env ? process.env : {});

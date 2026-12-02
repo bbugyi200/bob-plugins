@@ -218,6 +218,31 @@ function statsReadConfigValue(key, options = {}) {
     }
     const configPath =
       options.configPath || planConfigPath({ env: options.env });
+    if (typeof sharedConfigSnapshot === "function") {
+      let snapshot = null;
+      try {
+        snapshot = sharedConfigSnapshot({ configPath, env: options.env, fsModule, parseYaml: yamlParser });
+      } catch (_error) {
+        snapshot = null;
+      }
+      if (snapshot && snapshot.status === "ok" && typeof snapshot.raw === "string" && snapshot.raw.trim()) {
+        try {
+          const parsed = snapshot.parsed;
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+          const block = parsed.stats;
+          if (!block || typeof block !== "object" || Array.isArray(block)) return undefined;
+          return block[key];
+        } catch (_error) {
+          return undefined;
+        }
+      }
+      if (snapshot && snapshot.status === "ok") return undefined;
+      if (snapshot && snapshot.status !== "ok") {
+        // Fall through to legacy read only when shared reports unstable/unavailable;
+        // missing/invalid/unreadable all map to undefined like before.
+        if (snapshot.status === "missing" || snapshot.status === "invalid" || snapshot.status === "unreadable") return undefined;
+      }
+    }
     let text = null;
     try {
       text = fsModule.readFileSync(configPath, "utf8");

@@ -210,6 +210,11 @@ function planConfigHomeDir(osModule, env) {
 }
 
 function planConfigPath(options = {}) {
+  if (typeof sharedConfigPath === "function") {
+    try {
+      return sharedConfigPath(options);
+    } catch (_error) {}
+  }
   const env =
     options.env ||
     (typeof process !== "undefined" && process.env ? process.env : {});
@@ -238,9 +243,19 @@ let planCapsStatCache = { key: null, result: null };
 
 function resetPlanCapsCache() {
   planCapsStatCache = { key: null, result: null };
+  if (typeof resetSharedConfigSnapshotCache === "function") {
+    try {
+      resetSharedConfigSnapshotCache();
+    } catch (_error) {}
+  }
 }
 
 function planCapsStatKey(fsModule, configPath) {
+  if (typeof sharedConfigFingerprint === "function") {
+    try {
+      return sharedConfigFingerprint(fsModule, configPath);
+    } catch (_error) {}
+  }
   try {
     if (!fsModule || typeof fsModule.statSync !== "function") {
       return null;
@@ -316,6 +331,56 @@ function loadPlanCaps(options = {}) {
       configPath,
     };
   }
+  if (typeof sharedConfigSnapshot === "function") {
+    let snapshot = null;
+    try {
+      snapshot = sharedConfigSnapshot({
+        configPath,
+        env: options.env,
+        osModule: options.osModule,
+        fsModule,
+        parseYaml: yamlParser,
+      });
+    } catch (_error) {
+      snapshot = null;
+    }
+    if (snapshot && (snapshot.status === "ok" || snapshot.status === "invalid")) {
+      const parsed = snapshot.parsed;
+      if (snapshot.status === "invalid" || !parsed) {
+        return {
+          caps: defaults,
+          invalid: true,
+          defaultSource: "default",
+          configPath,
+        };
+      }
+      const block = planCapsBlock(parsed);
+      const coerced = coercePlanCaps(block);
+      return {
+        caps: coerced.caps,
+        invalid: coerced.invalid,
+        defaultSource: planDefaultCapSource(block),
+        configPath,
+      };
+    }
+    if (snapshot && snapshot.status === "missing") {
+      return {
+        caps: defaults,
+        invalid: false,
+        defaultSource: "default",
+        configPath,
+      };
+    }
+    if (snapshot && (snapshot.status === "unreadable" || snapshot.status === "unstable" || snapshot.status === "unavailable")) {
+      const code = snapshot.errorCode;
+      return {
+        caps: defaults,
+        invalid: code !== "missing" && code !== "unavailable" && snapshot.status !== "unavailable",
+        defaultSource: "default",
+        configPath,
+      };
+    }
+  }
   const statKey = planCapsStatKey(fsModule, configPath);
   const cacheKey =
     statKey === null ? null : `${configPath}\n${statKey}`;
@@ -372,6 +437,9 @@ let keepMovingMarkConfigStatCache = { key: null, result: null };
 
 function resetKeepMovingMarkConfigCache() {
   keepMovingMarkConfigStatCache = { key: null, result: null };
+  if (typeof resetSharedConfigSnapshotCache === "function") {
+    try { resetSharedConfigSnapshotCache(); } catch (_error) {}
+  }
 }
 
 function keepMovingMarkConfigBoolean(value) {
@@ -400,6 +468,35 @@ function loadKeepMovingMarkConfig(options = {}) {
   if (!fsModule || typeof fsModule.readFileSync !== "function") return defaults;
   const yamlParser = options.parseYaml === undefined ? parseYaml : options.parseYaml;
   if (typeof yamlParser !== "function") return defaults;
+  if (typeof sharedConfigSnapshot === "function") {
+    let snapshot = null;
+    try {
+      snapshot = sharedConfigSnapshot({ configPath, env: options.env, osModule: options.osModule, fsModule, parseYaml: yamlParser });
+    } catch (_error) {
+      snapshot = null;
+    }
+    if (snapshot && (snapshot.status === "ok" || snapshot.status === "invalid")) {
+      const parsed = snapshot.status === "ok" ? snapshot.parsed : null;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const plan = parsed.plan && typeof parsed.plan === "object" ? parsed.plan : {};
+        const relations = parsed.relations && typeof parsed.relations === "object" ? parsed.relations : {};
+        const rawLabels = relations.successor_labels;
+        const successorLabels = Array.isArray(rawLabels)
+          ? rawLabels.filter((label) => typeof label === "string" && label.trim()).map((label) => label.trim())
+          : [];
+        return {
+          keepMoving: keepMovingMarkConfigBoolean(plan.keep_moving),
+          linkUnblocked: keepMovingMarkConfigBoolean(plan.link_unblocked),
+          successorLabels,
+          configPath,
+        };
+      }
+      return defaults;
+    }
+    if (snapshot && (snapshot.status === "missing" || snapshot.status === "unreadable" || snapshot.status === "unstable" || snapshot.status === "unavailable")) {
+      return defaults;
+    }
+  }
   const statKey = planCapsStatKey(fsModule, configPath);
   const cacheKey = statKey === null ? null : String(configPath) + "\n" + String(statKey);
   if (cacheKey !== null && keepMovingMarkConfigStatCache.key === cacheKey &&

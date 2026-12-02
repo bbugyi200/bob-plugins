@@ -209,6 +209,16 @@ function mailCloseArchiveOn(app) {
     const fs = requireOptionalNodeModule("fs");
     if (!fs || typeof fs.readFileSync !== "function" || typeof parseYaml !== "function") return false;
     const configPath = getBulletPropertyConfigPath({});
+    if (typeof sharedConfigSnapshot === "function") {
+      try {
+        const snapshot = sharedConfigSnapshot({ configPath, fsModule: fs, parseYaml });
+        if (snapshot && snapshot.status === "ok" && snapshot.parsed) {
+          const config = snapshot.parsed;
+          return Boolean(config && config.gmail && config.gmail.sync && config.gmail.sync.archive === true);
+        }
+        return false;
+      } catch (_error) {}
+    }
     const config = parseYaml(fs.readFileSync(configPath, "utf8"));
     return Boolean(config && config.gmail && config.gmail.sync && config.gmail.sync.archive === true);
   } catch (_error) { return false; }

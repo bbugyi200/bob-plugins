@@ -68,9 +68,16 @@ const propertyCardCabinetDefaultsWarned = new Set();
 function resetPropertyCardCabinetDefaultsCache() {
   propertyCardCabinetDefaultsCache = { key: null, result: null };
   try { propertyCardCabinetDefaultsWarned.clear(); } catch (_) {}
+  if (typeof resetSharedConfigSnapshotCache === "function") { try { resetSharedConfigSnapshotCache(); } catch (_) {} }
 }
 
 function propertyCardCabinetDefaultsConfigPath(options = {}) {
+  if (typeof sharedConfigPath === "function") {
+    try {
+      if (typeof options.configPath === "string" && options.configPath) return options.configPath;
+      return sharedConfigPath(options);
+    } catch (_) {}
+  }
   try {
     if (typeof options.configPath === "string" && options.configPath) return options.configPath;
   } catch (_) {}
@@ -78,6 +85,52 @@ function propertyCardCabinetDefaultsConfigPath(options = {}) {
     if (typeof planConfigPath === "function") return planConfigPath(options);
   } catch (_) {}
   return "bob/config.yml";
+}
+
+function propertyCardCabinetDefaultsFromParsed(parsed, status, configPath, fingerprint, cacheKey) {
+  if (status === "missing") {
+    return { rules: {}, invalid: false, warnings: [], configPath, fingerprint };
+  }
+  if (status === "invalid" || !parsed) {
+    return { rules: {}, invalid: true, warnings: [], configPath, fingerprint };
+  }
+  const root = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  const block = root && root.cabinets !== undefined ? root.cabinets : undefined;
+  if (block === undefined) {
+    return { rules: {}, invalid: false, warnings: [], configPath, fingerprint };
+  }
+  if (!block || typeof block !== "object" || Array.isArray(block)) {
+    const result = { rules: {}, invalid: true, warnings: ["cabinets"], configPath, fingerprint };
+    try { propertyCardCabinetDefaultsWarnOnce(cacheKey || configPath, configPath, result.warnings); } catch (_) {}
+    return result;
+  }
+  const rules = {};
+  const warnings = [];
+  for (const rawType of Object.keys(block)) {
+    const type = propertyCardCabinetDefaultsNormalizeType(rawType);
+    const typeValue = block[rawType];
+    if (type === null || !typeValue || typeof typeValue !== "object" || Array.isArray(typeValue)) {
+      warnings.push(`cabinets.${String(rawType).trim() || rawType}`);
+      continue;
+    }
+    for (const rawCabinet of Object.keys(typeValue)) {
+      const kind = propertyCardCabinetDefaultsNormalizeKind(rawCabinet);
+      const rule = propertyCardCabinetDefaultsNormalizeRule(typeValue[rawCabinet]);
+      if (kind === null || rule === null) {
+        warnings.push(`cabinets.${String(rawType).trim() || rawType}.${String(rawCabinet).trim() || rawCabinet}`);
+        continue;
+      }
+      if (!rules[type]) rules[type] = {};
+      rules[type][kind] = rule;
+    }
+  }
+  for (const type of Object.keys(rules)) Object.freeze(rules[type]);
+  Object.freeze(rules);
+  const result = { rules, invalid: warnings.length > 0, warnings, configPath, fingerprint };
+  if (warnings.length > 0) {
+    try { propertyCardCabinetDefaultsWarnOnce(cacheKey || configPath, configPath, warnings); } catch (_) {}
+  }
+  return result;
 }
 
 function loadPropertyCardCabinetDefaults(options = {}) {
@@ -110,6 +163,26 @@ function loadPropertyCardCabinetDefaults(options = {}) {
   }
   if (typeof yamlParser !== "function") {
     return { rules: {}, invalid: false, warnings: [], configPath, fingerprint: fallbackFingerprint };
+  }
+  let sharedSnapshot = null;
+  if (typeof sharedConfigSnapshot === "function") {
+    try {
+      sharedSnapshot = sharedConfigSnapshot({ configPath, env: options.env, osModule: options.osModule, fsModule, parseYaml: yamlParser });
+    } catch (_) {
+      sharedSnapshot = null;
+    }
+    if (sharedSnapshot && (sharedSnapshot.status === "ok" || sharedSnapshot.status === "invalid" || sharedSnapshot.status === "missing")) {
+      const fingerprint = sharedSnapshot.fingerprint !== null && sharedSnapshot.fingerprint !== undefined ? `${configPath}\n${sharedSnapshot.fingerprint}` : fallbackFingerprint;
+      const cacheKey = sharedSnapshot.fingerprint === null ? null : fingerprint;
+      if (cacheKey !== null && propertyCardCabinetDefaultsCache.key === cacheKey && propertyCardCabinetDefaultsCache.result) {
+        return propertyCardCabinetDefaultsCache.result;
+      }
+      const result = propertyCardCabinetDefaultsFromParsed(sharedSnapshot.status === "ok" ? sharedSnapshot.parsed : null, sharedSnapshot.status, configPath, fingerprint, cacheKey);
+      if (cacheKey !== null) {
+        propertyCardCabinetDefaultsCache = { key: cacheKey, result };
+      }
+      return result;
+    }
   }
   let statKey = null;
   try {
