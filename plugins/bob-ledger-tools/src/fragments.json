@@ -17,6 +17,8 @@
   "062-snooze-when-twin.js",
   "063-snooze-state-twin.js",
   "064-snooze-cleanup-twin.js",
+  "065-gap-notes-rows-twin.js",
+  "066-gap-notes-write-twin.js",
   "070-ready-and-review.js",
   "071-lane-walk-model.js",
   "075-work-badge-tone.js",
@@ -288,6 +290,9 @@
   "249u-plugin-ref-note-card-readouts.js",
   "249v-plugin-ref-note-card-editor-routing.js",
   "249w-plugin-ref-note-card-vim-navigation.js",
+  "249x-plugin-gap-note-card-model.js",
+  "249y-plugin-gap-note-card-modal.js",
+  "249z-plugin-gap-note-card-api.js",
   "241b-plugin-notebook-catalog-model.js",
   "241c-plugin-notebook-catalog-dom.js",
   "241d-plugin-notebook-catalog.js",
@@ -570,6 +575,8 @@
   "387-snooze-facts-api.js",
   "388-snooze-facts-exports.js",
   "389-shared-config-snapshot-exports.js",
+  "390-gap-notes-model-exports.js",
   "391-minute-ticker-exports.js",
-  "392-burst-refresh-exports.js"
+  "392-burst-refresh-exports.js",
+  "393-gap-notes-exports.js"
 ]

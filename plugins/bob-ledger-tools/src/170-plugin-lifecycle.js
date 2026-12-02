@@ -312,6 +312,10 @@ class BobLedgerToolsPlugin extends Plugin {
       // Read-only phrase history from bob-cli plus a per-session write overlay.
       // Additive: the top-level api stays v3.
       logs: this.logHistoryApi(),
+      // Gap Note card (gapNotes namespace v1): open the note card for a
+      // bob offer or an explicit date+pin, with once-per-session `bob gaps`
+      // feature detection. Additive: the top-level api stays v3.
+      gapNotes: this.gapNotesApi(),
       periodNotes: this.periodNotesApi(), navGroups: this.navGroupsApi(), bank: this.bankApi(), bankWalk: this.bankWalkApi(),
       // Work badge tones (workBadges namespace v2 adds the magenta exact-cap
       // tone): shared count-to-limit colors for TODAY, PENDING, NEXT, and READY.

@@ -5,6 +5,7 @@ const LOG_RECALL_KIND_META = Object.freeze({
   work: { emoji: "🛠️", label: "Work" },
   rotten: { emoji: "🥀", label: "Rotten" },
   cancel: { emoji: "❌", label: "Cancel" },
+  gap: { emoji: "◦", label: "Gap Notes" },
 });
 
 function getNavigationLogHistoryApi(app) {

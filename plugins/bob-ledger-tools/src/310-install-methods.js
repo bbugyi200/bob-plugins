@@ -204,4 +204,5 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsEventLinkTimesReadingMixin,
   BobLedgerToolsVimSnippetsMixin,
   BobLedgerToolsVimTopRevealMixin,
+  BobLedgerToolsGapNoteCardMixin,
 ]);

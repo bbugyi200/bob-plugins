@@ -2,7 +2,7 @@
 // bob owns source scanning and ranking; this plugin only caches the JSON and
 // lets successful local writes appear before bob's next scan completes.
 
-const LOG_HISTORY_KINDS = Object.freeze(["schedule", "work", "rotten", "cancel"]);
+const LOG_HISTORY_KINDS = Object.freeze(["schedule", "work", "rotten", "cancel", "gap"]);
 const LOG_HISTORY_REVALIDATE_MS = 1000;
 
 function logHistoryNormalizeQuery(value) {

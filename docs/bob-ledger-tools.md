@@ -507,11 +507,10 @@ per-rung allowances (`pending_keeps` for WIP, `next_keeps` for Next,
 `ready_keeps` for Ready and every P-level, each 0–999 or `false`, resolved
 against the `keeps` fallback), and `decide` is true on due PENDING and NEXT rows
 at their rung limit and due Ready rows, so those rows join the
-`counts().decide` "need a decision" total. Folded keep pips always render; leaf
-plus `Alt+F to decide` appears only with the navigation decay-card capability
-present and decay on. Due lane rows show the leaf only with navigation's
-rung-aware card (capability 3+); older or missing cards keep counting pips with
-counting-only wording. READY counts gate on the read-time bucket, keeping NEW
+`counts().decide` "need a decision" total. Folded keep pips always render; the
+leaf plus `Alt+F to decide` needs the navigation decay-card capability with
+decay on. Due lane rows show the leaf only with navigation's rung-aware card
+(capability 3+); older cards keep counting pips with counting-only wording. READY counts gate on the read-time bucket, keeping NEW
 and ROTTEN review out.
 
 PRE/POST sort by stage. Namespace v14 exposes `checklistStages`, stage
@@ -519,54 +518,49 @@ fields, and normalized lists through `config()`. Staged POST says
 `Ctrl+Enter done · ]s skip`; unstaged says
 `Ctrl+Enter done · closes the review`.
 
-Other plugins never place `fresh` stamps: navigation, the cycler, and Block ID
-Prompt call the shared stamper instead. `keepLine` is the sole increment helper
+Other plugins never place `fresh` stamps; they call the shared stamper instead. `keepLine` is the sole increment helper
 (a counted keep stamps and increments once, saturating at 999, requiring valid
 prior `fresh` before today; uncounted keeps preserve), and every generic stamper
 clears `keeps`.
 
 The `noteReady` surface backs the read-only per-note Ready cap: each
-area/project note's Ready lane against `plan.max_ready_per_note` (default 5)
+area/project note's Ready lane against `plan.max_ready_per_note` (default 5),
 with per-note `ready_cap` overrides and crowded/full/room states.
 
 ## Keep inbox indicator
 
 The desktop status bar shows a `bob-keep-inbox` item beside the review
-footer: a gold bulb pill counting the Google Keep notes a default `bob gkeep
-pull` would take, a chevron connector, and an inbox-tray count of open
-top-level tasks in the inbox tree (`inbox.md` and every area note below it via
-`parent`, such as `mac_inbox.md` and `gkeep_inbox.md`; project and untyped
-notes under it do not count). Segments appear only while above zero; the item
-disappears when both are zero. The bulb is gold when fresh, dashed when
-last-known. The Keep pill hides when its count is unknown or Keep is
-unverified. After sign-in expires, a dashed `lightbulb-off` pill still shows.
-The item hides when Keep is unconfigured or before the first status read.
+footer: a gold bulb pill counting what a default `bob gkeep pull` would take,
+a chevron connector, and an inbox-tray count of open top-level tasks in the
+inbox tree (`inbox.md` and every area note below it via `parent`, e.g.
+`mac_inbox.md` and `gkeep_inbox.md`; project and untyped notes do not count).
+Segments appear only while above zero; the item disappears when both are zero.
+The bulb is gold when fresh, dashed when last-known; it hides when its count
+is unknown or Keep is unverified. After sign-in expires, a dashed
+`lightbulb-off` pill still shows; the item also hides while Keep is
+unconfigured or before the first status read.
 
-The Keep count comes from `bob gkeep status`; the inbox-tree count is
-recomputed from the Tasks cache on every `obsidian-tasks-plugin:cache-update`.
-The tray stays hidden until Tasks is ready. The plugin never reads the vault
-file for the Keep count, never reads a credential, and never decides backoff.
-It runs `bob gkeep status -r` after layout settles, on
-focus/visibility/online events, and when bob's `next_check_at` arrives, but
-only while Obsidian is visible, focused, and has seen input in the last ten
-minutes. Unattended due checks wait for the next input; without attention,
-focus only re-reads Bob's cached status, at most every ten seconds, or every
-ten minutes while Keep is unconfigured. Bob still applies its own freshness,
-budget, and backoff gates.
+The Keep count comes from `bob gkeep status`; the inbox-tree count recomputes
+from the Tasks cache on every `obsidian-tasks-plugin:cache-update`, and the
+tray stays hidden until Tasks is ready. The plugin never reads the vault file,
+a credential, or decides backoff. It runs `bob gkeep status -r` after layout
+settles, on focus/visibility/online events, and when `next_check_at` arrives
+— only while Obsidian is visible, focused, and has seen input in the last ten
+minutes. Unattended checks wait for input; idle focus re-reads Bob's cached
+status at most every ten seconds (every ten minutes while unconfigured). Bob
+still applies its freshness, budget, and backoff gates.
 
-Click the bulb when its count is fresh to open Command Mode at a dry-run
-`gkeep pull` preview; click a stale bulb to check now. After sign-in expires,
-the bulb opens the `gkeep doctor` report. **Check Google Keep now** still works
-from the palette while the item is hidden, and says when there is nothing to
-pull. Right-click a visible count for Check Google Keep now, Preview Keep pull,
-Open `gkeep_inbox.md`, Keep setup check, or Hide until restart. The palette
-also offers **Check Google Keep now** and **Toggle Keep inbox indicator**.
-Preview and setup actions need Command Mode; without its preview API the bulb
-explains the `bob` command to run. User-triggered checks pulse the bulb;
-background checks stay still. Bob caps unattended-safe checks with its own
-30-minute default interval and 48-check daily budget (about 16 checks in eight
-attended hours); setting `gkeep.check_interval: off` disables automatic Keep
-checks without affecting manual checks.
+Click a fresh bulb to open Command Mode at a dry-run `gkeep pull` preview; a
+stale bulb checks now, and after sign-in expires the bulb opens the `gkeep
+doctor` report. **Check Google Keep now** works from the palette while hidden,
+and reports when there is nothing to pull. Right-click a visible count for
+Check Google Keep now, Preview Keep pull, Open `gkeep_inbox.md`, Keep setup
+check, or Hide until restart; the palette also offers the check and **Toggle
+Keep inbox indicator**. Preview and setup actions need Command Mode; without
+its preview API the bulb explains the `bob` command to run. User checks pulse
+the bulb; background checks stay still. Bob caps unattended checks at its
+30-minute default interval and 48-check daily budget; `gkeep.check_interval:
+off` disables automatic checks without affecting manual ones.
 
 Hovering the inbox lists each note's open count. Clicking the inbox opens the
 note with the most open tasks (then earliest path) at its first open top-level
@@ -577,30 +571,29 @@ restart.
 
 ## Session toggles
 
-Every `Toggle …` command in the generated table above is a session-only toggle
-(default on) restoring the unmarked rendering while the session lasts. The jump
-and open commands (`Jump to current Pomodoro line` on `Ctrl+9`, `Go to today's
-Task Link`, `Open today's daily note`, `Open Stats`, `Open Reading Board`) are
-the only commands here with lasting effects; `Ctrl+9` is the only registered
-default hotkey.
+Every `Toggle …` command above is session-only (default on), restoring the
+unmarked rendering for the session. The jump and open commands (`Jump to
+current Pomodoro line` on `Ctrl+9`, `Go to today's Task Link`, `Open today's
+daily note`, `Open Stats`, `Open Reading Board`) are the only ones with
+lasting effects; `Ctrl+9` is the only registered default hotkey.
 
 `Toggle Day stats` hides or restores the automatic Day strip above the
-`bob-plan` badges for the current session. It does not remove an explicit
+`bob-plan` badges for the session, never removing an explicit
 `bob-day-stats` fence.
 
-`Toggle Day ribbon` hides or restores the shared day ribbon for the current
-session, leaving GAPS available. See `stats.day_ribbon` in bob-cli
+`Toggle Day ribbon` hides or restores the shared day ribbon for the session,
+leaving GAPS available. See `stats.day_ribbon` in bob-cli
 `docs/reference/configuration.md` (default on).
 
 `Toggle Task Link frees marks` and `Toggle Task Link keep-moving marks` hide
-or restore today's `🔑 N` and `⏭ N` ledger echoes without writing the vault.
+or restore today's `🔑 N` and `⏭ N` ledger echoes, vault-untouched.
 
 `Toggle Task Link off-clock chips` hides or restores the dashed `off` chip after
-ledger Task Links whose task resolves off-clock. Independent of calendar
-event painting, it marks closed rows and past daily notes too.
+ledger Task Links whose task resolves off-clock, independent of calendar
+event painting; it marks closed rows and past daily notes too.
 
 `Toggle Task Link event times` hides or restores the Event time pill beside
-ledger Task Links that point at one of the note's Event Tasks, in Live
+ledger Task Links pointing at one of the note's Event Tasks, in Live
 Preview and Reading view. The pill reuses calendar Event painting, so that
 toggle must also be on; no vault text is written.
 
@@ -608,15 +601,14 @@ toggle must also be on; no vault text is written.
 Blocked `#task` rows. Live Preview reads the editor's current text, keeps
 checkboxes native, and attaches the reason tooltip on hover. Reading view,
 embeds, hover previews, and Dataview `TASK` rows reuse the same classifier in
-place: each row's checkbox gets the reason tooltip, nested children stay
+place, with the reason tooltip on each row's checkbox; nested children stay
 independent, and turning the toggle off restores prior `aria-label` /
-`data-tooltip-position` values. Tasks cache updates, priority-ladder changes,
-local midnight, and returning to the app refresh visible marks. The command
-refreshes editors and rendered hosts in both directions; turning it off restores
-the ordinary `?` box.
+`data-tooltip-position` values. Cache updates, ladder changes, local midnight,
+and returning to the app refresh visible marks both ways; off restores the
+ordinary `?` box.
 
 `Cycle Day stats bars` cycles the Day strip bars (both bars → root parents only
-→ types only) for every Day strip on this device, with a Notice naming the new
+→ types only) on every Day strip, with a Notice naming the new
 view. Period strips keep their own chart view; it works with no Day strip on
 screen.
 
@@ -628,23 +620,21 @@ For auto-sync, event painting, and clock behavior, see
 ## Period Notes
 
 The hook stays inert until the vault adopts period notes (`all_time.md` next
-to `org.md`); without it, nothing spawns and **Open this week's note** shows a
-Notice naming `bob periods migrate`. Once adopted, Ledger Tools runs `bob
-periods ensure -q -f json` (15 s timeout) on today's daily-note creation, once
-per local day after layout loads, and on the first 5-second tick after local
-midnight, so the week → quarter → year → all_time tree exists first. Bob
-remains the only writer.
+to `org.md`); without them, nothing spawns and **Open this week's note** names
+`bob periods migrate`. Once adopted, Ledger Tools runs `bob periods ensure -q
+-f json` (15 s timeout) on daily-note creation, once per local day after
+layout loads, and on the first tick after local midnight, so the week →
+quarter → year → all_time tree exists. Bob remains the only writer.
 
-An older bob without `periods` logs one `console.warn` per session. A
-`lock_busy` run retries once after 60 seconds. Any other failure shows at most
-one Notice per local day: `Period notes could not be created — <message>`.
+An older bob without `periods` warns once per session. A `lock_busy` run
+retries once after 60 seconds; any other failure shows at most one Notice per
+local day: `Period notes could not be created — <message>`.
 
 **Open this week's note** opens `GGGG/GGGG-Www.md` for the current week,
-running ensure first when missing.
+ensuring first when missing.
 
-A clicked dangling period link (a Templater frontmatter stub) is filled by
-`bob periods ensure -d <first day>`; `api.periodNotes` v2 lets
-bob-navigation-hotkeys do the same.
+A clicked dangling period link is filled by `bob periods ensure -d <first
+day>`; `api.periodNotes` v2 lets bob-navigation-hotkeys do the same.
 
 Agent instruction callouts (`> [!agent]- ...`) render as one folded line
 with a small muted title.
@@ -660,18 +650,17 @@ plugin does not own are ignored.
 ## Task type identity
 
 Explicit `[type:: NAME]` (and legacy `[theme:: NAME]`) fields render as a
-colored `#TYPE` in the `#task` slot. The field is folded; no trailing pill on
-the task line. Inherited types stay a plain hash whose tooltip names the type,
+colored `#TYPE` in the `#task` slot, folded with no trailing pill on the
+task line. Inherited types stay a plain hash whose tooltip names the type,
 until **Toggle inherited task types** is on. A live Task Link disagreeing with
 its task's effective type (explicit or inherited) gets a dashed `#TYPE` prefix
 in today's ledger. Day strip and Stats say **Time by type** / **Types**; JSON
 still uses the `theme` dimension. Exempt types such as PLAN, and grey-area
-types, have no hue, so their `#TYPE` uses muted ink (`--bob-type-ink-muted`)
-instead of a palette color.
+types, have no hue: their `#TYPE` uses muted ink (`--bob-type-ink-muted`).
 
 ## Task settle provider
 
-See [`taskSettle` v1](https://bobs-org.github.io/develop/plugins/task-settle/) for the settle, apply, and pending API. Closed notes that a consumer writes through `vault.modify` or `vault.process` call `settleNote` and store the returned contents in that same write. Block ID Prompt's `Ctrl+Shift+Enter` target updates do this. Ledger Tools itself has no target-task status writers: Pomodoro close lives in Task Status Cycler.
+See [`taskSettle` v1](https://bobs-org.github.io/develop/plugins/task-settle/) for the settle, apply, and pending API. Closed notes that a consumer writes through `vault.modify` or `vault.process` call `settleNote`, storing the returned contents in that same write. Block ID Prompt's `Ctrl+Shift+Enter` target updates do this. Ledger Tools itself has no target-task status writers; Pomodoro close lives in Task Status Cycler.
 
 ## Catalog cabinets
 
@@ -680,32 +669,42 @@ Area and Project cards host Areas, Projects, Notebooks, and Albums
 report — state markers, task and Today chips, empty and blocked-reason rows —
 with **↻ sync** repairing a missing or damaged catalog and **＋ project**
 copying the `@<host>^` capture starter. Sync writes through Bob; the starter
-only goes to the clipboard. A failed refresh keeps the last good rows
-visible. Row links open the note. Unexpected workspace scroll resets to zero
-and logs a diagnostic. The stored callouts stay in the note and show in
-Source mode and every fail-open context.
+is clipboard-only. A failed refresh keeps the last good rows; row
+links open the note. Unexpected workspace scroll resets to zero and logs a
+diagnostic. The stored callouts stay in the note, showing in Source mode and
+every fail-open context.
 
 ## Gmail open hint
 
-`⌘↵ Gmail` (`M-↵` elsewhere) marks the line's Gmail target: a `[[mail/…]]`
-link, Gmail Task child, or one link-only Task Link hop. Live Preview needs
-the mail-link-marks toggle and bob-mail's live open API. Embeds, struck
-links, and unresolved hops stay quiet.
+`⌘↵ Gmail` (`M-↵` elsewhere) marks the line's Gmail target — a `[[mail/…]]`
+link, Gmail Task child, or one link-only Task Link hop — needing the
+mail-link-marks toggle and bob-mail's live open API in Live Preview. Embeds,
+struck links, and unresolved hops stay quiet.
+
+## Gap Note card
+
+`api.gapNotes` (v1) opens the Gap Note card for a bob offer or a date+pin.
+The card shows bob's kicker and prompt, a mini-ribbon of the neighbour
+sessions, and a USED BEFORE band over the `gap` catalog; the fill chip copies
+`x=~HHMM`. `Esc` and `Ctrl+[` back out, `q` types, and blank `Enter` skips.
+Saving dry-runs `bob gaps note -d`, then applies the `## Gaps` twin
+pre-image-guarded; refusals render inline with the draft kept. `supported()`
+probes `bob gaps` once per session.
 
 ## Gmail archive receipts
 
 Closed Gmail tasks may show `⤓ archived <day>` chips when linked mail notes
-have active Bob receipts. The cached offline snapshot keeps row rendering
-local; **Toggle mail link marks** hides these chips with reply badges. Daily
-Gmail sync can report Bob's `recent_archive` count. Identity, placement, cache,
+have active Bob receipts; the cached offline snapshot keeps row rendering
+local, and **Toggle mail link marks** hides these chips with reply badges. Daily
+Gmail sync can report `recent_archive`. Identity, placement, cache,
 and notice contracts live in [bob-cli's mail link marks
 guide](../../mail-link-marks.md).
 
 ## Settings
 
 **Notebook chips** (default on) controls catalog counts, age, summary/sync, and
-child chips in fallback headers. Ancestry links, catalogs, and automatic sync
-stay on; bob config stores the setting.
+child chips in fallback headers; ancestry links, catalogs, and automatic sync
+stay on, stored in bob config.
 
 ## Related
 
