@@ -20,8 +20,12 @@ test("synthetic dependency and freshness benchmark records deterministic work co
     }
   }
   // Navigation serves the buffered owner without a disk read (26 of 27
-  // notes); cycler still scans all 27 until its own integration lands.
+  // notes) and reuses the verified inventory on repeat and unrelated-note
+  // changes. Cycler measurements still call readSuccessorColdDocuments, so
+  // they scan all 27 notes.
   assert.equal(report.measurements.navigation.firstAccess.bodyReads.max, 26);
+  assert.equal(report.measurements.navigation.repeatAccess.bodyReads.max, 0);
+  assert.equal(report.measurements.navigation.oneNoteChanges.bodyReads.max, 0);
   assert.equal(report.measurements.cycler.firstAccess.bodyReads.max, 27);
   assert.equal(report.measurements.freshness.firstAccess.rowAdaptations.max, 160);
   assert.equal(report.measurements.freshness.firstAccess.freshnessEvaluations.max, 160);
