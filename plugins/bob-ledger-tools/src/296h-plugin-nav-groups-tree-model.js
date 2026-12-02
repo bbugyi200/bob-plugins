@@ -129,7 +129,7 @@ function navGroupsTreeSpecies(path, frontmatter, today) {
 }
 
 // Fast membership with verdicts identical to navGroupsTreeSpecies,
-// ordered to match propertyCardNoteSpecies (bank; exclusions; album;
+// ordered to match propertyCardNoteSpecies (bank; root; exclusions; album;
 // record; home; temporal; notebook; prose). The path-independent type
 // work is memoized by the caller per distinct frontmatter type value; the
 // temporal check runs only for notebook/prose-typed notes whose path could
@@ -147,7 +147,7 @@ function navGroupsTreeExcludedFastNormalized(normalized) {
   try {
     const raw = String(normalized == null ? "" : normalized);
     if (!raw) return true;
-    if (raw === "area.md" || raw === "project.md" || raw === "dash.md") return true;
+    if (raw === "area.md" || raw === "project.md" || raw === "dash.md" || raw === "root.md") return true;
     const head = raw.slice(0, 7).toLowerCase();
     if (head === "bank.md") return true;
     const segments = raw.split("/");
@@ -184,7 +184,7 @@ function navGroupsTreeScanPath(path) {
     if (!text) return { normalized: "", stem: "", excluded: true };
     if (text.slice(-3).toLowerCase() !== ".md") text = text + ".md";
     const normalized = text;
-    if (normalized === "area.md" || normalized === "project.md" || normalized === "dash.md") {
+    if (normalized === "area.md" || normalized === "project.md" || normalized === "dash.md" || normalized === "root.md") {
       return { normalized, stem: normalized.slice(0, -3), excluded: true };
     }
     if (normalized.length === 7 && normalized.toLowerCase() === "bank.md") {

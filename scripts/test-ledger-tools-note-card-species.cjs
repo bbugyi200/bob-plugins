@@ -31,6 +31,7 @@ const stampOptions = (extra = {}) => ({ now: instant("2026-06-11T15:00:00.000Z")
 test("the registry carries the notebook and prose species", () => {
   assert.ok(H.PROPERTY_CARD_KINDS.includes("notebook"));
   assert.ok(H.PROPERTY_CARD_KINDS.includes("prose"));
+  assert.ok(H.PROPERTY_CARD_KINDS.includes("root"));
   assert.deepEqual(H.propertyCardSpecies("notebook"), {
     kind: "notebook", word: "Notebook", tile: "spine", icon: "notebook-tabs",
     band: "", temporal: false, foldDefault: true,
@@ -50,8 +51,10 @@ test("the tile forms ship in styles.css with card regions", () => {
   for (const token of [
     '.bob-property-card-tile[data-tile-form="spine"]',
     '.bob-property-card-tile[data-tile-form="folio"]',
+    '.bob-property-card-tile[data-tile-form="medallion"]',
     "/* Notebook Card (bob-cli-qm notebook-card): start.",
     "/* Prose Card (bob-cli-qm prose-card): start.",
+    "/* Root Card (bob-cli-t6.2 card-core): start.",
   ]) {
     assert.ok(css.includes(token), `styles.css carries ${token}`);
   }
@@ -103,6 +106,8 @@ test("exclusions match the home card", () => {
   assert.equal(H.noteCardPathExcluded("done/note.md"), true);
   assert.equal(H.noteCardPathExcluded("Notes/_conflicts/note.md"), true);
   assert.equal(H.noteCardPathExcluded("area.md"), true);
+  assert.equal(H.noteCardPathExcluded("root.md"), true);
+  assert.equal(H.noteCardPathExcluded("projects/root.md"), false);
   assert.equal(H.noteCardPathExcluded(""), true);
 });
 
@@ -122,7 +127,8 @@ test("precedence resolves at most one species per note", () => {
   const rawClaims = (frontmatter, filePath = PLAIN) => {
     const found = [];
     if (H.bankSetupIsHubPath(filePath)) found.push("bank");
-    if (!H.bankSetupIsHubPath(filePath) && H.noteCardPathExcluded(filePath)) return found;
+    if (H.vaultRootIsPath(filePath)) found.push("root");
+    if (!H.bankSetupIsHubPath(filePath) && !H.vaultRootIsPath(filePath) && H.noteCardPathExcluded(filePath)) return found;
     if (H.albumSchemaEntryKindOf(frontmatter) === "album") found.push("album");
     if (H.recordSheetIsCanonicalRecordType(frontmatter)) found.push("record");
     const home = H.homeCardEligible(filePath, frontmatter);
@@ -165,6 +171,10 @@ test("precedence resolves at most one species per note", () => {
   check("bank hub", { type: "[[record]]" }, "bank.md");
   check("bank hub bare", {}, "bank.md");
   check("bank hub album", fm(["album"]), "bank.md");
+  check("root hub", { type: "[[area]]" }, "root.md");
+  check("root hub bare", {}, "root.md");
+  check("root hub album", fm(["album"]), "root.md");
+  check("nested root.md stays a project", fm(["project"]), "projects/root.md");
   const daily = "2026/20261126.md";
   assert.deepEqual(rawClaims(fm(null), daily), ["day"], "the daily path claims the temporal species");
   assert.deepEqual(

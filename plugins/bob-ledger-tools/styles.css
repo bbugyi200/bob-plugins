@@ -14157,6 +14157,10 @@ button.bob-property-card-foot-lint-chip {
 .bob-property-card-tile[data-tile-form="ribbon"] .bob-property-card-tile-glyph {
   transform: translateY(-0.12em);
 }
+/* Medallion (vault root): a circle. The Root Card wraps it in a 2px ring. */
+.bob-property-card-tile[data-tile-form="medallion"] {
+  border-radius: 50%;
+}
 
 /* Ref Card (bob-cli-qp ref-card): start. Identity, kicker, and local rows. */
 .bob-property-card[data-card-kind="ref"] { --bob-property-card-tint: 3%; }
@@ -14442,6 +14446,162 @@ button.bob-property-card-foot-lint-chip {
   .bob-notebook-card .bob-home-card-collapsible { transition: none; }
 }
 /* Notebook Card (bob-cli-qm notebook-card): end. */
+
+/* Root Card (bob-cli-t6.2 card-core): start. Path-canonical vault-root
+   medallion, LIFE and TIME rows, lint chips, and summary ghost. */
+.bob-property-card[data-card-kind="root"] { --bob-property-card-tint: 3%; }
+.bob-root-card {
+  display: block;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin-block: 0.65em;
+  padding: 0.75em 0.9em;
+  border: 1px solid color-mix(in srgb, var(--bob-property-card-accent, var(--background-modifier-border)) 16%, var(--background-modifier-border));
+  border-inline-start: 2px solid var(--bob-property-card-accent, var(--background-modifier-border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bob-property-card-accent, var(--background-primary)) var(--bob-property-card-tint, 0%), var(--background-primary));
+}
+.bob-root-card .bob-property-card-title-block { margin: 0; }
+.bob-root-card-medallion {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  inline-size: calc(var(--bob-property-card-tile-size, 2.4em) + 4px);
+  block-size: calc(var(--bob-property-card-tile-size, 2.4em) + 4px);
+}
+.bob-root-card-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--text-muted) 40%, transparent);
+}
+.bob-root-card-ring[data-ring="hues"] {
+  background: var(--bob-root-card-ring, color-mix(in srgb, var(--text-muted) 40%, transparent));
+}
+.bob-root-card-medallion .bob-property-card-tile {
+  position: relative;
+  z-index: 1;
+}
+.bob-root-card-dek {
+  margin-block-start: 0.35em;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.bob-root-card-add-summary {
+  margin-block-start: 0.35em;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px dashed color-mix(in srgb, var(--text-muted) 45%, transparent);
+  background: transparent;
+  color: var(--text-faint);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.bob-root-card-add-summary:hover,
+.bob-root-card-add-summary:focus-visible { color: var(--text-normal); }
+.bob-root-card-lint {
+  margin-inline-start: 0.35em;
+  padding: 0.05em 0.4em;
+  border: 1px solid color-mix(in srgb, var(--text-warning) 45%, var(--background-modifier-border));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-warning, var(--text-muted));
+  font: inherit;
+  font-size: 0.78em;
+  cursor: pointer;
+}
+.bob-root-card-lint:hover,
+.bob-root-card-lint:focus-visible { color: var(--text-normal); }
+.bob-root-card-rows { margin-block-start: 0.55em; }
+.bob-root-card-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35em 0.55em;
+  margin-block-start: 0.28em;
+  min-inline-size: 0;
+}
+.bob-root-card-row-label {
+  color: var(--text-faint);
+  font-size: 0.72em;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.bob-root-card-row-track {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.28em 0.35em;
+  min-inline-size: 0;
+}
+.bob-root-card-row-sep {
+  color: var(--text-faint);
+  font-size: 0.85em;
+}
+.bob-root-card-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28em;
+  padding: 0.08em 0.45em;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 28%, var(--background-modifier-border));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.82em;
+  text-decoration: none;
+  cursor: pointer;
+}
+a.bob-root-card-chip:hover,
+a.bob-root-card-chip:focus-visible { color: var(--text-normal); }
+.bob-root-card-chip.is-missing {
+  border-style: dashed;
+  cursor: default;
+  opacity: 0.72;
+}
+.bob-root-card-chip.is-today {
+  color: var(--bob-day-accent, var(--interactive-accent));
+  border-color: color-mix(in srgb, var(--bob-day-accent, var(--interactive-accent)) 55%, var(--background-modifier-border));
+}
+.bob-root-card-chip-pip {
+  margin-inline-end: 0;
+  vertical-align: 0;
+}
+.bob-root-card-add-summary:focus-visible,
+.bob-root-card-lint:focus-visible,
+a.bob-root-card-chip:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bob-root-card { transition: none; }
+}
+@media (forced-colors: active) {
+  .bob-root-card {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  .bob-root-card-ring {
+    forced-color-adjust: none;
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+    background: CanvasText;
+  }
+  .bob-root-card-chip,
+  .bob-root-card-lint,
+  .bob-root-card-add-summary {
+    border-color: CanvasText;
+    color: CanvasText;
+  }
+  .bob-root-card-chip.is-missing { border-style: dashed; }
+}
+/* Root Card (bob-cli-t6.2 card-core): end. */
 
 /* Notebook Card readouts (bob-cli-qm notebook-readouts): start. Report-backed
    rows patch the reserved slot in place. The waiting row reserves its height

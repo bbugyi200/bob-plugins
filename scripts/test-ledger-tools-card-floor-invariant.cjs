@@ -326,6 +326,7 @@ const SPECIES = [
   { kind: "album", path: "eat.md", rail: "none" },
   { kind: "record", path: "eat/nagi.md", rail: "record" },
   { kind: "bank", path: "bank.md", rail: "none" },
+  { kind: "root", path: "root.md", rail: "none" },
   { kind: "ref", path: "ref/agentic-coding-ci.md", rail: "none" },
 ];
 

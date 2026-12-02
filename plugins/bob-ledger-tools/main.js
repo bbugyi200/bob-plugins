@@ -45472,6 +45472,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupCabinetHostCatalogs?.();
     this.setupCabinetProse?.();
     this.setupNotebookCard?.();
+    this.setupRootCard?.();
     this.setupRefNoteCard?.();
     this.setupReadingBoardBlock();
     this.taskSettleWrapRegisteredCommands();
@@ -45685,7 +45686,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
       // Reading Board data teardown is best-effort.
     }
     try { this.teardownRefLibraryReport?.(); } catch (error) {}
-    try { this.teardownRecordCard?.(); this.teardownPropertyEditorEntrypoints?.(); this.teardownPropertyEditorSettingsEntrypoints?.(); this.teardownRecordUpdate?.(); this.teardownPropertyCapabilityRouting?.(); this.teardownPropertyUpdate?.(); this.teardownRecordSheet?.(); this.teardownIntentionCardNavigation?.(); this.teardownIntentionCardEditor?.(); this.teardownIntentionUpdate?.(); this.teardownIntentionCard?.(); this.teardownSubscriptionSurfaces(); this.teardownNotebookCard?.(); this.teardownRefNoteCard?.(); this.teardownProseNoteCard?.(); this.teardownHomeCard(); this.teardownAlbumHeader(); this.teardownNotebookHeader(); this.teardownAlbumYamlExcursion?.(); this.teardownAlbumSchemaEntrypoints?.(); } catch (error) {}
+    try { this.teardownRecordCard?.(); this.teardownPropertyEditorEntrypoints?.(); this.teardownPropertyEditorSettingsEntrypoints?.(); this.teardownRecordUpdate?.(); this.teardownPropertyCapabilityRouting?.(); this.teardownPropertyUpdate?.(); this.teardownRecordSheet?.(); this.teardownIntentionCardNavigation?.(); this.teardownIntentionCardEditor?.(); this.teardownIntentionUpdate?.(); this.teardownIntentionCard?.(); this.teardownSubscriptionSurfaces(); this.teardownNotebookCard?.(); this.teardownRootCard?.(); this.teardownRefNoteCard?.(); this.teardownProseNoteCard?.(); this.teardownHomeCard(); this.teardownAlbumHeader(); this.teardownNotebookHeader(); this.teardownAlbumYamlExcursion?.(); this.teardownAlbumSchemaEntrypoints?.(); } catch (error) {}
     try { propertyCardAdoptReleaseAll(); } catch (_) {}
     try { propertyCardTitleSlotReleaseAll(); } catch (_) {}
     try { propertyCardFrontmatterReleaseAll(); } catch (_) {}
@@ -101731,7 +101732,7 @@ function propertyCardTitleSlotStats(scope) {
 // their exact pixels. Pure data plus one attribute writer. Never throws.
 const PROPERTY_CARD_KIND_ATTR = "data-card-kind";
 const PROPERTY_CARD_KINDS = Object.freeze([
-  "album", "record", "day", "week", "quarter", "year", "bank", "area", "project",
+  "album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project",
   "notebook", "prose", "ref",
 ]);
 
@@ -101743,6 +101744,7 @@ const PROPERTY_CARD_SPECIES = Object.freeze({
   quarter: Object.freeze({ kind: "quarter", word: "Quarter", tile: "leaf", icon: "calendar-range", band: "QTR", temporal: true }),
   year: Object.freeze({ kind: "year", word: "Year", tile: "leaf", icon: "calendar-range", band: "YEAR", temporal: true }),
   bank: Object.freeze({ kind: "bank", word: "Bank", tile: "plain", icon: "landmark", band: "", temporal: false }),
+  root: Object.freeze({ kind: "root", word: "Root", tile: "medallion", icon: "tree-deciduous", band: "", temporal: false }),
   area: Object.freeze({ kind: "area", word: "Area", tile: "field", icon: "layers", band: "", temporal: false, foldDefault: true }),
   project: Object.freeze({ kind: "project", word: "Project", tile: "pennant", icon: "target", band: "", temporal: false, foldDefault: true }),
   notebook: Object.freeze({ kind: "notebook", word: "Notebook", tile: "spine", icon: "notebook-tabs", band: "", temporal: false, foldDefault: true }),
@@ -101873,6 +101875,8 @@ function propertyCardKitLink(doc, className, target, unresolved) {
 // needs no extra node: CSS paints its bound edge. A ribbon tile (ref) shows
 // the kind's Lucide icon (or a per-card override) inside a notched bookmark
 // so it stays distinct from every other tile in grayscale and forced-colors.
+// A medallion tile (vault root) is a circle; the Root Card wraps it in a
+// 2px hue ring.
 function propertyCardBuildGlyphTile(doc, spec = {}) {
   try {
     if (!propertyCardKitDocOk(doc)) return null;
@@ -103897,7 +103901,7 @@ function propertyCardFormatCreatedStamp(input = {}) {
     // Areas omit the missing stamp; temporal cards already do. Notebook,
     // prose, and ref cards do too (most carry no created stamp). Projects
     // and other non-temporal cards keep "no created date".
-    const silent = temporal || kind === "area" || kind === "notebook" || kind === "prose" || kind === "ref";
+    const silent = temporal || kind === "area" || kind === "notebook" || kind === "prose" || kind === "ref" || kind === "root";
     return { text: silent ? "" : "no created date", tooltip: "", state: "missing", dateOnly: false };
   }
 
@@ -104907,7 +104911,7 @@ function propertyCardFootRegisterMount(node, path, disclosureId, species) {
   if (!mountSpecies && typeof disclosure === "string") {
     const trimmed = disclosure.trim();
     const lower = trimmed.toLowerCase();
-    const known = ["album", "record", "day", "week", "quarter", "year", "bank", "area", "project", "notebook", "prose", "article", "ref", "all"];
+    const known = ["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "article", "ref", "all"];
     if (trimmed && known.includes(lower) && !trimmed.startsWith("bob-property") && !trimmed.startsWith("foot-")) {
       mountSpecies = trimmed;
       disclosure = undefined;
@@ -105714,9 +105718,9 @@ function propertyCardFrontmatterCapabilityReady(plugin) {
 
 // Species-specific contract requirement (bob-cli-pl.9.1.1 / .9.1.2):
 // area/project cards need confirmed `props_contract_v1` evidence for the
-// current bob path. Bank, album, record, temporal, notebook, prose, and ref
-// cards use the generic `props_v1` capability alone; the bank hub is never
-// an area and has no settings contract (bob-cli-qi).
+// current bob path. Bank, root, album, record, temporal, notebook, prose, and ref
+// cards use the generic `props_v1` capability alone; the bank and vault-root
+// hubs are never areas and have no settings contract (bob-cli-qi).
 function propertyCardFrontmatterContractReady(plugin, kind, path) {
   try {
     if (kind !== "area" && kind !== "project") return true;
@@ -105731,10 +105735,11 @@ function propertyCardFrontmatterMountPath(mount, kind) {
   const attr = kind === "album" ? "data-album-source"
     : kind === "record" ? "data-record-source"
       : kind === "bank" ? "data-bank-setup-source"
-        : kind === "area" || kind === "project" ? "data-home-source"
-          : kind === "notebook" ? "data-notebook-source"
-            : kind === "prose" ? "data-prose-source"
-              : kind === "ref" ? "data-ref-source" : "data-intention-source";
+        : kind === "root" ? "data-root-source"
+          : kind === "area" || kind === "project" ? "data-home-source"
+            : kind === "notebook" ? "data-notebook-source"
+              : kind === "prose" ? "data-prose-source"
+                : kind === "ref" ? "data-ref-source" : "data-intention-source";
   try { return String(mount?.getAttribute?.(attr) || "").replace(/\\/g, "/"); } catch (_) { return ""; }
 }
 
@@ -105745,7 +105750,7 @@ function propertyCardFrontmatterRecordEligible(plugin, options = {}) {
     const path = String(options.path || "").replace(/\\/g, "/");
     const kind = options.kind;
     const mount = options.mount;
-    if (!scope || !path || !["album", "record", "day", "week", "quarter", "year", "bank", "area", "project", "notebook", "prose", "ref"].includes(kind)) return false;
+    if (!scope || !path || !["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "ref"].includes(kind)) return false;
     if (options.active && options.active() !== true) return false;
     if (typeof propertyCardDesktop === "function" && propertyCardDesktop() !== true) return false;
     if (propertyCardFrontmatterScopeDenied(scope)) return false;
@@ -105944,13 +105949,36 @@ function propertyCardFrontmatterCoordinatorReconcile(plugin) {
       try { plugin?.scheduleBankSetupRefresh?.(); } catch (_) {}
     }
   }
+  if (binding?.kinds?.has?.("root")) {
+    let rootOpen = false;
+    try {
+      rootOpen = (plugin?.app?.workspace?.getLeavesOfType?.("markdown") || []).some((leaf) => {
+        const markdown = leaf?.view;
+        const editor = markdown?.editor?.cm;
+        const paths = [
+          plugin?.rootCardLivePath?.(editor),
+          markdown?.file?.path,
+        ];
+        return paths.some((path) => {
+          try {
+            return typeof vaultRootIsPath === "function"
+              ? vaultRootIsPath(path)
+              : String(path || "").replace(/\\/g, "/") === "root.md";
+          } catch (_) { return false; }
+        });
+      });
+    } catch (_) {}
+    if (rootOpen) {
+      try { plugin?.scheduleRootCardRefresh?.(); } catch (_) {}
+    }
+  }
   return released;
 }
 
 function propertyCardFrontmatterCoordinatorCapabilityChanged(plugin, status) {
   const released = propertyCardFrontmatterCoordinatorReconcile(plugin);
   if (status === "confirmed" && propertyCardFrontmatterCapabilityReady(plugin)) {
-    for (const method of ["scheduleAlbumHeaderRefresh", "scheduleRecordSheetRefresh", "scheduleIntentionCardRefresh", "scheduleBankSetupRefresh", "scheduleHomeCardRefresh", "scheduleProseNoteCardRefresh", "scheduleRefNoteCardRefresh"]) {
+    for (const method of ["scheduleAlbumHeaderRefresh", "scheduleRecordSheetRefresh", "scheduleIntentionCardRefresh", "scheduleBankSetupRefresh", "scheduleRootCardRefresh", "scheduleHomeCardRefresh", "scheduleProseNoteCardRefresh", "scheduleRefNoteCardRefresh"]) {
       try { plugin?.[method]?.(); } catch (_) {}
     }
     try { plugin?.intentionCardHost?.().scheduleRefresh?.(); } catch (_) {}
@@ -107096,7 +107124,7 @@ function noteCardPathExcluded(path) {
   } catch (_) {}
   try {
     const text = String(noteCardPathText(path) || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
-    if (!text || text === "area.md" || text === "project.md" || text === "bank.md") return true;
+    if (!text || text === "area.md" || text === "project.md" || text === "bank.md" || text === "root.md") return true;
     const segments = text.split("/");
     if (segments[0] === "done") return true;
     for (let index = 0; index < segments.length - 1; index += 1) {
@@ -107154,11 +107182,12 @@ function noteCardTemporalKind(path, today) {
 }
 
 // One kit function resolves a note's top species in bob's props order:
-// bank path; album; record; area/project; temporal; notebook; prose; ref;
-// none. The bank hub path wins before exclusions (it is itself a type note);
-// every other claim needs a non-excluded path. Ref additionally needs its
-// library coverage path. Existing species keep their own predicates — this
-// function only composes them, and never throws.
+// bank path; root path; album; record; area/project; temporal; notebook;
+// prose; ref; none. The bank and vault-root hub paths win before exclusions
+// (they are themselves type notes); every other claim needs a non-excluded
+// path. Ref additionally needs its library coverage path. Existing species
+// keep their own predicates — this function only composes them, and never
+// throws.
 function propertyCardNoteSpecies(input = {}) {
   try {
     const path = noteCardPathText(input && input.path);
@@ -107168,6 +107197,7 @@ function propertyCardNoteSpecies(input = {}) {
     const today = input && input.today !== undefined ? input.today : undefined;
     if (!path) return null;
     if (noteCardBankKind(path)) return "bank";
+    if (typeof vaultRootIsPath === "function" ? vaultRootIsPath(path) : false) return "root";
     if (noteCardPathExcluded(path)) return null;
     if (noteCardAlbumKind(frontmatter)) return "album";
     if (noteCardRecordKind(frontmatter)) return "record";
@@ -107373,6 +107403,7 @@ const PROPERTY_CARD_CABINET_DEFAULT_TYPES = Object.freeze([
   "quarter",
   "year",
   "bank",
+  "root",
   "area",
   "project",
   "notebook",
@@ -123471,8 +123502,9 @@ class BobLedgerToolsBankWalkMixin {
 
 const HOME_CARD_MAX_CRUMBS = 4;
 const HOME_CARD_MAX_HOPS = 8;
-// bank.md is a dedicated setup hub, not an Area home.
-const HOME_CARD_TYPE_NOTES = Object.freeze(["area.md", "project.md", "bank.md"]);
+// bank.md is a dedicated setup hub, not an Area home. root.md is the
+// path-canonical vault-root card, never an Area home.
+const HOME_CARD_TYPE_NOTES = Object.freeze(["area.md", "project.md", "bank.md", "root.md"]);
 const HOME_CARD_MONTHS = Object.freeze([
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -133353,6 +133385,1317 @@ class BobLedgerToolsGapNoteCardMixin {
     } catch (error) {
       return { ok: false, error: { code: "failed", message: String(error && error.message || "The note could not be saved — nothing written.") } };
     }
+  }
+}
+// ---- src/249za-plugin-root-card-model.js ----
+// Root Card model (bob-cli-t6.2 card-core). Pure: path, frontmatter, confirmed
+// source, an areas-report snapshot, period helpers, a clock, and an injected
+// exists-by-path function. Never throws, never writes, never spawns.
+const VAULT_ROOT_PATH = "root.md";
+const VAULT_ROOT_CARD_KIND = "root";
+const VAULT_ROOT_TIME_WEEKDAYS = Object.freeze(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]);
+const VAULT_ROOT_TIME_MONTHS = Object.freeze([
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+]);
+
+function vaultRootPathText(value) {
+  try {
+    const path = typeof value === "string"
+      ? value
+      : value && typeof value.path === "string" ? value.path : "";
+    return String(path || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
+  } catch (_) {
+    return "";
+  }
+}
+
+function vaultRootIsPath(path) {
+  try {
+    return vaultRootPathText(path) === VAULT_ROOT_PATH;
+  } catch (_) {
+    return false;
+  }
+}
+
+function vaultRootCardStem(path) {
+  const normalized = vaultRootPathText(path);
+  const base = normalized.split("/").pop() || "";
+  return base.replace(/\.md$/i, "");
+}
+
+function vaultRootCardOpeningHeadingTextRange(sourceText, headingRange) {
+  if (typeof sourceText !== "string" || !headingRange || !Number.isInteger(headingRange.headingLine)) return null;
+  const lines = [];
+  const separator = /\r\n|\r|\n/g;
+  let cursor = 0;
+  let match;
+  while ((match = separator.exec(sourceText))) {
+    lines.push({ text: sourceText.slice(cursor, match.index), from: cursor });
+    cursor = match.index + match[0].length;
+  }
+  lines.push({ text: sourceText.slice(cursor), from: cursor });
+  const line = lines[headingRange.headingLine];
+  if (!line) return null;
+  const bomLength = line.text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  const content = line.text.slice(bomLength);
+  const prefix = /^ {0,3}#{1,6}[ \t]+/.exec(content);
+  if (!prefix) return null;
+  const rawTitle = content.slice(prefix[0].length);
+  const closing = /[ \t]+#+[ \t]*$/.exec(rawTitle);
+  let titleLength = closing ? closing.index : rawTitle.length;
+  while (titleLength > 0 && /[ \t]/.test(rawTitle[titleLength - 1])) titleLength -= 1;
+  return {
+    from: line.from + bomLength + prefix[0].length,
+    to: line.from + bomLength + prefix[0].length + titleLength,
+  };
+}
+
+function vaultRootCardOpeningHeading(sourceText) {
+  if (typeof sourceText !== "string" || typeof propertyCardTitleSourceRange !== "function") return null;
+  try {
+    const range = propertyCardTitleSourceRange(sourceText, {
+      key: "root-opening-h1",
+      requireHeading: true,
+      heading: (cleaned) => Boolean(String(cleaned || "").trim()),
+      follower: () => false,
+    });
+    return range && range.title
+      ? { text: range.title, range: vaultRootCardOpeningHeadingTextRange(sourceText, range) || range }
+      : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function vaultRootCardTitleModel(sourceText, frontmatter, stem) {
+  const heading = vaultRootCardOpeningHeading(sourceText);
+  if (heading) return { text: heading.text, source: "h1", range: heading.range };
+  let alias = "";
+  try {
+    alias = typeof propertyCardFirstAlias === "function"
+      ? propertyCardFirstAlias(frontmatter && frontmatter.aliases)
+      : "";
+  } catch (_) {}
+  if (!alias) {
+    const aliases = frontmatter && frontmatter.aliases;
+    alias = typeof aliases === "string" ? aliases.trim()
+      : Array.isArray(aliases) && typeof aliases[0] === "string" ? aliases[0].trim() : "";
+  }
+  if (alias) return { text: alias, source: "alias", range: null };
+  return { text: String(stem || ""), source: "stem", range: null };
+}
+
+function vaultRootCardHasOwn(frontmatter, key) {
+  try {
+    return Boolean(frontmatter && typeof frontmatter === "object" && !Array.isArray(frontmatter)
+      && Object.prototype.hasOwnProperty.call(frontmatter, key));
+  } catch (_) {
+    return false;
+  }
+}
+
+function vaultRootCardLint(frontmatter) {
+  const lint = [];
+  if (vaultRootCardHasOwn(frontmatter, "type")) {
+    lint.push({ key: "type", label: "root has a type" });
+  }
+  if (vaultRootCardHasOwn(frontmatter, "parent")) {
+    lint.push({ key: "parent", label: "root has a parent" });
+  }
+  return lint;
+}
+
+function vaultRootCardClockDate(clock) {
+  try {
+    if (typeof clock === "function") clock = clock();
+    if (clock instanceof Date && Number.isFinite(clock.getTime())) return new Date(clock.getTime());
+    if (typeof clock === "number" && Number.isFinite(clock)) {
+      const date = new Date(clock);
+      if (Number.isFinite(date.getTime())) return date;
+    }
+    if (typeof clock === "string" && /^\d{4}-\d{2}-\d{2}/.test(clock)) {
+      const parts = clock.slice(0, 10).split("-").map(Number);
+      const date = new Date(parts[0], parts[1] - 1, parts[2]);
+      if (Number.isFinite(date.getTime())) return date;
+    }
+  } catch (_) {}
+  return new Date();
+}
+
+function vaultRootCardIsoWeekYear(date) {
+  try {
+    if (typeof periodNotesIsoWeekYear === "function") {
+      const parts = periodNotesIsoWeekYear(date);
+      if (parts && Number.isInteger(parts.isoYear) && Number.isInteger(parts.week)) return parts;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function vaultRootCardQuarter(week) {
+  if (!Number.isInteger(week) || week < 1) return 1;
+  return Math.min(4, Math.max(1, Math.ceil(week / 13)));
+}
+
+function vaultRootCardDayNotePath(date) {
+  const year = String(date.getFullYear()).padStart(4, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}/${year}${month}${day}.md`;
+}
+
+function vaultRootCardDayLabel(date) {
+  const weekday = VAULT_ROOT_TIME_WEEKDAYS[date.getDay()] || "";
+  const month = VAULT_ROOT_TIME_MONTHS[date.getMonth()] || "";
+  return `${weekday} ${date.getDate()} ${month}`.trim();
+}
+
+function vaultRootCardExists(existsByPath, path) {
+  try {
+    if (typeof existsByPath === "function") return existsByPath(path) === true;
+  } catch (_) {}
+  return true;
+}
+
+function vaultRootCardTimeRow(date, existsByPath) {
+  const iso = vaultRootCardIsoWeekYear(date);
+  const isoYear = iso && Number.isInteger(iso.isoYear) ? iso.isoYear : date.getFullYear();
+  const week = iso && Number.isInteger(iso.week) ? iso.week : 1;
+  const quarter = vaultRootCardQuarter(week);
+  const weekText = String(week).padStart(2, "0");
+  let weekPath = "";
+  try {
+    if (typeof periodNotesWeekNotePath === "function") weekPath = periodNotesWeekNotePath(date) || "";
+  } catch (_) {}
+  if (!weekPath) weekPath = `${isoYear}/${isoYear}-W${weekText}.md`;
+  const chips = [
+    { label: "All time", path: "all_time.md", exists: vaultRootCardExists(existsByPath, "all_time.md"), today: false },
+    { label: String(isoYear), path: `${isoYear}.md`, exists: vaultRootCardExists(existsByPath, `${isoYear}.md`), today: false },
+    { label: `Q${quarter}`, path: `${isoYear}/${isoYear}-Q${quarter}.md`, exists: vaultRootCardExists(existsByPath, `${isoYear}/${isoYear}-Q${quarter}.md`), today: false },
+    { label: `W${week}`, path: weekPath, exists: vaultRootCardExists(existsByPath, weekPath), today: false },
+    { label: vaultRootCardDayLabel(date), path: vaultRootCardDayNotePath(date), exists: vaultRootCardExists(existsByPath, vaultRootCardDayNotePath(date)), today: true },
+  ];
+  return chips;
+}
+
+function vaultRootCardHueName(value) {
+  const hue = String(value == null ? "" : value).trim().toLowerCase();
+  if (hue === "gray") return "grey";
+  return hue;
+}
+
+function vaultRootCardLifeFromReport(report) {
+  if (!report || typeof report !== "object") return null;
+  const fromCatalog = [];
+  try {
+    const catalogs = Array.isArray(report.catalogs) ? report.catalogs : [];
+    const rootCatalog = catalogs.find((catalog) => catalog && catalog.kind === "root" && Array.isArray(catalog.rows));
+    const areasByPath = report.areasByPath instanceof Map
+      ? report.areasByPath
+      : new Map((Array.isArray(report.areas) ? report.areas : []).map((entry) => [vaultRootPathText(entry && entry.path), entry]));
+    if (rootCatalog) {
+      for (const row of rootCatalog.rows) {
+        if (!row || row.depth !== 0) continue;
+        const path = vaultRootPathText(row.path);
+        if (!path) continue;
+        const entry = areasByPath.get(path) || null;
+        const label = String((entry && (entry.title || entry.link || entry.stem)) || row.link || "").trim();
+        if (!label) continue;
+        fromCatalog.push({
+          label,
+          path,
+          hue: vaultRootCardHueName(entry && entry.hue),
+        });
+      }
+    }
+  } catch (_) {}
+  if (fromCatalog.length) return fromCatalog;
+  try {
+    const areas = Array.isArray(report.areas) ? report.areas : [];
+    const chips = [];
+    for (const entry of areas) {
+      if (!entry || entry.depth !== 1) continue;
+      const path = vaultRootPathText(entry.path);
+      const label = String(entry.title || entry.link || entry.stem || "").trim();
+      if (!path || !label) continue;
+      chips.push({ label, path, hue: vaultRootCardHueName(entry.hue) });
+    }
+    return chips.length ? chips : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function vaultRootCardAreasWarm(snapshot) {
+  try {
+    if (!snapshot || typeof snapshot !== "object") return false;
+    if (snapshot.unavailable === true) return false;
+    const report = snapshot.report;
+    if (!report || typeof report !== "object") return false;
+    if (!Array.isArray(report.areas) && !Array.isArray(report.catalogs)) return false;
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function vaultRootCardFreezeSpec(spec) {
+  try {
+    if (spec.title) Object.freeze(spec.title);
+    if (Array.isArray(spec.lint)) {
+      spec.lint.forEach((item) => Object.freeze(item));
+      Object.freeze(spec.lint);
+    }
+    if (Array.isArray(spec.life)) {
+      spec.life.forEach((item) => Object.freeze(item));
+      Object.freeze(spec.life);
+    }
+    if (Array.isArray(spec.time)) {
+      spec.time.forEach((item) => Object.freeze(item));
+      Object.freeze(spec.time);
+    }
+    if (Array.isArray(spec.ring)) Object.freeze(spec.ring);
+    return Object.freeze(spec);
+  } catch (_) {
+    return spec;
+  }
+}
+
+// Frozen spec { title, dek, lint, life, time, ring } or null. life and ring
+// are null when the areas report is cold or failed — never an empty row.
+function vaultRootCardModel(input = {}) {
+  try {
+    const path = vaultRootPathText(input.path);
+    if (!vaultRootIsPath(path)) return null;
+    const frontmatter = input.frontmatter && typeof input.frontmatter === "object" && !Array.isArray(input.frontmatter)
+      ? input.frontmatter : {};
+    const stem = vaultRootCardStem(path);
+    const title = vaultRootCardTitleModel(input.sourceText, frontmatter, stem);
+    if (!String(title.text || "").trim()) title.text = stem || "root";
+    const rawSummary = frontmatter.summary;
+    const dek = typeof rawSummary === "string" ? rawSummary.trim() : "";
+    const snapshot = input.areas && typeof input.areas === "object" ? input.areas : input.areasReport;
+    const warm = vaultRootCardAreasWarm(snapshot);
+    const life = warm ? vaultRootCardLifeFromReport(snapshot && snapshot.report) : null;
+    const ring = life && life.length
+      ? life.map((chip) => chip.hue).filter((hue) => hue && hue !== "grey" && hue !== "gray")
+      : null;
+    const time = vaultRootCardTimeRow(vaultRootCardClockDate(input.clock), input.existsByPath);
+    return vaultRootCardFreezeSpec({
+      path,
+      stem,
+      kind: VAULT_ROOT_CARD_KIND,
+      title,
+      dek,
+      dekMissing: !dek,
+      lint: vaultRootCardLint(frontmatter),
+      life: life && life.length ? life : null,
+      time,
+      ring: ring && ring.length ? ring : null,
+      where: {
+        parent: "",
+        summary: dek ? "dek" : "",
+        created: Object.prototype.hasOwnProperty.call(frontmatter, "created") ? "created" : "",
+      },
+    });
+  } catch (_) {
+    return null;
+  }
+}
+// ---- src/249zb-plugin-root-card-dom.js ----
+// Root Card DOM (bob-cli-t6.2 card-core). Medallion tile, ring, kicker, title,
+// dek or ghost, lint chip, and the LIFE and TIME rows. Chips are internal
+// links: openLinkText with newLeaf on Mod, and hover-link for page preview.
+const ROOT_CARD_SURFACE_CLASS = "bob-root-card";
+const ROOT_CARD_MOUNT_ATTR = "data-root-source";
+const ROOT_CARD_ICON_PREFERRED = "tree-deciduous";
+const ROOT_CARD_ICON_FALLBACK = "compass";
+
+function rootCardDomEl(doc, tag, className) {
+  const node = doc.createElement(tag);
+  if (className) node.setAttribute("class", className);
+  return node;
+}
+
+function rootCardDomText(doc, node, value) {
+  const text = value === null || value === undefined ? "" : String(value);
+  if (text) node.appendChild(doc.createTextNode(text));
+  return node;
+}
+
+function rootCardResolvedIcon() {
+  try {
+    const obsidian = require("obsidian");
+    const ids = obsidian && typeof obsidian.getIconIds === "function" ? obsidian.getIconIds() : null;
+    if (Array.isArray(ids) && ids.includes(ROOT_CARD_ICON_PREFERRED)) return ROOT_CARD_ICON_PREFERRED;
+  } catch (_) {}
+  return ROOT_CARD_ICON_FALLBACK;
+}
+
+function rootCardRingBackground(hues) {
+  const names = Array.isArray(hues) ? hues.map((hue) => String(hue || "").trim().toLowerCase()).filter(Boolean) : [];
+  if (!names.length) return "";
+  const n = names.length;
+  const gap = Math.min(8, Math.max(3, 24 / n));
+  const slice = (360 / n) - gap;
+  const stops = [];
+  for (let index = 0; index < n; index += 1) {
+    const start = index * (360 / n) + (gap / 2);
+    const end = start + slice;
+    const token = `var(--bob-hue-${names[index]}, var(--text-muted))`;
+    stops.push(`${token} ${start}deg ${end}deg`);
+    const next = (index + 1) * (360 / n) + (gap / 2);
+    stops.push(`transparent ${end}deg ${next}deg`);
+  }
+  return `conic-gradient(${stops.join(", ")})`;
+}
+
+function rootCardBindHover(node, target, sourcePath, options) {
+  node.addEventListener?.("mouseover", (event) => {
+    try {
+      if (typeof options?.onHoverLink === "function") {
+        options.onHoverLink(target, event, node);
+        return;
+      }
+    } catch (_) {}
+  });
+}
+
+function rootCardChip(doc, chip, options, extraClass) {
+  const label = String(chip?.label || "").trim();
+  if (!label) return null;
+  const target = String(chip?.path || "").trim();
+  const missing = chip?.exists === false;
+  const node = missing
+    ? rootCardDomEl(doc, "span", `bob-root-card-chip is-missing ${extraClass || ""}`.trim())
+    : rootCardDomEl(doc, "a", `bob-root-card-chip ${extraClass || ""}`.trim());
+  if (chip?.today === true) node.classList?.add?.("is-today");
+  if (chip?.hue) node.setAttribute("data-root-hue", chip.hue);
+  if (missing) {
+    node.setAttribute("aria-disabled", "true");
+    node.setAttribute("title", target ? `Missing ${target}` : "Missing note");
+  } else if (target) {
+    node.setAttribute("data-href", target);
+    node.setAttribute("href", target);
+    node.setAttribute("title", target);
+    try {
+      propertyCardKitBindLink?.(node, (event) => {
+        try { options?.onLink?.(target, event); } catch (_) {}
+      });
+    } catch (_) {
+      node.addEventListener?.("click", (event) => {
+        try { event?.preventDefault?.(); } catch (_) {}
+        try { options?.onLink?.(target, event); } catch (_) {}
+      });
+    }
+    rootCardBindHover(node, target, options?.sourcePath, options);
+  }
+  if (chip?.hue) {
+    const pip = rootCardDomEl(doc, "span", "bob-root-card-chip-pip bob-property-card-kicker-pip");
+    pip.setAttribute("aria-hidden", "true");
+    pip.setAttribute("data-root-hue", chip.hue);
+    node.appendChild(pip);
+  }
+  rootCardDomText(doc, node, label);
+  return node;
+}
+
+function rootCardRow(doc, name, chips, options, join) {
+  if (!Array.isArray(chips) || !chips.length) return null;
+  const row = rootCardDomEl(doc, "div", `bob-root-card-row bob-root-card-row-${name.toLowerCase()}`);
+  const label = rootCardDomEl(doc, "span", "bob-root-card-row-label");
+  rootCardDomText(doc, label, name);
+  row.appendChild(label);
+  const track = rootCardDomEl(doc, "div", "bob-root-card-row-track");
+  chips.forEach((chip, index) => {
+    if (join && index > 0) {
+      const sep = rootCardDomEl(doc, "span", "bob-root-card-row-sep");
+      sep.setAttribute("aria-hidden", "true");
+      rootCardDomText(doc, sep, "›");
+      track.appendChild(sep);
+    }
+    const node = rootCardChip(doc, chip, options, join ? "bob-root-card-time-chip" : "bob-root-card-life-chip");
+    if (node) track.appendChild(node);
+  });
+  row.appendChild(track);
+  return row;
+}
+
+function rootCardSummary(doc, model, options) {
+  if (model.dekMissing) {
+    const ghost = rootCardDomEl(doc, "button", "bob-root-card-dek bob-root-card-add-summary");
+    ghost.setAttribute("type", "button");
+    ghost.setAttribute("aria-label", "Add summary");
+    ghost.setAttribute("title", "Add a vault-root summary");
+    rootCardDomText(doc, ghost, "＋ Add summary");
+    ghost.addEventListener?.("click", (event) => {
+      try { event?.preventDefault?.(); } catch (_) {}
+      try { options?.onAddSummary?.(); } catch (_) {}
+    });
+    return ghost;
+  }
+  const dek = rootCardDomEl(doc, "div", "bob-property-card-subtitle bob-root-card-dek");
+  dek.setAttribute("title", model.dek);
+  rootCardDomText(doc, dek, model.dek);
+  return dek;
+}
+
+function rootCardLintChip(doc, item, options) {
+  const chip = rootCardDomEl(doc, "button", "bob-root-card-lint");
+  chip.setAttribute("type", "button");
+  chip.setAttribute("data-lint-key", item.key);
+  chip.setAttribute("title", `Open ${item.key} in the Property Editor`);
+  chip.setAttribute("aria-label", item.label);
+  rootCardDomText(doc, chip, item.label);
+  chip.addEventListener?.("click", (event) => {
+    try { event?.preventDefault?.(); } catch (_) {}
+    try { options?.onOpenLint?.(item.key); } catch (_) {}
+  });
+  return chip;
+}
+
+function rootCardWrapMedallion(doc, tile, ringHues) {
+  if (!tile) return null;
+  const wrap = rootCardDomEl(doc, "span", "bob-root-card-medallion");
+  wrap.setAttribute("aria-hidden", "true");
+  const ring = rootCardDomEl(doc, "span", "bob-root-card-ring");
+  const background = rootCardRingBackground(ringHues);
+  if (background) {
+    ring.setAttribute("data-ring", "hues");
+    try { ring.style.background = background; } catch (_) {}
+    try { ring.setAttribute("style", `background: ${background}`); } catch (_) {}
+  } else {
+    ring.setAttribute("data-ring", "neutral");
+  }
+  wrap.appendChild(ring);
+  // Replace the tile with the wrap first. Appending the tile beforehand
+  // detaches it from the title block, so replaceChild then misses it.
+  const parent = tile.parentNode;
+  if (parent && typeof parent.replaceChild === "function") {
+    try { parent.replaceChild(wrap, tile); } catch (_) {}
+  }
+  wrap.appendChild(tile);
+  return wrap;
+}
+
+function rootCardBuildEl(doc, model, options = {}) {
+  try {
+    if (!doc || typeof doc.createElement !== "function" || typeof doc.createTextNode !== "function") return null;
+    if (!model || model.kind !== "root" || !String(model.title?.text || "").trim()) return null;
+    if (typeof propertyCardBuildTitleBlock !== "function") return null;
+    const card = rootCardDomEl(doc, "section", `${ROOT_CARD_SURFACE_CLASS} bob-home-card bob-property-card`);
+    card.setAttribute(ROOT_CARD_MOUNT_ATTR, model.path);
+    card.setAttribute("data-home-hue", "neutral");
+    if (options.reducedMotion === true) card.classList?.add?.("is-reduced-motion");
+    propertyCardApplyIdentity?.(card, { kind: "root", title: model.title.text });
+
+    const block = propertyCardBuildTitleBlock(doc, {
+      kind: "root",
+      title: model.title.text,
+      kicker: [],
+      icon: rootCardResolvedIcon(),
+      onLink: (target, event) => { try { options.onLink?.(target, event); } catch (_) {} },
+    });
+    if (!block) return null;
+    if (block.tile && block.tile.parentNode === block.element) {
+      rootCardWrapMedallion(doc, block.tile, model.ring);
+    }
+    for (const item of Array.isArray(model.lint) ? model.lint : []) {
+      try { block.actions?.appendChild?.(rootCardLintChip(doc, item, options)); } catch (_) {}
+    }
+    card.appendChild(block.element);
+    card.appendChild(rootCardSummary(doc, model, options));
+
+    const rows = rootCardDomEl(doc, "div", "bob-root-card-rows");
+    const life = rootCardRow(doc, "LIFE", model.life, options, false);
+    if (life) rows.appendChild(life);
+    const time = rootCardRow(doc, "TIME", model.time, options, true);
+    if (time) rows.appendChild(time);
+    if (rows.childNodes.length) card.appendChild(rows);
+
+    try { options.appendFoot?.(card, model, doc); } catch (_) {}
+    return card;
+  } catch (_) {
+    return null;
+  }
+}
+// ---- src/249zc-plugin-root-card-host.js ----
+// Root Card host (bob-cli-t6.2 card-core). Shared property-card host lifecycle
+// and title-slot adoption, bank-grade fail-open, areas-report subscription,
+// and the minute ticker for the midnight TIME rollover. Painting never writes
+// and never spawns bob.
+const ROOT_CARD_HOST_KIND = "root";
+const ROOT_CARD_HOST_SURFACE_CLASS = "bob-root-card-surface";
+const ROOT_CARD_READING_PRIORITY = 46;
+const rootCardNodeSignatures = new WeakMap();
+
+function rootCardMountedInSurface(root, sourcePath) {
+  const path = vaultRootPathText(sourcePath);
+  if (!root || !path) return false;
+  try {
+    for (const node of Array.from(root.querySelectorAll?.(`.${ROOT_CARD_SURFACE_CLASS}`) || [])) {
+      if (vaultRootPathText(node.getAttribute?.(ROOT_CARD_MOUNT_ATTR)) !== path) continue;
+      if (node.getAttribute?.("data-cm-widget") === "true") {
+        if (root.matches?.(".cm-editor") && root.contains?.(node)) return true;
+        continue;
+      }
+      if (propertyCardNodeBelongs(node, root)) return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function rootCardScopeDenied(scope, root) {
+  for (const node of [scope, root]) {
+    if (!node || typeof node.closest !== "function") continue;
+    try {
+      if (node.closest(".markdown-embed, .internal-embed, .hover-popover, .canvas-node, .print")) return true;
+    } catch (_) {}
+  }
+  return false;
+}
+
+class BobLedgerToolsRootCardMixin {
+  rootCardPropertyHost() {
+    if (this._rootCardPropertyHost) return this._rootCardPropertyHost;
+    const plugin = this;
+    this._rootCardPropertyHost = createPropertyCardHost({
+      plugin,
+      kind: ROOT_CARD_HOST_KIND,
+      readingPriority: ROOT_CARD_READING_PRIORITY,
+      allowEmbedDisplay: false,
+      titleOwnership: true,
+      fields: {
+        active: "rootCardActive",
+        reading: "rootCardReading",
+        readingPending: "rootCardReadingPending",
+        readingTimers: "rootCardReadingTimers",
+        editors: "rootCardEditors",
+        editorScopes: "rootCardEditorScopes",
+        refreshTimer: "rootCardRefreshTimer",
+        keySlots: "rootCardKeySlots",
+      },
+      setTimeout: (fn, ms) => plugin.albumSetTimeout?.(fn, ms),
+      clearTimeout: (id) => plugin.albumClearTimeout?.(id),
+      pathOf: vaultRootPathText,
+      readingRoot: (el) => plugin.rootCardReadingRoot(el),
+      readingScope: (root) => plugin.rootCardReadingScope(root),
+      acceptReading: (el, ctx) => Boolean(el && ctx?.sourcePath && !notebookInsideCode?.(el)),
+      paintReading: (el, path) => plugin.paintRootCardReading(el, path),
+      removeReading: (root, scope, path) => plugin.rootCardRemoveReading(root, scope, path),
+      livePath: (view) => plugin.rootCardLivePath(view),
+      buildDecorations: (view, update) => plugin.buildRootCardDecorations(view, update),
+      shouldRebuild: (update) => {
+        if (!editorLivePreviewField || !update?.startState || !update?.state) return false;
+        try { return update.startState.field(editorLivePreviewField) !== update.state.field(editorLivePreviewField); }
+        catch (_) { return false; }
+      },
+      cleanEditor: (view) => plugin.rootCardCleanEditor(view),
+      workspaceEvents: ["layout-change", "file-open", "active-leaf-change"],
+      onSetup: () => plugin.rootCardOnSetup(),
+      onDisposeStart: () => plugin.rootCardOnDisposeStart(),
+      onDisposeEnd: () => plugin.rootCardOnDisposeEnd(),
+    });
+    return this._rootCardPropertyHost;
+  }
+
+  setupRootCard() {
+    this.rootCardPropertyHost().setup();
+  }
+
+  teardownRootCard() {
+    this.rootCardPropertyHost().dispose();
+  }
+
+  rootCardDesktop() {
+    try { return typeof propertyCardDesktop === "function" && propertyCardDesktop() === true; }
+    catch (_) { return false; }
+  }
+
+  rootCardReadingRoot(el) {
+    try { return propertyCardReadingRoot(el); } catch (_) { return null; }
+  }
+
+  rootCardReadingScope(root) {
+    try { return propertyCardReadingScope(root); } catch (_) { return root; }
+  }
+
+  rootCardFrontmatterFor(path) {
+    try { return this.rootCardFrontmatter(path) || {}; } catch (_) { return {}; }
+  }
+
+  rootCardEligible(path, frontmatter) {
+    const key = vaultRootPathText(path);
+    if (!vaultRootIsPath(key)) return false;
+    try {
+      return propertyCardNoteSpecies({ path: key, frontmatter: frontmatter || this.rootCardFrontmatterFor(key) }) === ROOT_CARD_HOST_KIND;
+    } catch (_) { return vaultRootIsPath(key); }
+  }
+
+  rootCardLivePath(view) {
+    if (this.rootCardActive !== true || !this.rootCardDesktop()) return null;
+    try {
+      if (view?.dom?.closest?.(".markdown-embed, .internal-embed, .hover-popover, .canvas-node")) return null;
+    } catch (_) {}
+    let path = "";
+    try { path = vaultRootPathText(view?.state?.field?.(editorInfoField)?.file?.path || view?.file?.path || ""); } catch (_) {}
+    if (!path) {
+      try { path = vaultRootPathText(this.app?.workspace?.getActiveFile?.()?.path || ""); } catch (_) {}
+    }
+    if (!path || !this.rootCardEligible(path, this.rootCardFrontmatterFor(path))) return null;
+    return path;
+  }
+
+  rootCardAreasSnapshot() {
+    try {
+      if (typeof this.areasReportState === "function") return this.areasReportState();
+    } catch (_) {}
+    return { report: this.areasReport || null, unavailable: !this.areasReport, stale: false, error: this.areasReportError || null };
+  }
+
+  rootCardExistsByPath(path) {
+    try {
+      const file = this.app?.vault?.getAbstractFileByPath?.(vaultRootPathText(path));
+      return Boolean(file && file.path);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  rootCardClock() {
+    try {
+      if (typeof this.minuteTickerClockNow === "function") {
+        const now = this.minuteTickerClockNow();
+        if (now instanceof Date && Number.isFinite(now.getTime())) return now;
+      }
+    } catch (_) {}
+    return new Date();
+  }
+
+  rootCardModelFor(path, sourceText) {
+    const key = vaultRootPathText(path);
+    if (!this.rootCardEligible(key, this.rootCardFrontmatterFor(key))) return null;
+    try {
+      return vaultRootCardModel({
+        path: key,
+        frontmatter: this.rootCardFrontmatterFor(key),
+        sourceText: typeof sourceText === "string" ? sourceText : this.rootCardSourceCache?.get?.(key),
+        areas: this.rootCardAreasSnapshot(),
+        clock: this.rootCardClock(),
+        existsByPath: (target) => this.rootCardExistsByPath(target),
+      });
+    } catch (_) { return null; }
+  }
+
+  rootCardOpenSummary(path) {
+    const filePath = vaultRootPathText(path) || VAULT_ROOT_PATH;
+    if (typeof this.openPropertyEditor !== "function") return false;
+    try { return this.openPropertyEditor({ filePath, key: "summary" }); } catch (_) { return false; }
+  }
+
+  rootCardOpenLint(path, key) {
+    const filePath = vaultRootPathText(path) || VAULT_ROOT_PATH;
+    if (typeof this.openPropertyEditor !== "function") return false;
+    try { return this.openPropertyEditor({ filePath, key }); } catch (_) { return false; }
+  }
+
+  rootCardOpenPath(target, sourcePath, event) {
+    const path = String(target || "").replace(/\.md$/i, "");
+    if (!path) return false;
+    try {
+      const workspace = this.app?.workspace;
+      if (!workspace || typeof workspace.openLinkText !== "function") return false;
+      let pane = Boolean(event && (event.ctrlKey || event.metaKey));
+      if (event && event.type === "auxclick" && event.button === 1) pane = "tab";
+      try {
+        if (typeof Keymap !== "undefined" && Keymap && typeof Keymap.isModEvent === "function") {
+          pane = Keymap.isModEvent(event);
+        }
+      } catch (_) {}
+      void workspace.openLinkText(path, sourcePath || VAULT_ROOT_PATH, pane);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  rootCardHoverLink(target, event, node, sourcePath) {
+    try {
+      this.app?.workspace?.trigger?.("hover-link", {
+        event,
+        source: "bob-root-card",
+        hoverParent: node,
+        targetEl: node,
+        linktext: String(target || "").replace(/\.md$/i, ""),
+        sourcePath: sourcePath || VAULT_ROOT_PATH,
+      });
+    } catch (_) {}
+  }
+
+  rootCardRegisterSummaryKey() {
+    if (this.rootCardSummaryKeyRegistered === true) return true;
+    if (typeof this.registerPropertyCard !== "function") return false;
+    this.rootCardSummaryKeyRegistered = this.registerPropertyCard({
+      kind: ROOT_CARD_HOST_KIND,
+      match: ({ path, frontmatter } = {}) => this.rootCardEligible(path, frontmatter),
+      open: ({ path } = {}) => { void this.rootCardOpenSummary(path); },
+    });
+    return this.rootCardSummaryKeyRegistered;
+  }
+
+  rootCardUnregisterSummaryKey() {
+    if (this.rootCardSummaryKeyRegistered === true) {
+      try { this.unregisterPropertyCard?.(ROOT_CARD_HOST_KIND); } catch (_) {}
+    }
+    this.rootCardSummaryKeyRegistered = false;
+  }
+
+  rootCardOnSetup() {
+    try { propertyCardFrontmatterCoordinatorBind?.(this, ROOT_CARD_HOST_KIND); } catch (_) {}
+    try { this.rootCardFootBind?.(); } catch (_) {}
+    this.rootCardRegisterSummaryKey();
+    try {
+      if (typeof this.apiAreasSubscribe === "function" && !this.rootCardAreasUnsub) {
+        this.rootCardAreasUnsub = this.apiAreasSubscribe(() => this.scheduleRootCardRefresh());
+      }
+    } catch (_) {}
+    try {
+      if (typeof this.subscribeMinuteTick === "function" && !this.minuteTickerSubs?.has("root-card-day")) {
+        this.subscribeMinuteTick("root-card-day", (now) => this.rootCardOnMinuteTick(now));
+      }
+    } catch (_) {}
+    try {
+      const cache = this.app?.metadataCache;
+      if (cache && typeof cache.on === "function" && typeof this.registerEvent === "function" && !this.rootCardMetaBound) {
+        this.rootCardMetaBound = true;
+        this.registerEvent(cache.on("resolved", () => this.scheduleRootCardRefresh()));
+        this.registerEvent(cache.on("changed", (file) => {
+          const path = vaultRootPathText(file?.path);
+          if (vaultRootIsPath(path) || /\d{4}/.test(path) || path === "all_time.md") this.scheduleRootCardRefresh();
+        }));
+      }
+    } catch (_) {}
+    try {
+      const vault = this.app?.vault;
+      if (vault && typeof vault.on === "function" && typeof this.registerEvent === "function" && !this.rootCardVaultBound) {
+        this.rootCardVaultBound = true;
+        for (const name of ["create", "modify", "delete"]) {
+          this.registerEvent(vault.on(name, () => this.scheduleRootCardRefresh()));
+        }
+      }
+    } catch (_) {}
+  }
+
+  rootCardOnMinuteTick(now) {
+    try {
+      const clock = now instanceof Date ? now : this.rootCardClock();
+      const stamp = `${clock.getFullYear()}-${clock.getMonth()}-${clock.getDate()}`;
+      if (this.rootCardDayStamp === stamp) return;
+      this.rootCardDayStamp = stamp;
+      this.scheduleRootCardRefresh();
+    } catch (_) {}
+  }
+
+  rootCardOnDisposeStart() {
+    try { this.rootCardReleaseFrontmatterKind?.(); } catch (_) {}
+    try { this.rootCardFootUnbind?.(); } catch (_) {}
+    this.rootCardUnregisterSummaryKey();
+    try { this.rootCardAreasUnsub?.(); } catch (_) {}
+    this.rootCardAreasUnsub = null;
+    try { this.unsubscribeMinuteTick?.("root-card-day"); } catch (_) {}
+  }
+
+  rootCardOnDisposeEnd() {
+    this.rootCardMetaBound = false;
+    this.rootCardVaultBound = false;
+    this.rootCardDayStamp = "";
+  }
+
+  rootCardReleaseFrontmatterKind() {
+    try { return propertyCardFrontmatterCoordinatorReleaseKind?.(this, ROOT_CARD_HOST_KIND) || 0; }
+    catch (_) { return 0; }
+  }
+
+  rootCardOwnMountedFrontmatter(scope, view, path, mount, sourceText, currentPath) {
+    if (typeof propertyCardFrontmatterOwnMounted !== "function") return null;
+    const plugin = this;
+    const sourceFor = () => {
+      if (view?.state?.doc && typeof view.state.doc.toString === "function") return view.state.doc.toString();
+      return plugin.rootCardSourceCache?.get?.(vaultRootPathText(path));
+    };
+    return propertyCardFrontmatterOwnMounted(plugin, {
+      scope,
+      view: view && view.dom === scope ? view : null,
+      path,
+      kind: ROOT_CARD_HOST_KIND,
+      mount,
+      sourceText,
+      getSource: sourceFor,
+      currentPath,
+      isCurrent: () => {
+        const source = sourceFor();
+        return Boolean(source && plugin.rootCardModelFor(path, source));
+      },
+      active: () => plugin.rootCardActive === true,
+    });
+  }
+
+  rootCardPaintOptions(path, extra) {
+    return {
+      reducedMotion: propertyCardFootReducedMotion?.() === true,
+      keyLive: extra?.keyLive === true,
+      sourcePath: path,
+      onAddSummary: () => { void this.rootCardOpenSummary(path); },
+      onOpenLint: (key) => { void this.rootCardOpenLint(path, key); },
+      onLink: (target, event) => { void this.rootCardOpenPath(target, path, event); },
+      onHoverLink: (target, event, node) => this.rootCardHoverLink(target, event, node, path),
+      footSpec: extra?.footSpec,
+      appendFoot: (parent, currentModel, ownerDoc) => this.rootCardAppendFoot(parent, path, currentModel, ownerDoc, extra?.footSpec, extra),
+    };
+  }
+
+  rootCardBuildMounted(model, options, doc) {
+    let card = null;
+    try { card = rootCardBuildEl(doc, model, options); } catch (_) {}
+    if (!card) return null;
+    try { card.setAttribute(ROOT_CARD_MOUNT_ATTR, model.path); } catch (_) {}
+    return card;
+  }
+
+  rootCardSignature(model, extra = {}) {
+    try {
+      return JSON.stringify([
+        model,
+        extra?.footDigest || "",
+        extra?.footOpen === true,
+        extra?.editorAvailable === true,
+        extra?.keyLive === true,
+      ]);
+    } catch (_) { return ""; }
+  }
+
+  rootCardFocusKey(node, doc) {
+    try {
+      const active = doc?.activeElement;
+      if (!active || !node?.contains?.(active)) return "";
+      for (const name of ["data-foot-focus", "data-lint-key"]) {
+        const value = active.getAttribute?.(name);
+        if (value) return `${name}:${value}`;
+      }
+      return active.getAttribute?.("aria-label") || "";
+    } catch (_) { return ""; }
+  }
+
+  rootCardRestoreFocus(node, key) {
+    if (!key || !node?.querySelector) return;
+    try {
+      const separator = key.indexOf(":");
+      const name = separator >= 0 ? key.slice(0, separator) : "aria-label";
+      const value = separator >= 0 ? key.slice(separator + 1) : key;
+      const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(value) : value.replace(/["\\]/g, "\\$&");
+      node.querySelector(`[${name}="${escaped}"]`)?.focus?.();
+    } catch (_) {}
+  }
+
+  rootCardReadingAnchor(root) {
+    try {
+      return Array.from(root?.querySelectorAll?.("h1") || []).find((node) => !notebookInsideCode?.(node)) || null;
+    } catch (_) { return null; }
+  }
+
+  rootCardBodyNodes(root, sourcePath, exclude = null) {
+    const path = vaultRootPathText(sourcePath);
+    return Array.from(root?.querySelectorAll?.(`.${ROOT_CARD_SURFACE_CLASS}`) || []).filter((node) => {
+      if (node === exclude || !propertyCardNodeBelongs(node, root) || node.getAttribute?.("data-cm-widget") === "true") return false;
+      const ownedPath = vaultRootPathText(node.getAttribute?.(ROOT_CARD_MOUNT_ATTR));
+      return !path || !ownedPath || ownedPath === path;
+    });
+  }
+
+  rootCardRemoveStrays(root, sourcePath) {
+    const path = vaultRootPathText(sourcePath);
+    for (const node of Array.from(root?.querySelectorAll?.(`.${ROOT_CARD_SURFACE_CLASS}`) || [])) {
+      if (node.getAttribute?.("data-cm-widget") !== "true") continue;
+      if (vaultRootPathText(node.getAttribute?.(ROOT_CARD_MOUNT_ATTR)) !== path) continue;
+      try { node.remove?.(); } catch (_) {}
+    }
+  }
+
+  paintRootCardReading(el, sourcePath) {
+    const path = vaultRootPathText(sourcePath);
+    const root = this.rootCardReadingRoot(el);
+    const scope = this.rootCardReadingScope(root);
+    if (!root || !path) return null;
+    if (rootCardScopeDenied(scope, root) || !this.rootCardDesktop()) {
+      this.rootCardRemoveReading(root, scope, path);
+      return null;
+    }
+    this.rootCardRemoveStrays(root, path);
+    void this.rootCardEnsureSource?.(path);
+    const sourceText = this.rootCardSourceCache?.get?.(path);
+    const model = this.rootCardModelFor(path, sourceText);
+    const reading = scope?.classList?.contains?.("markdown-preview-view")
+      ? propertyCardReadingViewFor(this.app, scope) : null;
+    if (!model || (reading?.currentPath?.() && vaultRootPathText(reading.currentPath()) !== path)) {
+      this.rootCardRemoveReading(root, scope, path);
+      return null;
+    }
+    const doc = (typeof document !== "undefined" ? document : null) || root?.ownerDocument || null;
+    if (!doc || typeof doc.createElement !== "function") {
+      this.rootCardRemoveReading(root, scope, path);
+      return null;
+    }
+    const adopted = propertyCardAdoptedEntry(scope);
+    const slotNode = adopted && adopted.path === path && adopted.kind === ROOT_CARD_HOST_KIND && adopted.mode === "slot"
+      ? adopted.node : null;
+    const bodyNodes = this.rootCardBodyNodes(root, path, slotNode);
+    let card = slotNode || bodyNodes[0] || null;
+    const focusKey = this.rootCardFocusKey(card, doc);
+    const extra = this.rootCardFootExtra(path, model);
+    const options = this.rootCardPaintOptions(path, extra);
+    const signature = this.rootCardSignature(model, {
+      ...extra,
+      editorAvailable: typeof this.openPropertyEditor === "function",
+    });
+    if (!card || rootCardNodeSignatures.get(card) !== signature) {
+      let fresh = null;
+      try { fresh = this.rootCardBuildMounted(model, options, doc); } catch (_) {}
+      if (!fresh) {
+        this.rootCardRemoveReading(root, scope, path);
+        return null;
+      }
+      card = card ? propertyCardAdoptPatch(card, fresh) : fresh;
+      rootCardNodeSignatures.set(card, signature);
+    }
+    for (const node of bodyNodes) if (node !== card) { try { node.remove?.(); } catch (_) {} }
+
+    const plugin = this;
+    const currentPath = reading?.currentPath || (() => "");
+    const ownFrontmatter = (mount) => plugin.rootCardOwnMountedFrontmatter(
+      scope, reading?.view || null, path, mount, plugin.rootCardSourceCache?.get?.(path), currentPath,
+    );
+    const adoption = propertyCardAdoptTitle(scope, card, {
+      path,
+      kind: ROOT_CARD_HOST_KIND,
+      view: reading?.view || null,
+      currentPath,
+      recognizer: propertyCardHomeTitleRecognizer(model.title.text),
+      onLost: () => this.scheduleRootCardRefresh(),
+      onMount: (mount) => { void ownFrontmatter(mount); },
+    });
+    if (adoption.mode !== "slot") {
+      try {
+        const anchor = this.rootCardReadingAnchor(root);
+        if (anchor?.parentNode?.insertBefore) anchor.parentNode.insertBefore(card, anchor.nextSibling || null);
+        else if (root.insertBefore) root.insertBefore(card, root.firstChild || null);
+        else root.prepend?.(card);
+      } catch (_) {
+        this.rootCardRemoveReading(root, scope, path);
+        return null;
+      }
+      propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: ROOT_CARD_HOST_KIND, path });
+    } else {
+      void ownFrontmatter(card);
+    }
+    scope?.classList?.add?.(ROOT_CARD_HOST_SURFACE_CLASS);
+    this.rootCardTrackFoot?.(scope || root, path, card);
+    this.rootCardRestoreFocus(card, focusKey);
+    void this.rootCardEnsureSource?.(path);
+    return card;
+  }
+
+  rootCardRemoveReading(root, scope = root, sourcePath = "") {
+    const path = vaultRootPathText(sourcePath);
+    if (!root) return;
+    try { this.rootCardTrackFoot?.(scope, path, null); } catch (_) {}
+    try { propertyCardAdoptRelease?.(scope, path || undefined, ROOT_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
+    try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: ROOT_CARD_HOST_KIND, path }); } catch (_) {}
+    for (const node of Array.from(root.querySelectorAll?.(`.${ROOT_CARD_SURFACE_CLASS}`) || [])) {
+      if (!propertyCardNodeBelongs(node, root)) continue;
+      const ownedPath = vaultRootPathText(node.getAttribute?.(ROOT_CARD_MOUNT_ATTR));
+      if (path && ownedPath && ownedPath !== path) continue;
+      try { node.remove?.(); } catch (_) { try { node.parentNode?.removeChild?.(node); } catch (__) {} }
+    }
+    if (!Array.from(this.rootCardReading || []).some((item) => item.surface === root && item.path !== path)) {
+      scope?.classList?.remove?.(ROOT_CARD_HOST_SURFACE_CLASS);
+    }
+  }
+
+  rootCardSetEditorScope(view, enabled) {
+    try {
+      return this.rootCardPropertyHost().setEditorScope(view, enabled, {
+        scopeOf: (root) => root?.closest?.(".markdown-source-view") || root?.closest?.(".markdown-preview-view") || root,
+        mark: (scope) => scope?.classList?.add?.(ROOT_CARD_HOST_SURFACE_CLASS),
+        unmark: (scope) => scope?.classList?.remove?.(ROOT_CARD_HOST_SURFACE_CLASS),
+      });
+    } catch (_) { return null; }
+  }
+
+  rootCardCleanEditor(view) {
+    const scope = view?.dom || null;
+    const path = vaultRootPathText(this.rootCardLivePath(view) || "");
+    try { this.rootCardTrackFoot?.(scope, path, null); } catch (_) {}
+    try { propertyCardAdoptRelease?.(scope, path || undefined, ROOT_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
+    try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: ROOT_CARD_HOST_KIND, path }); } catch (_) {}
+    try { this.rootCardPropertyHost().cleanEditor(view, { unmark: (root) => root?.classList?.remove?.(ROOT_CARD_HOST_SURFACE_CLASS) }); } catch (_) {}
+  }
+
+  buildRootCardDecorations(view) {
+    try {
+      if (!Decoration || !RangeSetBuilder || !WidgetType || !view?.state?.doc) return Decoration?.none || null;
+      const path = this.rootCardLivePath(view);
+      if (!path) {
+        this.rootCardCleanEditor(view);
+        return Decoration.none;
+      }
+      const sourceText = view.state.doc.toString();
+      this.rootCardRememberSource(path, sourceText);
+      const model = this.rootCardModelFor(path, sourceText);
+      if (!model) {
+        this.rootCardCleanEditor(view);
+        return Decoration.none;
+      }
+      const doc = view.dom?.ownerDocument || (typeof document !== "undefined" ? document : null);
+      const extra = this.rootCardFootExtra(path, model);
+      extra.keyLive = propertyCardFoldKeyLive?.(this, "live-preview") === true;
+      const options = this.rootCardPaintOptions(path, extra);
+      const signature = this.rootCardSignature(model, {
+        ...extra,
+        editorAvailable: typeof this.openPropertyEditor === "function",
+        keyLive: extra.keyLive,
+      });
+      const adopted = propertyCardAdoptedEntry(view.dom);
+      let card = adopted && adopted.path === path && adopted.kind === ROOT_CARD_HOST_KIND && adopted.mode === "slot"
+        ? adopted.node : null;
+      if (!card || rootCardNodeSignatures.get(card) !== signature) {
+        const fresh = this.rootCardBuildMounted(model, options, doc);
+        if (!fresh) {
+          this.rootCardCleanEditor(view);
+          return Decoration.none;
+        }
+        if (card) this.rootCardPatchLive(view, adopted, fresh, signature);
+        else { card = fresh; rootCardNodeSignatures.set(card, signature); }
+      }
+      const plugin = this;
+      const currentPath = () => plugin.rootCardLivePath(view) || "";
+      const adoption = propertyCardAdoptTitle(view.dom, card, {
+        path,
+        kind: ROOT_CARD_HOST_KIND,
+        view,
+        currentPath,
+        recognizer: propertyCardHomeTitleRecognizer(model.title.text),
+        onLost: () => this.scheduleRootCardRefresh(),
+        onMount: (mount) => {
+          const text = view?.state?.doc?.toString?.() || sourceText;
+          void plugin.rootCardOwnMountedFrontmatter(view.dom, view, path, mount, text, currentPath);
+        },
+      });
+      this.rootCardTrackFoot?.(view.dom, path, card);
+      if (adoption.mode === "slot") {
+        void this.rootCardOwnMountedFrontmatter(view.dom, view, path, card, sourceText, currentPath);
+        this.rootCardEnsureSource(path);
+        return Decoration.none;
+      }
+      let frontmatterEnd = -1;
+      try {
+        if (typeof this.notebookHeaderFrontmatterEnd === "function") {
+          frontmatterEnd = this.notebookHeaderFrontmatterEnd(sourceText);
+        }
+      } catch (_) {}
+      const widget = new class extends WidgetType {
+        constructor() { super(); this.path = path; this.signature = signature; }
+        eq(other) { return Boolean(other && other.path === this.path && other.signature === this.signature); }
+        toDOM() {
+          card.setAttribute?.("data-cm-widget", "true");
+          card.setAttribute?.(ROOT_CARD_MOUNT_ATTR, path);
+          return card;
+        }
+        destroy() {}
+      }();
+      let at = 0;
+      if (frontmatterEnd >= 0) {
+        try {
+          const nextLine = frontmatterEnd + 2;
+          at = nextLine <= (view.state.doc.lines || 0)
+            ? view.state.doc.line(nextLine).from : view.state.doc.length || 0;
+        } catch (_) {}
+      }
+      const builder = new RangeSetBuilder();
+      builder.add(at, at, Decoration.widget({ widget, side: 1 }));
+      this.rootCardEnsureSource(path);
+      return builder.finish();
+    } catch (_) {
+      try { this.rootCardCleanEditor(view); } catch (__) {}
+      return Decoration?.none || null;
+    }
+  }
+
+  rootCardPatchLive(view, adopted, fresh, signature) {
+    try {
+      const patched = propertyCardAdoptPatch(adopted.node, fresh);
+      rootCardNodeSignatures.set(patched, signature);
+      if (adopted.pending === true) return true;
+      const effect = this.rootCardPropertyHost().ensureRefreshEffect();
+      if (effect && typeof view.dispatch === "function") view.dispatch({ effects: effect.of({ refresh: true }) });
+      else this.scheduleRootCardRefresh();
+      return true;
+    } catch (_) { return false; }
+  }
+
+  rootCardJumpYaml(path, key, line) {
+    try {
+      if (typeof this.homeCardJumpYaml === "function") return this.homeCardJumpYaml(path, key, line);
+    } catch (_) {}
+    return false;
+  }
+
+  scheduleRootCardRefresh() {
+    try { this.rootCardPropertyHost()?.scheduleRefresh?.(); } catch (_) {}
+  }
+}
+// ---- src/249zd-plugin-root-card-foot.js ----
+// Root Card shared foot adapter: silent-missing created stamp, lint slot, and
+// the Properties drawer. Path-canonical like bank; no capture route.
+const ROOT_CARD_FOOT_KIND = "root";
+const ROOT_CARD_MANAGED_KEYS = Object.freeze({ template: true, generated_from_zorg: true });
+
+class BobLedgerToolsRootCardFootMixin {
+  rootCardFootBind() {
+    if (!(this.rootCardSourceCache instanceof Map)) this.rootCardSourceCache = new Map();
+    if (!(this.rootCardSourceFlights instanceof Map)) this.rootCardSourceFlights = new Map();
+    if (!(this.rootCardFootTracked instanceof Set)) this.rootCardFootTracked = new Set();
+    propertyCardFootAdapterBind(this, {
+      pendingKey: "rootCardFootPendingScroll",
+      untoggleKey: "rootCardFootUntoggle",
+      unresolverKey: "rootCardFootUnresolver",
+      refresh: () => this.scheduleRootCardRefresh?.(),
+      livePath: (view) => this.rootCardLivePath?.(view) || "",
+    });
+    try {
+      const cache = this.app?.metadataCache;
+      if (cache && typeof cache.on === "function" && typeof this.registerEvent === "function" && !this.rootCardFootMetaBound) {
+        this.rootCardFootMetaBound = true;
+        this.registerEvent(cache.on("changed", (file) => {
+          const path = vaultRootPathText(file?.path);
+          if (!vaultRootIsPath(path)) return;
+          this.rootCardSourceCache?.delete?.(path);
+          this.rootCardSourceFlights?.delete?.(path);
+          this.scheduleRootCardRefresh?.();
+        }));
+      }
+    } catch (_) {}
+    try {
+      const vault = this.app?.vault;
+      if (vault && typeof vault.on === "function" && typeof this.registerEvent === "function" && !this.rootCardFootVaultBound) {
+        this.rootCardFootVaultBound = true;
+        this.registerEvent(vault.on("rename", (file, oldPath) => {
+          try { propertyCardFootRenamePath?.(oldPath, file?.path); } catch (_) {}
+          const next = vaultRootPathText(file?.path);
+          const previous = vaultRootPathText(oldPath);
+          if (previous && previous !== next) {
+            this.rootCardSourceCache?.delete?.(previous);
+            this.rootCardSourceFlights?.delete?.(previous);
+          }
+          this.scheduleRootCardRefresh?.();
+        }));
+        this.registerEvent(vault.on("delete", (file) => {
+          try { propertyCardFootReleasePath?.(file?.path); } catch (_) {}
+          const path = vaultRootPathText(file?.path);
+          this.rootCardSourceCache?.delete?.(path);
+          this.rootCardSourceFlights?.delete?.(path);
+          this.scheduleRootCardRefresh?.();
+        }));
+      }
+    } catch (_) {}
+  }
+
+  rootCardFootUnbind() {
+    propertyCardFootAdapterUnbind(this, {
+      pendingKey: "rootCardFootPendingScroll",
+      untoggleKey: "rootCardFootUntoggle",
+      unresolverKey: "rootCardFootUnresolver",
+      tracked: this.rootCardFootTracked,
+      cache: this.rootCardSourceCache,
+      flights: this.rootCardSourceFlights,
+    });
+    this.rootCardFootMetaBound = false;
+    this.rootCardFootVaultBound = false;
+  }
+
+  rootCardRememberSource(path, text) {
+    if (!(this.rootCardSourceCache instanceof Map)) this.rootCardSourceCache = new Map();
+    return propertyCardFootAdapterRememberSource(this.rootCardSourceCache, path, text);
+  }
+
+  rootCardEnsureSource(path) {
+    if (!(this.rootCardSourceCache instanceof Map)) this.rootCardSourceCache = new Map();
+    if (!(this.rootCardSourceFlights instanceof Map)) this.rootCardSourceFlights = new Map();
+    return propertyCardFootAdapterEnsureSource(this, path, {
+      cache: this.rootCardSourceCache,
+      flights: this.rootCardSourceFlights,
+      active: () => this.rootCardActive === true,
+      refresh: () => this.scheduleRootCardRefresh?.(),
+    });
+  }
+
+  rootCardFrontmatter(path) {
+    try { return propertyCardFootAdapterFrontmatter(this, path) || {}; } catch (_) { return {}; }
+  }
+
+  rootCardFootSpec(path, model) {
+    const filePath = vaultRootPathText(path);
+    const frontmatter = this.rootCardFrontmatter(filePath);
+    const managed = { ...ROOT_CARD_MANAGED_KEYS };
+    for (const key of Object.keys(frontmatter)) {
+      if (/^zorg_/i.test(key) || /^generated_from_zorg/i.test(key)) managed[key] = true;
+    }
+    return propertyCardFootAdapterSpec({
+      path: filePath,
+      kind: ROOT_CARD_FOOT_KIND,
+      sourceText: this.rootCardSourceCache?.get?.(filePath),
+      frontmatter,
+      where: model?.where || {},
+      managed,
+      contractIssues: [],
+    });
+  }
+
+  rootCardFootExtra(path, model) {
+    try {
+      return propertyCardFootAdapterExtra(path, this.rootCardFootSpec(path, model));
+    } catch (_) {
+      return propertyCardFootAdapterExtra(path, {
+        path: vaultRootPathText(path), inventory: propertyCardFootAdapterPendingInventory(), stamp: null,
+      });
+    }
+  }
+
+  rootCardFootHandlers(path) {
+    const filePath = vaultRootPathText(path);
+    return propertyCardFootAdapterHandlers(this, filePath, {
+      species: "root",
+      pendingScroll: this.rootCardFootPendingScroll,
+      refresh: () => this.scheduleRootCardRefresh?.(),
+      hoverSource: "bob-root-card",
+      jumpYaml: (key, line) => { void this.rootCardJumpYaml?.(filePath, key, line); },
+      jumpRecovery: () => { void this.rootCardJumpYaml?.(filePath, "", 1); },
+      openPath: (target, event) => { void this.rootCardOpenPath?.(target, filePath, event); },
+    });
+  }
+
+  rootCardTrackFoot(container, path, card) {
+    return propertyCardFootAdapterTrack(container, path, card, this.rootCardFootTracked, "root");
+  }
+
+  rootCardAppendFoot(card, path, model, doc, footSpec, options = {}) {
+    const filePath = vaultRootPathText(path);
+    const spec = footSpec || this.rootCardFootSpec(filePath, model);
+    return propertyCardFootAdapterAppend(
+      card, filePath, doc, options.keyLive === true ? { ...spec, keyLive: true } : spec,
+      this.rootCardFootHandlers(filePath), this.rootCardFootPendingScroll,
+      { species: "root" },
+    );
   }
 }
 // ---- src/241b-plugin-notebook-catalog-model.js ----
@@ -208900,7 +210243,7 @@ function navGroupsTreeSpecies(path, frontmatter, today) {
 }
 
 // Fast membership with verdicts identical to navGroupsTreeSpecies,
-// ordered to match propertyCardNoteSpecies (bank; exclusions; album;
+// ordered to match propertyCardNoteSpecies (bank; root; exclusions; album;
 // record; home; temporal; notebook; prose). The path-independent type
 // work is memoized by the caller per distinct frontmatter type value; the
 // temporal check runs only for notebook/prose-typed notes whose path could
@@ -208918,7 +210261,7 @@ function navGroupsTreeExcludedFastNormalized(normalized) {
   try {
     const raw = String(normalized == null ? "" : normalized);
     if (!raw) return true;
-    if (raw === "area.md" || raw === "project.md" || raw === "dash.md") return true;
+    if (raw === "area.md" || raw === "project.md" || raw === "dash.md" || raw === "root.md") return true;
     const head = raw.slice(0, 7).toLowerCase();
     if (head === "bank.md") return true;
     const segments = raw.split("/");
@@ -208955,7 +210298,7 @@ function navGroupsTreeScanPath(path) {
     if (!text) return { normalized: "", stem: "", excluded: true };
     if (text.slice(-3).toLowerCase() !== ".md") text = text + ".md";
     const normalized = text;
-    if (normalized === "area.md" || normalized === "project.md" || normalized === "dash.md") {
+    if (normalized === "area.md" || normalized === "project.md" || normalized === "dash.md" || normalized === "root.md") {
       return { normalized, stem: normalized.slice(0, -3), excluded: true };
     }
     if (normalized.length === 7 && normalized.toLowerCase() === "bank.md") {
@@ -230900,6 +232243,8 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsHomeCardLiveMixin,
   BobLedgerToolsNotebookCardMixin,
   BobLedgerToolsNotebookCardFootMixin,
+  BobLedgerToolsRootCardMixin,
+  BobLedgerToolsRootCardFootMixin,
   BobLedgerToolsNotebookCardReadoutsMixin,
   BobLedgerToolsProseNoteCardMixin,
   BobLedgerToolsProseNoteCardFootMixin,
@@ -236018,6 +237363,39 @@ try {
       refNoteCardEditorOpenRename,
       REF_LIBRARY_REPORT_ARGV,
       refLibraryReportRow,
+    });
+  }
+} catch (_) {}
+// ---- src/374n-exports-root-card.js ----
+// Test-facing exports for the Root Card kit (bob-cli-t6.2 card-core).
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      VAULT_ROOT_PATH,
+      VAULT_ROOT_CARD_KIND,
+      vaultRootPathText,
+      vaultRootIsPath,
+      vaultRootCardStem,
+      vaultRootCardTitleModel,
+      vaultRootCardLint,
+      vaultRootCardTimeRow,
+      vaultRootCardQuarter,
+      vaultRootCardDayNotePath,
+      vaultRootCardLifeFromReport,
+      vaultRootCardModel,
+      ROOT_CARD_SURFACE_CLASS,
+      ROOT_CARD_MOUNT_ATTR,
+      ROOT_CARD_ICON_PREFERRED,
+      ROOT_CARD_ICON_FALLBACK,
+      rootCardResolvedIcon,
+      rootCardBuildEl,
+      ROOT_CARD_HOST_KIND,
+      ROOT_CARD_HOST_SURFACE_CLASS,
+      ROOT_CARD_READING_PRIORITY,
+      rootCardMountedInSurface,
+      BobLedgerToolsRootCardMixin,
+      ROOT_CARD_FOOT_KIND,
+      BobLedgerToolsRootCardFootMixin,
     });
   }
 } catch (_) {}

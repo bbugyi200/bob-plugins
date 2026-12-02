@@ -665,9 +665,9 @@ test("supported card kinds own independent panes; replacement, stale release, an
   }));
   const mountFor = (doc, scope, kind, path) => {
     const cls = kind === "album" ? "bob-album-header" : kind === "record" ? "bob-record-sheet"
-      : kind === "bank" ? "bob-bank-setup" : "bob-intention-card";
+      : kind === "bank" ? "bob-bank-setup" : kind === "root" ? "bob-root-card" : "bob-intention-card";
     const attr = kind === "album" ? "data-album-source" : kind === "record" ? "data-record-source"
-      : kind === "bank" ? "data-bank-setup-source" : "data-intention-source";
+      : kind === "bank" ? "data-bank-setup-source" : kind === "root" ? "data-root-source" : "data-intention-source";
     const mount = el(doc, "section", `${cls} bob-property-card`);
     mount.setAttribute(attr, path);
     mount.appendChild(el(doc, "footer", "bob-property-card-foot"));
@@ -681,7 +681,7 @@ test("supported card kinds own independent panes; replacement, stale release, an
     parseYaml: parse,
   });
   const records = [];
-  for (const kind of ["album", "record", "day", "week", "quarter", "year", "bank"]) {
+  for (const kind of ["album", "record", "day", "week", "quarter", "year", "bank", "root"]) {
     const path = `${kind}.md`;
     const sourceText = `---\ntype: ${kind}\n---\n`;
     frontmatterByPath.set(path, { type: kind });
@@ -718,7 +718,7 @@ test("supported card kinds own independent panes; replacement, stale release, an
   H.propertyCardFrontmatterCoordinatorReconcile(plugin);
   assert.ok(first.fx.scope.classList.contains(OWNS));
 
-  for (const kind of ["album", "record", "day", "week", "quarter", "year", "bank"]) {
+  for (const kind of ["album", "record", "day", "week", "quarter", "year", "bank", "root"]) {
     H.propertyCardFrontmatterCoordinatorReleaseKind(plugin, kind);
   }
   for (const record of records) {
@@ -849,9 +849,9 @@ test("home release leaves other card kinds owned and still releases Area/Project
     if (kind === "bank") world.plugin.propertyCapabilityContractConfirmed = () => true;
     const fx = readingFixture();
     const cls = kind === "album" ? "bob-album-header" : kind === "record" ? "bob-record-sheet"
-      : kind === "bank" ? "bob-bank-setup" : "bob-intention-card";
+      : kind === "bank" ? "bob-bank-setup" : kind === "root" ? "bob-root-card" : "bob-intention-card";
     const attr = kind === "album" ? "data-album-source" : kind === "record" ? "data-record-source"
-      : kind === "bank" ? "data-bank-setup-source" : "data-intention-source";
+      : kind === "bank" ? "data-bank-setup-source" : kind === "root" ? "data-root-source" : "data-intention-source";
     const mount = el(fx.doc, "section", `${cls} bob-property-card`);
     mount.setAttribute(attr, path);
     mount.appendChild(el(fx.doc, "footer", "bob-property-card-foot"));
@@ -984,6 +984,22 @@ test("area and project require the typed settings contract; bank and albums need
   };
   assert.equal(typeof H.propertyCardFrontmatterOwnMounted(bankWorld.plugin, bankArgs), "function",
     "bank.md owns on props_v1 without props_contract_v1");
+  const rootWorld = coordinatorWorld({ summary: "Vault home" });
+  rootWorld.contract = "absent";
+  rootWorld.plugin.propertyCapabilityContractConfirmed = () => rootWorld.contract === "confirmed";
+  const rootFx = readingFixture();
+  const rootMount = el(rootFx.doc, "section", "bob-root-card bob-property-card");
+  rootMount.setAttribute("data-root-source", "root.md");
+  rootMount.appendChild(el(rootFx.doc, "footer", "bob-property-card-foot"));
+  rootFx.scope.appendChild(rootMount);
+  const rootView = { file: { path: "root.md" }, getMode: () => "preview" };
+  const rootArgs = {
+    scope: rootFx.scope, view: rootView, path: "root.md", kind: "root", mount: rootMount,
+    sourceText: "---\nsummary: Vault home\n---\n# Root\n",
+    currentPath: () => rootView.file.path, active: () => true, parseYaml: rootWorld.parse,
+  };
+  assert.equal(typeof H.propertyCardFrontmatterOwnMounted(rootWorld.plugin, rootArgs), "function",
+    "root.md owns on props_v1 without props_contract_v1");
 });
 
 test("area mounts need the home source path and a connected foot", () => {

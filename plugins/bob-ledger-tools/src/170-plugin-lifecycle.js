@@ -707,6 +707,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupCabinetHostCatalogs?.();
     this.setupCabinetProse?.();
     this.setupNotebookCard?.();
+    this.setupRootCard?.();
     this.setupRefNoteCard?.();
     this.setupReadingBoardBlock();
     this.taskSettleWrapRegisteredCommands();

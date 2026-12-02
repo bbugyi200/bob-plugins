@@ -3,11 +3,12 @@ title: "Bob Ledger Tools"
 description: "Inspect task lanes, Pomodoros, freshness, planning marks, and calendar Events."
 ---
 
-Renders task, Pomodoro, freshness, and planning information from Bob notes.
+Renders Bob's task, Pomodoro, freshness, and planning marks.
 
 Cards: [Album cards](albums.md), [Record Card](record-card.md),
 [Day and Period Cards](intention-card.md), [Area and Project Cards](area-and-project-cards.md),
 [Notebook Card](notebook-card.md), [Prose Card](prose-card.md), [Ref Card](ref-card.md),
+[Root Card](root-card.md),
 [Cabinets](cabinets.md),
 [Bank](https://bobs-org.github.io/bank/); [Property Editor](property-editor.md).
 
@@ -18,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.184.0 |
+| Version | 1.185.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, dependencies, relations, calendar events, task types, and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |

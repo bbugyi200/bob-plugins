@@ -515,6 +515,7 @@ test("excluded paths, bank.md, and album notes never join", () => {
     "area.md": { frontmatter: {} },
     "project.md": { frontmatter: {} },
     "bank.md": { frontmatter: {} },
+    "root.md": { frontmatter: {} },
     "pig.md": areaNote("[[area]]"),
     "done/hidden.md": projectNote("[[pig]]"),
     "ok.md": projectNote("[[pig]]"),
@@ -522,6 +523,7 @@ test("excluded paths, bank.md, and album notes never join", () => {
   });
   assert.equal(harnessed.plugin.navGroupsResolve({ path: "done/hidden.md" }).route, null);
   assert.equal(harnessed.plugin.navGroupsResolve({ path: "bank.md" }).route, null);
+  assert.equal(harnessed.plugin.navGroupsResolve({ path: "root.md" }).route, null);
   assert.equal(harnessed.plugin.navGroupsResolve({ path: "rec.md" }).route, null);
   const ok = harnessed.plugin.navGroupsResolve({ path: "ok.md" });
   assert.deepEqual(ok.group.members.map((member) => member.path), ["ok.md"]);

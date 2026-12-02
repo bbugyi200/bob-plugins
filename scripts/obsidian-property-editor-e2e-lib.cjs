@@ -128,8 +128,8 @@ function fixtureNotes(today = "2026-11-23") {
   const [year, month, day] = today.split("-");
   const dayPath = `${year}/${year}${month}${day}.md`;
   return {
-    "root.md": "# Root\n",
-    "area.md": "---\nparent: \"[[root]]\"\n---\n# Areas\n",
+    "hub.md": "# Hub\n",
+    "area.md": "---\nparent: \"[[hub]]\"\n---\n# Areas\n",
     "projects.md": [
       "---",
       'type: "[[area]]"',

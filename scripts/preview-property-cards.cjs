@@ -65,6 +65,7 @@ class PreviewElement {
     this.children = [];
     this.attributes = new Map();
     this.listeners = new Map();
+    this.style = {};
     this.disabled = false;
     const self = this;
     this.classList = {
@@ -82,6 +83,7 @@ class PreviewElement {
   }
   get className() { return this.getAttribute("class") || ""; }
   set className(value) { this.setAttribute("class", value); }
+  get childNodes() { return this.children; }
   get textContent() { return this.children.map((child) => child.textContent).join(""); }
   set textContent(value) {
     this.children = [this.ownerDocument.createTextNode(value)];
@@ -92,6 +94,15 @@ class PreviewElement {
     child.parentNode = this;
     this.children.push(child);
     return child;
+  }
+  replaceChild(next, previous) {
+    const index = this.children.indexOf(previous);
+    if (index < 0) return previous;
+    previous.parentNode = null;
+    next.parentNode?.removeChild?.(next);
+    next.parentNode = this;
+    this.children[index] = next;
+    return previous;
   }
   removeChild(child) {
     const index = this.children.indexOf(child);
@@ -242,6 +253,32 @@ function bankModel(H, expanded) {
   return H.bankSetupModel(report, { desktop: true, expanded });
 }
 
+function rootModel(H) {
+  return H.vaultRootCardModel({
+    path: "root.md",
+    frontmatter: { summary: "The vault's home." },
+    sourceText: "---\nsummary: The vault's home.\n---\n# Home\n\nBody.\n",
+    clock: "2026-12-02",
+    areas: {
+      unavailable: false,
+      report: {
+        areas: [
+          { path: "love.md", depth: 1, title: "Love", hue: "magenta" },
+          { path: "work.md", depth: 1, title: "Work", hue: "blue" },
+        ],
+        catalogs: [{
+          kind: "root",
+          rows: [
+            { path: "love.md", link: "love", depth: 0 },
+            { path: "work.md", link: "work", depth: 0 },
+          ],
+        }],
+      },
+    },
+    existsByPath: (target) => target === "all_time.md" || target === "2026.md" || target === "2026/20261202.md",
+  });
+}
+
 // Kinds that adopted the identity kit leave the baseline pixel-identity gate
 // and get structural assertions instead: data-card-kind, the species word,
 // the tile form, and the aria-level=1 count. A card that owns its note title
@@ -251,6 +288,7 @@ const ADOPTED_KINDS = Object.freeze({
   bank: Object.freeze({ word: "Bank", tile: "plain", headings: 0, glyph: "🏦" }),
   album: Object.freeze({ word: "Album", tile: "stack", headings: 1, glyph: "🍽️" }),
   record: Object.freeze({ word: "Record", tile: "sheet", headings: 1, glyph: "🍽️" }),
+  root: Object.freeze({ word: "Root", tile: "medallion", headings: 1 }),
 });
 
 function adoptedSpec(kind) {
@@ -321,6 +359,9 @@ function buildCard(kind, H, Plugin, doc, expanded, app, variant = "") {
     const rail = H.recordWalkRailBuildEl(recordModel(H, !expanded).walk, { hue: "blue", handlers: {} }, doc);
     if (rail) card.appendChild(rail);
     return card;
+  }
+  if (kind === "root") {
+    return H.rootCardBuildEl(doc, rootModel(H), { handlers: {} });
   }
   const card = H.bankSetupBuildEl(bankModel(H, expanded), {}, doc);
   card?.setAttribute?.("data-root-hue", "blue");
@@ -633,7 +674,7 @@ async function main() {
     const cases = [];
     const cabinetCases = [];
     const errors = [];
-    for (const kind of ["album", "record", "bank"]) {
+    for (const kind of ["album", "record", "bank", "root"]) {
       for (const theme of ["light", "dark"]) {
         for (const width of [1280, 375]) {
           const variants = [["expanded", true], ["collapsed", false]];

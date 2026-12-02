@@ -59,7 +59,10 @@ typed rows require a current `props_contract_v1` report. `+` opens the generic
 Property Editor on any Markdown note. `bank.md` is the path-canonical, untyped
 hub and uses one Bank Card on `props_v1`; it has no typed settings group, even
 when an older Bob reports the former hybrid contract. Its `bank` property row
-hands off to Bank Setup with `=`.
+hands off to Bank Setup with `=`. `root.md` is the path-canonical vault-root
+hub and uses one Root Card on `props_v1`; `=` opens focus-or-add on
+`summary`, and the generic editor covers unknown `note_kind` the same way it
+does on any other untyped note.
 
 ## Ownership and rows
 
@@ -72,7 +75,7 @@ fingerprint decide what each row can do.
 | Reference settings | Title, Summary, Authors, Published, Source, and Aliases; Reading, Lives under, and File name stay read-only with Bob's reason | Edit the value, or open its owner: the reading task or Command Mode with `bob ref rename` |
 | On the `^prj` line | Project goal, starts, and depends-on navigation rows | Open the current project task's Task Card |
 | Loose | Values with no other Bob owner, including `created` | Edit the value here |
-| On the `<Kind>` card | Fields owned by a record, album, bank, day/period, notebook (`summary`), or prose (`title`) card | Hand off to that card's `=` editor |
+| On the `<Kind>` card | Fields owned by a record, album, bank, root (`summary`), day/period, notebook (`summary`), or prose (`title`) card | Hand off to that card's `=` editor |
 | Identity | Note identity such as `type`, or a project `status` | Locked, except project `status`, which navigates to `^prj`; `y` opens YAML |
 | Bob-managed | Derived and generated values | Locked with Bob's writer/reason; `y` opens YAML |
 

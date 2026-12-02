@@ -72,6 +72,8 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsHomeCardLiveMixin,
   BobLedgerToolsNotebookCardMixin,
   BobLedgerToolsNotebookCardFootMixin,
+  BobLedgerToolsRootCardMixin,
+  BobLedgerToolsRootCardFootMixin,
   BobLedgerToolsNotebookCardReadoutsMixin,
   BobLedgerToolsProseNoteCardMixin,
   BobLedgerToolsProseNoteCardFootMixin,

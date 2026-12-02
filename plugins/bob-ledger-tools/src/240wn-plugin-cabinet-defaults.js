@@ -13,6 +13,7 @@ const PROPERTY_CARD_CABINET_DEFAULT_TYPES = Object.freeze([
   "quarter",
   "year",
   "bank",
+  "root",
   "area",
   "project",
   "notebook",

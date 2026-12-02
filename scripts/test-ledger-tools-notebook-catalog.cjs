@@ -1194,16 +1194,16 @@ test("missing catalog without H1 or H2 uses a rendered-only anchor", () => {
 test("host hue uses the local override and honour mute, not root_hue", () => {
   const files = [
     { path: "dev.md", frontmatter: { type: "[[area]]" } },
-    { path: "root.md", frontmatter: { type: "[[project]]", parent: "[[dev]]", color: "blue" } },
-    { path: "sub.md", frontmatter: { type: "[[project]]", parent: "[[root]]", color: "orange" } },
+    { path: "hub.md", frontmatter: { type: "[[project]]", parent: "[[dev]]", color: "blue" } },
+    { path: "sub.md", frontmatter: { type: "[[project]]", parent: "[[hub]]", color: "orange" } },
   ];
   const { plugin } = makePlugin({}, files);
   assert.equal(notebookHostHueName("sub.md", plugin.app.metadataCache, plugin.app.vault), "orange");
   plugin.app.metadataCache.getFileCache = (file) => {
     if (file && file.path === "sub.md") {
-      return { frontmatter: { type: "[[project]]", parent: "[[root]]", color: "grey" } };
+      return { frontmatter: { type: "[[project]]", parent: "[[hub]]", color: "grey" } };
     }
-    if (file && file.path === "root.md") {
+    if (file && file.path === "hub.md") {
       return { frontmatter: { type: "[[project]]", parent: "[[dev]]", color: "blue" } };
     }
     if (file && file.path === "dev.md") {

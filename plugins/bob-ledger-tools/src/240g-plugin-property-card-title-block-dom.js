@@ -80,6 +80,8 @@ function propertyCardKitLink(doc, className, target, unresolved) {
 // needs no extra node: CSS paints its bound edge. A ribbon tile (ref) shows
 // the kind's Lucide icon (or a per-card override) inside a notched bookmark
 // so it stays distinct from every other tile in grayscale and forced-colors.
+// A medallion tile (vault root) is a circle; the Root Card wraps it in a
+// 2px hue ring.
 function propertyCardBuildGlyphTile(doc, spec = {}) {
   try {
     if (!propertyCardKitDocOk(doc)) return null;

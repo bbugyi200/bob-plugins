@@ -513,9 +513,9 @@ function propertyCardFrontmatterCapabilityReady(plugin) {
 
 // Species-specific contract requirement (bob-cli-pl.9.1.1 / .9.1.2):
 // area/project cards need confirmed `props_contract_v1` evidence for the
-// current bob path. Bank, album, record, temporal, notebook, prose, and ref
-// cards use the generic `props_v1` capability alone; the bank hub is never
-// an area and has no settings contract (bob-cli-qi).
+// current bob path. Bank, root, album, record, temporal, notebook, prose, and ref
+// cards use the generic `props_v1` capability alone; the bank and vault-root
+// hubs are never areas and have no settings contract (bob-cli-qi).
 function propertyCardFrontmatterContractReady(plugin, kind, path) {
   try {
     if (kind !== "area" && kind !== "project") return true;
@@ -530,10 +530,11 @@ function propertyCardFrontmatterMountPath(mount, kind) {
   const attr = kind === "album" ? "data-album-source"
     : kind === "record" ? "data-record-source"
       : kind === "bank" ? "data-bank-setup-source"
-        : kind === "area" || kind === "project" ? "data-home-source"
-          : kind === "notebook" ? "data-notebook-source"
-            : kind === "prose" ? "data-prose-source"
-              : kind === "ref" ? "data-ref-source" : "data-intention-source";
+        : kind === "root" ? "data-root-source"
+          : kind === "area" || kind === "project" ? "data-home-source"
+            : kind === "notebook" ? "data-notebook-source"
+              : kind === "prose" ? "data-prose-source"
+                : kind === "ref" ? "data-ref-source" : "data-intention-source";
   try { return String(mount?.getAttribute?.(attr) || "").replace(/\\/g, "/"); } catch (_) { return ""; }
 }
 
@@ -544,7 +545,7 @@ function propertyCardFrontmatterRecordEligible(plugin, options = {}) {
     const path = String(options.path || "").replace(/\\/g, "/");
     const kind = options.kind;
     const mount = options.mount;
-    if (!scope || !path || !["album", "record", "day", "week", "quarter", "year", "bank", "area", "project", "notebook", "prose", "ref"].includes(kind)) return false;
+    if (!scope || !path || !["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "ref"].includes(kind)) return false;
     if (options.active && options.active() !== true) return false;
     if (typeof propertyCardDesktop === "function" && propertyCardDesktop() !== true) return false;
     if (propertyCardFrontmatterScopeDenied(scope)) return false;
@@ -743,13 +744,36 @@ function propertyCardFrontmatterCoordinatorReconcile(plugin) {
       try { plugin?.scheduleBankSetupRefresh?.(); } catch (_) {}
     }
   }
+  if (binding?.kinds?.has?.("root")) {
+    let rootOpen = false;
+    try {
+      rootOpen = (plugin?.app?.workspace?.getLeavesOfType?.("markdown") || []).some((leaf) => {
+        const markdown = leaf?.view;
+        const editor = markdown?.editor?.cm;
+        const paths = [
+          plugin?.rootCardLivePath?.(editor),
+          markdown?.file?.path,
+        ];
+        return paths.some((path) => {
+          try {
+            return typeof vaultRootIsPath === "function"
+              ? vaultRootIsPath(path)
+              : String(path || "").replace(/\\/g, "/") === "root.md";
+          } catch (_) { return false; }
+        });
+      });
+    } catch (_) {}
+    if (rootOpen) {
+      try { plugin?.scheduleRootCardRefresh?.(); } catch (_) {}
+    }
+  }
   return released;
 }
 
 function propertyCardFrontmatterCoordinatorCapabilityChanged(plugin, status) {
   const released = propertyCardFrontmatterCoordinatorReconcile(plugin);
   if (status === "confirmed" && propertyCardFrontmatterCapabilityReady(plugin)) {
-    for (const method of ["scheduleAlbumHeaderRefresh", "scheduleRecordSheetRefresh", "scheduleIntentionCardRefresh", "scheduleBankSetupRefresh", "scheduleHomeCardRefresh", "scheduleProseNoteCardRefresh", "scheduleRefNoteCardRefresh"]) {
+    for (const method of ["scheduleAlbumHeaderRefresh", "scheduleRecordSheetRefresh", "scheduleIntentionCardRefresh", "scheduleBankSetupRefresh", "scheduleRootCardRefresh", "scheduleHomeCardRefresh", "scheduleProseNoteCardRefresh", "scheduleRefNoteCardRefresh"]) {
       try { plugin?.[method]?.(); } catch (_) {}
     }
     try { plugin?.intentionCardHost?.().scheduleRefresh?.(); } catch (_) {}

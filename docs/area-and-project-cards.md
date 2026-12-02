@@ -134,8 +134,9 @@ report-backed parts below; the card keeps painting everything local.
 The cards use Bob's existing Area and Project type classifiers. Untyped notes do not
 become homes based on their filenames. `bank.md` is excluded by its canonical path
 because it is the taskless Bank hub, never an Area note; an accidental `area` type does
-not make it eligible. The untyped type notes, `_templates/`, `done/`, and `_conflicts/`
-are also excluded.
+not make it eligible. `root.md` is excluded the same way: it is the path-canonical
+vault-root card, never an Area. The untyped type notes, `_templates/`, `done/`, and
+`_conflicts/` are also excluded.
 
 Painting uses the metadata cache, confirmed local Markdown bytes, the local home-hue
 resolver, the ledger type-hue API, the synchronous Ready snapshot, and synchronous
@@ -150,7 +151,8 @@ and Reading view alike. The decoration touches only that line, never moves the
 cursor, and is removed on unmount or in Source mode.
 
 For album and Record cards, see [Album Cards](albums.md) and
-[Record Card](record-card.md). For notebook, prose, and reference title cards,
+[Record Card](record-card.md). For the vault-root title card, see
+[Root Card](root-card.md). For notebook, prose, and reference title cards,
 see [Notebook Card](notebook-card.md), [Prose Card](prose-card.md), and
 [Ref Card](ref-card.md). For editing YAML properties, see the
 [Property Editor](property-editor.md).

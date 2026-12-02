@@ -122,7 +122,7 @@ function noteCardPathExcluded(path) {
   } catch (_) {}
   try {
     const text = String(noteCardPathText(path) || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
-    if (!text || text === "area.md" || text === "project.md" || text === "bank.md") return true;
+    if (!text || text === "area.md" || text === "project.md" || text === "bank.md" || text === "root.md") return true;
     const segments = text.split("/");
     if (segments[0] === "done") return true;
     for (let index = 0; index < segments.length - 1; index += 1) {
@@ -180,11 +180,12 @@ function noteCardTemporalKind(path, today) {
 }
 
 // One kit function resolves a note's top species in bob's props order:
-// bank path; album; record; area/project; temporal; notebook; prose; ref;
-// none. The bank hub path wins before exclusions (it is itself a type note);
-// every other claim needs a non-excluded path. Ref additionally needs its
-// library coverage path. Existing species keep their own predicates — this
-// function only composes them, and never throws.
+// bank path; root path; album; record; area/project; temporal; notebook;
+// prose; ref; none. The bank and vault-root hub paths win before exclusions
+// (they are themselves type notes); every other claim needs a non-excluded
+// path. Ref additionally needs its library coverage path. Existing species
+// keep their own predicates — this function only composes them, and never
+// throws.
 function propertyCardNoteSpecies(input = {}) {
   try {
     const path = noteCardPathText(input && input.path);
@@ -194,6 +195,7 @@ function propertyCardNoteSpecies(input = {}) {
     const today = input && input.today !== undefined ? input.today : undefined;
     if (!path) return null;
     if (noteCardBankKind(path)) return "bank";
+    if (typeof vaultRootIsPath === "function" ? vaultRootIsPath(path) : false) return "root";
     if (noteCardPathExcluded(path)) return null;
     if (noteCardAlbumKind(frontmatter)) return "album";
     if (noteCardRecordKind(frontmatter)) return "record";

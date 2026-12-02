@@ -567,7 +567,7 @@ under one resolved `parent`, wrapping, in catalog order, with open and
 closed projects in separate lanes (`^prj` `x`/`X`/`-` is closed). `]N`
 tours occupied parents in outline order (each parent before its
 children, children in cabinet order). `done/`, `_templates/`,
-`_conflicts/`, `area.md`, `project.md`, and `bank.md` never walk. A
+`_conflicts/`, `area.md`, `project.md`, `bank.md`, and `root.md` never walk. A
 sentinel `[[area]]` / `[[project]]` is **Top level**, never a member or
 `↑` target. Derived tree stops open only existing notes.
 

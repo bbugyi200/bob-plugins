@@ -172,6 +172,7 @@ test("the same eligibility decision drives the mount", () => {
     assert.equal(H.homeCardEligible(path, { type: "[[area]]" }), null, path);
   }
   assert.equal(H.homeCardEligible("bank.md", { type: "[[area]]" }), null);
+  assert.equal(H.homeCardEligible("root.md", { type: "[[area]]" }), null);
   assert.ok(H.homeCardEligible("love.md", areaFrontmatter()));
   assert.ok(H.homeCardEligible("sase_blog.md", projectFrontmatter()));
   assert.equal(H.homeCardEligible("love.md", {}), null);

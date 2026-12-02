@@ -52,6 +52,7 @@ const sourceFiles = {
   area: ["249d-plugin-home-card-host.js", "paintHomeCardReading"],
   project: ["249d-plugin-home-card-host.js", "paintHomeCardReading"],
   notebook: ["249i-plugin-notebook-card-host.js", "paintNotebookCardReading"],
+  root: ["249zc-plugin-root-card-host.js", "paintRootCardReading"],
   prose: ["249n-plugin-prose-note-card-host.js", "paintProseNoteCardReading"],
   ref: ["249s-plugin-ref-note-card-host.js", "paintRefNoteCardReading"],
 };
@@ -157,6 +158,10 @@ function makePlugin(sideEffects, timerQueue, subscriptions) {
     refreshReading: () => plugin.paintRefNoteCardReading(null, "ref/agentic-coding-ci.md"),
   });
   plugin.scheduleRefNoteCardRefresh = () => plugin.refNoteCardPropertyHost().refreshReading();
+  plugin.rootCardPropertyHost = () => ({
+    refreshReading: () => plugin.paintRootCardReading(null, "root.md"),
+  });
+  plugin.scheduleRootCardRefresh = () => plugin.rootCardPropertyHost().refreshReading();
 
   const root = {
     classList: { contains: () => false, add() {}, remove() {} },
@@ -168,6 +173,7 @@ function makePlugin(sideEffects, timerQueue, subscriptions) {
     ["albumHeaderReadingRoot", "albumHeaderReadingScope"],
     ["recordSheetReadingRoot", "recordSheetReadingScope"],
     ["homeCardReadingRoot", "homeCardReadingScope"],
+    ["rootCardReadingRoot", "rootCardReadingScope"],
   ]) {
     plugin[rootMethod] = () => root;
     plugin[scopeMethod] = () => root;
@@ -177,6 +183,7 @@ function makePlugin(sideEffects, timerQueue, subscriptions) {
     "albumHeaderRemoveReading", "albumHeaderRemoveStrays",
     "recordSheetRemoveReading", "recordSheetRemoveStrays",
     "homeCardRemoveReading", "homeCardRemoveStrays",
+    "rootCardRemoveReading", "rootCardRemoveStrays",
   ]) plugin[method] = () => {};
 
   const paints = Object.create(null);
@@ -214,6 +221,7 @@ test("all card painters are passive and repeated fold refreshes stay read-only",
     { kind: "area", path: "love.md", reading: "homeCardReading", host: "homePropertyCardHost", paint: "paintHomeCardReading", setup: "home" },
     { kind: "project", path: "sase_blog.md", reading: "homeCardReading", host: "homePropertyCardHost", paint: "paintHomeCardReading", setup: "home" },
     { kind: "notebook", path: "notebooks.md", host: "notebookCardPropertyHost", paint: "paintNotebookCardReading" },
+    { kind: "root", path: "root.md", host: "rootCardPropertyHost", paint: "paintRootCardReading" },
     { kind: "prose", path: "sase_blog_contents.md", host: "proseNoteCardHost", paint: "paintProseNoteCardReading" },
     { kind: "ref", path: "ref/agentic-coding-ci.md", host: "refNoteCardPropertyHost", paint: "paintRefNoteCardReading" },
   ];
@@ -247,16 +255,19 @@ test("all card painters are passive and repeated fold refreshes stay read-only",
   for (const kind of Object.keys(toggles)) unregister.push(H.propertyCardRegisterFoldKind(plugin, kind, { toggle: toggles[kind] }));
 
   for (const item of cases) {
-    const { button, view } = foldView(item.kind, item.path);
+    const fold = toggles[item.kind];
     for (let i = 0; i < 12; i += 1) {
-      button.setAttribute("aria-expanded", i % 2 === 0 ? "true" : "false");
-      if (CABINET_FOLD_KINDS.has(item.kind)) {
-        // A cabinet row is never the details target; its header click drives
-        // the same session-state toggle.
-        assert.equal(H.propertyCardToggleDetails(view), false, `${item.kind} cabinet is not a details fold`);
-        toggles[item.kind](item.path);
-      } else {
-        assert.equal(H.propertyCardToggleDetails(view), true, `${item.kind} fold toggle ${i + 1}`);
+      if (fold) {
+        const { button, view } = foldView(item.kind, item.path);
+        button.setAttribute("aria-expanded", i % 2 === 0 ? "true" : "false");
+        if (CABINET_FOLD_KINDS.has(item.kind)) {
+          // A cabinet row is never the details target; its header click drives
+          // the same session-state toggle.
+          assert.equal(H.propertyCardToggleDetails(view), false, `${item.kind} cabinet is not a details fold`);
+          fold(item.path);
+        } else {
+          assert.equal(H.propertyCardToggleDetails(view), true, `${item.kind} fold toggle ${i + 1}`);
+        }
       }
       plugin[item.host]().refreshReading();
     }

@@ -4,8 +4,9 @@
 
 const HOME_CARD_MAX_CRUMBS = 4;
 const HOME_CARD_MAX_HOPS = 8;
-// bank.md is a dedicated setup hub, not an Area home.
-const HOME_CARD_TYPE_NOTES = Object.freeze(["area.md", "project.md", "bank.md"]);
+// bank.md is a dedicated setup hub, not an Area home. root.md is the
+// path-canonical vault-root card, never an Area home.
+const HOME_CARD_TYPE_NOTES = Object.freeze(["area.md", "project.md", "bank.md", "root.md"]);
 const HOME_CARD_MONTHS = Object.freeze([
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",

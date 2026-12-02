@@ -205,8 +205,8 @@ card hosts.
 
 ### Title block kit
 
-`propertyCardSpecies(kind)` names twelve species: album, record, day, week,
-quarter, year, bank, area, project, notebook, prose, and ref. Each has a word,
+`propertyCardSpecies(kind)` names thirteen species: album, record, day, week,
+quarter, year, bank, root, area, project, notebook, prose, and ref. Each has a word,
 tile form, fallback icon, and leaf band. Area uses the `field` tile and Project
 the `pennant` tile. `propertyCardApplyIdentity` stamps `data-card-kind` and an accessible
 name that starts with the species word. `propertyCardBuildGlyphTile`,
@@ -221,9 +221,9 @@ without owning the title: the card editors' modal headers. (The bank card
 owned its title in bank-title and no longer uses the badge.) It is never a
 heading, and outside a card it falls back to neutral ink.
 `propertyCardNoteSpecies` resolves note ownership in Bob's order: bank path,
-album, record, Area or Project, day/week/quarter/year, notebook, prose, ref,
-then none. Notebook, Prose, and Ref use `props_v1` alone and do not require
-`props_contract_v1`. The Prose Card owns only its inline title; body headings
+root path, album, record, Area or Project, day/week/quarter/year, notebook,
+prose, ref, then none. Notebook, Prose, Ref, and Root use `props_v1` alone
+and do not require `props_contract_v1`. The Prose Card owns only its inline title; body headings
 remain visible. Ref, the last species in precedence, registers `=` as an
 extension: the Reference editor under `props_ref_contract_v1`, else
 focus-or-add on `title`. It hides a matching first H1 like the other
@@ -234,7 +234,9 @@ The Area and Project hosts own one title and one shared Properties foot when
 `props_v1`, `props_contract_v1`, source/cache evidence, and editor routing are confirmed.
 They keep the Project's `^prj` line as its editable control. `bank.md` is
 excluded from those hosts by path because it is the taskless Bank hub, never
-an Area; its one Bank Card uses the `props_v1` gate. The card keys stay `-0`
+an Area; its one Bank Card uses the `props_v1` gate. `root.md` is excluded
+the same way as the path-canonical vault-root card; its Root Card uses the
+`props_v1` gate, a medallion tile, and LIFE/TIME rows. The card keys stay `-0`
 (Properties cabinet), `-` (arm the pick) / `--` (one ladder step), `=`
 (species editor), and `+` (generic Property Editor). See [Area and Project Cards](https://bobs-org.github.io/reference/plugins/area-and-project-cards/) and [Cabinets](https://bobs-org.github.io/reference/plugins/cabinets/).
 
@@ -255,7 +257,8 @@ bits. The unit entry points are
 Album, record, day/week/quarter/year, and bank adapters use
 `propertyCardFrontmatterOwnMounted` to acquire whole-container ownership
 only after their card and foot mount. Identity-only temporal cards qualify;
-bank ownership applies to `bank.md` by path and requires `props_v1`. Area and
+bank ownership applies to `bank.md` by path and requires `props_v1`. Root
+ownership applies to `root.md` by path and requires `props_v1`. Area and
 Project ownership uses `props_contract_v1` for the typed home-card contract.
 The coordinator checks the current path and mount generation,
 desktop Live Preview or Reading scope, a closed valid frontmatter mapping

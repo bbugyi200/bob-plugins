@@ -76,5 +76,6 @@ write the note or PDF.
 The [Reading Board](https://bobs-org.github.io/ref/#reading-board-in-obsidian) uses
 the same lane and kind words for the reading queue. For loose properties, use the
 [Property Editor](property-editor.md); for sibling title cards, see
-[Notebook Card](notebook-card.md), [Prose Card](prose-card.md), and
+[Notebook Card](notebook-card.md), [Prose Card](prose-card.md),
+[Root Card](root-card.md), and
 [Area and Project Cards](area-and-project-cards.md).
