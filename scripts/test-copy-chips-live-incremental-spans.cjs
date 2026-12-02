@@ -6,7 +6,13 @@
 // moved every span below the edit point.
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { helpers, editorLivePreviewField, editorInfoField } = require("./copy-chips-test-helpers.cjs");
+const {
+  helpers,
+  editorLivePreviewField,
+  editorInfoField,
+  FakeDocument,
+  installClipboardStub,
+} = require("./copy-chips-test-helpers.cjs");
 
 function fakeDoc(lines) {
   const text = lines.join("\n");
@@ -37,7 +43,7 @@ function fakeDoc(lines) {
   };
 }
 
-function liveView(doc) {
+function liveView(doc, ownerDocument = undefined) {
   const length = Number.isFinite(doc.length) ? doc.length : 0;
   return {
     state: {
@@ -50,7 +56,7 @@ function liveView(doc) {
       },
     },
     visibleRanges: [{ from: 0, to: length }],
-    dom: { ownerDocument: undefined },
+    dom: { ownerDocument },
     dispatch() {},
   };
 }
@@ -129,17 +135,50 @@ test("mapped widgets follow their decoration range after an edit above", () => {
   assert.deepEqual(widgetsOf(mapped).map((row) => [row.from, row.to]), rows.map((row) => [row.from, row.to]));
 });
 
-test("reused DOM adopts the newest instance through updateDOM", () => {
+test("same-content updateDOM can retain the existing presentation", () => {
   const doc = fakeDoc(["`copy: ssh`"]);
   const built = helpers.copyChipBuildLiveDecorations(liveView(doc), null);
   const [row] = widgetsOf(built).filter((entry) => entry.widget);
   assert.ok(row, "one chip decorates");
   assert.equal(typeof row.widget.updateDOM, "function", "copy widgets expose the reuse hook");
-  // A rebuild for the same span produces an equal widget; CodeMirror keeps
-  // the old DOM and calls updateDOM on the new instance. The hook must keep
-  // the DOM (no repaint: position comes from the decoration range).
-  const domKey = {};
-  assert.equal(row.widget.updateDOM(domKey), true, "updateDOM keeps the reused DOM");
+  const ownerDocument = new FakeDocument();
+  const dom = row.widget.toDOM(liveView(doc, ownerDocument));
+  const rebuilt = helpers.copyChipBuildLiveDecorations(liveView(doc), null);
+  const [next] = widgetsOf(rebuilt).filter((entry) => entry.widget);
+  assert.ok(next.widget.eq(row.widget));
+  // CodeMirror may skip updateDOM for equal widgets; this direct call checks
+  // only that the hook preserves a proven same-content mount when offered it.
+  assert.equal(next.widget.updateDOM(dom), true, "the matching DOM can be retained");
+});
+
+test("changed content rejects reuse and the recreated chip uses its new payload", async () => {
+  const ownerDocument = new FakeDocument();
+  const oldDoc = fakeDoc(["`copy: old payload`"]);
+  const oldView = liveView(oldDoc, ownerDocument);
+  const [oldRow] = widgetsOf(helpers.copyChipBuildLiveDecorations(oldView, null)).filter((entry) => entry.widget);
+  const oldDom = oldRow.widget.toDOM(oldView);
+  assert.equal(helpers.copyChipPayloadOf(oldDom), "old payload");
+
+  const newDoc = fakeDoc(["`copy: new payload`"]);
+  const newView = liveView(newDoc, ownerDocument);
+  const [newRow] = widgetsOf(helpers.copyChipBuildLiveDecorations(newView, null)).filter((entry) => entry.widget);
+  assert.ok(newRow, "the changed chip decorates");
+  assert.equal(newRow.widget.eq(oldRow.widget), false, "payload changes make the widgets unequal");
+  assert.equal(newRow.widget.updateDOM(oldDom), false, "the old mount and its listeners are rejected");
+
+  const clipboard = installClipboardStub();
+  try {
+    const recreated = newRow.widget.toDOM(newView);
+    const face = recreated.children.find((child) => child.classList.contains("bob-copy-chip-face"));
+    assert.equal(face && face.textContent, "new payload", "the visible chip face uses the new content");
+    assert.equal(helpers.copyChipPayloadOf(recreated), "new payload", "the recreated mount carries the new copy payload");
+    const event = { button: 0, clientX: 4, clientY: 7, preventDefault() {} };
+    recreated.dispatch("mousedown", event);
+    recreated.dispatch("mouseup", event);
+    assert.deepEqual(clipboard.writes, ["new payload"], "the new listener copies the updated payload");
+  } finally {
+    clipboard.restore();
+  }
 });
 
 test("anchor resolves the live span from the rendered position", () => {

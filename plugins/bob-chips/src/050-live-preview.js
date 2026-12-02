@@ -332,18 +332,34 @@ function copyChipEnsureLiveWidget() {
         return true;
       }
 
-      // A rebuild that only moved the span keeps this DOM when the widgets
-      // compare equal. Refresh the position bookkeeping so DOM lookups keep
-      // working. No repaint: position comes from the decoration range.
+      // A rebuild that only moved the span can keep this DOM. Prove its
+      // payload and visible face still match before retaining the old event
+      // listeners; changed content must be recreated so gestures cannot use
+      // the previous widget's payload. Position comes from the decoration
+      // range, while this bookkeeping supports live-span lookups.
       updateDOM(dom) {
         try {
+          if (!dom || typeof copyChipPayloadOf !== "function" || copyChipPayloadOf(dom) !== this.text) {
+            return false;
+          }
+          const children = Array.from(dom.children || []);
+          const face = typeof dom.querySelector === "function"
+            ? dom.querySelector(".bob-copy-chip-face")
+            : children.find((child) => child && child.classList && child.classList.contains("bob-copy-chip-face"));
+          const expectedFace = this.label === null || this.label === undefined
+            ? this.text
+            : String(this.label);
+          if (!face || String(face.textContent || "") !== expectedFace) return false;
+          if (!dom.classList || typeof dom.classList.contains !== "function") return false;
+          const faceClass = this.label === null || this.label === undefined ? "is-literal" : "is-labeled";
+          if (!dom.classList.contains(faceClass)) return false;
           if (typeof copyChipNoteWidgetPosition === "function") {
             copyChipNoteWidgetPosition(dom, this.spanFrom, this.spanTo);
           }
+          return true;
         } catch (error) {
-          // Position bookkeeping is best-effort.
+          return false;
         }
-        return true;
       }
 
       toDOM(view) {

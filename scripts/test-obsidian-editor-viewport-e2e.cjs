@@ -4,14 +4,14 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const fixtureLib = require("./obsidian-editor-viewport-e2e-lib.cjs");
 
-test("viewport fixture is a long synthetic current-day bank note with each probe surface", () => {
+test("viewport fixture uses canonical daily and bank notes and carries each probe surface", () => {
   const fixture = fixtureLib.buildFixture("2026-12-02");
   const lines = fixture.main.split("\n");
-  assert.equal(fixture.mainPath, "bank/2026-12.md");
+  assert.equal(fixture.mainPath, "2026/20261202.md");
+  assert.equal(fixture.bankPath, "bank/2026-12.md");
   assert.equal(fixture.targetPath, "viewport-target.md");
   assert.ok(lines.length >= 2000);
   for (const token of [
-    "$12.00 Synthetic bank row",
     "[priority:: high]",
     "[scheduled:: 2026-12-02]",
     "[theme:: WRITE]",
@@ -30,6 +30,9 @@ test("viewport fixture is a long synthetic current-day bank note with each probe
     "## Events",
     "## Pomodoros",
   ]) assert.ok(fixture.main.includes(token), "fixture is missing " + token);
+  assert.match(fixture.bank, /\$12\.00 Synthetic bank row/);
+  assert.match(fixture.main, /\*\*1400-1430\*\* Synthetic event/);
+  assert.match(fixture.main, /\*\*1410-1420\*\* \[t:: 10m\]/);
   assert.match(fixture.target, /probe_state: before/);
   assert.match(fixture.target, /\[id:: viewport-target\]/);
   assert.equal(fixtureLib.bankDayHeading("2026-12-02"), "## Wed Dec 2");

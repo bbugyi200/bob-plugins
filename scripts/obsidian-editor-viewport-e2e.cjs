@@ -16,6 +16,7 @@ const taskReqs = require("./obsidian-task-reqs-e2e.cjs");
 const repoRoot = path.resolve(__dirname, "..");
 const PLUGINS = ["bob-ledger-tools", "bob-chips"];
 const TASKS_ID = "obsidian-tasks-plugin";
+const DATAVIEW_ID = "dataview";
 const HELP = [
   "Usage: node scripts/obsidian-editor-viewport-e2e.cjs [OPTIONS]",
   "",
@@ -25,6 +26,7 @@ const HELP = [
   "  -e, --executable PATH   Obsidian Electron executable",
   "  -r, --report PATH       Write the sanitized JSON report",
   "      --fixture-date DATE Freeze the synthetic bank/daily note date (YYYY-MM-DD)",
+  "Environment: BOB_E2E_TASKS_PLUGIN_DIR and BOB_E2E_DATAVIEW_PLUGIN_DIR can select installed query plugins.",
   "  -k, --keep              Keep a successful scratch run for debugging",
   "  -s, --self-test         Run offline fixture and probe checks",
   "  -h, --help              Print help",
@@ -124,44 +126,89 @@ function copyPlugin(vault, id, source) {
 }
 
 function findTasksPluginSource() {
-  const candidates = [process.env.OBSIDIAN_TASKS_PLUGIN_DIR,
+  const candidates = [process.env.BOB_E2E_TASKS_PLUGIN_DIR, process.env.OBSIDIAN_TASKS_PLUGIN_DIR,
     path.join(os.homedir(), "bob", ".obsidian", "plugins", TASKS_ID)].filter(Boolean);
   return candidates.find((candidate) => fs.existsSync(path.join(candidate, "main.js"))
     && fs.existsSync(path.join(candidate, "manifest.json"))) || null;
 }
 
+function findDataviewPluginSource() {
+  const candidates = [process.env.BOB_E2E_DATAVIEW_PLUGIN_DIR, process.env.OBSIDIAN_DATAVIEW_PLUGIN_DIR,
+    path.join(os.homedir(), "bob", ".obsidian", "plugins", DATAVIEW_ID)].filter(Boolean);
+  return candidates.find((candidate) => fs.existsSync(path.join(candidate, "main.js"))
+    && fs.existsSync(path.join(candidate, "manifest.json"))) || null;
+}
+
+function fixturePluginEvidence(source) {
+  const manifestPath = path.join(source, "manifest.json");
+  const mainPath = path.join(source, "main.js");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  return {
+    version: manifest.version || null,
+    manifestSha256: hashFile(manifestPath),
+    mainSha256: hashFile(mainPath),
+  };
+}
+
 function writeBobShim(shimDir, logPath) {
   fs.mkdirSync(shimDir, { recursive: true });
   const shim = path.join(shimDir, "bob");
-  fs.writeFileSync(shim, `#!/usr/bin/env node\nconst fs=require("node:fs");\ntry{fs.appendFileSync(${JSON.stringify(logPath)},JSON.stringify(process.argv.slice(2))+"\\n")}catch(_){}\nprocess.exit(0);\n`);
+  fs.writeFileSync(shim, `#!/usr/bin/env node
+const fs=require("node:fs");
+const args=process.argv.slice(2);
+const supported=args.length===1&&(args[0]==="version"||args[0]==="--version");
+try{fs.appendFileSync(${JSON.stringify(logPath)},JSON.stringify({args,supported})+"\\n")}catch(_){}
+if(supported){process.stdout.write("bob editor-acceptance fixture\\n");process.exit(0)}
+process.stderr.write("Bob fixture has no response for this command.\\n");
+process.exit(64);
+`);
   fs.chmodSync(shim, 0o755);
+}
+
+function bobShimSummary(logPath) {
+  try {
+    if (!fs.existsSync(logPath)) return { calls: 0, unsupported: 0 };
+    const rows = fs.readFileSync(logPath, "utf8").split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+    return { calls: rows.length, unsupported: rows.filter((row) => row.supported !== true).length };
+  } catch (_) { return { calls: -1, unsupported: -1 }; }
 }
 
 function installVault(vault, profile, xdg, fixture) {
   fs.mkdirSync(vault, { recursive: true });
   writeNote(vault, fixture.mainPath, fixture.main);
+  writeNote(vault, fixture.bankPath, fixture.bank);
   writeNote(vault, fixture.targetPath, fixture.target);
   const obsidian = path.join(vault, ".obsidian");
   fs.mkdirSync(obsidian, { recursive: true });
   for (const id of PLUGINS) copyPlugin(vault, id, path.join(repoRoot, "plugins", id));
   const enabled = [...PLUGINS];
   const tasksSource = findTasksPluginSource();
-  if (tasksSource) {
-    copyPlugin(vault, TASKS_ID, tasksSource);
-    fs.writeFileSync(path.join(obsidian, "plugins", TASKS_ID, "data.json"), JSON.stringify({
-      globalFilter: "#task", taskFormat: "dataview",
-      statusSettings: { coreStatuses: [
-        { symbol: " ", name: "Ready", type: "TODO" },
-        { symbol: "x", name: "Done", type: "DONE" },
-      ], customStatuses: [
-        { symbol: "*", name: "Next", type: "ON_HOLD" },
-        { symbol: "?", name: "Blocked", type: "TODO" },
-        { symbol: "/", name: "In Progress", type: "IN_PROGRESS" },
-        { symbol: "-", name: "Canceled", type: "CANCELLED" },
-      ] },
-    }, null, 2) + "\n");
-    enabled.push(TASKS_ID);
-  }
+  const dataviewSource = findDataviewPluginSource();
+  if (!tasksSource) throw new Error("Tasks plugin source is required; set BOB_E2E_TASKS_PLUGIN_DIR");
+  if (!dataviewSource) throw new Error("Dataview plugin source is required; set BOB_E2E_DATAVIEW_PLUGIN_DIR");
+  copyPlugin(vault, TASKS_ID, tasksSource);
+  fs.writeFileSync(path.join(obsidian, "plugins", TASKS_ID, "data.json"), JSON.stringify({
+    globalFilter: "#task", taskFormat: "dataview",
+    statusSettings: { coreStatuses: [
+      { symbol: " ", name: "Ready", type: "TODO" },
+      { symbol: "x", name: "Done", type: "DONE" },
+    ], customStatuses: [
+      { symbol: "*", name: "Next", type: "ON_HOLD" },
+      { symbol: "?", name: "Blocked", type: "TODO" },
+      { symbol: "/", name: "In Progress", type: "IN_PROGRESS" },
+      { symbol: "-", name: "Canceled", type: "CANCELLED" },
+    ] },
+  }, null, 2) + "\n");
+  enabled.push(TASKS_ID);
+
+  copyPlugin(vault, DATAVIEW_ID, dataviewSource);
+  const dataviewDataPath = path.join(dataviewSource, "data.json");
+  const dataviewData = fs.existsSync(dataviewDataPath)
+    ? JSON.parse(fs.readFileSync(dataviewDataPath, "utf8"))
+    : {};
+  dataviewData.prettyRenderInlineFieldsInLivePreview = true;
+  fs.writeFileSync(path.join(obsidian, "plugins", DATAVIEW_ID, "data.json"), JSON.stringify(dataviewData, null, 2) + "\n");
+  enabled.push(DATAVIEW_ID);
   fs.writeFileSync(path.join(obsidian, "community-plugins.json"), JSON.stringify(enabled, null, 2) + "\n");
   fs.writeFileSync(path.join(obsidian, "core-plugins.json"), JSON.stringify([
     "file-explorer", "global-search", "switcher", "page-preview", "command-palette", "properties", "daily-notes",
@@ -172,7 +219,7 @@ function installVault(vault, profile, xdg, fixture) {
   }, null, 2) + "\n");
   fs.writeFileSync(path.join(obsidian, "appearance.json"), JSON.stringify({ cssTheme: "", theme: "moonstone" }, null, 2) + "\n");
   fs.writeFileSync(path.join(obsidian, "daily-notes.json"), JSON.stringify({
-    folder: "bank", format: "YYYY-MM", template: "",
+    folder: "", format: "YYYY/YYYYMMDD", template: "",
   }, null, 2) + "\n");
   fs.mkdirSync(path.join(xdg, "bob"), { recursive: true });
   fs.writeFileSync(path.join(xdg, "bob", "config.yml"), [
@@ -189,7 +236,11 @@ function installVault(vault, profile, xdg, fixture) {
   fs.writeFileSync(path.join(profile, "obsidian.json"), JSON.stringify({
     vaults: { [id]: { path: fs.realpathSync(vault), ts: Date.now(), open: true } },
   }, null, 2) + "\n");
-  return { enabled, tasksPlugin: Boolean(tasksSource) };
+  return {
+    enabled,
+    tasksPlugin: fixturePluginEvidence(tasksSource),
+    dataviewPlugin: fixturePluginEvidence(dataviewSource),
+  };
 }
 
 function freePort() {
@@ -277,8 +328,33 @@ async function editorState(client) {
     const leaf=app.workspace.activeLeaf,view=leaf?.view,editor=view?.editor,cm=editor?.cm;
     return {path:view?.file?.path||null,mode:view?.getMode?.()||null,source:Boolean(view?.getState?.()?.source),
       lineCount:editor?.lineCount?.()||0,scrollTop:cm?.scrollDOM?.scrollTop??null,
-      scrollHeight:cm?.scrollDOM?.scrollHeight??null,folds:editor?.getFoldOffsets?.()||[]};
+      scrollHeight:cm?.scrollDOM?.scrollHeight??null,folds:editor?.getFoldOffsets?.()||[],
+      selections:editor?.listSelections?.()||[]};
   })()`);
+}
+
+async function restoreEditorViewport(client, state) {
+  const restored = await client.evaluate(`(()=>{
+    const view=app.workspace.activeLeaf?.view,editor=view?.editor,scroller=editor?.cm?.scrollDOM;
+    if(!view||!editor||!scroller||view.file?.path!==${JSON.stringify(state.path)})return {ok:false};
+    scroller.scrollTop=${JSON.stringify(state.scrollTop)};
+    if(typeof editor.setSelections==="function")editor.setSelections(${JSON.stringify(state.selections || [])},0);
+    else if(Array.isArray(${JSON.stringify(state.selections || [])})&&${JSON.stringify((state.selections || []).length)}===1)
+      editor.setCursor(${JSON.stringify((state.selections || [])[0]?.head || null)});
+    editor.focus?.();
+    scroller.dispatchEvent(new Event("scroll"));
+    return {ok:true};
+  })()`);
+  if (restored?.ok) await client.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+  return Boolean(restored?.ok);
+}
+
+function sameEditorViewport(left, right) {
+  try {
+    return Boolean(left && right && left.path === right.path && left.mode === right.mode &&
+      left.source === right.source && Math.abs(Number(left.scrollTop) - Number(right.scrollTop)) <= 1 &&
+      JSON.stringify(left.selections || []) === JSON.stringify(right.selections || []));
+  } catch (_) { return false; }
 }
 
 const SNAPSHOT_EXPRESSION = `(()=>{
@@ -360,26 +436,39 @@ function changedPaths(before, after) {
 
 async function captureStep({ client, vault, expected, steps, label, rebuild = true, afterReload = null }) {
   await sleep(250);
+  const viewportBefore = await editorState(client);
   const incremental = await snapshot(client);
   const beforeBytes = await checkNoteBytes(client, vault, expected);
   let reference = incremental;
+  let viewportRestored = true;
+  let viewportAfter = viewportBefore;
   if (rebuild) {
     await reloadPlugins(client, afterReload);
+    viewportRestored = await restoreEditorViewport(client, viewportBefore);
+    viewportAfter = await editorState(client);
     reference = await snapshot(client);
   }
   const afterBytes = await checkNoteBytes(client, vault, expected);
-  const equal = fixtureLib.snapshotEqual(incremental, reference);
+  const decorationsEqual = fixtureLib.snapshotEqual(incremental, reference);
+  const viewportEqual = viewportRestored && sameEditorViewport(viewportBefore, viewportAfter);
+  const equal = decorationsEqual && viewportEqual;
   const item = {
     step: label,
-    comparedWith: rebuild ? "same-view full plugin reload" : "same-view plugin reload",
+    comparedWith: rebuild ? "same viewport/selection after full plugin reload" : "same viewport/selection plugin reload",
     equal,
+    decorationsEqual,
+    viewportEqual,
+    viewport: {
+      path: viewportBefore.path,
+      scrollTop: Math.round(Number(viewportBefore.scrollTop) || 0),
+      selectionCount: Array.isArray(viewportBefore.selections) ? viewportBefore.selections.length : 0,
+    },
     incremental: fixtureLib.snapshotSummary(incremental),
     rebuilt: fixtureLib.snapshotSummary(reference),
     noteBytes: { changedPaths: changedPaths(beforeBytes, afterBytes), hashes: afterBytes },
   };
   steps.push(item);
-  if (!equal) throw new Error("incremental decorations differ from the full rebuild at " + label + ": "
-    + JSON.stringify(fixtureLib.safeSnapshotMismatch(incremental, reference)));
+  if (!decorationsEqual) item.mismatch = fixtureLib.safeSnapshotMismatch(incremental, reference);
   return incremental;
 }
 
@@ -394,6 +483,58 @@ async function setScroll(client, edge) {
   if (!result?.ok) throw new Error("Live Preview editor scroller is unavailable");
   await sleep(250);
   return result;
+}
+
+async function scrollEditorToLine(client, needle) {
+  const result = await client.evaluate(`(()=>{
+    const view=app.workspace.activeLeaf?.view,editor=view?.editor;
+    if(!editor)return {ok:false,path:view?.file?.path||null};
+    let line=-1,ch=0;
+    for(let index=0;index<editor.lineCount();index+=1){
+      const text=editor.getLine(index),at=text.indexOf(${JSON.stringify(needle)});
+      if(at>=0){line=index;ch=at;break;}
+    }
+    if(line<0)return {ok:false,path:view?.file?.path||null};
+    editor.scrollIntoView({from:{line,ch},to:{line,ch}},true);
+    return {ok:true,path:view?.file?.path||null,line};
+  })()`);
+  if (!result?.ok) throw new Error("could not scroll the active editor to a synthetic fixture line");
+  await waitFor(client, `(()=>{
+    const root=app.workspace.activeLeaf?.view?.containerEl;
+    const scroller=app.workspace.activeLeaf?.view?.editor?.cm?.scrollDOM;
+    return Boolean(root&&scroller&&scroller.clientHeight>0&&root.getClientRects().length>0);
+  })()`, Boolean, "active editor viewport after scrolling", 5_000);
+  return result;
+}
+
+async function visibleFamilyReport(client, families) {
+  const output = [];
+  for (const family of families) {
+    await scrollEditorToLine(client, family.needle);
+    const expression = `(()=>{
+      const root=app.workspace.activeLeaf?.view?.containerEl;
+      const selector=${JSON.stringify(family.selector)};
+      if(!root)return {visible:false,count:0,inActiveEditor:false};
+      const visible=(el)=>{
+        if(!el.isConnected||!el.getClientRects().length)return false;
+        const rect=el.getBoundingClientRect(),style=getComputedStyle(el);
+        return style.display!=="none"&&style.visibility!=="hidden"&&Number(style.opacity||1)>0
+          &&rect.width>0&&rect.height>0&&rect.right>0&&rect.bottom>0&&rect.left<innerWidth&&rect.top<innerHeight;
+      };
+      const rows=Array.from(root.querySelectorAll(selector)).filter(visible);
+      return {visible:rows.length>0,count:rows.length,inActiveEditor:true};
+    })()`;
+    let result = { visible: false, count: 0, inActiveEditor: false };
+    try {
+      result = await waitFor(client, expression, (value) => value && value.visible, family.family + " visible in active editor", 1_800);
+    } catch (error) {
+      const last = await client.evaluate(expression).catch(() => null);
+      if (last) result = last;
+    }
+    output.push({ family: family.family, visible: Boolean(result.visible), count: Number(result.count) || 0,
+      inActiveEditor: Boolean(result.inActiveEditor) });
+  }
+  return output;
 }
 
 async function setCursorLine(client, needle) {
@@ -505,11 +646,18 @@ async function clickTarget(client, selector) {
 }
 
 async function copyChipAction(client) {
-  await openNote(client, await client.evaluate("app.workspace.getActiveFile()?.path||null"), "preview");
-  await waitFor(client, "Boolean(document.querySelector('.bob-copy-chip'))", Boolean, "copy chip in Reading view");
+  const current = await editorState(client);
+  if (current.mode !== "source" || current.source) throw new Error("copy chip action requires Live Preview");
+  await scrollEditorToLine(client, "copy: viewport synthetic payload");
+  await waitFor(client, `(()=>{const root=app.workspace.activeLeaf?.view?.containerEl;
+    const chip=root?.querySelector('.bob-copy-chip');
+    if(!chip)return false;
+    const r=chip.getBoundingClientRect();
+    return chip.getClientRects().length>0&&r.width>0&&r.height>0&&r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight;
+  })()`, Boolean, "copy chip visible in Live Preview editor");
   await clickTarget(client, ".bob-copy-chip");
   const copied = await waitFor(client, "navigator.clipboard.readText().catch(()=>null)", (value) => value === "viewport synthetic payload", "copy chip clipboard action", 8_000);
-  return { copied: copied === "viewport synthetic payload", characters: copied.length };
+  return { copied: copied === "viewport synthetic payload", characters: copied.length, view: "live-preview" };
 }
 
 function insertAtLine(source, line, text) {
@@ -520,7 +668,9 @@ function insertAtLine(source, line, text) {
 
 async function dependencyAction(client, fixture) {
   const targetSelector = "a.bob-dep-chip[data-href*='viewport-target'], a.bob-dep-chip[href*='viewport-target']";
-  const present = await client.evaluate(`Boolean(document.querySelector(${JSON.stringify(targetSelector)}))`);
+  await scrollEditorToLine(client, "**DEPENDS ON:**");
+  const present = await client.evaluate(`(()=>{const root=app.workspace.activeLeaf?.view?.containerEl;
+    return Boolean(root?.querySelector(${JSON.stringify(targetSelector)}))})()`);
   if (!present) throw new Error("rendered cross-note dependency chip is missing");
   await clickTarget(client, targetSelector);
   const opened = await waitFor(client, "app.workspace.getActiveFile()?.path||null",
@@ -569,12 +719,19 @@ async function run(args) {
   child.once("exit", () => { exited = true; });
   let client = null;
   const steps = [];
-  const expected = { [fixture.mainPath]: fixture.main, [fixture.targetPath]: fixture.target };
+  const expected = { [fixture.mainPath]: fixture.main, [fixture.bankPath]: fixture.bank, [fixture.targetPath]: fixture.target };
   const report = {
     schemaVersion: 1,
     pass: false,
     startedAt: new Date().toISOString(),
-    fixture: { date: fixture.isoDate, lineCount: fixture.main.split("\n").length, syntheticNotes: 2, tasksPluginInstalled: setup.tasksPlugin },
+    fixture: {
+      date: fixture.isoDate,
+      lineCount: fixture.main.split("\n").length,
+      syntheticNotes: 3,
+      tasksPlugin: setup.tasksPlugin,
+      dataviewPlugin: setup.dataviewPlugin,
+      dataviewPillsEnabled: true,
+    },
     provenance,
     loadedPlugins: [],
     steps,
@@ -587,9 +744,24 @@ async function run(args) {
     await client.call("Runtime.enable");
     await waitFor(client, "Boolean(app.workspace?.layoutReady)", Boolean, "workspace layout", 60_000);
     await trustPlugins(client);
-    if (setup.tasksPlugin) await waitFor(client, `Boolean(app.plugins?.plugins?.[${JSON.stringify(TASKS_ID)}])`, Boolean, "Tasks plugin", 35_000);
+    const loadedRequiredPlugins = [TASKS_ID, DATAVIEW_ID];
+    for (const id of loadedRequiredPlugins) await waitFor(client,
+      `Boolean(app.plugins?.plugins?.[${JSON.stringify(id)}])`, Boolean, id + " plugin", 35_000);
+    const pluginReadiness = await waitFor(client, `(()=>{
+      const tasks=app.plugins?.plugins?.[${JSON.stringify(TASKS_ID)}];
+      const dataview=app.plugins?.plugins?.[${JSON.stringify(DATAVIEW_ID)}];
+      const getTasks=tasks&&(typeof tasks.getTasks==="function"?tasks.getTasks.bind(tasks):null);
+      let taskCount=-1;
+      try { const rows=getTasks?getTasks():null; if(Array.isArray(rows))taskCount=rows.length; } catch (_) {}
+      const settings=dataview?.settings||{};
+      return {tasksLoaded:Boolean(tasks),taskCount,dataviewLoaded:Boolean(dataview),
+        pills:settings.prettyRenderInlineFieldsInLivePreview===true};
+    })()`,
+    (value) => value && value.tasksLoaded && value.taskCount > 0 && value.dataviewLoaded && value.pills,
+    "Tasks rows, Dataview, and Live Preview inline-field pills", 35_000);
+    report.fixture.taskCount = pluginReadiness.taskCount;
     report.appVersion = await client.evaluate("app.version||null");
-    report.loadedPlugins = await client.evaluate(`(${JSON.stringify([...PLUGINS, ...(setup.tasksPlugin ? [TASKS_ID] : [])])}).map((id)=>{
+    report.loadedPlugins = await client.evaluate(`(${JSON.stringify([...PLUGINS, TASKS_ID, DATAVIEW_ID])}).map((id)=>{
       const plugin=app.plugins?.plugins?.[id];
       return {id,loaded:Boolean(plugin),version:plugin?.manifest?.version||app.plugins?.manifests?.[id]?.version||null};
     })`);
@@ -599,16 +771,45 @@ async function run(args) {
       (value) => value.path === fixture.mainPath && value.lines >= fixtureLib.FILLER_LINES && value.mode === "source",
       "long Live Preview editor", 30_000);
     report.editor = { path: initial.path, lineCount: initial.lines, mode: "live-preview" };
-    await waitFor(client, "Boolean(document.querySelector('.bob-copy-chip'))", Boolean, "copy-chip decoration");
-    await waitFor(client, "Boolean(document.querySelector('.bob-run-chip'))", Boolean, "command-chip decoration");
-    await waitFor(client, "Boolean(document.querySelector('.bob-bank-mark-amount'))", Boolean, "bank-row decoration");
     const baseline = await snapshot(client);
     const baselineClasses = fixtureLib.snapshotSummary(baseline).classes;
-    for (const required of ["bob-copy-chip", "bob-run-chip", "bob-bank-mark-amount"]) {
-      if (!baselineClasses[required]) throw new Error("initial viewport is missing expected decoration family " + required);
-    }
     report.initialDecorationClasses = baselineClasses;
+    report.providerFamilies = { daily: [], bank: [] };
+    report.fixture.scheduledPillVisible = await waitFor(client,
+      `(()=>{const root=app.workspace.activeLeaf?.view?.containerEl;
+        return Boolean(root?.querySelector('.dataview.inline-field-value[data-dv-key="scheduled"]'))})()`,
+      Boolean, "visible Dataview scheduled inline-field pill", 12_000);
     await captureStep({ client, vault, expected, steps, label: "initial-live-preview" });
+
+    await openNote(client, fixture.bankPath, "live");
+    await scrollEditorToLine(client, "$12.00 Synthetic bank row");
+    const bankFamilies = await visibleFamilyReport(client, [{
+      family: "bank rows", needle: "$12.00 Synthetic bank row", selector: ".bob-bank-mark-amount",
+    }]);
+    report.providerFamilies.bank = bankFamilies;
+    await captureStep({ client, vault, expected, steps, label: "canonical-bank-row-visible" });
+    await openNote(client, fixture.mainPath, "live");
+    await scrollEditorToLine(client, "#task Priority and date probe");
+    report.providerFamilies.daily.push(...await visibleFamilyReport(client, [
+      { family: "priority", needle: "#task Priority and date probe", selector: ".bob-priority-mark" },
+      { family: "date", needle: "[scheduled:: ", selector: ".bob-date-mark" },
+      { family: "task themes", needle: "[theme:: WRITE]", selector: "[data-bob-type]" },
+      { family: "requirements", needle: "Requirement owner", selector: "[data-bob-req]" },
+      { family: "drawers", needle: "**NOTES**", selector: "[data-bob-drawer]" },
+      { family: "task anatomy", needle: "**NOTES**", selector: "[data-bob-anatomy-role]" },
+      { family: "dependency rows", needle: "**DEPENDS ON:**", selector: ".bob-dep-chip" },
+      { family: "BLOCKS rows", needle: "**BLOCKS:**", selector: ".bob-blocks-chip" },
+      { family: "relation rows", needle: "**LINKS:**", selector: ".bob-relation-chip" },
+      { family: "task links", needle: "target task", selector: ".bob-task-link-mark" },
+      { family: "copy chips", needle: "copy: viewport synthetic payload", selector: ".bob-copy-chip" },
+      { family: "command chips", needle: "run: bob version", selector: ".bob-run-chip" },
+      { family: "daily Events rows", needle: "Synthetic event", selector: ".bob-calendar-event-time" },
+      { family: "daily Pomodoros rows", needle: "[t:: 10m]", selector: ".bob-pomo-theme, .bob-event-link-time" },
+    ]));
+    for (const family of [...report.providerFamilies.daily, ...report.providerFamilies.bank]) {
+      if (!family.visible) report.failures.push("provider family is not observably rendered: " + family.family);
+    }
+    await captureStep({ client, vault, expected, steps, label: "daily-provider-families-visible" });
 
     const far = await setScroll(client, "end");
     if (far.top < 1000) throw new Error("long note did not scroll far enough to exercise the virtual viewport");
@@ -700,15 +901,30 @@ async function run(args) {
       noteBytes: { changedPaths: [], hashes: await checkNoteBytes(client, vault, expected) } });
     if (!reloadEqual) throw new Error("plugin disable/re-enable changed the decoration snapshot");
 
-    report.actions.copyChip = await copyChipAction(client);
+    try { report.actions.copyChip = await copyChipAction(client); }
+    catch (error) {
+      report.actions.copyChip = { copied: false, view: "live-preview" };
+      report.failures.push("live copy-chip action failed: " + String(error && error.message || error).slice(0, 240));
+    }
     await captureStep({ client, vault, expected, steps, label: "copy-chip-action" });
-    report.actions.dependency = await dependencyAction(client, fixture);
+    try { report.actions.dependency = await dependencyAction(client, fixture); }
+    catch (error) {
+      report.actions.dependency = { openedTarget: false };
+      report.failures.push("dependency-chip action failed: " + String(error && error.message || error).slice(0, 240));
+    }
     await captureStep({ client, vault, expected, steps, label: "dependency-chip-opens-target" });
     await openNote(client, fixture.mainPath, "live");
     await captureStep({ client, vault, expected, steps, label: "return-to-live-preview-after-actions" });
 
-    report.pass = steps.every((item) => item.equal) && report.actions.copyChip.copied && report.actions.dependency.openedTarget;
-    if (!report.pass) throw new Error("one or more viewport acceptance assertions failed");
+    report.bobShim = bobShimSummary(bobLog);
+    if (report.bobShim.unsupported > 0 || report.bobShim.calls < 0) {
+      report.failures.push("Bob fixture shim received commands without canonical fixture responses");
+    }
+    const mismatches = steps.filter((item) => !item.equal).map((item) => item.step);
+    report.pass = report.failures.length === 0 && mismatches.length === 0 &&
+      Boolean(report.actions.copyChip?.copied) && Boolean(report.actions.dependency?.openedTarget);
+    if (!report.pass) throw new Error("viewport acceptance recorded failed coverage or comparisons: " +
+      JSON.stringify({ coverageFailures: report.failures, comparisonMismatches: mismatches }));
     success = true;
   } catch (error) {
     report.failures.push(String(error && error.message || error).slice(0, 1000));

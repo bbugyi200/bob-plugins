@@ -33,18 +33,25 @@ Run the focused incremental-decoration acceptance with:
 npm run test:e2e:editor-viewport
 ```
 
-It launches an owned Obsidian process against a synthetic 2,000+ line bank-month
-note configured as today's daily note. The probe checks Live Preview scrolling,
-heading and list folds, line insertion and deletion above the viewport, undo and
-redo, Source mode round trips, multiple selections, file changes, a cross-note
-metadata edit, and the shared minute-ticker refresh. After each step it compares
-the visible decoration snapshot with a same-view full plugin reload. It also
-clicks the synthetic copy chip and dependency chip, then checks Markdown through
-Obsidian's vault adapter and the scratch filesystem. The JSON report contains
-step labels, decoration classes, counts, and digests; it omits note text. Use
-`--fixture-date YYYY-MM-DD` to pin the note date, `--report PATH` to choose the
-report location, and `--keep` to retain a successful scratch run. The offline
-fixture checks run with `node scripts/obsidian-editor-viewport-e2e.cjs --self-test`.
+It launches Obsidian on synthetic canonical daily (`YYYY/YYYYMMDD.md`) and bank
+(`bank/YYYY-MM.md`) notes, plus a cross-note dependency target. It requires Tasks
+and Dataview, with Live Preview inline-field pills enabled. Set
+`BOB_E2E_TASKS_PLUGIN_DIR` or `BOB_E2E_DATAVIEW_PLUGIN_DIR` to choose installed
+builds outside `~/bob/.obsidian/plugins/`.
+
+The runner scrolls to each fixture family and verifies visible marks in the active
+editor, then exercises scrolling, folds, edits, undo/redo, modes, selections, file
+switches, plugin reload, cross-note metadata, and time-only refresh. Each step
+compares visible decorations after a full plugin reload with the same note,
+viewport, and selections restored. It also checks exact note bytes through
+Obsidian's adapter and the scratch filesystem. Mismatches are recorded while later
+scenarios continue; any missing family, action, or comparison fails the run. Copy
+and dependency actions run in Live Preview.
+
+Sanitized JSON reports contain labels, counts, classes, hashes, and digests, never
+note text. Use `--fixture-date YYYY-MM-DD`, `--report PATH`, and `--keep` as needed.
+The offline fixture checks run with
+`node scripts/obsidian-editor-viewport-e2e.cjs --self-test`.
 
 Only directories with that runner's prefix, created by the shared helper, and
 owned by the current user are eligible for pruning. Older scratch directories

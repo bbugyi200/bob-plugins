@@ -25,6 +25,11 @@ function bankNotePath(iso) {
   return `bank/${year}-${String(month).padStart(2, "0")}.md`;
 }
 
+function dailyNotePath(iso) {
+  const { year, month, day } = localDateParts(iso);
+  return `${year}/${year}${String(month).padStart(2, "0")}${String(day).padStart(2, "0")}.md`;
+}
+
 function bankDayHeading(iso) {
   const { day } = localDateParts(iso);
   const date = new Date(`${normalizeIsoDate(iso)}T12:00:00Z`);
@@ -51,16 +56,23 @@ function targetNote() {
   ].join("\n");
 }
 
+function bankNote(isoDate) {
+  return [
+    `# Synthetic bank ${bankNotePath(isoDate).split("/").pop().replace(/\.md$/i, "")}`,
+    "",
+    bankDayHeading(isoDate),
+    "",
+    "- [ ] $12.00 Synthetic bank row [cat:: groceries] ^bank-viewport-row",
+    "",
+  ].join("\n");
+}
+
 function mainNote(isoDate) {
   const iso = normalizeIsoDate(isoDate);
   const { year, month } = localDateParts(iso);
   const bankHeading = bankDayHeading(iso);
   const lines = [
     `# Synthetic editor viewport ${year}-${String(month).padStart(2, "0")}`,
-    "",
-    bankHeading,
-    "",
-    "- [ ] $12.00 Synthetic bank row [cat:: groceries] ^bank-viewport-row",
     "",
     "## Work",
     "",
@@ -109,9 +121,11 @@ function buildFixture(isoDate = new Date().toISOString().slice(0, 10)) {
   const iso = normalizeIsoDate(isoDate);
   return {
     isoDate: iso,
-    mainPath: bankNotePath(iso),
+    mainPath: dailyNotePath(iso),
+    bankPath: bankNotePath(iso),
     targetPath: TARGET_NOTE_PATH,
     main: mainNote(iso),
+    bank: bankNote(iso),
     target: targetNote(),
   };
 }
@@ -172,7 +186,9 @@ function safeSnapshotMismatch(left, right) {
 module.exports = {
   FILLER_LINES,
   TARGET_NOTE_PATH,
+  dailyNotePath,
   bankDayHeading,
+  bankNote,
   bankNotePath,
   buildFixture,
   canonicalSnapshot,
