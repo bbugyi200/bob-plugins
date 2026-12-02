@@ -110,7 +110,8 @@ class BobLedgerToolsPlugin extends Plugin {
       id: "expand-ledger-time-range-snippet",
       name: "Expand Bob snippet",
       editorCallback: (editor, view) => {
-        if (view instanceof MarkdownView && this.expandFromEditor(editor)) {
+        const path = view && view.file && typeof view.file.path === "string" ? view.file.path : "";
+        if (view instanceof MarkdownView && this.expandEditorSnippetWithGapNotePrompt(editor, null, { path }, view)) {
           return;
         }
 

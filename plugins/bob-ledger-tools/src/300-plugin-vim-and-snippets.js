@@ -289,7 +289,7 @@ class BobLedgerToolsVimSnippetsMixin {
     }
 
     const activePath = view.file && typeof view.file.path === "string" ? view.file.path : "";
-    return this.expandFromEditor(view.editor, cmView, { path: activePath });
+    return this.expandEditorSnippetWithGapNotePrompt(view.editor, cmView, { path: activePath }, view);
   }
 
   expandFromEditor(editor, cmView = null, options = {}) {

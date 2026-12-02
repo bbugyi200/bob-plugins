@@ -105,7 +105,7 @@ now Notice, with the destination-name segment omitted.
 | `dateMarks` | 1 | Model and render canonical date marks. |
 | `progressMarks` | 1 | Refresh the display-only In Progress Task Link mark. |
 | `unblockedGlyph` | 1 | Refresh the display-only unblocked hand-off glyph. |
-| `gapNotes` | 1 | Open the Gap Note card for an offer or date+pin. |
+| `gapNotes` | 2 | Open the Gap Note card for an offer or date+pin; fetch `bob gaps offer` for a line. |
 | `relationIndex` | 1 | Read the live, source-authoritative task relation index and label suggestions. |
 | `relationLabels` | 1 | Read the relation-label catalog and delegate hide, unhide, and previewed rename writes to bob. |
 | `attachments` | 1 | Look up recorded image origins and delegate image imports to bob. |
@@ -114,13 +114,22 @@ now Notice, with the destination-name segment omitted.
 | `periodNotes` | 2 | Open or create a canonical period note through `bob periods ensure`; v2 refuses pre-adoption past targets unless `allowPreAdoption`. |
 | `navGroups` | 1 | Resolve derived group and step stops for `[N` / `]N` and `[n` / `]n`. Dispatch is record, then tree, then calendar. `lane` and `stepNone` are additive and null on existing routes. |
 
-`api.gapNotes` is namespace version 1 and never throws. `open({ offer } |
+`api.gapNotes` is namespace version 2 and never throws. `open({ offer } |
 { date, pin })` resolves `{ ok: true }`, or `{ ok: false, reason }` for
 `invalid-request`, `unavailable` (mobile), `unsupported` (older bob; one
 Notice), or `open-failed`. `supported()` probes `bob gaps` once per session.
-Saves validate with `bob gaps note -d`, then apply the twin pre-image-guarded;
-refusals keep the draft inline, and writes call `api.logs.noteUsed("gap",
-text)`. Recalled kind: `gap` (`◦ Gap Notes`).
+`offerForLine(line)` fetches `bob gaps offer -l LINE -f json` for the 1-based
+ledger line and resolves `{ ok, offer, thresholdMinutes }`, with `offer: null`
+when bob offers nothing or the offer was dismissed; reasons are
+`invalid-line`, `unavailable`, `unsupported`, `fetch-failed`, or `dismissed`.
+A skipped offer card remembers its key as `{ key: minutes }` for the session,
+and later offers for the same key stay silent until the gap grows by a full
+threshold. Post-gesture prompts share this path: a Ctrl+Enter Pomodoro close
+in task-status-cycler and a range-writing start snippet in Bob Ledger Tools
+save the note, fetch the touched line, and open the card, only on desktop in
+today's daily note. Saves validate with `bob gaps note -d`, then apply the
+twin pre-image-guarded; refusals keep the draft inline, and writes call
+`api.logs.noteUsed("gap", text)`. Recalled kind: `gap` (`◦ Gap Notes`).
 
 ### `taskSettle` v1
 

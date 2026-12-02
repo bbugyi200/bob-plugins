@@ -17,4 +17,6 @@ Object.assign(module.exports.helpers, {
   gapNoteLogRecallApi,
   gapNoteCopyChipsApi,
   BobLedgerToolsGapNoteCardMixin,
+  gapNoteOfferDecodeReport,
+  BobLedgerToolsGapNotePromptsMixin,
 });

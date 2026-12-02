@@ -43,6 +43,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerEventTaskClockMixin,
   TaskStatusCyclerPomodoroClockMixin,
   TaskStatusCyclerPomodoroMixin,
+  TaskStatusCyclerGapNotePromptsMixin,
   TaskStatusCyclerPomodoroNamesMixin,
   TaskStatusCyclerEditorEditsMixin,
   TaskStatusCyclerMailCloseMixin,

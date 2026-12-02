@@ -497,6 +497,17 @@ class TaskStatusCyclerPomodoroMixin {
       ...(successorDailyBefore ? { dailyBefore: successorDailyBefore } : {}),
       ...(successorClosingEntry ? { closingEntry: successorClosingEntry } : {}),
     });
+    // Gap Note prompt: the close has landed and the successor UI has
+    // settled, so a late close can offer its open tail. Best effort and
+    // silent when there is no offer; never blocks the close.
+    try {
+      await this.maybePromptGapNoteAfterPomodoroClose({
+        editor,
+        sourcePath,
+        markdownView,
+        closingEntry: successorClosingEntry,
+      });
+    } catch (_error) {}
     return true;
   }
 

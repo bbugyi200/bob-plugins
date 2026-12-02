@@ -3,7 +3,7 @@
 // so the card modal and its tests share one implementation.
 
 const GAP_NOTE_RECALL_KIND = "gap";
-const GAP_NOTES_API_VERSION = 1;
+const GAP_NOTES_API_VERSION = 2;
 const GAP_NOTE_MAX_CHARS = 200;
 
 function gapNoteNormalizeBead(bead) {

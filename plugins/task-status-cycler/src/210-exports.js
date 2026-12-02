@@ -380,6 +380,7 @@ module.exports.helpers = {
   restoreReopenedTaskReferencesInText,
   parseTranscludedBlockTarget,
   normalizeVimRepeat,
+  gapNoteCloseLedgerApi,
   promoteLineToObsidianTask,
   removeCompletionField,
   removeTextRanges,

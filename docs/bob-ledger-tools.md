@@ -692,6 +692,18 @@ Saving dry-runs `bob gaps note -d`, then applies the `## Gaps` twin
 pre-image-guarded; refusals render inline with the draft kept. `supported()`
 probes `bob gaps` once per session.
 
+## Gap Note prompts
+
+After a Ctrl+Enter Pomodoro close lands in today's daily note,
+task-status-cycler saves the note and asks
+`api.gapNotes.offerForLine` for the closed row; a late close that leaves an
+open tail opens the card. Expanding a range-writing start snippet (Tab or
+Expand Bob snippet) does the same for the started row once the expansion
+lands, and skipping the card returns the caret exactly where the snippet
+left it. Both prompts run only on desktop in today's daily note, stay silent
+on an older bob, and remember skips per session as `{ key: minutes }`: the
+same gap prompts again only after growing by a full threshold.
+
 ## Gmail archive receipts
 
 Closed Gmail tasks may show `⤓ archived <day>` chips when linked mail notes

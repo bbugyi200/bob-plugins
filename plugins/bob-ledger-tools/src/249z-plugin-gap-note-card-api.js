@@ -28,7 +28,8 @@ class BobLedgerToolsGapNoteCardMixin {
     return Object.freeze({
       version: GAP_NOTES_API_VERSION,
       supported: () => this.gapNotesSupported(),
-      open: (args) => this.gapNotesOpen(args),
+      open: (args, options) => this.gapNotesOpen(args, options),
+      offerForLine: (line) => this.gapNoteOfferForLine(line),
     });
   }
 
@@ -83,7 +84,7 @@ class BobLedgerToolsGapNoteCardMixin {
     }
   }
 
-  async gapNotesOpen(args) {
+  async gapNotesOpen(args, options = {}) {
     try {
       const request = gapNoteOpenRequest(args);
       if (!request) return { ok: false, reason: "invalid-request" };
@@ -97,7 +98,22 @@ class BobLedgerToolsGapNoteCardMixin {
         } catch (_error) {}
         return { ok: false, reason: "unsupported" };
       }
-      const modal = new GapNoteModal(this.app, this, request);
+      const offer = request.kind === "offer" ? request.offer : null;
+      const outerDone = options && typeof options.onDone === "function" ? options.onDone : null;
+      const modal = new GapNoteModal(this.app, this, request, {
+        onDone: (result) => {
+          // A skipped offer is a dismissal: later prompts for the same key
+          // stay silent until the gap grows by a full threshold.
+          try {
+            if (offer && result && result.skipped === true) this.gapNoteOfferRemember(offer);
+          } catch (_error) {}
+          if (outerDone) {
+            try {
+              outerDone(result);
+            } catch (_error) {}
+          }
+        },
+      });
       try {
         modal.open();
       } catch (error) {

@@ -293,6 +293,7 @@
   "249x-plugin-gap-note-card-model.js",
   "249y-plugin-gap-note-card-modal.js",
   "249z-plugin-gap-note-card-api.js",
+  "249za-plugin-gap-note-prompts.js",
   "249za-plugin-root-card-model.js",
   "249zb-plugin-root-card-dom.js",
   "249zc-plugin-root-card-host.js",

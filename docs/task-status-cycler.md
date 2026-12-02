@@ -56,7 +56,11 @@ daily note's filename date, so closing yesterday's forgotten session this
 morning stamps this morning. Older date-only entries are never rewritten. A
 Pomodoro close whose children are all deferred `#` links keeps the closed
 `[x]` entry with its recorded minutes, matching `bob capture x`, while
-carrying the stripped links to the created placeholder.
+carrying the stripped links to the created placeholder. When the close lands
+in today's daily note, the Gap Note card offers the open tail the close left
+behind; the prompt runs only on desktop, stays silent on an older bob, and a
+skip is remembered for the session (see Gap Note prompts in
+[bob-ledger-tools](bob-ledger-tools.md#gap-note-prompts)).
 
 When Ctrl+Enter closes a MEET that carries later meetings with an open
 Pomodoro below it, the created continuation moves after the last open
