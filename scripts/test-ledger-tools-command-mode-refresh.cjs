@@ -77,7 +77,13 @@ function stubRefresh(plugin, calls) {
     calls.push(["relations-journal", reason]);
   };
   plugin.scheduleRelationIndexOverlayRefresh = () => {
-    calls.push(["relations-index"]);
+    calls.push(["relations-index-deferred"]);
+  };
+  plugin.refreshRelationIndexOverlay = () => {
+    calls.push(["relations-index-overlay"]);
+  };
+  plugin.flushRelationIndexPublish = () => {
+    calls.push(["relations-index-publish"]);
   };
   plugin.scheduleStatsRevalidate = (reason) => {
     calls.push(["stats", reason]);
@@ -132,7 +138,8 @@ test("each invalidates tag refreshes its ledger cache and unknown tags are ignor
   assert.deepEqual(calls, [
     ["themes", "command-mode"],
     ["relations-journal", "command-mode"],
-    ["relations-index"],
+    ["relations-index-overlay"],
+    ["relations-index-publish"],
     ["stats", "command-mode"],
     ["references"],
     ["tasks-plan"],

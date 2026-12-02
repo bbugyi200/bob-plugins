@@ -179,7 +179,7 @@ class BobLedgerToolsBlockMarksRuntimeMixin {
     }
     try {
       if (typeof this.refreshDependencyChipEditors === "function") {
-        this.refreshDependencyChipEditors();
+        this.burstRefreshRunLane("dependency-chips", () => this.refreshDependencyChipEditors());
       }
     } catch (error) {
       // Chip marks rebuild with the block-marks gate.

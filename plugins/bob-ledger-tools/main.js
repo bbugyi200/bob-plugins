@@ -33560,7 +33560,7 @@ class BobLedgerToolsBlockMarksRuntimeMixin {
     }
     try {
       if (typeof this.refreshDependencyChipEditors === "function") {
-        this.refreshDependencyChipEditors();
+        this.burstRefreshRunLane("dependency-chips", () => this.refreshDependencyChipEditors());
       }
     } catch (error) {
       // Chip marks rebuild with the block-marks gate.
@@ -43998,6 +43998,7 @@ function createBurstRefreshCoordinator(options = {}) {
   let disposed = false;
   let quietTimer = null;
   let maxTimer = null;
+  let flushingLanes = null;
 
   function safeCall(work) {
     try {
@@ -44015,9 +44016,19 @@ function createBurstRefreshCoordinator(options = {}) {
   }
 
   function flushQueued() {
-    const pending = Array.from(queued.values());
+    const pending = Array.from(queued.entries());
     queued.clear();
-    for (const work of pending) safeCall(work);
+    const previous = flushingLanes;
+    flushingLanes = new Set();
+    try {
+      for (const [lane, work] of pending) {
+        if (flushingLanes.has(lane)) continue;
+        flushingLanes.add(lane);
+        safeCall(work);
+      }
+    } finally {
+      flushingLanes = previous;
+    }
   }
 
   function scheduleQuietRelease() {
@@ -44075,6 +44086,13 @@ function createBurstRefreshCoordinator(options = {}) {
       if (disposed || typeof work !== "function") return false;
       const lane = String(key || "");
       if (!lane) return false;
+      if (flushingLanes) {
+        if (flushingLanes.has(lane)) return true;
+        flushingLanes.add(lane);
+        queued.delete(lane);
+        safeCall(work);
+        return true;
+      }
       if (runOptions.bypass === true) {
         queued.delete(lane);
         safeCall(work);
@@ -46037,7 +46055,10 @@ class BobLedgerToolsRelationIndexMixin {
     if (this.relationIndexTurnFlushScheduled) return;
     this.relationIndexTurnFlushScheduled = true;
     const run = () => {
-      if (!this.relationIndexTurnFlushScheduled) return;
+      if (!this.relationIndexTurnFlushScheduled) {
+        this.relationIndexTaskMemoCache = null;
+        return;
+      }
       this.burstRefreshRunLane("relation-index-publish", () => {
         if (!this.relationIndexTurnFlushScheduled) return;
         this.relationIndexTurnFlushScheduled = false;

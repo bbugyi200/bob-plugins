@@ -699,7 +699,10 @@ class BobLedgerToolsRelationIndexMixin {
     if (this.relationIndexTurnFlushScheduled) return;
     this.relationIndexTurnFlushScheduled = true;
     const run = () => {
-      if (!this.relationIndexTurnFlushScheduled) return;
+      if (!this.relationIndexTurnFlushScheduled) {
+        this.relationIndexTaskMemoCache = null;
+        return;
+      }
       this.burstRefreshRunLane("relation-index-publish", () => {
         if (!this.relationIndexTurnFlushScheduled) return;
         this.relationIndexTurnFlushScheduled = false;

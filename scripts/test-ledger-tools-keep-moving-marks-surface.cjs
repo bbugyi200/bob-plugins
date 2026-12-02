@@ -486,7 +486,7 @@ test("progress context and the off-clock chip recognize the ⏭ host as a ledger
   const live = fs.readFileSync(path.join(ROOT, "plugins/bob-ledger-tools/src/271c-plugin-off-clock-link-chips.js"), "utf8");
   assert.match(live, /side: 4,/); // The off chip moved from side 3 for ⏭.
   const fanout = fs.readFileSync(path.join(ROOT, "plugins/bob-ledger-tools/src/220-plugin-heading-and-review.js"), "utf8");
-  assert.match(fanout, /this\.scheduleKeepMovingMarksRefresh\(\);/); // Tasks cache-update fans out.
+  assert.match(fanout, /this\.scheduleKeepMovingMarksRefresh\(options\);/); // Tasks cache-update fans out through the burst gate.
   const families = fs.readFileSync(path.join(ROOT, "plugins/bob-ledger-tools/src/284-plugin-task-link-marks.js"), "utf8");
   assert.match(families, /this\.setupKeepMovingMarks\(\);/); // The lifecycle wires the family.
 });

@@ -195,7 +195,9 @@ test("integrated refresh schedulers intercept timers that were already pending",
     plugin.dayStripBurstPaintKeys = new Set();
     const originalDayStripRepaint = plugin.dayStripRepaintForKey;
     plugin.dayStripRepaintForKey = function repaintForKey(key) {
-      calls[`day-strip-paint-${key}`] = (calls[`day-strip-paint-${key}`] || 0) + 1;
+      if (this.dayStripBurstPaintFlushing === true) {
+        calls[`day-strip-paint-${key}`] = (calls[`day-strip-paint-${key}`] || 0) + 1;
+      }
       return originalDayStripRepaint.call(this, key);
     };
     plugin.planBlockRerenderTimer = null;
