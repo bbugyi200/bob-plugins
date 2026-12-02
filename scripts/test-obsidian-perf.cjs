@@ -964,6 +964,8 @@ test("CLI options have aliases, sorted help, and the full scenario matrix is def
   assert.throws(() => perf.parseArgs(["-v", "/vault", "--fixture-date", "2026-02-30"]), /real date/u);
   assert.equal(perf.parseArgs(["-v", "/vault", "-g", "-i", "70000"]).backgroundOnly, true);
   assert.equal(perf.parseArgs(["-v", "/vault", "-g", "-i", "70000"]).idleMs, 70000);
+  assert.equal(perf.parseArgs(["-v", "/vault", "-p", "/tmp/plugins"]).pluginRoot, "/tmp/plugins");
+  assert.equal(perf.parseArgs(["-v", "/vault", "--plugin-root", "/tmp/plugins"]).pluginRoot, "/tmp/plugins");
   assert.equal(perf.parseArgs(["-v", "/vault", "-i", ".5"]).idleMs, 0.5);
   for (const value of ["0", "-1", "120001", "Infinity", "NaN", "1e3"]) {
     assert.throws(() => perf.parseArgs(["-v", "/vault", "-i", value]), /finite positive duration/u);
@@ -974,6 +976,7 @@ test("CLI options have aliases, sorted help, and the full scenario matrix is def
   assert.match(perf.HELP_TEXT, /--fixture-date DATE/u);
   assert.match(perf.HELP_TEXT, /--background-only/u);
   assert.match(perf.HELP_TEXT, /--idle-ms MS/u);
+  assert.match(perf.HELP_TEXT, /--plugin-root PATH/u);
   const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
   assert.match(packageJson.scripts["profile:obsidian"], /--experimental-websocket/u);
 });

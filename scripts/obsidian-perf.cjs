@@ -11,6 +11,7 @@ const support = require("./obsidian-perf-support.cjs");
 const { earlyInjectionScript } = require("./obsidian-perf-instrumentation.cjs");
 
 const repoRoot = path.resolve(__dirname, "..");
+let activePluginRoot = repoRoot;
 const STARTUP_TIMEOUT_MS = 300_000;
 const PLUGIN_TIMEOUT_MS = 180_000;
 const CDP_TIMEOUT_MS = 10_000;
@@ -58,6 +59,7 @@ const HELP_TEXT = [
   "  -h, --help                  Print this help and exit",
   "  -i, --idle-ms MS            Requested idle window in milliseconds (default: 1000; max: 120000)",
   "  -o, --output PATH           Sanitized JSON report (Markdown summary uses the same stem)",
+  "  -p, --plugin-root PATH      Install managed plugin builds from this checkout (default: this repository)",
   "  -r, --runs N                Measured repetitions per supported operation (default: 10; minimum: 1)",
   "  -s, --scenario NAME         Run one scenario; default runs the full three-scenario matrix",
   "  -v, --vault PATH            Source Obsidian vault (required; copied, never opened directly)",
@@ -70,8 +72,20 @@ const HELP_TEXT = [
   "Run under an independent Xvfb display, for example: xvfb-run -a node --experimental-websocket scripts/obsidian-perf.cjs -v ~/bob -e /snap/obsidian/current/app/obsidian -o /tmp/obsidian-perf.json",
 ].join("\n");
 
+function resolvePluginRoot(value) {
+  if (value == null || value === "") return repoRoot;
+  const candidate = path.resolve(value);
+  if (!fs.existsSync(path.join(candidate, "plugins"))) throw new Error("--plugin-root must be a bob-plugins checkout containing plugins/");
+  try { return fs.realpathSync(candidate); } catch { throw new Error("--plugin-root must be a readable directory"); }
+}
+
+function setActivePluginRoot(root) {
+  activePluginRoot = root || repoRoot;
+  return activePluginRoot;
+}
+
 function parseArgs(argv) {
-  const args = { backgroundOnly: false, bobBinary: null, executable: null, fixtureDate: null, help: false, idleMs: IDLE_WINDOW_MS, output: null, runs: 10, scenario: null, vault: null, warmups: 3 };
+  const args = { backgroundOnly: false, bobBinary: null, executable: null, fixtureDate: null, help: false, idleMs: IDLE_WINDOW_MS, output: null, pluginRoot: null, runs: 10, scenario: null, vault: null, warmups: 3 };
   const list = Array.isArray(argv) ? argv : [];
   for (let index = 0; index < list.length; index += 1) {
     const token = list[index];
@@ -91,6 +105,7 @@ function parseArgs(argv) {
       args.idleMs = parseIdleDuration(value);
     }
     else if (token === "-o" || token === "--output") args.output = readValue("--output");
+    else if (token === "-p" || token === "--plugin-root") args.pluginRoot = readValue("--plugin-root");
     else if (token === "-r" || token === "--runs") args.runs = parsePositiveInteger(readValue("--runs"), "--runs");
     else if (token === "-s" || token === "--scenario") args.scenario = readValue("--scenario");
     else if (token === "-v" || token === "--vault") args.vault = readValue("--vault");
@@ -149,7 +164,7 @@ function findBobBinary(override) {
 }
 
 function readManagedPlugins() {
-  const pluginsDir = path.join(repoRoot, "plugins");
+  const pluginsDir = path.join(activePluginRoot, "plugins");
   const result = [];
   for (const entry of fs.readdirSync(pluginsDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
@@ -171,7 +186,7 @@ function readManagedPlugins() {
 }
 
 function sourceSha() {
-  const result = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8", timeout: 5000 });
+  const result = spawnSync("git", ["rev-parse", "HEAD"], { cwd: activePluginRoot, encoding: "utf8", timeout: 5000 });
   return result.status === 0 ? result.stdout.trim() : "unknown";
 }
 
@@ -183,7 +198,7 @@ function sourceDirty(runSpawn = spawnSync) {
   const env = { PATH: process.env.PATH || "/usr/bin:/bin", HOME: process.env.HOME, GIT_OPTIONAL_LOCKS: "0" };
   if (process.env.XDG_CONFIG_HOME) env.XDG_CONFIG_HOME = process.env.XDG_CONFIG_HOME;
   const result = runSpawn("git", ["-c", "core.fsmonitor=false", "status", "--porcelain"], {
-    cwd: repoRoot,
+    cwd: activePluginRoot,
     encoding: "utf8",
     timeout: 5000,
     env,
@@ -388,13 +403,14 @@ function sandboxArguments(root, sourceVault, outputFiles, bobBinary, xauthority,
   const home = os.homedir();
   const args = ["--die-with-parent", "--new-session", "--unshare-net", "--ro-bind", "/", "/", "--dev", "/dev", "--tmpfs", "/dev/shm", "--tmpfs", home];
   const dirs = new Set();
-  for (const target of [repoRoot, sourceVault]) {
+  for (const target of [repoRoot, sourceVault, activePluginRoot]) {
     for (const dir of ancestorsBelow(target, home)) dirs.add(dir);
     if (path.resolve(target).startsWith(path.resolve(home) + path.sep)) dirs.add(path.resolve(target));
   }
   for (const dir of [...dirs].sort((a, b) => a.length - b.length)) args.push("--dir", dir);
   args.push("--ro-bind", repoRoot, repoRoot);
   args.push("--ro-bind", sourceVault, sourceVault);
+  if (path.resolve(activePluginRoot) !== path.resolve(repoRoot)) args.push("--ro-bind", activePluginRoot, activePluginRoot);
   args.push("--bind", root, root);
   for (const output of outputFiles) args.push("--bind", output.temp, output.temp);
   args.push("--chdir", repoRoot, "--clearenv");
@@ -483,6 +499,7 @@ function publishOutput(temp, target) {
 }
 
 async function enterSandbox(args, root, outputFiles) {
+  setActivePluginRoot(resolvePluginRoot(args.pluginRoot));
   const sourceVault = fs.realpathSync(args.vault);
   const sourceProbe = sourceDirty();
   if (!sourceProbe.ok) throw new Error("plugin source dirtiness could not be verified; refusing to start an unproven comparison");
@@ -522,7 +539,7 @@ function managedSourceCounts(plugins) {
   };
   for (const plugin of plugins) {
     let text = "";
-    try { text = fs.readFileSync(path.join(repoRoot, "plugins", plugin.folder, "main.js"), "utf8"); } catch {}
+    try { text = fs.readFileSync(path.join(activePluginRoot, "plugins", plugin.folder, "main.js"), "utf8"); } catch {}
     const counts = {};
     for (const [name, pattern] of Object.entries(patterns)) counts[name] = [...text.matchAll(pattern)].length;
     output[plugin.id] = counts;
@@ -540,7 +557,7 @@ function pluginManifest(vaultRoot, id) {
 function readPluginScenario(vaultRoot, setup, scenarioId) {
   const managed = readManagedPlugins();
   const managedIds = managed.map((plugin) => plugin.id);
-  if (scenarioId !== "third-party-only") support.installManagedPlugins(vaultRoot, repoRoot, managed);
+  if (scenarioId !== "third-party-only") support.installManagedPlugins(vaultRoot, activePluginRoot, managed);
   const scenario = support.configureScenario(vaultRoot, scenarioId, setup.enabledAfterSuppressions, managedIds);
   scenario.installedPlugins = [];
   for (const id of fs.readdirSync(path.join(vaultRoot, ".obsidian", "plugins"), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()) {
@@ -2518,6 +2535,7 @@ async function enableScratchCommunityPlugins(client) {
 }
 
 async function runProfile(args, root) {
+  setActivePluginRoot(resolvePluginRoot(args.pluginRoot));
   const sourceVault = fs.realpathSync(args.vault);
   if (!fs.statSync(sourceVault).isDirectory()) throw new Error("source vault is not a directory");
   const obsidianProbe = probeObsidian(args.executable);
@@ -2574,6 +2592,7 @@ async function runProfile(args, root) {
       bobExecutableSha256: sha256File(process.env.BOB_OBSIDIAN_PERF_BOB_SOURCE),
       pluginSourceSha: pluginSha,
       pluginSourceDirty: dirtyProbe.dirty,
+      pluginCheckout: path.resolve(activePluginRoot) === path.resolve(repoRoot) ? "tool-repo" : "alternate-checkout",
       pluginSourceStatusProbe: "git status --porcelain with GIT_OPTIONAL_LOCKS=0 and the caller's git configuration, before sandbox entry",
       toolSourceSha256: support.hashFiles(repoRoot, (relative) => ["scripts/obsidian-perf.cjs", "scripts/obsidian-perf-support.cjs", "scripts/obsidian-perf-instrumentation.cjs", "scripts/obsidian-startup-smoke.cjs", "scripts/run-obsidian-perf-repeat.cjs"].includes(relative)).sha256,
       managedBuildHashes: Object.fromEntries(managed.map((plugin) => [plugin.id, plugin.sourceHashes])),
@@ -2722,6 +2741,8 @@ module.exports = {
   noteIsOpenFromState,
   parseArgs,
   parseIdleDuration,
+  resolvePluginRoot,
+  setActivePluginRoot,
   prepareFrozenInput,
   pickEditorClickPoint,
   runGesturePhase,

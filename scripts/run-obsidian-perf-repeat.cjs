@@ -46,21 +46,38 @@ const HELP = [
   "It publishes nothing unless every run passes and its provenance matches.",
   "",
   "Options:",
-  "  -g, --background-only     Run five all-enabled background samples with a 70000 ms idle window",
-  "  -b, --bob-binary PATH     Bob executable (required)",
-  "  -e, --executable PATH     Obsidian Electron executable (required)",
-  "  -f, --fixture-date DATE   Freeze the daily-note date (default: today)",
-  "  -h, --help                Print this help and exit",
-  "  -o, --output-dir PATH     Destination for sanitized reports (required)",
-  "  -v, --vault PATH          Source Obsidian vault (required; copied read-only)",
+  "  -g, --background-only           Run five all-enabled background samples with a 70000 ms idle window",
+  "  -b, --bob-binary PATH           Bob executable (required)",
+  "  -c, --compare-plugin-root PATH  Second plugin checkout for a matched background comparison",
+  "  -e, --executable PATH           Obsidian Electron executable (required)",
+  "  -f, --fixture-date DATE         Freeze the daily-note date (default: today)",
+  "  -h, --help                      Print this help and exit",
+  "  -o, --output-dir PATH           Destination for sanitized reports (required)",
+  "  -p, --plugin-root PATH          Install managed plugin builds from this checkout (default: this repository)",
+  "  -v, --vault PATH                Source Obsidian vault (required; copied read-only)",
   "",
   `Full mode uses ${RUNS} measured samples and ${WARMUPS} warmups per supported operation.`,
   `Background-only mode records ${BACKGROUND_RUNS} samples and skips gesture preparation and execution.`,
+  "Matched comparison (--compare-plugin-root, background-only) freezes one snapshot and records five samples per checkout.",
   `Before each matrix, the 1-minute host load average must remain below ${MAX_LOAD} for ${REQUIRED_LOW_LOAD_CHECKS} checks; waiting is bounded to 120 minutes.`,
 ].join("\n");
+const SHARED_COMPARISON_FIELDS = Object.freeze([
+  "input.effectiveDay",
+  "input.fingerprint",
+  "input.sourceConfigurationFingerprint",
+  "input.configurationFingerprint",
+  "input.profileFixtureFingerprint",
+  "input.dataviewPillsEnabled",
+  "provenance.nodeVersion",
+  "provenance.obsidianVersion",
+  "provenance.bobVersion",
+  "provenance.bobExecutableSha256",
+  "provenance.toolSourceSha256",
+]);
+const PLUGIN_CPU_IDS = Object.freeze(["bob-ledger-tools", "bob-command-mode", "bob-navigation-hotkeys", "task-status-cycler"]);
 
 function parseArgs(argv) {
-  const args = { backgroundOnly: false, bobBinary: null, executable: null, fixtureDate: null, help: false, outputDir: null, vault: null };
+  const args = { backgroundOnly: false, bobBinary: null, comparePluginRoot: null, executable: null, fixtureDate: null, help: false, outputDir: null, pluginRoot: null, vault: null };
   const list = Array.isArray(argv) ? argv : [];
   for (let i = 0; i < list.length; i += 1) {
     const token = list[i];
@@ -71,14 +88,17 @@ function parseArgs(argv) {
     };
     if (token === "-g" || token === "--background-only") args.backgroundOnly = true;
     else if (token === "-b" || token === "--bob-binary") args.bobBinary = value("--bob-binary");
+    else if (token === "-c" || token === "--compare-plugin-root") args.comparePluginRoot = value("--compare-plugin-root");
     else if (token === "-e" || token === "--executable") args.executable = value("--executable");
     else if (token === "-f" || token === "--fixture-date") args.fixtureDate = value("--fixture-date");
     else if (token === "-h" || token === "--help") args.help = true;
     else if (token === "-o" || token === "--output-dir") args.outputDir = value("--output-dir");
+    else if (token === "-p" || token === "--plugin-root") args.pluginRoot = value("--plugin-root");
     else if (token === "-v" || token === "--vault") args.vault = value("--vault");
     else throw new Error(`unknown option ${token}`);
   }
   if (args.fixtureDate && !profiler.isValidDateStamp(args.fixtureDate)) throw new Error("--fixture-date must be a real date in YYYY-MM-DD format");
+  if (args.comparePluginRoot && !args.backgroundOnly) throw new Error("--compare-plugin-root requires --background-only");
   if (!args.help) {
     for (const key of ["bobBinary", "executable", "outputDir", "vault"]) if (!args[key]) throw new Error(`--${key === "bobBinary" ? "bob-binary" : key === "outputDir" ? "output-dir" : key} is required`);
   }
@@ -125,13 +145,19 @@ function selfTimeTotal(rows) {
   return Number(rows.reduce((sum, row) => sum + Number(row.selfTimeMs), 0).toFixed(3));
 }
 
+function pluginSelfTime(rows, pluginId) {
+  if (!Array.isArray(rows)) return 0;
+  const bucket = `plugin:${pluginId}`;
+  return Number(rows.filter((row) => row && row.bucket === bucket).reduce((sum, row) => sum + Number(row.selfTimeMs || 0), 0).toFixed(3));
+}
+
 function backgroundSample(report, runNumber) {
   const scenario = report.scenarios[0];
   const startup = scenario.startup;
   const idleCpuSelfTimeMs = selfTimeTotal(startup.idleCpuAttribution);
   const actualIdleWindowMs = Number(startup.idleWindowActualMs);
   if (!Number.isFinite(actualIdleWindowMs) || actualIdleWindowMs <= 0) throw new Error(`background sample ${runNumber} has an invalid actual idle duration`);
-  return {
+  const sample = {
     run: runNumber,
     coldStartupMs: Number(startup.coldProcessLaunchMs),
     startupCpuSelfTimeMs: selfTimeTotal(startup.startupCpuAttribution),
@@ -145,6 +171,11 @@ function backgroundSample(report, runNumber) {
     longTaskTotalMs: Number(scenario.longTasks.overall.totalMs),
     longTaskMaxMs: Number(scenario.longTasks.overall.maxMs),
   };
+  for (const pluginId of PLUGIN_CPU_IDS) {
+    sample[`startupCpu:${pluginId}`] = pluginSelfTime(startup.startupCpuAttribution, pluginId);
+    sample[`idleCpu:${pluginId}`] = pluginSelfTime(startup.idleCpuAttribution, pluginId);
+  }
+  return sample;
 }
 
 function assertComparableBackgroundReports(reports) {
@@ -219,10 +250,10 @@ function aggregateBackgroundReports(reports, frozenInput) {
   };
 }
 
-function backgroundMarkdown(report) {
+function backgroundMarkdown(report, title = "Obsidian startup and background baseline") {
   const fmt = (value) => Number.isInteger(value) ? String(value) : Number(value).toFixed(3);
   const lines = [
-    "# Obsidian startup and background baseline",
+    `# ${title}`,
     "",
     `Host: ${report.provenance.host}; fixture date: ${report.inputIdentity.effectiveDay}; samples: ${report.sampleCount}.`,
     `Input SHA-256: ${report.inputIdentity.fingerprint}; config SHA-256: ${report.inputIdentity.configurationFingerprint}.`,
@@ -312,10 +343,105 @@ function assertNoPrivateData(serialized, forbiddenValues) {
   if (leaks.length) throw new Error("sanitized reports contain a private path or fixture marker; no files were published");
 }
 
-function assertOutputFilesAvailable(outputDir, backgroundOnly = false) {
+function percentChange(before, after) {
+  if (!Number.isFinite(before) || before === 0) return null;
+  return Number((((after - before) / before) * 100).toFixed(2));
+}
+
+function assertSharedComparisonIdentity(baselineIdentity, finalIdentity) {
+  const mismatches = SHARED_COMPARISON_FIELDS.filter((field) => JSON.stringify(baselineIdentity[field]) !== JSON.stringify(finalIdentity[field]));
+  if (mismatches.length) throw new Error(`matched background comparison does not share frozen input or tool provenance: ${mismatches.join(", ")}`);
+  if (baselineIdentity["provenance.pluginSourceSha"] == null || finalIdentity["provenance.pluginSourceSha"] == null) {
+    throw new Error("matched background comparison is missing plugin source SHAs");
+  }
+  return {
+    shared: Object.fromEntries(SHARED_COMPARISON_FIELDS.map((field) => [field, baselineIdentity[field]])),
+    baselinePluginSha: baselineIdentity["provenance.pluginSourceSha"],
+    finalPluginSha: finalIdentity["provenance.pluginSourceSha"],
+  };
+}
+
+function backgroundComparisonReport(baselineAggregate, finalAggregate) {
+  const identity = assertSharedComparisonIdentity(baselineAggregate.sharedIdentity, finalAggregate.sharedIdentity);
+  const metrics = {};
+  for (const name of Object.keys(baselineAggregate.measurements)) {
+    const before = baselineAggregate.measurements[name];
+    const after = finalAggregate.measurements[name];
+    metrics[name] = {
+      baseline: before,
+      final: after,
+      medianDeltaPercent: percentChange(before.median, after.median),
+      p95DeltaPercent: percentChange(before.p95, after.p95),
+    };
+  }
+  return {
+    schemaVersion: 1,
+    tool: "obsidian-perf-background-compare",
+    generatedAt: new Date().toISOString(),
+    sharedIdentity: identity.shared,
+    baselinePluginSha: identity.baselinePluginSha,
+    finalPluginSha: identity.finalPluginSha,
+    baseline: { provenance: baselineAggregate.provenance, measurements: baselineAggregate.measurements, samples: baselineAggregate.samples },
+    final: { provenance: finalAggregate.provenance, measurements: finalAggregate.measurements, samples: finalAggregate.samples },
+    measurements: metrics,
+    operationBudgets: {
+      source: "npm test deterministic gates",
+      coldScanPublicationsIndependentOfChunkCount: true,
+      oneConfigReadPerStableFingerprint: true,
+      oneSharedMinuteTimer: true,
+      zeroHiddenMinuteWakeups: true,
+      zeroInactiveChipWakeups: true,
+      oneQueuedExecutionPerBurstLanePerRelease: true,
+    },
+    privacy: { noteTextIncluded: false, noteNamesIncluded: false, absolutePrivatePathsIncluded: false, rawProfilesIncluded: false, errorsIncluded: false },
+  };
+}
+
+function backgroundComparisonMarkdown(report) {
+  const fmt = (value) => (value == null ? "n/a" : Number.isInteger(value) ? String(value) : Number(value).toFixed(3));
+  const delta = (value) => (value == null ? "n/a" : `${value}%`);
+  const lines = [
+    "# Plugin background matched comparison",
+    "",
+    `Fixture date: ${report.sharedIdentity["input.effectiveDay"]}; input SHA-256: ${report.sharedIdentity["input.fingerprint"]}.`,
+    `Bob: ${report.sharedIdentity["provenance.bobVersion"]}; Obsidian: ${report.sharedIdentity["provenance.obsidianVersion"]}; tool SHA-256: ${report.sharedIdentity["provenance.toolSourceSha256"]}.`,
+    `Baseline plugin SHA: ${report.baselinePluginSha}; final plugin SHA: ${report.finalPluginSha}.`,
+    "Five independent all-enabled background samples per build share one frozen snapshot, Bob executable, Obsidian, fixture date, and profiler tool.",
+    "P95 uses nearest rank; with five samples it is the maximum. CPU values are leaf-frame self time and Long Tasks are strictly over 50 ms.",
+    "Noisy or unchanged metrics are reported as measured. They do not weaken the deterministic npm test budgets.",
+    "",
+    "| Metric | Baseline median | Final median | Median change | Baseline p95 | Final p95 |",
+    "| --- | ---: | ---: | ---: | ---: | ---: |",
+  ];
+  for (const [name, row] of Object.entries(report.measurements)) {
+    lines.push(`| ${name} | ${fmt(row.baseline.median)} | ${fmt(row.final.median)} | ${delta(row.medianDeltaPercent)} | ${fmt(row.baseline.p95)} | ${fmt(row.final.p95)} |`);
+  }
+  lines.push(
+    "",
+    "## Deterministic operation budgets (npm test)",
+    "",
+    "- Cold scan publications are independent of chunk count (one not-ready, one complete).",
+    "- One config read and one YAML parse per stable fingerprint.",
+    "- One shared minute timer; hidden documents own no minute wakeups.",
+    "- An inactive command-mode plugin produces zero status-chip timer wakeups.",
+    "- Each burst lane executes once per quiet release.",
+    "",
+    "These counts are enforced in package tests. They are not inferred from noisy live CPU samples.",
+    "",
+  );
+  return `${lines.join("\n")}\n`;
+}
+
+function assertOutputFilesAvailable(outputDir, backgroundOnly = false, compare = false) {
   fs.mkdirSync(outputDir, { recursive: true, mode: 0o700 });
   const names = backgroundOnly
-    ? [`${BACKGROUND_OUTPUT_STEM}.json`, `${BACKGROUND_OUTPUT_STEM}.md`]
+    ? (compare
+      ? [
+        "obsidian-perf-background-baseline.json", "obsidian-perf-background-baseline.md",
+        "obsidian-perf-background-final.json", "obsidian-perf-background-final.md",
+        "obsidian-perf-background-comparison.json", "obsidian-perf-background-comparison.md",
+      ]
+      : [`${BACKGROUND_OUTPUT_STEM}.json`, `${BACKGROUND_OUTPUT_STEM}.md`])
     : [
     `${OUTPUT_STEM}-1.json`, `${OUTPUT_STEM}-1.md`,
     `${OUTPUT_STEM}-2.json`, `${OUTPUT_STEM}-2.md`,
@@ -388,7 +514,7 @@ function validatePrerequisites(args) {
   if (/unable to find Obsidian/i.test(`${obsidian.stdout || ""}\n${obsidian.stderr || ""}`)) throw new Error("pass the Obsidian Electron executable, not the CLI shim");
 }
 
-function launchMatrix(args, snapshot, reportPath, runNumber) {
+function launchMatrix(args, snapshot, reportPath, runNumber, pluginRoot = args.pluginRoot) {
   const profilerPath = path.join(repoRoot, "scripts", "obsidian-perf.cjs");
   const fixtureDate = args.fixtureDate;
   const argv = [
@@ -397,6 +523,7 @@ function launchMatrix(args, snapshot, reportPath, runNumber) {
     "--output", reportPath,
     ...(args.backgroundOnly ? ["--background-only", "--idle-ms", String(BACKGROUND_IDLE_MS)] : ["--runs", String(RUNS), "--warmups", String(WARMUPS)]),
     "--fixture-date", fixtureDate,
+    ...(pluginRoot ? ["--plugin-root", pluginRoot] : []),
   ];
   console.log(args.backgroundOnly
     ? `Starting background profile sample ${runNumber} of ${BACKGROUND_RUNS} (${BACKGROUND_IDLE_MS} ms requested idle).`
@@ -453,9 +580,12 @@ async function run(args) {
   args.bobBinary = fs.realpathSync(args.bobBinary);
   args.executable = fs.realpathSync(args.executable);
   const outputDir = path.resolve(args.outputDir);
-  const outputFiles = assertOutputFilesAvailable(outputDir, args.backgroundOnly);
+  const compare = Boolean(args.comparePluginRoot);
+  const outputFiles = assertOutputFilesAvailable(outputDir, args.backgroundOnly, compare);
   validatePrerequisites(args);
   args.fixtureDate ||= profiler.dateStamp(new Date());
+  if (args.pluginRoot) args.pluginRoot = profiler.resolvePluginRoot(args.pluginRoot);
+  if (args.comparePluginRoot) args.comparePluginRoot = profiler.resolvePluginRoot(args.comparePluginRoot);
   const root = safePrivateRoot();
   let error = null;
   try {
@@ -463,6 +593,36 @@ async function run(args) {
     const frozen = profiler.prepareFrozenInput(sourceVault, root, args.fixtureDate, !args.backgroundOnly);
     if (frozen.vault !== snapshot) throw new Error("profiler frozen input path did not match the private repeat root");
     const frozenBefore = support.hashFiles(snapshot, () => true);
+    const collectBackgroundRuns = async (pluginRoot, label) => {
+      const runs = [];
+      for (let index = 0; index < BACKGROUND_RUNS; index += 1) {
+        await waitForStableLoad();
+        const reportPath = path.join(root, `${label}-${index + 1}.json`);
+        await launchMatrix(args, snapshot, reportPath, index + 1, pluginRoot);
+        const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+        runs.push(report);
+        const frozenAfter = support.hashFiles(snapshot, () => true);
+        if (frozenBefore.sha256 !== frozenAfter.sha256 || frozenBefore.fileCount !== frozenAfter.fileCount) throw new Error(`frozen vault input changed during ${label} run ${index + 1}`);
+      }
+      return runs;
+    };
+    if (args.backgroundOnly && compare) {
+      const baselineReports = await collectBackgroundRuns(args.pluginRoot, "baseline");
+      const finalReports = await collectBackgroundRuns(args.comparePluginRoot, "final");
+      const baseline = aggregateBackgroundReports(baselineReports, frozenBefore);
+      const final = aggregateBackgroundReports(finalReports, frozenBefore);
+      const comparison = backgroundComparisonReport(baseline, final);
+      const outputs = [
+        JSON.stringify(baseline, null, 2), backgroundMarkdown(baseline, "Obsidian startup and background baseline"),
+        JSON.stringify(final, null, 2), backgroundMarkdown(final, "Obsidian startup and background final"),
+        JSON.stringify(comparison, null, 2), backgroundComparisonMarkdown(comparison),
+      ];
+      const forbidden = [sourceVault, root, os.homedir(), os.tmpdir(), args.pluginRoot, args.comparePluginRoot, "PRIVATE_SYNTHETIC_OBSIDIAN_PERF_SENTINEL", "Bob profiler fixed sentence."];
+      for (const content of outputs) assertNoPrivateData(content, forbidden);
+      writePublishedFiles(outputFiles, outputs);
+      console.log(`Published matched baseline and final background samples to ${outputDir}.`);
+      return { files: outputFiles, comparison };
+    }
     const runs = [];
     const runCount = args.backgroundOnly ? BACKGROUND_RUNS : 2;
     for (let index = 0; index < runCount; index += 1) {
@@ -543,17 +703,22 @@ module.exports = {
   IDENTITY_FIELDS,
   MAX_LOAD,
   RUNS,
+  SHARED_COMPARISON_FIELDS,
   WARMUPS,
   assertComparableReports,
   assertComparableBackgroundReports,
   assertNoPrivateData,
+  assertSharedComparisonIdentity,
   aggregateBackgroundReports,
+  backgroundComparisonMarkdown,
+  backgroundComparisonReport,
   backgroundMarkdown,
   cleanupPrivateRoot,
   comparisonMarkdown,
   comparisonSummary,
   identityFor,
   parseArgs,
+  pluginSelfTime,
   stopChild,
   waitForStableLoad,
 };

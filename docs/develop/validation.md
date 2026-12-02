@@ -44,15 +44,20 @@ then runs CPU-budget files serially (`test:perf`). Both stages always
 run after the freshness checks; the combined exit status is nonzero if
 either stage fails. The unit list includes inventory scanner tests,
 the private Obsidian profiler offline suite
-(`scripts/test-obsidian-perf.cjs`), and the plugin bundle ceiling gate
-(`scripts/test-plugin-bundle-budgets.cjs`); keeping membership explicit
+(`scripts/test-obsidian-perf.cjs`), the plugin bundle ceiling gate
+(`scripts/test-plugin-bundle-budgets.cjs`), and the background-work
+operation budgets: shared-config fingerprint reuse, relation-scan
+publications independent of chunk count, one shared minute timer with
+zero hidden-minute wakeups, zero inactive command-chip wakeups, and one
+queued execution per burst lane per release. Keeping membership explicit
 makes the suite reviewable. Each test file belongs to exactly one
 stage. The serial `test:perf` stage runs because `process.cpuUsage`
 charges V8 helper threads that inflate under parallel allocation-heavy
 siblings. It includes the synthetic editor-update CPU gate
-(`scripts/test-editor-update-cpu-performance.cjs`) plus the existing
-plugin performance budgets. The real-Obsidian profiler is the separate
-`npm run profile:obsidian` command.
+(`scripts/test-editor-update-cpu-performance.cjs`), the plugin-background
+CPU gate (`scripts/test-plugin-background-cpu-performance.cjs`), plus the
+existing plugin performance budgets. The real-Obsidian profiler is the
+separate `npm run profile:obsidian` command.
 
 `npm run benchmark:dependency-gestures -- --samples 10 --output <file>.json` writes a
 sanitized JSON report and a sibling Markdown table for a deterministic synthetic
@@ -121,7 +126,9 @@ npm run profile:obsidian -- \
 Public options (`-h` for the full list, alphabetical with short aliases):
 `-g/--background-only`, `-b/--bob-binary`, `-e/--executable`,
 `-f/--fixture-date`, `-h/--help`, `-i/--idle-ms` (default 1000 ms, finite positive
-values up to 120000 ms), `-o/--output`, `-r/--runs`
+values up to 120000 ms), `-o/--output`, `-p/--plugin-root` (install managed
+builds from another bob-plugins checkout; default is this repository),
+`-r/--runs`
 (default 10, minimum 1), `-s/--scenario`, `-v/--vault` (required),
 `-w/--warmups` (default 3). The default matrix is three independent
 copies of one snapshot:
@@ -283,6 +290,35 @@ runs pass, the private snapshot stays unchanged, and the aggregate passes the pa
 fixture privacy scan. Use `sase artifact create` to publish the sanitized reports; never
 publish the private snapshot or raw CPU profiles.
 
+For a matched baseline-versus-final comparison, reuse the same driver with
+`--background-only`, `--plugin-root` pointing at reconstructed pre-runtime-change
+plugin builds, and `--compare-plugin-root` pointing at the final checkout. The
+driver freezes one private snapshot, records five samples per checkout, and
+writes `obsidian-perf-background-baseline.json/.md`,
+`obsidian-perf-background-final.json/.md`, and
+`obsidian-perf-background-comparison.json/.md`. Plugin source SHA and managed
+build hashes may differ; frozen input, Bob, Obsidian, fixture date, and profiler
+tool hashes must match. Reconstruct the baseline checkout with `git worktree`
+from this repository's history. Do not rewind the shared checkout or deploy
+baseline builds.
+
+```bash
+node scripts/run-obsidian-perf-repeat.cjs \
+  --background-only \
+  --plugin-root <baseline-worktree> \
+  --compare-plugin-root <final-checkout> \
+  --vault ~/bob \
+  --executable /snap/obsidian/current/app/obsidian \
+  --bob-binary <bob-binary> \
+  --output-dir /tmp/obsidian-perf-background-compare \
+  --fixture-date YYYY-MM-DD
+```
+
+The comparison Markdown reports median and p95 for cold start, census reload,
+idle CPU, Long Tasks, and per-plugin self time. Noisy or unchanged metrics stay
+in the table. Deterministic publication, config-read, minute-timer, inactive-chip,
+and burst-lane counts are package-test gates, not live-profile inferences.
+
 ## Plugin bundle and editor CPU budgets
 
 `scripts/plugin-bundle-budgets.json` is the reviewable ceiling file for
@@ -339,6 +375,16 @@ Change a ceiling only with reviewed measurements that record the SHA, host,
 fixture, load, and samples. The bob-ledger-tools and bob-chips bundle entries
 were reviewed; only bob-ledger-tools needed a new byte baseline and ceiling.
 Unrelated plugin ceilings stay unchanged. Production editor paths stay unchanged.
+
+The plugin-background CPU gate
+(`scripts/test-plugin-background-cpu-performance.cjs`, serial `test:perf`)
+measures 50 cached shared-config snapshot loads and one burst-lane coalescing
+flush. Both use best-of-batch CPU with 3 warmups and 7 samples. The checked-in
+ceilings are 5 ms each. They sit well above the measured athena bests and keep
+headroom; they do not replace the deterministic count gates. After the
+background-work phases, every managed bundle still fit its existing ceiling
+and `ceil(current_bytes * 1.05)` did not fall below that ceiling, so no
+bundle ceiling was raised or tightened.
 
 The offline wrapper `scripts/test-obsidian-frontmatter-ownership-spike.cjs`
 is part of `npm test`. It checks fixtures, the S1 verdict, and page-source

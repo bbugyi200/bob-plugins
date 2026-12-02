@@ -95,6 +95,15 @@ test("background repeat CLI selects five focused samples and a full idle minute"
   assert.equal(repeat.BACKGROUND_IDLE_MS, 70000);
   assert.match(repeat.HELP, /five focused samples/u);
   assert.match(repeat.HELP, /--background-only/u);
+  const compared = repeat.parseArgs(["-g", "-p", "/baseline", "-c", "/final", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"]);
+  assert.equal(compared.pluginRoot, "/baseline");
+  assert.equal(compared.comparePluginRoot, "/final");
+  assert.throws(
+    () => repeat.parseArgs(["-c", "/final", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"]),
+    /--compare-plugin-root requires --background-only/u,
+  );
+  const optionNames = [...repeat.HELP.matchAll(/^  -[a-z], --([a-z-]+)/gmu)].map((match) => match[1]);
+  assert.deepEqual(optionNames, optionNames.slice().sort());
 });
 
 test("repeat identity requires matching source, config, executable, tool, and managed build hashes", () => {
@@ -146,6 +155,29 @@ test("background aggregate records medians, maximum p95, raw samples, identity, 
   assert.match(markdown, /101, 102, 103, 104, 105/u);
   assert.match(markdown, /main\.js SHA-256/u);
   assert.doesNotThrow(() => repeat.assertNoPrivateData(JSON.stringify(aggregate) + markdown, ["/private/vault", "SENTINEL_PRIVATE_NOTE_TEXT"]));
+});
+
+test("matched background comparison shares frozen input and reports median change", () => {
+  const baselineReports = Array.from({ length: 5 }, (_, index) => makeBackgroundReport(index + 1));
+  const finalReports = Array.from({ length: 5 }, (_, index) => {
+    const report = makeBackgroundReport(index + 1);
+    report.provenance.pluginSourceSha = "final-sha";
+    report.scenarios[0].startup.coldProcessLaunchMs = 50 + index;
+    return report;
+  });
+  const frozenInput = { sha256: "frozen-sha", fileCount: 4, bytes: 1000 };
+  const baseline = repeat.aggregateBackgroundReports(baselineReports, frozenInput);
+  const final = repeat.aggregateBackgroundReports(finalReports, frozenInput);
+  const comparison = repeat.backgroundComparisonReport(baseline, final);
+  assert.equal(comparison.baselinePluginSha, "source-sha");
+  assert.equal(comparison.finalPluginSha, "final-sha");
+  assert.equal(comparison.measurements.coldStartupMs.medianDeltaPercent, -49.51);
+  assert.equal(comparison.operationBudgets.oneSharedMinuteTimer, true);
+  const markdown = repeat.backgroundComparisonMarkdown(comparison);
+  assert.match(markdown, /Plugin background matched comparison/u);
+  assert.match(markdown, /Deterministic operation budgets/u);
+  assert.match(markdown, /source-sha/u);
+  assert.equal(repeat.pluginSelfTime([{ bucket: "plugin:bob-ledger-tools", selfTimeMs: 4 }, { bucket: "unknown", selfTimeMs: 1 }], "bob-ledger-tools"), 4);
 });
 
 test("background comparison rejects incomplete, mismatched, or gesture-bearing samples", () => {
