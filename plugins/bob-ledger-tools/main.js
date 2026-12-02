@@ -45704,19 +45704,38 @@ function taskRelateSha256Value(value) {
   return value === null || (typeof value === "string" && /^[0-9a-f]{64}$/.test(value));
 }
 
+function taskRelateVaultRelativePathValid(path) {
+  if (typeof path !== "string" || path.length === 0) return false;
+  if (path.includes("\0") || path !== path.trim()) return false;
+  if (path.startsWith("/") || path.startsWith("\\") || path.startsWith("~")) return false;
+  if (/^[a-zA-Z]:/.test(path)) return false;
+  const normalized = path.replace(/\\/g, "/").replace(/\/+/g, "/");
+  if (normalized.startsWith("/") || normalized.startsWith("./") || normalized.endsWith("/")) {
+    return false;
+  }
+  const parts = normalized.split("/");
+  if (parts.length === 0) return false;
+  for (const part of parts) {
+    if (!part || part === "." || part === "..") return false;
+  }
+  return true;
+}
+
 function taskRelateWriteImagesValid(images, plannedPaths) {
   if (!Array.isArray(images) || !Array.isArray(plannedPaths)) return false;
   const planned = new Set();
   for (const path of plannedPaths) {
-    if (typeof path !== "string") return false;
+    if (typeof path !== "string" || !taskRelateVaultRelativePathValid(path)) return false;
+    if (planned.has(path)) return false;
     planned.add(path);
   }
   const seen = new Set();
   for (const image of images) {
     if (!image || typeof image !== "object" || Array.isArray(image)) return false;
-    if (typeof image.path !== "string") return false;
+    if (typeof image.path !== "string" || !taskRelateVaultRelativePathValid(image.path)) return false;
     if (!taskRelateSha256Value(image.before_sha256)) return false;
     if (!taskRelateSha256Value(image.after_sha256)) return false;
+    if (seen.has(image.path)) return false;
     seen.add(image.path);
   }
   for (const path of planned) {
@@ -231463,6 +231482,8 @@ try {
       taskRelateLocatorList,
       taskRelatePicksArg,
       taskRelateArgs,
+      taskRelateWriteImagesValid,
+      taskRelateVaultRelativePathValid,
     });
   }
 } catch (error) {

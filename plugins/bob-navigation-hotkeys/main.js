@@ -12815,6 +12815,10 @@ function createWarmCandidateReader(callbacks = {}) {
         params.explicitSources instanceof Map
           ? params.explicitSources
           : new Map();
+      // Cold document consumers may need the note bodies they are already
+      // required to read. Return those bodies to that one caller without
+      // retaining a second copy in the reader's long-lived verified index.
+      const includeContents = params.includeContents === true;
       let concurrency = Math.floor(
         params.concurrency == null
           ? WARM_CANDIDATE_PARALLEL_LIMIT
@@ -12831,6 +12835,7 @@ function createWarmCandidateReader(callbacks = {}) {
         facts: new Map(),
         failures: [],
         readPaths: [],
+        ...(includeContents ? { contents: new Map() } : {}),
         reused: 0,
         generation: passGeneration,
         ...extra,
@@ -12901,6 +12906,7 @@ function createWarmCandidateReader(callbacks = {}) {
 
       const staged = new Map();
       const stagedFailures = new Map();
+      const stagedContents = new Map();
       const scoreOf = (path) => {
         try {
           const score = prioritize(hints.get(path), path);
@@ -12918,6 +12924,9 @@ function createWarmCandidateReader(callbacks = {}) {
         }
         try {
           staged.set(path, recognizeContent(text, path));
+          if (includeContents) {
+            stagedContents.set(path, text);
+          }
           stagedFailures.delete(path);
         } catch (error) {
           staged.delete(path);
@@ -12930,7 +12939,8 @@ function createWarmCandidateReader(callbacks = {}) {
 
       const queue = eligible.filter(
         (path) =>
-          !overlay.has(path) && (!facts.has(path) || dirty.has(path)),
+          !overlay.has(path) &&
+          (includeContents || !facts.has(path) || dirty.has(path)),
       );
       queue.sort((left, right) => {
         const delta = scoreOf(right) - scoreOf(left);
@@ -12978,6 +12988,7 @@ function createWarmCandidateReader(callbacks = {}) {
           readPaths.push(outcome.path);
           if (outcome.failed || typeof outcome.text !== "string") {
             staged.delete(outcome.path);
+            stagedContents.delete(outcome.path);
             stagedFailures.set(
               outcome.path,
               outcome.message || "note could not be read",
@@ -12989,9 +13000,13 @@ function createWarmCandidateReader(callbacks = {}) {
               outcome.path,
               recognizeContent(outcome.text, outcome.path),
             );
+            if (includeContents) {
+              stagedContents.set(outcome.path, outcome.text);
+            }
             stagedFailures.delete(outcome.path);
           } catch (error) {
             staged.delete(outcome.path);
+            stagedContents.delete(outcome.path);
             stagedFailures.set(
               outcome.path,
               error && error.message ? error.message : String(error),
@@ -13026,9 +13041,13 @@ function createWarmCandidateReader(callbacks = {}) {
       }
 
       const published = new Map();
+      const publishedContents = includeContents ? new Map() : null;
       for (const path of eligible) {
         if (facts.has(path)) {
           published.set(path, facts.get(path));
+        }
+        if (includeContents && stagedContents.has(path)) {
+          publishedContents.set(path, stagedContents.get(path));
         }
       }
       const failureList = [...failures]
@@ -13048,6 +13067,7 @@ function createWarmCandidateReader(callbacks = {}) {
         facts: published,
         failures: failureList,
         readPaths,
+        ...(includeContents ? { contents: publishedContents } : {}),
         reused,
         generation: passGeneration,
       };
@@ -91393,34 +91413,114 @@ function relationMoveCloseConsequenceText(preview, state, effect) {
   return `${sourceText}${detail}${parts.length > 0 ? ` · ${parts.join(" · ")}` : ""}`;
 }
 
-function relationMoveCollectOffers(pullIn) {
+function relationMoveTaskCompleteBuckets(taskComplete) {
+  const summary = taskComplete && typeof taskComplete === "object" ? taskComplete : {};
+  return [
+    ...(Array.isArray(summary.unblocked) ? summary.unblocked : []),
+    ...(Array.isArray(summary.relation_successors) ? summary.relation_successors : []),
+    ...(Array.isArray(summary.keep_moving) ? summary.keep_moving : []),
+    ...(Array.isArray(summary.note_pull) ? summary.note_pull : []),
+  ];
+}
+
+function relationMoveGroupMetaMap(pullIn) {
+  const map = new Map();
   const root = pullIn && typeof pullIn === "object" ? pullIn : {};
-  const groups = Array.isArray(root.groups) ? root.groups : [];
-  const offers = [];
+  for (const group of (Array.isArray(root.groups) ? root.groups : [])) {
+    if (!group || typeof group !== "object") continue;
+    const name = String(group.group || "");
+    if (!name || map.has(name)) continue;
+    const copy = group.copy && typeof group.copy === "object" ? group.copy : {};
+    map.set(name, Object.freeze({
+      group: name,
+      header: String(copy.title || group.header || (name === "hand_off" ? "Hand off" : name.replace(/_/g, " "))),
+      caption: String(copy.why || group.caption || ""),
+      tag: String(copy.tag || group.tag || ""),
+      project: String(group.project || ""),
+      note: String(group.note || ""),
+      folded: group.folded && typeof group.folded === "object" ? Object.freeze({ ...group.folded }) : Object.freeze({}),
+    }));
+  }
+  return map;
+}
+
+function relationMoveOfferFromRow(row, groupMeta) {
+  if (!row || typeof row !== "object") return null;
+  const offer = row.offer && typeof row.offer === "object" ? row.offer : null;
+  if (!offer) return null;
+  const key = String(offer.key || "");
+  if (!key) return null;
+  const groupName = String(offer.group || "");
+  const meta = groupName && groupMeta && groupMeta.get(groupName) ? groupMeta.get(groupName) : Object.freeze({});
+  const dest = offer.destination && typeof offer.destination === "object" ? offer.destination : {};
+  const n = Number.isInteger(offer.n) ? offer.n : null;
+  return Object.freeze({
+    key,
+    n,
+    group: groupName,
+    groupMeta: meta,
+    selected: offer.selected === true,
+    block_id_needed: offer.block_id_needed === true,
+    destination: Object.freeze({ ...dest }),
+    note_path: String(row.note_path || row.path || ""),
+    block_id: String(row.block_id || row.blockId || ""),
+    line: Number.isInteger(row.line) ? row.line : null,
+    text: String(row.text || ""),
+    status: String(row.status_symbol || row.status || ""),
+    status_name: String(row.status_name || ""),
+    entry_name: String(dest.entry_name || ""),
+    row: Object.freeze({ ...row }),
+    offer: Object.freeze({ ...offer }),
+  });
+}
+
+function relationMoveCollectOffers(report) {
+  const body = report && typeof report === "object" ? report : {};
+  const groupMeta = relationMoveGroupMetaMap(body.pull_in);
+  const collected = [];
   const seen = new Set();
-  for (const group of groups) {
-    const rows = Array.isArray(group && group.rows) ? group.rows : [];
-    for (const row of rows) {
-      const offer = row && (row.offer || row.successor_offer || row.successorOffer);
-      if (!offer || typeof offer !== "object") continue;
-      const key = String(offer.key || offer.n || "");
-      if (key && seen.has(key)) continue;
-      if (key) seen.add(key);
-      offers.push(Object.freeze({
-        ...offer,
-        group: String((group && group.group) || offer.group || ""),
-        row: Object.freeze({ ...row }),
-      }));
-    }
+  const pushRow = (row) => {
+    const parsed = relationMoveOfferFromRow(row, groupMeta);
+    if (!parsed || seen.has(parsed.key)) return;
+    seen.add(parsed.key);
+    collected.push(parsed);
+  };
+  const completes = Array.isArray(body.relation_completes) ? body.relation_completes : [];
+  for (const complete of completes) {
+    const taskComplete = complete && complete.task_complete && typeof complete.task_complete === "object"
+      ? complete.task_complete
+      : {};
+    for (const row of relationMoveTaskCompleteBuckets(taskComplete)) pushRow(row);
   }
-  for (const offer of (Array.isArray(root.offers) ? root.offers : [])) {
-    if (!offer || typeof offer !== "object") continue;
-    const key = String(offer.key || offer.n || "");
-    if (key && seen.has(key)) continue;
-    if (key) seen.add(key);
-    offers.push(Object.freeze({ ...offer }));
+  const notePull = body.note_pull && typeof body.note_pull === "object" ? body.note_pull : {};
+  for (const row of (Array.isArray(notePull.successors) ? notePull.successors : [])) pushRow(row);
+  collected.sort((left, right) => {
+    if (left.n != null && right.n != null && left.n !== right.n) return left.n - right.n;
+    if (left.n != null && right.n == null) return -1;
+    if (left.n == null && right.n != null) return 1;
+    return String(left.key).localeCompare(String(right.key));
+  });
+  return Object.freeze(collected);
+}
+
+function relationMovePicksMatchOffers(picks, offers) {
+  if (picks == null || picks === "none") return true;
+  const keys = new Set((Array.isArray(offers) ? offers : []).map((offer) => String((offer && offer.key) || "")));
+  keys.delete("");
+  const list = Array.isArray(picks) ? picks : [picks];
+  for (const pick of list) {
+    if (pick === "none") continue;
+    const key = String((pick && pick.key) || pick || "").trim();
+    if (!key || !keys.has(key)) return false;
   }
-  return Object.freeze(offers);
+  return true;
+}
+
+function relationMoveHasAppliedClose(report) {
+  const body = report && typeof report === "object" ? report : {};
+  const cancels = Array.isArray(body.relation_cancels) ? body.relation_cancels : [];
+  const completes = Array.isArray(body.relation_completes) ? body.relation_completes : [];
+  return cancels.length > 0 || completes.length > 0;
 }
 
 function relationMoveOutcomeIdentity(row) {
@@ -91519,7 +91619,7 @@ function relationMovePreviewSummary(report, context = {}) {
     moved: Object.freeze(sourceReports.flatMap((entry) => entry.moved)),
     stayed: Object.freeze(sourceReports.flatMap((entry) => entry.stayed)),
     warnings,
-    offers: relationMoveCollectOffers(body.pull_in),
+    offers: relationMoveCollectOffers(body),
     plannedPaths,
     authoritative: true,
     report: body,
@@ -91600,7 +91700,21 @@ class BulletPropertyPickerRelationMovePreviewMixin {
     this.relationMoveAuthoritativePreview = null;
     this.relationMoveConfirmNonce = null;
     this.relationMoveArmedInputKey = null;
-    if (typeof this.resetRelationMoveCommit === "function") this.resetRelationMoveCommit();
+    this.relationMovePendingPicks = null;
+    this.relationMovePendingJump = null;
+  }
+
+  beginRelationMoveTransaction() {
+    this.relationMoveGeneration = (this.relationMoveGeneration || 0) + 1;
+    this.relationMoveTxnId = (this.relationMoveTxnId || 0) + 1;
+    this.relationMoveBusy = true;
+    return { id: this.relationMoveTxnId, generation: this.relationMoveGeneration };
+  }
+
+  relationMoveTxnStillCurrent(txn) {
+    return Boolean(txn) &&
+      txn.id === this.relationMoveTxnId &&
+      txn.generation === this.relationMoveGeneration;
   }
 
   relationMoveLedgerApi() {
@@ -91682,7 +91796,7 @@ class BulletPropertyPickerRelationMovePreviewMixin {
       });
   }
 
-  refreshRelationMoveDependencyIndex() {
+  refreshRelationMoveDependencyIndex(options = {}) {
     try {
       this.relationMoveEstimateStage = this.plugin &&
         typeof this.plugin.buildVaultDependencyStage === "function"
@@ -91695,7 +91809,8 @@ class BulletPropertyPickerRelationMovePreviewMixin {
     } catch (_error) {
       this.relationMoveEstimateStage = null;
     }
-    this.clearRelationMoveConfirmation();
+    const opts = options && typeof options === "object" ? options : {};
+    if (opts.invalidate !== false) this.clearRelationMoveConfirmation();
     return this.relationMoveEstimateStage;
   }
 
@@ -91824,7 +91939,9 @@ class BulletPropertyPickerRelationMovePreviewMixin {
     this.relationMoveAuthoritativePreview = null;
     this.relationMoveConfirmNonce = null;
     this.relationMoveArmedInputKey = null;
-    if (typeof this.resetRelationMoveCommit === "function") this.resetRelationMoveCommit();
+    this.relationMovePendingPicks = null;
+    this.relationMovePendingJump = null;
+    this.relationMoveGeneration = (this.relationMoveGeneration || 0) + 1;
   }
 }
 // ---- src/429-relation-label-management.js ----
@@ -93269,31 +93386,34 @@ function relationMoveOfferPickerModel(summary) {
     if (!key || seen.has(key)) continue;
     seen.add(key);
     const groupName = String((offer && offer.group) || "hand_off") || "hand_off";
+    const meta = offer && offer.groupMeta && typeof offer.groupMeta === "object" ? offer.groupMeta : {};
     if (!groups.has(groupName)) {
       groups.set(groupName, {
         group: groupName,
-        header: groupName === "hand_off" ? "Hand off" : groupName.replace(/_/g, " "),
-        caption: "",
-        tag: "",
-        project: "",
+        header: String(meta.header || (groupName === "hand_off" ? "Hand off" : groupName.replace(/_/g, " "))),
+        caption: String(meta.caption || ""),
+        tag: String(meta.tag || ""),
+        project: String(meta.project || ""),
         rows: [],
-        folded: {},
+        folded: meta.folded && typeof meta.folded === "object" ? { ...meta.folded } : {},
       });
     }
     const row = offer.row && typeof offer.row === "object" ? offer.row : {};
+    const dest = offer.destination && typeof offer.destination === "object" ? offer.destination : {};
+    const entryName = String(dest.entry_name || offer.entry_name || "");
     groups.get(groupName).rows.push({
       key,
       text: String(offer.text || row.text || offer.title || "that task"),
-      notePath: String(offer.note_path || offer.notePath || offer.path || row.path || ""),
+      notePath: String(offer.note_path || offer.notePath || offer.path || row.note_path || row.path || ""),
       line: Number.isInteger(offer.line) ? offer.line : (Number.isInteger(row.line) ? row.line : null),
       blockId: String(offer.block_id || offer.blockId || row.block_id || row.blockId || ""),
       rawLine: typeof offer.rawLine === "string" ? offer.rawLine : (typeof row.rawLine === "string" ? row.rawLine : ""),
-      status: String(offer.status || row.status || ""),
+      status: String(offer.status || row.status_symbol || row.status || ""),
       lane: String(offer.lane || row.lane || ""),
-      destinationLabel: "",
-      needsBlockId: false,
+      destinationLabel: entryName,
+      needsBlockId: offer.block_id_needed === true || offer.needsBlockId === true,
       selectable: true,
-      suffix: offer.entry_name ? `under ${offer.entry_name}` : "",
+      suffix: entryName ? `under ${entryName}` : "",
       reason: String(offer.reason || row.reason || ""),
     });
   }
@@ -93360,7 +93480,10 @@ function relationMoveAppliedPaths(report) {
   const body = report && typeof report === "object" ? report : {};
   const raw = Array.isArray(body.applied) ? body.applied
     : (Array.isArray(body.applied_paths) ? body.applied_paths : []);
-  return relationDiskWantedPaths(raw);
+  const strict = typeof relationDiskWantedPathsStrict === "function"
+    ? relationDiskWantedPathsStrict(raw)
+    : { ok: true, wanted: relationDiskWantedPaths(raw) };
+  return strict && strict.ok === true ? strict.wanted : null;
 }
 
 function relationMoveWriteImageMap(report) {
@@ -93385,14 +93508,15 @@ function relationMoveJumpFollow(summary, jumpKey) {
   if (!wanted) return null;
   const offers = summary && Array.isArray(summary.offers) ? summary.offers : [];
   const offer = offers.find((row) => row && String(row.key || "") === wanted) || null;
-  const row = offer && offer.row && typeof offer.row === "object" ? offer.row : {};
+  if (!offer) return null;
+  const row = offer.row && typeof offer.row === "object" ? offer.row : {};
   const path = normalizeVaultRelativePath(String(
-    (offer && (offer.note_path || offer.notePath || offer.path)) || row.path || "",
+    offer.note_path || offer.notePath || offer.path || row.note_path || row.path || "",
   ));
   if (!path) return null;
-  const blockId = String((offer && (offer.block_id || offer.blockId)) || row.block_id || row.blockId || "");
-  const description = String((offer && (offer.text || offer.title)) || row.text || "task").trim() || "task";
-  const line = Number.isInteger(offer && offer.line) ? offer.line
+  const blockId = String(offer.block_id || offer.blockId || row.block_id || row.blockId || "");
+  const description = String(offer.text || offer.title || row.text || "task").trim() || "task";
+  const line = Number.isInteger(offer.line) ? offer.line
     : (Number.isInteger(row.line) ? row.line : null);
   return {
     path,
@@ -93406,6 +93530,7 @@ function relationMoveJumpFollow(summary, jumpKey) {
 
 async function relationMoveBuildUndoRestores(app, snapshots, report) {
   const applied = relationMoveAppliedPaths(report);
+  if (!applied) return { ok: false, restores: [] };
   const images = relationMoveWriteImageMap(report);
   const byPath = new Map(
     (Array.isArray(snapshots) ? snapshots : []).map((row) => [row.path, row]),
@@ -93415,17 +93540,22 @@ async function relationMoveBuildUndoRestores(app, snapshots, report) {
     const image = images.get(path);
     const before = byPath.get(path);
     if (!image || !before) return { ok: false, restores: [] };
-    if (!relationMoveHashEquals(image.before_sha256, before.sha256)) {
+    const beforeMissing = before.missing === true;
+    if (!beforeMissing && (before.text == null || !before.sha256)) {
       return { ok: false, restores: [] };
     }
-    const afterText = await readVaultDiskText(app, path);
-    const afterBytes = await readVaultDiskBytes(app, path);
-    const afterHash = afterText === null
-      ? null
-      : sha256HexExactBytes(afterBytes != null ? afterBytes : afterText);
+    if (!relationMoveHashEquals(image.before_sha256, beforeMissing ? null : before.sha256)) {
+      return { ok: false, restores: [] };
+    }
+    const after = typeof readVaultDiskImage === "function"
+      ? await readVaultDiskImage(app, path)
+      : null;
+    if (!after || after.ok !== true) return { ok: false, restores: [] };
+    const afterHash = after.missing ? null : after.sha256;
     if (!relationMoveHashEquals(image.after_sha256, afterHash)) {
       return { ok: false, restores: [] };
     }
+    const afterText = after.missing ? null : after.text;
     if (afterText === before.text) continue;
     let file = null;
     try {
@@ -93436,7 +93566,7 @@ async function relationMoveBuildUndoRestores(app, snapshots, report) {
     } catch (_fileError) {
       file = null;
     }
-    const created = before.text === null || before.sha256 == null;
+    const created = beforeMissing;
     restores.push({
       path,
       file,
@@ -93450,7 +93580,6 @@ async function relationMoveBuildUndoRestores(app, snapshots, report) {
 
 class BulletPropertyPickerRelationMoveCommitMixin {
   resetRelationMoveCommit() {
-    this.relationMoveBusy = false;
     this.relationMovePendingPicks = null;
     this.relationMovePendingJump = null;
   }
@@ -93614,15 +93743,23 @@ class BulletPropertyPickerRelationMoveCommitMixin {
     } catch (_closedError) {
       allClosed = false;
     }
+    if (typeof this.refreshRelationMoveDependencyIndex === "function") {
+      this.refreshRelationMoveDependencyIndex({ invalidate: false });
+    }
+    const refreshed = typeof this.relationMoveStateForLabel === "function"
+      ? this.relationMoveStateForLabel(label, closePreview)
+      : state;
+    const liveState = refreshed && refreshed.configured === true ? refreshed : state;
+    if (liveState.refusal) {
+      new Notice(liveState.refusal);
+      return false;
+    }
     const retained = this.relationMoveAuthoritativePreview;
-    const retainedMoving = Boolean(
-      retained && retained.summary && Array.isArray(retained.summary.moved) &&
-      retained.summary.moved.length > 0 && retained.inputKey === state.inputKey,
-    );
+    const retainedAuthoritative = Boolean(retained && retained.summary);
     const verifiedZero = Boolean(
-      state.estimate && state.estimate.available === true && state.estimate.count === 0,
+      liveState.estimate && liveState.estimate.available === true && liveState.estimate.count === 0,
     );
-    if (allClosed || (!retainedMoving && verifiedZero)) return "legacy";
+    if (allClosed || (!retainedAuthoritative && verifiedZero)) return "legacy";
 
     const missingRefs = this.relationMoveFillMissingRawLines(
       relationMoveMissingIdRefs(sources, target),
@@ -93667,21 +93804,47 @@ class BulletPropertyPickerRelationMoveCommitMixin {
       return this.promptNextRelationTargetId();
     }
 
+    const txn = typeof this.beginRelationMoveTransaction === "function"
+      ? this.beginRelationMoveTransaction()
+      : { id: 1, generation: this.relationMoveGeneration || 0 };
     this.relationMoveBusy = true;
+    const stale = () => typeof this.relationMoveTxnStillCurrent === "function"
+      ? !this.relationMoveTxnStillCurrent(txn)
+      : false;
+    const review = (nextSummary) => {
+      if (typeof this.armRelationMoveConfirmation === "function" && nextSummary) {
+        this.armRelationMoveConfirmation(nextSummary, nextSummary.inputKey || liveState.inputKey);
+      }
+      try {
+        if (typeof this.renderResults === "function") this.renderResults();
+        if (typeof this.refreshRelationConsequenceStrip === "function") {
+          this.refreshRelationConsequenceStrip();
+        }
+      } catch (_renderError) {
+        // The next Return still confirms.
+      }
+    };
     try {
-      const touchPaths = [
-        ...sources.map((ref) => ref.path),
-        target && target.path,
-      ].filter(Boolean);
-      let saved = await snapshotVaultDiskPaths(this.app, touchPaths, { save: true });
-      if (!saved || saved.ok !== true) {
-        new Notice((saved && saved.message) || RELATION_DISK_SAVE_FAILED_MESSAGE);
+      const savedOpen = await snapshotVaultDiskPaths(this.app, [], { save: true });
+      if (stale()) return false;
+      if (!savedOpen || savedOpen.ok !== true) {
+        new Notice((savedOpen && savedOpen.message) || RELATION_DISK_SAVE_FAILED_MESSAGE);
         return false;
       }
-      const capabilityKey = `${state.capability.status}:${state.capability.code || ""}`;
+      const capabilityKey = `${liveState.capability.status}:${liveState.capability.code || ""}`;
+      const summaryContext = {
+        label,
+        effect: liveState.effect,
+        sources,
+        target,
+        direction: linkedFrom ? "from" : "to",
+        inputKey: liveState.inputKey,
+        capabilityKey,
+      };
       let picks = this.relationMovePendingPicks != null ? this.relationMovePendingPicks : "none";
       let jump = this.relationMovePendingJump || null;
       const preview = await this.previewRelationMove(sources, target, label, picks);
+      if (stale()) return false;
       if (!preview.ok) {
         new Notice(preview.error);
         return false;
@@ -93689,19 +93852,24 @@ class BulletPropertyPickerRelationMoveCommitMixin {
       const previous = this.relationMoveAuthoritativePreview;
       const previousNonce = this.relationMoveConfirmNonce;
       const previousKey = this.relationMoveArmedInputKey;
-      const summary = typeof this.rememberRelationMovePreview === "function"
+      let summary = typeof this.rememberRelationMovePreview === "function"
         ? this.rememberRelationMovePreview(preview.report, label, closePreview)
-        : relationMovePreviewSummary(preview.report, {
-          label,
-          effect: state.effect,
-          sources,
-          target,
-          direction: linkedFrom ? "from" : "to",
-          inputKey: state.inputKey,
-          capabilityKey,
-        });
+        : relationMovePreviewSummary(preview.report, summaryContext);
       if (!summary) {
         new Notice(preview.error || RELATION_MOVE_PREVIEW_FAILED);
+        return false;
+      }
+      if (
+        this.relationMovePendingPicks != null &&
+        this.relationMovePendingPicks !== "none" &&
+        typeof relationMovePicksMatchOffers === "function" &&
+        !relationMovePicksMatchOffers(this.relationMovePendingPicks, summary.offers)
+      ) {
+        this.relationMovePendingPicks = null;
+        this.relationMovePendingJump = null;
+        picks = "none";
+        jump = null;
+        review(summary);
         return false;
       }
       const sameConsequence = Boolean(
@@ -93709,27 +93877,17 @@ class BulletPropertyPickerRelationMoveCommitMixin {
         previous.inputKey === summary.inputKey &&
         previousNonce === summary.nonce && previousKey === summary.inputKey,
       );
-      const estimateCount = state.estimate && state.estimate.available === true
-        ? state.estimate.count
+      const estimateCount = liveState.estimate && liveState.estimate.available === true
+        ? liveState.estimate.count
         : null;
       const movedCount = Array.isArray(summary.moved) ? summary.moved.length : 0;
       const closingCount = sources.length;
-      const needsConfirm = !sameConsequence && (
-        closingCount >= 2 ||
-        (estimateCount !== null && movedCount !== estimateCount)
-      );
+      const hadAuthoritative = Boolean(previous && previous.summary);
+      const firstPreviewNeedsConfirm = closingCount >= 2 ||
+        (estimateCount !== null && movedCount !== estimateCount);
+      const needsConfirm = !sameConsequence && (hadAuthoritative || firstPreviewNeedsConfirm);
       if (needsConfirm) {
-        if (typeof this.armRelationMoveConfirmation === "function") {
-          this.armRelationMoveConfirmation(summary, summary.inputKey);
-        }
-        try {
-          if (typeof this.renderResults === "function") this.renderResults();
-          if (typeof this.refreshRelationConsequenceStrip === "function") {
-            this.refreshRelationConsequenceStrip();
-          }
-        } catch (_renderError) {
-          // The second Return still confirms.
-        }
+        review(summary);
         return false;
       }
       if (sameConsequence && typeof this.armRelationMoveConfirmation === "function") {
@@ -93737,7 +93895,7 @@ class BulletPropertyPickerRelationMoveCommitMixin {
       }
 
       if (
-        state.effect === "complete" &&
+        liveState.effect === "complete" &&
         Array.isArray(summary.offers) &&
         summary.offers.length > 0 &&
         this.relationMovePendingPicks == null
@@ -93748,6 +93906,7 @@ class BulletPropertyPickerRelationMoveCommitMixin {
           const result = this.plugin && typeof this.plugin.pickSuccessorOffers === "function"
             ? await this.plugin.pickSuccessorOffers(model, { retarget: false })
             : null;
+          if (stale()) return false;
           picked = result;
         } catch (_pickerError) {
           picked = null;
@@ -93763,121 +93922,106 @@ class BulletPropertyPickerRelationMoveCommitMixin {
         this.relationMovePendingPicks = picks;
         this.relationMovePendingJump = jump;
         const pickedPreview = await this.previewRelationMove(sources, target, label, picks);
+        if (stale()) return false;
         if (!pickedPreview.ok) {
           new Notice(pickedPreview.error);
           return false;
         }
         const pickedSummary = typeof this.rememberRelationMovePreview === "function"
           ? this.rememberRelationMovePreview(pickedPreview.report, label, closePreview)
-          : relationMovePreviewSummary(pickedPreview.report, {
-            label,
-            effect: state.effect,
-            sources,
-            target,
-            direction: linkedFrom ? "from" : "to",
-            inputKey: state.inputKey,
-            capabilityKey,
-          });
+          : relationMovePreviewSummary(pickedPreview.report, summaryContext);
         if (!pickedSummary) {
           new Notice(RELATION_MOVE_PREVIEW_FAILED);
           return false;
         }
         if (pickedSummary.nonce !== summary.nonce) {
-          if (typeof this.armRelationMoveConfirmation === "function") {
-            this.armRelationMoveConfirmation(pickedSummary, state.inputKey);
-          }
-          try {
-            if (typeof this.renderResults === "function") this.renderResults();
-            if (typeof this.refreshRelationConsequenceStrip === "function") {
-              this.refreshRelationConsequenceStrip();
-            }
-          } catch (_pickedRenderError) {
-            // Review the new consequence on the next Return.
-          }
+          review(pickedSummary);
           return false;
         }
+        summary = pickedSummary;
       }
 
-      const plannedPaths = Array.isArray(summary.plannedPaths) ? summary.plannedPaths : [];
-      const saveAgain = await snapshotVaultDiskPaths(this.app, plannedPaths, { save: true });
-      if (!saveAgain || saveAgain.ok !== true) {
-        new Notice((saveAgain && saveAgain.message) || RELATION_DISK_SAVE_FAILED_MESSAGE);
-        return false;
-      }
-      const finalPreview = await this.previewRelationMove(sources, target, label, picks);
-      if (!finalPreview.ok) {
-        new Notice(finalPreview.error);
-        return false;
-      }
-      const finalSummary = relationMovePreviewSummary(finalPreview.report, {
-        label,
-        effect: state.effect,
-        sources,
-        target,
-        direction: linkedFrom ? "from" : "to",
-        inputKey: state.inputKey,
-        capabilityKey,
-      });
-      if (finalSummary.nonce !== summary.nonce) {
+      const RELATION_MOVE_DRIFT_BOUND = 3;
+      let working = summary;
+      let settled = false;
+      for (let attempt = 0; attempt < RELATION_MOVE_DRIFT_BOUND; attempt += 1) {
+        const plannedPaths = Array.isArray(working.plannedPaths) ? working.plannedPaths : [];
+        const saveAgain = await snapshotVaultDiskPaths(this.app, plannedPaths, { save: true });
+        if (stale()) return false;
+        if (!saveAgain || saveAgain.ok !== true) {
+          new Notice((saveAgain && saveAgain.message) || RELATION_DISK_SAVE_FAILED_MESSAGE);
+          return false;
+        }
+        const nextPreview = await this.previewRelationMove(sources, target, label, picks);
+        if (stale()) return false;
+        if (!nextPreview.ok) {
+          new Notice(nextPreview.error);
+          return false;
+        }
+        const nextSummary = relationMovePreviewSummary(nextPreview.report, summaryContext);
+        if (!nextSummary) {
+          new Notice(RELATION_MOVE_PREVIEW_FAILED);
+          return false;
+        }
+        if (nextSummary.nonce === working.nonce) {
+          working = nextSummary;
+          settled = true;
+          break;
+        }
         if (typeof this.rememberRelationMovePreview === "function") {
-          this.rememberRelationMovePreview(finalPreview.report, label, closePreview);
+          this.rememberRelationMovePreview(nextPreview.report, label, closePreview);
         }
-        if (typeof this.armRelationMoveConfirmation === "function") {
-          this.armRelationMoveConfirmation(finalSummary, state.inputKey);
-        }
-        try {
-          if (typeof this.renderResults === "function") this.renderResults();
-          if (typeof this.refreshRelationConsequenceStrip === "function") {
-            this.refreshRelationConsequenceStrip();
-          }
-        } catch (_finalRenderError) {
-          // Saving changed the plan; review before applying.
-        }
+        working = nextSummary;
+      }
+      if (!settled) {
+        review(working);
         return false;
       }
       const preimages = await snapshotVaultDiskPaths(
         this.app,
-        Array.isArray(finalSummary.plannedPaths) ? finalSummary.plannedPaths : plannedPaths,
+        Array.isArray(working.plannedPaths) ? working.plannedPaths : [],
       );
+      if (stale()) return false;
       if (!preimages || preimages.ok !== true) {
         new Notice((preimages && preimages.message) || RELATION_DISK_SAVE_FAILED_MESSAGE);
         return false;
       }
+      if (stale()) return false;
       const applied = await this.applyRelationMove(sources, target, label, picks);
       if (!applied.ok) {
         new Notice(applied.error);
         return false;
       }
-      const appliedSummary = relationMovePreviewSummary(applied.report, {
-        label,
-        effect: state.effect,
-        sources,
-        target,
-        direction: linkedFrom ? "from" : "to",
-        inputKey: state.inputKey,
-        capabilityKey,
-      });
-      const undo = await relationMoveBuildUndoRestores(
-        this.app,
-        preimages.snapshots,
-        applied.report,
-      );
-      const notice = formatRelationMoveSuccessNotice(appliedSummary, label);
-      let shown = false;
-      if (undo.ok === true && this.plugin && typeof this.plugin.showGuardedUndoNotice === "function") {
-        try {
-          this.plugin.showGuardedUndoNotice(notice, undo.restores, {
-            actionLabel: RELATION_MOVE_UNDO_ACTION,
-            successMessage: RELATION_MOVE_UNDO_SUCCESS,
-            failureLabel: RELATION_MOVE_UNDO_FAILURE,
-          });
-          shown = true;
-        } catch (_undoError) {
-          shown = false;
+      const appliedSummary = relationMovePreviewSummary(applied.report, summaryContext);
+      const closed = typeof relationMoveHasAppliedClose === "function"
+        ? relationMoveHasAppliedClose(applied.report)
+        : true;
+      if (closed) {
+        const landedJump = jump && jump.key
+          ? (relationMoveJumpFollow(appliedSummary, jump.key) || jump)
+          : jump;
+        const undo = await relationMoveBuildUndoRestores(
+          this.app,
+          preimages.snapshots,
+          applied.report,
+        );
+        const notice = formatRelationMoveSuccessNotice(appliedSummary, label);
+        let shown = false;
+        if (undo.ok === true && this.plugin && typeof this.plugin.showGuardedUndoNotice === "function") {
+          try {
+            this.plugin.showGuardedUndoNotice(notice, undo.restores, {
+              actionLabel: RELATION_MOVE_UNDO_ACTION,
+              successMessage: RELATION_MOVE_UNDO_SUCCESS,
+              failureLabel: RELATION_MOVE_UNDO_FAILURE,
+            });
+            shown = true;
+          } catch (_undoError) {
+            shown = false;
+          }
         }
+        shown = await this.settleRelationMoveWalk(notice, landedJump) || shown;
+        if (!shown) new Notice(notice);
       }
-      shown = await this.settleRelationMoveWalk(notice, jump) || shown;
-      if (!shown) new Notice(notice);
       await this.hideRelationMoveOneOff(label);
       try {
         if (typeof this.clearPendingBatch === "function") this.clearPendingBatch();
@@ -93891,7 +94035,7 @@ class BulletPropertyPickerRelationMoveCommitMixin {
       this.resetRelationMoveCommit();
       return true;
     } finally {
-      this.relationMoveBusy = false;
+      if (this.relationMoveTxnId === txn.id) this.relationMoveBusy = false;
     }
   }
 
@@ -93992,6 +94136,14 @@ const RELATION_DISK_EDITOR_CONFLICT_MESSAGE =
   "Open notes disagree; save or close the duplicate editors before moving dependents.";
 const RELATION_DISK_SAVE_FAILED_MESSAGE =
   "Could not save the open notes before moving dependents.";
+const RELATION_DISK_INVALID_PATH_MESSAGE =
+  "A relate path left the vault; nothing was snapshotted or restored.";
+const RELATION_DISK_UNREADABLE_MESSAGE =
+  "Could not read a note on disk before moving dependents.";
+const RELATION_DISK_HASH_FAILED_MESSAGE =
+  "Could not hash a note on disk before moving dependents.";
+const RELATION_DISK_UNREPRESENTABLE_MESSAGE =
+  "A note on disk is not valid UTF-8 text; dependents were not moved.";
 
 function sha256HexExactBytes(bytes) {
   if (bytes == null) return null;
@@ -94016,16 +94168,108 @@ function sha256HexExactBytes(bytes) {
   }
 }
 
+function isValidVaultRelativePath(path) {
+  if (typeof path !== "string" || path.length === 0) return false;
+  if (path.includes("\0") || path !== path.trim()) return false;
+  if (path.startsWith("/") || path.startsWith("\\") || path.startsWith("~")) return false;
+  if (/^[a-zA-Z]:/.test(path)) return false;
+  const normalized = path.replace(/\\/g, "/").replace(/\/+/g, "/");
+  if (normalized.startsWith("/") || normalized.startsWith("./") || normalized.endsWith("/")) {
+    return false;
+  }
+  const parts = normalized.split("/");
+  if (parts.length === 0) return false;
+  for (const part of parts) {
+    if (!part || part === "." || part === "..") return false;
+  }
+  return true;
+}
+
 function relationDiskWantedPaths(paths) {
   const wanted = [];
   const seen = new Set();
   for (const raw of Array.isArray(paths) ? paths : []) {
-    const path = normalizeVaultRelativePath(String(raw || ""));
+    if (typeof raw !== "string" || !isValidVaultRelativePath(raw)) continue;
+    const path = normalizeVaultRelativePath(raw);
     if (!path || seen.has(path)) continue;
     seen.add(path);
     wanted.push(path);
   }
   return wanted;
+}
+
+function relationDiskWantedPathsStrict(paths) {
+  if (!Array.isArray(paths)) {
+    return { ok: false, code: "invalid-path", message: RELATION_DISK_INVALID_PATH_MESSAGE, wanted: [] };
+  }
+  const wanted = [];
+  const seen = new Set();
+  for (const raw of paths) {
+    if (typeof raw !== "string" || !isValidVaultRelativePath(raw)) {
+      return { ok: false, code: "invalid-path", message: RELATION_DISK_INVALID_PATH_MESSAGE, wanted: [] };
+    }
+    const path = normalizeVaultRelativePath(raw);
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    wanted.push(path);
+  }
+  return { ok: true, wanted };
+}
+
+function relationDiskMissingAdapterError(error) {
+  const code = error && error.code;
+  if (code === "ENOENT" || code === "ENOTFOUND") return true;
+  const message = String((error && error.message) || error || "").toLowerCase();
+  return message.includes("enoent") || message.includes("not found") || message.includes("no such file");
+}
+
+function decodeUtf8Exact(bytes) {
+  if (bytes == null) return null;
+  try {
+    let original = null;
+    if (typeof Buffer !== "undefined" && Buffer.isBuffer(bytes)) original = bytes;
+    else if (typeof Uint8Array !== "undefined" && bytes instanceof Uint8Array) {
+      original = typeof Buffer !== "undefined" ? Buffer.from(bytes) : bytes;
+    } else if (typeof ArrayBuffer !== "undefined" && bytes instanceof ArrayBuffer) {
+      original = typeof Buffer !== "undefined" ? Buffer.from(bytes) : new Uint8Array(bytes);
+    } else if (typeof bytes === "string") {
+      original = typeof Buffer !== "undefined" ? Buffer.from(bytes, "utf8") : bytes;
+    } else {
+      return null;
+    }
+    const text = typeof Buffer !== "undefined"
+      ? Buffer.from(original).toString("utf8")
+      : new TextDecoder("utf-8", { fatal: true }).decode(original);
+    const roundtrip = typeof Buffer !== "undefined"
+      ? Buffer.from(text, "utf8")
+      : new TextEncoder().encode(text);
+    if (typeof Buffer !== "undefined") {
+      if (!Buffer.from(original).equals(Buffer.from(roundtrip))) return null;
+      return text;
+    }
+    const left = original instanceof Uint8Array ? original : new Uint8Array(original);
+    const right = roundtrip instanceof Uint8Array ? roundtrip : new Uint8Array(roundtrip);
+    if (left.length !== right.length) return null;
+    for (let i = 0; i < left.length; i += 1) {
+      if (left[i] !== right[i]) return null;
+    }
+    return text;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function relationDiskCoerceBytes(bytes) {
+  if (bytes == null) return null;
+  if (typeof Buffer !== "undefined" && Buffer.isBuffer(bytes)) return bytes;
+  if (typeof Uint8Array !== "undefined" && bytes instanceof Uint8Array) return bytes;
+  if (typeof ArrayBuffer !== "undefined" && bytes instanceof ArrayBuffer) {
+    return typeof Buffer !== "undefined" ? Buffer.from(bytes) : new Uint8Array(bytes);
+  }
+  if (typeof bytes === "string") {
+    return typeof Buffer !== "undefined" ? Buffer.from(bytes, "utf8") : bytes;
+  }
+  return null;
 }
 
 function collectRelationDiskEditorTexts(app, wanted) {
@@ -94074,61 +94318,104 @@ function collectRelationDiskEditorTexts(app, wanted) {
   return { ok: true, texts: byPath };
 }
 
-async function readVaultDiskText(app, path) {
-  const normalized = normalizeVaultRelativePath(path || "");
-  if (!normalized) return null;
+async function readVaultDiskImage(app, path) {
+  if (typeof path !== "string" || !isValidVaultRelativePath(path)) {
+    return { ok: false, code: "invalid-path", message: RELATION_DISK_INVALID_PATH_MESSAGE };
+  }
+  const normalized = normalizeVaultRelativePath(path);
+  if (!normalized) {
+    return { ok: false, code: "invalid-path", message: RELATION_DISK_INVALID_PATH_MESSAGE };
+  }
   try {
     const vault = app && app.vault;
-    if (!vault) return null;
-    if (vault.adapter && typeof vault.adapter.read === "function") {
+    if (!vault) {
+      return { ok: false, code: "unreadable", message: RELATION_DISK_UNREADABLE_MESSAGE, path: normalized };
+    }
+    const adapter = vault.adapter;
+    let exists = null;
+    if (adapter && typeof adapter.exists === "function") {
       try {
-        return String(await vault.adapter.read(normalized));
-      } catch (_missing) {
-        return null;
+        exists = Boolean(await adapter.exists(normalized));
+      } catch (_existsError) {
+        exists = null;
       }
     }
-    if (typeof vault.read === "function") {
-      const file = typeof vault.getAbstractFileByPath === "function"
-        ? vault.getAbstractFileByPath(normalized)
-        : null;
-      if (!file) return null;
+    if (exists === false) {
+      return { ok: true, path: normalized, missing: true, bytes: null, text: null, sha256: null };
+    }
+    let bytes = null;
+    let threw = null;
+    if (adapter && typeof adapter.readBinary === "function") {
       try {
-        return String(await vault.read(file));
-      } catch (_missing) {
-        return null;
+        bytes = relationDiskCoerceBytes(await adapter.readBinary(normalized));
+      } catch (error) {
+        threw = error;
+        bytes = null;
+      }
+    } else if (adapter && typeof adapter.read === "function") {
+      try {
+        const text = await adapter.read(normalized);
+        bytes = relationDiskCoerceBytes(typeof text === "string" ? text : null);
+      } catch (error) {
+        threw = error;
+        bytes = null;
+      }
+    } else if (typeof vault.read === "function") {
+      try {
+        const file = typeof vault.getAbstractFileByPath === "function"
+          ? vault.getAbstractFileByPath(normalized)
+          : null;
+        if (!file) {
+          if (exists === true) {
+            return { ok: false, code: "unreadable", message: RELATION_DISK_UNREADABLE_MESSAGE, path: normalized };
+          }
+          return { ok: true, path: normalized, missing: true, bytes: null, text: null, sha256: null };
+        }
+        const text = await vault.read(file);
+        bytes = relationDiskCoerceBytes(typeof text === "string" ? text : null);
+      } catch (error) {
+        threw = error;
+        bytes = null;
       }
     }
-    return null;
+    if (bytes == null) {
+      if (exists === true) {
+        return { ok: false, code: "unreadable", message: RELATION_DISK_UNREADABLE_MESSAGE, path: normalized };
+      }
+      if (exists === false || (threw && relationDiskMissingAdapterError(threw))) {
+        return { ok: true, path: normalized, missing: true, bytes: null, text: null, sha256: null };
+      }
+      return { ok: false, code: "unreadable", message: RELATION_DISK_UNREADABLE_MESSAGE, path: normalized };
+    }
+    const sha256 = sha256HexExactBytes(bytes);
+    if (!sha256) {
+      return { ok: false, code: "hash-failed", message: RELATION_DISK_HASH_FAILED_MESSAGE, path: normalized };
+    }
+    const text = decodeUtf8Exact(bytes);
+    if (text === null) {
+      return {
+        ok: false,
+        code: "unrepresentable",
+        message: RELATION_DISK_UNREPRESENTABLE_MESSAGE,
+        path: normalized,
+      };
+    }
+    return { ok: true, path: normalized, missing: false, bytes, text, sha256 };
   } catch (_error) {
-    return null;
+    return { ok: false, code: "unreadable", message: RELATION_DISK_UNREADABLE_MESSAGE, path: normalized };
   }
 }
 
+async function readVaultDiskText(app, path) {
+  const image = await readVaultDiskImage(app, path);
+  if (!image || image.ok !== true) return null;
+  return image.missing ? null : image.text;
+}
+
 async function readVaultDiskBytes(app, path) {
-  const normalized = normalizeVaultRelativePath(path || "");
-  if (!normalized) return null;
-  try {
-    const vault = app && app.vault;
-    if (!vault) return null;
-    if (vault.adapter && typeof vault.adapter.readBinary === "function") {
-      try {
-        const bytes = await vault.adapter.readBinary(normalized);
-        if (bytes == null) return null;
-        if (typeof Buffer !== "undefined" && Buffer.isBuffer(bytes)) return bytes;
-        if (typeof Uint8Array !== "undefined" && bytes instanceof Uint8Array) return bytes;
-        if (typeof ArrayBuffer !== "undefined" && bytes instanceof ArrayBuffer) {
-          return typeof Buffer !== "undefined" ? Buffer.from(bytes) : new Uint8Array(bytes);
-        }
-      } catch (_missing) {
-        return null;
-      }
-    }
-    const text = await readVaultDiskText(app, normalized);
-    if (text === null) return null;
-    return typeof Buffer !== "undefined" ? Buffer.from(text, "utf8") : text;
-  } catch (_error) {
-    return null;
-  }
+  const image = await readVaultDiskImage(app, path);
+  if (!image || image.ok !== true) return null;
+  return image.missing ? null : image.bytes;
 }
 
 async function saveRelationDiskEditors(app, wanted) {
@@ -94153,23 +94440,27 @@ async function saveRelationDiskEditors(app, wanted) {
 }
 
 async function snapshotVaultDiskPaths(app, paths, options = {}) {
-  const wanted = relationDiskWantedPaths(paths);
+  const opts = options && typeof options === "object" ? options : {};
+  const listed = Array.isArray(paths) ? paths : [];
+  const strict = relationDiskWantedPathsStrict(listed);
+  if (!strict.ok) return strict;
+  const wanted = strict.wanted;
   const collected = collectRelationDiskEditorTexts(app, wanted);
   if (!collected.ok) return collected;
-  const opts = options && typeof options === "object" ? options : {};
   if (opts.save === true) {
     const saved = await saveRelationDiskEditors(app, wanted);
     if (!saved || saved.ok !== true) return saved;
   }
   const snapshots = [];
   for (const path of wanted) {
-    const text = await readVaultDiskText(app, path);
-    let sha256 = null;
-    if (text !== null) {
-      const bytes = await readVaultDiskBytes(app, path);
-      sha256 = sha256HexExactBytes(bytes != null ? bytes : text);
-    }
-    snapshots.push({ path, text, sha256 });
+    const image = await readVaultDiskImage(app, path);
+    if (!image || image.ok !== true) return image;
+    snapshots.push({
+      path,
+      text: image.missing ? null : image.text,
+      sha256: image.missing ? null : image.sha256,
+      missing: image.missing === true,
+    });
   }
   return { ok: true, snapshots };
 }
@@ -158746,10 +159037,14 @@ Object.assign(module.exports.helpers, {
   sha256HexExactBytes,
   readVaultDiskText,
   readVaultDiskBytes,
+  readVaultDiskImage,
+  decodeUtf8Exact,
+  isValidVaultRelativePath,
   snapshotVaultDiskPaths,
   collectRelationDiskEditorTexts,
   RELATION_DISK_EDITOR_CONFLICT_MESSAGE,
   RELATION_DISK_SAVE_FAILED_MESSAGE,
+  RELATION_DISK_INVALID_PATH_MESSAGE,
 });
 // ---- src/710a-relation-stage-exports.js ----
 // Stage-mixin export for moving-label guard tests (policy phase of
@@ -158778,6 +159073,8 @@ Object.assign(module.exports.helpers, {
   relationMoveAuthoritativeText,
   relationMoveCloseConsequenceText,
   relationMoveCollectOffers,
+  relationMovePicksMatchOffers,
+  relationMoveHasAppliedClose,
   relationMoveConfirmBanner,
   relationMoveFooterEnterLabel,
   RELATION_MOVE_MULTI_TARGET_MESSAGE,

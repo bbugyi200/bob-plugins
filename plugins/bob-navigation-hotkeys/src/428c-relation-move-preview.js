@@ -227,34 +227,114 @@ function relationMoveCloseConsequenceText(preview, state, effect) {
   return `${sourceText}${detail}${parts.length > 0 ? ` · ${parts.join(" · ")}` : ""}`;
 }
 
-function relationMoveCollectOffers(pullIn) {
+function relationMoveTaskCompleteBuckets(taskComplete) {
+  const summary = taskComplete && typeof taskComplete === "object" ? taskComplete : {};
+  return [
+    ...(Array.isArray(summary.unblocked) ? summary.unblocked : []),
+    ...(Array.isArray(summary.relation_successors) ? summary.relation_successors : []),
+    ...(Array.isArray(summary.keep_moving) ? summary.keep_moving : []),
+    ...(Array.isArray(summary.note_pull) ? summary.note_pull : []),
+  ];
+}
+
+function relationMoveGroupMetaMap(pullIn) {
+  const map = new Map();
   const root = pullIn && typeof pullIn === "object" ? pullIn : {};
-  const groups = Array.isArray(root.groups) ? root.groups : [];
-  const offers = [];
+  for (const group of (Array.isArray(root.groups) ? root.groups : [])) {
+    if (!group || typeof group !== "object") continue;
+    const name = String(group.group || "");
+    if (!name || map.has(name)) continue;
+    const copy = group.copy && typeof group.copy === "object" ? group.copy : {};
+    map.set(name, Object.freeze({
+      group: name,
+      header: String(copy.title || group.header || (name === "hand_off" ? "Hand off" : name.replace(/_/g, " "))),
+      caption: String(copy.why || group.caption || ""),
+      tag: String(copy.tag || group.tag || ""),
+      project: String(group.project || ""),
+      note: String(group.note || ""),
+      folded: group.folded && typeof group.folded === "object" ? Object.freeze({ ...group.folded }) : Object.freeze({}),
+    }));
+  }
+  return map;
+}
+
+function relationMoveOfferFromRow(row, groupMeta) {
+  if (!row || typeof row !== "object") return null;
+  const offer = row.offer && typeof row.offer === "object" ? row.offer : null;
+  if (!offer) return null;
+  const key = String(offer.key || "");
+  if (!key) return null;
+  const groupName = String(offer.group || "");
+  const meta = groupName && groupMeta && groupMeta.get(groupName) ? groupMeta.get(groupName) : Object.freeze({});
+  const dest = offer.destination && typeof offer.destination === "object" ? offer.destination : {};
+  const n = Number.isInteger(offer.n) ? offer.n : null;
+  return Object.freeze({
+    key,
+    n,
+    group: groupName,
+    groupMeta: meta,
+    selected: offer.selected === true,
+    block_id_needed: offer.block_id_needed === true,
+    destination: Object.freeze({ ...dest }),
+    note_path: String(row.note_path || row.path || ""),
+    block_id: String(row.block_id || row.blockId || ""),
+    line: Number.isInteger(row.line) ? row.line : null,
+    text: String(row.text || ""),
+    status: String(row.status_symbol || row.status || ""),
+    status_name: String(row.status_name || ""),
+    entry_name: String(dest.entry_name || ""),
+    row: Object.freeze({ ...row }),
+    offer: Object.freeze({ ...offer }),
+  });
+}
+
+function relationMoveCollectOffers(report) {
+  const body = report && typeof report === "object" ? report : {};
+  const groupMeta = relationMoveGroupMetaMap(body.pull_in);
+  const collected = [];
   const seen = new Set();
-  for (const group of groups) {
-    const rows = Array.isArray(group && group.rows) ? group.rows : [];
-    for (const row of rows) {
-      const offer = row && (row.offer || row.successor_offer || row.successorOffer);
-      if (!offer || typeof offer !== "object") continue;
-      const key = String(offer.key || offer.n || "");
-      if (key && seen.has(key)) continue;
-      if (key) seen.add(key);
-      offers.push(Object.freeze({
-        ...offer,
-        group: String((group && group.group) || offer.group || ""),
-        row: Object.freeze({ ...row }),
-      }));
-    }
+  const pushRow = (row) => {
+    const parsed = relationMoveOfferFromRow(row, groupMeta);
+    if (!parsed || seen.has(parsed.key)) return;
+    seen.add(parsed.key);
+    collected.push(parsed);
+  };
+  const completes = Array.isArray(body.relation_completes) ? body.relation_completes : [];
+  for (const complete of completes) {
+    const taskComplete = complete && complete.task_complete && typeof complete.task_complete === "object"
+      ? complete.task_complete
+      : {};
+    for (const row of relationMoveTaskCompleteBuckets(taskComplete)) pushRow(row);
   }
-  for (const offer of (Array.isArray(root.offers) ? root.offers : [])) {
-    if (!offer || typeof offer !== "object") continue;
-    const key = String(offer.key || offer.n || "");
-    if (key && seen.has(key)) continue;
-    if (key) seen.add(key);
-    offers.push(Object.freeze({ ...offer }));
+  const notePull = body.note_pull && typeof body.note_pull === "object" ? body.note_pull : {};
+  for (const row of (Array.isArray(notePull.successors) ? notePull.successors : [])) pushRow(row);
+  collected.sort((left, right) => {
+    if (left.n != null && right.n != null && left.n !== right.n) return left.n - right.n;
+    if (left.n != null && right.n == null) return -1;
+    if (left.n == null && right.n != null) return 1;
+    return String(left.key).localeCompare(String(right.key));
+  });
+  return Object.freeze(collected);
+}
+
+function relationMovePicksMatchOffers(picks, offers) {
+  if (picks == null || picks === "none") return true;
+  const keys = new Set((Array.isArray(offers) ? offers : []).map((offer) => String((offer && offer.key) || "")));
+  keys.delete("");
+  const list = Array.isArray(picks) ? picks : [picks];
+  for (const pick of list) {
+    if (pick === "none") continue;
+    const key = String((pick && pick.key) || pick || "").trim();
+    if (!key || !keys.has(key)) return false;
   }
-  return Object.freeze(offers);
+  return true;
+}
+
+function relationMoveHasAppliedClose(report) {
+  const body = report && typeof report === "object" ? report : {};
+  const cancels = Array.isArray(body.relation_cancels) ? body.relation_cancels : [];
+  const completes = Array.isArray(body.relation_completes) ? body.relation_completes : [];
+  return cancels.length > 0 || completes.length > 0;
 }
 
 function relationMoveOutcomeIdentity(row) {
@@ -353,7 +433,7 @@ function relationMovePreviewSummary(report, context = {}) {
     moved: Object.freeze(sourceReports.flatMap((entry) => entry.moved)),
     stayed: Object.freeze(sourceReports.flatMap((entry) => entry.stayed)),
     warnings,
-    offers: relationMoveCollectOffers(body.pull_in),
+    offers: relationMoveCollectOffers(body),
     plannedPaths,
     authoritative: true,
     report: body,
@@ -434,7 +514,21 @@ class BulletPropertyPickerRelationMovePreviewMixin {
     this.relationMoveAuthoritativePreview = null;
     this.relationMoveConfirmNonce = null;
     this.relationMoveArmedInputKey = null;
-    if (typeof this.resetRelationMoveCommit === "function") this.resetRelationMoveCommit();
+    this.relationMovePendingPicks = null;
+    this.relationMovePendingJump = null;
+  }
+
+  beginRelationMoveTransaction() {
+    this.relationMoveGeneration = (this.relationMoveGeneration || 0) + 1;
+    this.relationMoveTxnId = (this.relationMoveTxnId || 0) + 1;
+    this.relationMoveBusy = true;
+    return { id: this.relationMoveTxnId, generation: this.relationMoveGeneration };
+  }
+
+  relationMoveTxnStillCurrent(txn) {
+    return Boolean(txn) &&
+      txn.id === this.relationMoveTxnId &&
+      txn.generation === this.relationMoveGeneration;
   }
 
   relationMoveLedgerApi() {
@@ -516,7 +610,7 @@ class BulletPropertyPickerRelationMovePreviewMixin {
       });
   }
 
-  refreshRelationMoveDependencyIndex() {
+  refreshRelationMoveDependencyIndex(options = {}) {
     try {
       this.relationMoveEstimateStage = this.plugin &&
         typeof this.plugin.buildVaultDependencyStage === "function"
@@ -529,7 +623,8 @@ class BulletPropertyPickerRelationMovePreviewMixin {
     } catch (_error) {
       this.relationMoveEstimateStage = null;
     }
-    this.clearRelationMoveConfirmation();
+    const opts = options && typeof options === "object" ? options : {};
+    if (opts.invalidate !== false) this.clearRelationMoveConfirmation();
     return this.relationMoveEstimateStage;
   }
 
@@ -658,6 +753,8 @@ class BulletPropertyPickerRelationMovePreviewMixin {
     this.relationMoveAuthoritativePreview = null;
     this.relationMoveConfirmNonce = null;
     this.relationMoveArmedInputKey = null;
-    if (typeof this.resetRelationMoveCommit === "function") this.resetRelationMoveCommit();
+    this.relationMovePendingPicks = null;
+    this.relationMovePendingJump = null;
+    this.relationMoveGeneration = (this.relationMoveGeneration || 0) + 1;
   }
 }

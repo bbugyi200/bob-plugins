@@ -15,6 +15,8 @@ Object.assign(module.exports.helpers, {
   relationMoveAuthoritativeText,
   relationMoveCloseConsequenceText,
   relationMoveCollectOffers,
+  relationMovePicksMatchOffers,
+  relationMoveHasAppliedClose,
   relationMoveConfirmBanner,
   relationMoveFooterEnterLabel,
   RELATION_MOVE_MULTI_TARGET_MESSAGE,

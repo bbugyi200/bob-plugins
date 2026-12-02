@@ -213,9 +213,39 @@ test("authoritative summary retains named outcomes, verdicts, warnings, offers, 
         message: "· would move 1 dependent to “Target”",
       },
     }],
-    relation_completes: [],
     warnings: [{ code: "relation_dependent_not_moved", message: "⚠ “Cycle” stayed" }],
-    pull_in: { groups: [{ group: "hand_off", rows: [{ offer: { key: "offer:1", n: 1, entry_name: "BUILD" } }] }] },
+    relation_completes: [{
+      source: { path: "source.md", line: 1, block_id: "s1", text: "Source one" },
+      target: { path: "target.md", block_id: "t", text: "Target" },
+      task_complete: {
+        unblocked: [{
+          note_path: "stay.md",
+          block_id: "stay",
+          line: 0,
+          text: "Stay",
+          status_symbol: " ",
+          status_name: "Todo",
+          offer: {
+            key: "offer:1",
+            n: 1,
+            group: "hand_off",
+            selected: false,
+            block_id_needed: false,
+            destination: { day_file: "day.md", entry_name: "BUILD", entry_role: "next", fallback: false },
+          },
+        }],
+        keep_moving: [],
+        relation_successors: [],
+      },
+    }],
+    pull_in: {
+      offer_count: 1,
+      groups: [{
+        group: "hand_off",
+        copy: { title: "Hand off", glyph: "↪" },
+        rows: [{ key: "req:1", text: "a requirement row, not a successor" }],
+      }],
+    },
     planned_paths: ["target.md", "dep.md", "source.md"],
   };
   const context = {
@@ -229,6 +259,10 @@ test("authoritative summary retains named outcomes, verdicts, warnings, offers, 
   assert.equal(summary.stayed[0].reason, "cycle");
   assert.equal(summary.warnings[0].code, "relation_dependent_not_moved");
   assert.equal(summary.offers[0].key, "offer:1");
+  assert.equal(summary.offers[0].note_path, "stay.md");
+  assert.equal(summary.offers[0].text, "Stay");
+  assert.equal(summary.offers[0].entry_name, "BUILD");
+  assert.equal(summary.offers.length, 1);
   assert.deepEqual(summary.plannedPaths, report.planned_paths);
   assert.match(helpers.relationMoveAuthoritativeText(summary), /Moved task/);
   const changedIdentity = helpers.relationMovePreviewSummary({
@@ -243,6 +277,45 @@ test("authoritative summary retains named outcomes, verdicts, warnings, offers, 
     summary.nonce,
     helpers.relationMovePreviewSummary(report, { ...context, inputKey: "selection:two" }).nonce,
   );
+});
+
+test("successor offers come from task_complete rows, never pull_in group requirement rows", () => {
+  const report = {
+    relation_completes: [{
+      task_complete: {
+        unblocked: [{
+          note_path: "stay.md", block_id: "stay", line: 2, text: "Stay",
+          status_symbol: " ", offer: { key: "stay.md#^stay", n: 2, group: "hand_off", block_id_needed: false, destination: { entry_name: "BUILD" } },
+        }],
+        relation_successors: [{
+          note_path: "rel.md", block_id: "r1", line: 0, text: "Related",
+          offer: { key: "rel.md#^r1", n: 1, group: "your_links", block_id_needed: true, destination: { entry_name: "LINKS" } },
+        }],
+        keep_moving: [{
+          note_path: "leaf.md", block_id: "k1", line: 4, text: "Keep",
+          offer: { key: "leaf.md#^k1", n: 3, group: "keep_moving", destination: { entry_name: "NEXT" } },
+        }],
+      },
+    }],
+    pull_in: {
+      offer_count: 1,
+      offers: [{ key: "invented", n: 9, group: "hand_off" }],
+      groups: [{
+        group: "hand_off",
+        copy: { title: "Hand off", why: "take the slot", tag: "not dependents" },
+        rows: [{ offer: { key: "req-as-offer", n: 1 }, text: "requirement" }],
+      }],
+    },
+  };
+  const offers = helpers.relationMoveCollectOffers(report);
+  assert.deepEqual(offers.map((row) => row.key), ["rel.md#^r1", "stay.md#^stay", "leaf.md#^k1"]);
+  assert.equal(offers[0].block_id_needed, true);
+  assert.equal(offers[1].groupMeta.header, "Hand off");
+  assert.equal(offers[1].groupMeta.caption, "take the slot");
+  assert.equal(offers.some((row) => row.key === "invented" || row.key === "req-as-offer"), false);
+  const model = helpers.relationMoveOfferPickerModel({ offers });
+  assert.equal(model.groups.length, 3);
+  assert.equal(model.jump.supported, true);
 });
 
 test("moving-close copy follows the canonical vectors for row metadata, strips, target caveats, and Return", () => {

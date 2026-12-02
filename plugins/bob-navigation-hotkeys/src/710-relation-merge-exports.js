@@ -28,8 +28,12 @@ Object.assign(module.exports.helpers, {
   sha256HexExactBytes,
   readVaultDiskText,
   readVaultDiskBytes,
+  readVaultDiskImage,
+  decodeUtf8Exact,
+  isValidVaultRelativePath,
   snapshotVaultDiskPaths,
   collectRelationDiskEditorTexts,
   RELATION_DISK_EDITOR_CONFLICT_MESSAGE,
   RELATION_DISK_SAVE_FAILED_MESSAGE,
+  RELATION_DISK_INVALID_PATH_MESSAGE,
 });

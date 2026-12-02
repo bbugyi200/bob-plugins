@@ -125,7 +125,15 @@ function cancelReport(overrides = {}) {
     }],
     relation_completes: [],
     merges: [],
-    pull_in: overrides.pull_in || { choice: "none", offer_count: 0, picked_count: 0, offers: [] },
+    pull_in: overrides.pull_in || {
+      supported: true,
+      choice: "none",
+      offer_count: 0,
+      picked_count: 0,
+      close: { supported: true, done_count: 0, cancelled_count: 0 },
+      jump: { supported: true },
+      groups: [],
+    },
     warnings: overrides.warnings || [],
     applied: overrides.applied || planned,
     planned_paths: planned,
@@ -140,23 +148,62 @@ function cancelReport(overrides = {}) {
   return { report, before, after };
 }
 
+function schemaOfferRow(offer, index = 0) {
+  const key = String((offer && offer.key) || `stay.md#^stay${index}`);
+  const dest = offer && offer.destination && typeof offer.destination === "object"
+    ? offer.destination
+    : { day_file: "day.md", entry_name: (offer && offer.entry_name) || "BUILD", entry_role: "next", fallback: false };
+  return {
+    note_path: String((offer && (offer.note_path || offer.path)) || "stay.md"),
+    block_id: String((offer && (offer.block_id || offer.blockId)) || "stay"),
+    line: Number.isInteger(offer && offer.line) ? offer.line : 0,
+    text: String((offer && offer.text) || "Stay"),
+    previous_status_symbol: "?",
+    previous_status_name: "Blocked",
+    status_symbol: " ",
+    status_name: "Todo",
+    inbox: false,
+    unblocked_by: [],
+    trigger: "complete",
+    hide_removed: false,
+    offer: {
+      key,
+      n: Number.isInteger(offer && offer.n) ? offer.n : index + 1,
+      group: String((offer && offer.group) || "hand_off"),
+      selected: false,
+      block_id_needed: offer && offer.block_id_needed === true,
+      destination: dest,
+    },
+  };
+}
+
 function completeReport(overrides = {}) {
   const base = cancelReport(overrides);
   const cancelRow = base.report.relation_cancels[0];
   base.report.relation_cancels = [];
-  base.report.relation_completes = [{ ...cancelRow }];
-  if (overrides.offers) {
-    base.report.pull_in = {
-      choice: "none",
-      offer_count: overrides.offers.length,
-      picked_count: 0,
-      offers: overrides.offers,
-      groups: [{
-        group: "hand_off",
-        rows: overrides.offers.map((offer) => ({ offer })),
-      }],
-    };
-  }
+  const offers = Array.isArray(overrides.offers) ? overrides.offers : [];
+  const unblocked = offers.map((offer, index) => schemaOfferRow(offer, index));
+  base.report.relation_completes = [{
+    ...cancelRow,
+    task_complete: {
+      unblocked,
+      keep_moving: Array.isArray(overrides.keep_moving) ? overrides.keep_moving : [],
+      relation_successors: Array.isArray(overrides.relation_successors) ? overrides.relation_successors : [],
+    },
+  }];
+  base.report.pull_in = {
+    supported: true,
+    choice: "none",
+    offer_count: offers.length,
+    picked_count: 0,
+    close: { supported: true, done_count: 0, cancelled_count: 0 },
+    jump: { supported: true },
+    groups: offers.length > 0 ? [{
+      group: "hand_off",
+      copy: { title: "Hand off", glyph: "↪" },
+      rows: [],
+    }] : [],
+  };
   return base;
 }
 
@@ -218,6 +265,7 @@ function makePicker(overrides = {}) {
         cachedRead: async (file) => String(diskTexts[file.path] || ""),
         read: async (file) => readDisk(file.path),
         adapter: {
+          exists: async (path) => Object.prototype.hasOwnProperty.call(diskTexts, path),
           read: async (path) => readDisk(path),
           readBinary: async (path) => Buffer.from(String(await readDisk(path)), "utf8"),
         },
@@ -295,6 +343,40 @@ function makePicker(overrides = {}) {
   });
   picker.resetRelationMoveCommit();
   if (overrides.pendingPicks !== undefined) picker.relationMovePendingPicks = overrides.pendingPicks;
+  if (overrides.liveState === true) {
+    picker.relationMoveStateForLabel =
+      helpers.BulletPropertyPickerRelationMovePreviewMixin.prototype.relationMoveStateForLabel;
+    picker.relationCloseLabelsConfig = () => {
+      helpers.resetRelationsCloseLabelsConfigCache();
+      try {
+        const yaml = `relations:
+  cancel_labels:
+    - {label: superseded by, dependents: move}
+  complete_labels:
+    - {label: implemented by, dependents: move}
+`;
+        return helpers.loadRelationsCloseLabels({
+          configPath: "/test/config.yml",
+          fsModule: {
+            statSync: () => ({ mtimeMs: 1, size: yaml.length }),
+            readFileSync: () => yaml,
+          },
+          parseYaml,
+          warn: () => {},
+        });
+      } finally {
+        helpers.resetRelationsCloseLabelsConfigCache();
+      }
+    };
+    picker.relationMoveCapabilityState = overrides.capability || { status: "ready", code: "ok" };
+    picker.relationMoveEstimateStage = overrides.stage || {
+      cacheReady: true,
+      edges: new Map(),
+      index: { byKey: new Map(), byIdField: new Map() },
+      candidates: [],
+    };
+    picker.plugin.buildVaultDependencyStage = () => picker.relationMoveEstimateStage;
+  }
   return { picker, calls, diskTexts, fixture, state };
 }
 
@@ -779,6 +861,185 @@ test("previews, refusals, and failed apply never advance the walk", async () => 
   const armed = await picker.commitRelationMoveLabel({}, "superseded by", [{ ...TARGET, label: "superseded by" }]);
   assert.equal(armed, false);
   assert.equal(calls.walk.length, 0);
+});
+
+test("schema-shaped complete offers open the picker; req rows do not", async () => {
+  const fixture = completeReport({
+    offers: [{ key: "stay.md#^stay", text: "Stay", note_path: "stay.md", block_id: "stay" }],
+  });
+  fixture.report.pull_in.groups = [{
+    group: "hand_off",
+    copy: { title: "Hand off", glyph: "↪" },
+    rows: [{ offer: { key: "req-as-offer", n: 1 }, text: "requirement" }],
+  }];
+  const { picker, calls } = makePicker({
+    effect: "complete",
+    fixture,
+    pickerResult: null,
+  });
+  const committed = await picker.commitRelationMoveLabel({}, "implemented by", [{ ...TARGET, label: "implemented by" }]);
+  assert.equal(committed, true);
+  assert.equal(calls.picker.length, 1);
+  assert.equal(calls.picker[0].model.groups[0].rows.length, 1);
+  assert.equal(calls.picker[0].model.groups[0].rows[0].key, "stay.md#^stay");
+  assert.equal(calls.apply[0].picks, "none");
+});
+
+test("equal-count changed identities re-arm instead of applying", async () => {
+  const first = cancelReport({
+    moved: [
+      { path: "a.md", line: 0, block_id: "a", text: "A", target: { path: TARGET.path, block_id: TARGET.blockId, text: TARGET.text }, message: "" },
+      { path: "b.md", line: 0, block_id: "b", text: "B", target: { path: TARGET.path, block_id: TARGET.blockId, text: TARGET.text }, message: "" },
+    ],
+  });
+  const second = cancelReport({
+    moved: [{
+      path: "c.md", line: 0, block_id: "c", text: "C",
+      target: { path: TARGET.path, block_id: TARGET.blockId, text: TARGET.text },
+      message: "",
+    }],
+  });
+  let n = 0;
+  const { picker, calls } = makePicker({
+    estimateCount: 1,
+    api: {
+      version: 1,
+      capability: async () => ({ ok: true }),
+      preview: async () => {
+        n += 1;
+        return { ok: true, report: n === 1 ? first.report : second.report };
+      },
+      apply: async () => {
+        calls.apply.push("applied");
+        return { ok: true, report: second.report };
+      },
+    },
+  });
+  assert.equal(await picker.commitRelationMoveLabel({}, "superseded by", [{ ...TARGET, label: "superseded by" }]), false);
+  assert.equal(await picker.commitRelationMoveLabel({}, "superseded by", [{ ...TARGET, label: "superseded by" }]), false);
+  assert.equal(calls.apply.length, 0);
+  assert.equal(await picker.commitRelationMoveLabel({}, "superseded by", [{ ...TARGET, label: "superseded by" }]), true);
+  assert.equal(calls.apply.length, 1);
+});
+
+test("authoritative zero stays delegated after the estimate drops to zero", async () => {
+  const fixture = cancelReport({ moved: [] });
+  const { picker, calls, state } = makePicker({ estimateCount: 1, fixture });
+  const first = await picker.commitRelationMoveLabel({}, "superseded by", [{ ...TARGET, label: "superseded by" }]);
+  assert.equal(first, false);
+  assert.equal(calls.apply.length, 0);
+  state.estimate = { available: true, count: 0 };
+  const second = await picker.commitRelationMoveLabel({}, "superseded by", [{ ...TARGET, label: "superseded by" }]);
+  assert.notEqual(second, "legacy");
+  assert.equal(second, true);
+  assert.equal(calls.apply.length, 1);
+});
+
+test("clearing confirmation during a preview aborts apply and keeps the busy lock owned", async () => {
+  let release;
+  const hanging = new Promise((resolve) => { release = resolve; });
+  const { picker, calls } = makePicker({
+    api: {
+      version: 1,
+      capability: async () => ({ ok: true }),
+      preview: async () => {
+        calls.preview.push("preview");
+        await hanging;
+        return { ok: true, report: cancelReport().report };
+      },
+      apply: async () => { calls.apply.push("applied"); return { ok: true, report: cancelReport().report }; },
+    },
+  });
+  const first = picker.commitRelationMoveLabel({}, "superseded by", [{ ...TARGET, label: "superseded by" }]);
+  picker.clearRelationMoveConfirmation();
+  assert.equal(picker.relationMoveBusy, true);
+  release();
+  assert.equal(await first, false);
+  assert.equal(calls.apply.length, 0);
+  assert.equal(picker.relationMoveBusy, false);
+});
+
+test("Undo withholds the whole restore when an applied path has no preimage", async () => {
+  const fixture = cancelReport();
+  const undo = await helpers.relationMoveBuildUndoRestores(
+    {
+      vault: {
+        adapter: {
+          exists: async () => true,
+          readBinary: async (path) => Buffer.from(String(fixture.after[path] || ""), "utf8"),
+        },
+        getAbstractFileByPath: (path) => ({ path }),
+      },
+    },
+    [{
+      path: "inbox.md",
+      text: fixture.before["inbox.md"],
+      sha256: sha(fixture.before["inbox.md"]),
+      missing: false,
+    }],
+    fixture.report,
+  );
+  assert.equal(undo.ok, false);
+  assert.deepEqual(undo.restores, []);
+});
+
+test("empty applied closes skip Undo and walk settle", async () => {
+  const empty = cancelReport();
+  empty.report.applied = [];
+  empty.report.relation_cancels = [];
+  empty.report.relation_completes = [];
+  const { picker, calls } = makePicker({
+    applyResult: { ok: true, report: empty.report },
+  });
+  const committed = await picker.commitRelationMoveLabel({}, "superseded by", [{ ...TARGET, label: "superseded by" }]);
+  assert.equal(committed, true);
+  assert.equal(calls.undo.length, 0);
+  assert.equal(calls.walk.length, 0);
+});
+
+test("live picker does not treat a stubbed state as the commit entrypoint", async () => {
+  const { picker, calls } = makePicker({ liveState: true, estimateCount: 1 });
+  assert.equal(typeof picker.relationMoveStateForLabel, "function");
+  const state = picker.relationMoveStateForLabel("superseded by", {
+    cancels: [OPEN_SOURCE],
+    completes: [],
+  });
+  assert.equal(state.configured, true);
+  assert.equal(state.effect, "cancel");
+  assert.equal(calls.apply.length, 0);
+});
+
+test("an unavailable estimate never falls through as verified zero", async () => {
+  const { picker, calls } = makePicker({
+    liveState: true,
+    stage: { cacheReady: false, edges: new Map(), index: null, candidates: [] },
+  });
+  const result = await picker.commitRelationMoveLabel({}, "superseded by", [{ ...TARGET, label: "superseded by" }]);
+  assert.notEqual(result, "legacy");
+  assert.equal(calls.preview.length > 0, true);
+});
+
+test("picked jump lands from the applied report's minted identity", async () => {
+  const offer = {
+    key: "stay.md#^stay",
+    text: "Stay",
+    note_path: "stay.md",
+    block_id: "",
+  };
+  const previewFix = completeReport({ offers: [offer] });
+  const appliedFix = completeReport({
+    offers: [{ ...offer, block_id: "minted" }],
+  });
+  appliedFix.report.relation_completes[0].task_complete.unblocked[0].block_id = "minted";
+  const { picker, calls } = makePicker({
+    effect: "complete",
+    fixture: previewFix,
+    pickerResult: { picks: [{ key: offer.key }], jump: { key: offer.key } },
+    applyResult: { ok: true, report: { ...appliedFix.report, dry_run: false } },
+  });
+  const committed = await picker.commitRelationMoveLabel({}, "implemented by", [{ ...TARGET, label: "implemented by" }]);
+  assert.equal(committed, true);
+  assert.equal(calls.walk[0].extra.follow.blockId, "minted");
 });
 
 test("moving block-ID copy pins subtitle and footer labels", () => {

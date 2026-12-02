@@ -796,6 +796,69 @@ test("disk snapshots hash exact bytes including CRLF and null created files", as
   assert.equal(snap.snapshots[1].sha256, null);
 });
 
+test("disk snapshots hash one byte image so a split read cannot restore stale text", async () => {
+  const crypto = require("node:crypto");
+  const oldText = "old text";
+  const intervening = "intervening text";
+  const app = {
+    vault: {
+      adapter: {
+        exists: async () => true,
+        read: async () => oldText,
+        readBinary: async () => Buffer.from(intervening, "utf8"),
+      },
+    },
+    workspace: { iterateAllLeaves() {} },
+  };
+  const snap = await helpers.snapshotVaultDiskPaths(app, ["inbox.md"]);
+  assert.equal(snap.ok, true);
+  assert.equal(snap.snapshots[0].text, intervening);
+  assert.equal(
+    snap.snapshots[0].sha256,
+    crypto.createHash("sha256").update(intervening, "utf8").digest("hex"),
+  );
+  assert.notEqual(
+    snap.snapshots[0].sha256,
+    crypto.createHash("sha256").update(oldText, "utf8").digest("hex"),
+  );
+});
+
+test("disk snapshots refuse traversal and absolute paths", async () => {
+  const app = {
+    vault: {
+      adapter: {
+        exists: async () => true,
+        read: async () => "ok",
+        readBinary: async () => Buffer.from("ok"),
+      },
+    },
+    workspace: { iterateAllLeaves() {} },
+  };
+  for (const path of ["../outside.md", "/tmp/x.md", "C:\\\\Windows\\\\x.md", "~/secret.md", "foo/../../bar.md"]) {
+    const snap = await helpers.snapshotVaultDiskPaths(app, [path]);
+    assert.equal(snap.ok, false, path);
+    assert.equal(snap.code, "invalid-path");
+  }
+  assert.equal(helpers.isValidVaultRelativePath("inbox.md"), true);
+  assert.equal(helpers.isValidVaultRelativePath("area/note.md"), true);
+});
+
+test("disk snapshots refuse an unreadable existing file instead of treating it as created", async () => {
+  const app = {
+    vault: {
+      adapter: {
+        exists: async () => true,
+        read: async () => { throw new Error("EACCES"); },
+        readBinary: async () => { throw new Error("EACCES"); },
+      },
+    },
+    workspace: { iterateAllLeaves() {} },
+  };
+  const snap = await helpers.snapshotVaultDiskPaths(app, ["inbox.md"]);
+  assert.equal(snap.ok, false);
+  assert.equal(snap.code, "unreadable");
+});
+
 test("disk snapshots refuse duplicate disagreeing editor buffers", async () => {
   const app = {
     vault: {

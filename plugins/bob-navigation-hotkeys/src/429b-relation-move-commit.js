@@ -50,31 +50,34 @@ function relationMoveOfferPickerModel(summary) {
     if (!key || seen.has(key)) continue;
     seen.add(key);
     const groupName = String((offer && offer.group) || "hand_off") || "hand_off";
+    const meta = offer && offer.groupMeta && typeof offer.groupMeta === "object" ? offer.groupMeta : {};
     if (!groups.has(groupName)) {
       groups.set(groupName, {
         group: groupName,
-        header: groupName === "hand_off" ? "Hand off" : groupName.replace(/_/g, " "),
-        caption: "",
-        tag: "",
-        project: "",
+        header: String(meta.header || (groupName === "hand_off" ? "Hand off" : groupName.replace(/_/g, " "))),
+        caption: String(meta.caption || ""),
+        tag: String(meta.tag || ""),
+        project: String(meta.project || ""),
         rows: [],
-        folded: {},
+        folded: meta.folded && typeof meta.folded === "object" ? { ...meta.folded } : {},
       });
     }
     const row = offer.row && typeof offer.row === "object" ? offer.row : {};
+    const dest = offer.destination && typeof offer.destination === "object" ? offer.destination : {};
+    const entryName = String(dest.entry_name || offer.entry_name || "");
     groups.get(groupName).rows.push({
       key,
       text: String(offer.text || row.text || offer.title || "that task"),
-      notePath: String(offer.note_path || offer.notePath || offer.path || row.path || ""),
+      notePath: String(offer.note_path || offer.notePath || offer.path || row.note_path || row.path || ""),
       line: Number.isInteger(offer.line) ? offer.line : (Number.isInteger(row.line) ? row.line : null),
       blockId: String(offer.block_id || offer.blockId || row.block_id || row.blockId || ""),
       rawLine: typeof offer.rawLine === "string" ? offer.rawLine : (typeof row.rawLine === "string" ? row.rawLine : ""),
-      status: String(offer.status || row.status || ""),
+      status: String(offer.status || row.status_symbol || row.status || ""),
       lane: String(offer.lane || row.lane || ""),
-      destinationLabel: "",
-      needsBlockId: false,
+      destinationLabel: entryName,
+      needsBlockId: offer.block_id_needed === true || offer.needsBlockId === true,
       selectable: true,
-      suffix: offer.entry_name ? `under ${offer.entry_name}` : "",
+      suffix: entryName ? `under ${entryName}` : "",
       reason: String(offer.reason || row.reason || ""),
     });
   }
@@ -141,7 +144,10 @@ function relationMoveAppliedPaths(report) {
   const body = report && typeof report === "object" ? report : {};
   const raw = Array.isArray(body.applied) ? body.applied
     : (Array.isArray(body.applied_paths) ? body.applied_paths : []);
-  return relationDiskWantedPaths(raw);
+  const strict = typeof relationDiskWantedPathsStrict === "function"
+    ? relationDiskWantedPathsStrict(raw)
+    : { ok: true, wanted: relationDiskWantedPaths(raw) };
+  return strict && strict.ok === true ? strict.wanted : null;
 }
 
 function relationMoveWriteImageMap(report) {
@@ -166,14 +172,15 @@ function relationMoveJumpFollow(summary, jumpKey) {
   if (!wanted) return null;
   const offers = summary && Array.isArray(summary.offers) ? summary.offers : [];
   const offer = offers.find((row) => row && String(row.key || "") === wanted) || null;
-  const row = offer && offer.row && typeof offer.row === "object" ? offer.row : {};
+  if (!offer) return null;
+  const row = offer.row && typeof offer.row === "object" ? offer.row : {};
   const path = normalizeVaultRelativePath(String(
-    (offer && (offer.note_path || offer.notePath || offer.path)) || row.path || "",
+    offer.note_path || offer.notePath || offer.path || row.note_path || row.path || "",
   ));
   if (!path) return null;
-  const blockId = String((offer && (offer.block_id || offer.blockId)) || row.block_id || row.blockId || "");
-  const description = String((offer && (offer.text || offer.title)) || row.text || "task").trim() || "task";
-  const line = Number.isInteger(offer && offer.line) ? offer.line
+  const blockId = String(offer.block_id || offer.blockId || row.block_id || row.blockId || "");
+  const description = String(offer.text || offer.title || row.text || "task").trim() || "task";
+  const line = Number.isInteger(offer.line) ? offer.line
     : (Number.isInteger(row.line) ? row.line : null);
   return {
     path,
@@ -187,6 +194,7 @@ function relationMoveJumpFollow(summary, jumpKey) {
 
 async function relationMoveBuildUndoRestores(app, snapshots, report) {
   const applied = relationMoveAppliedPaths(report);
+  if (!applied) return { ok: false, restores: [] };
   const images = relationMoveWriteImageMap(report);
   const byPath = new Map(
     (Array.isArray(snapshots) ? snapshots : []).map((row) => [row.path, row]),
@@ -196,17 +204,22 @@ async function relationMoveBuildUndoRestores(app, snapshots, report) {
     const image = images.get(path);
     const before = byPath.get(path);
     if (!image || !before) return { ok: false, restores: [] };
-    if (!relationMoveHashEquals(image.before_sha256, before.sha256)) {
+    const beforeMissing = before.missing === true;
+    if (!beforeMissing && (before.text == null || !before.sha256)) {
       return { ok: false, restores: [] };
     }
-    const afterText = await readVaultDiskText(app, path);
-    const afterBytes = await readVaultDiskBytes(app, path);
-    const afterHash = afterText === null
-      ? null
-      : sha256HexExactBytes(afterBytes != null ? afterBytes : afterText);
+    if (!relationMoveHashEquals(image.before_sha256, beforeMissing ? null : before.sha256)) {
+      return { ok: false, restores: [] };
+    }
+    const after = typeof readVaultDiskImage === "function"
+      ? await readVaultDiskImage(app, path)
+      : null;
+    if (!after || after.ok !== true) return { ok: false, restores: [] };
+    const afterHash = after.missing ? null : after.sha256;
     if (!relationMoveHashEquals(image.after_sha256, afterHash)) {
       return { ok: false, restores: [] };
     }
+    const afterText = after.missing ? null : after.text;
     if (afterText === before.text) continue;
     let file = null;
     try {
@@ -217,7 +230,7 @@ async function relationMoveBuildUndoRestores(app, snapshots, report) {
     } catch (_fileError) {
       file = null;
     }
-    const created = before.text === null || before.sha256 == null;
+    const created = beforeMissing;
     restores.push({
       path,
       file,
@@ -231,7 +244,6 @@ async function relationMoveBuildUndoRestores(app, snapshots, report) {
 
 class BulletPropertyPickerRelationMoveCommitMixin {
   resetRelationMoveCommit() {
-    this.relationMoveBusy = false;
     this.relationMovePendingPicks = null;
     this.relationMovePendingJump = null;
   }
@@ -395,15 +407,23 @@ class BulletPropertyPickerRelationMoveCommitMixin {
     } catch (_closedError) {
       allClosed = false;
     }
+    if (typeof this.refreshRelationMoveDependencyIndex === "function") {
+      this.refreshRelationMoveDependencyIndex({ invalidate: false });
+    }
+    const refreshed = typeof this.relationMoveStateForLabel === "function"
+      ? this.relationMoveStateForLabel(label, closePreview)
+      : state;
+    const liveState = refreshed && refreshed.configured === true ? refreshed : state;
+    if (liveState.refusal) {
+      new Notice(liveState.refusal);
+      return false;
+    }
     const retained = this.relationMoveAuthoritativePreview;
-    const retainedMoving = Boolean(
-      retained && retained.summary && Array.isArray(retained.summary.moved) &&
-      retained.summary.moved.length > 0 && retained.inputKey === state.inputKey,
-    );
+    const retainedAuthoritative = Boolean(retained && retained.summary);
     const verifiedZero = Boolean(
-      state.estimate && state.estimate.available === true && state.estimate.count === 0,
+      liveState.estimate && liveState.estimate.available === true && liveState.estimate.count === 0,
     );
-    if (allClosed || (!retainedMoving && verifiedZero)) return "legacy";
+    if (allClosed || (!retainedAuthoritative && verifiedZero)) return "legacy";
 
     const missingRefs = this.relationMoveFillMissingRawLines(
       relationMoveMissingIdRefs(sources, target),
@@ -448,21 +468,47 @@ class BulletPropertyPickerRelationMoveCommitMixin {
       return this.promptNextRelationTargetId();
     }
 
+    const txn = typeof this.beginRelationMoveTransaction === "function"
+      ? this.beginRelationMoveTransaction()
+      : { id: 1, generation: this.relationMoveGeneration || 0 };
     this.relationMoveBusy = true;
+    const stale = () => typeof this.relationMoveTxnStillCurrent === "function"
+      ? !this.relationMoveTxnStillCurrent(txn)
+      : false;
+    const review = (nextSummary) => {
+      if (typeof this.armRelationMoveConfirmation === "function" && nextSummary) {
+        this.armRelationMoveConfirmation(nextSummary, nextSummary.inputKey || liveState.inputKey);
+      }
+      try {
+        if (typeof this.renderResults === "function") this.renderResults();
+        if (typeof this.refreshRelationConsequenceStrip === "function") {
+          this.refreshRelationConsequenceStrip();
+        }
+      } catch (_renderError) {
+        // The next Return still confirms.
+      }
+    };
     try {
-      const touchPaths = [
-        ...sources.map((ref) => ref.path),
-        target && target.path,
-      ].filter(Boolean);
-      let saved = await snapshotVaultDiskPaths(this.app, touchPaths, { save: true });
-      if (!saved || saved.ok !== true) {
-        new Notice((saved && saved.message) || RELATION_DISK_SAVE_FAILED_MESSAGE);
+      const savedOpen = await snapshotVaultDiskPaths(this.app, [], { save: true });
+      if (stale()) return false;
+      if (!savedOpen || savedOpen.ok !== true) {
+        new Notice((savedOpen && savedOpen.message) || RELATION_DISK_SAVE_FAILED_MESSAGE);
         return false;
       }
-      const capabilityKey = `${state.capability.status}:${state.capability.code || ""}`;
+      const capabilityKey = `${liveState.capability.status}:${liveState.capability.code || ""}`;
+      const summaryContext = {
+        label,
+        effect: liveState.effect,
+        sources,
+        target,
+        direction: linkedFrom ? "from" : "to",
+        inputKey: liveState.inputKey,
+        capabilityKey,
+      };
       let picks = this.relationMovePendingPicks != null ? this.relationMovePendingPicks : "none";
       let jump = this.relationMovePendingJump || null;
       const preview = await this.previewRelationMove(sources, target, label, picks);
+      if (stale()) return false;
       if (!preview.ok) {
         new Notice(preview.error);
         return false;
@@ -470,19 +516,24 @@ class BulletPropertyPickerRelationMoveCommitMixin {
       const previous = this.relationMoveAuthoritativePreview;
       const previousNonce = this.relationMoveConfirmNonce;
       const previousKey = this.relationMoveArmedInputKey;
-      const summary = typeof this.rememberRelationMovePreview === "function"
+      let summary = typeof this.rememberRelationMovePreview === "function"
         ? this.rememberRelationMovePreview(preview.report, label, closePreview)
-        : relationMovePreviewSummary(preview.report, {
-          label,
-          effect: state.effect,
-          sources,
-          target,
-          direction: linkedFrom ? "from" : "to",
-          inputKey: state.inputKey,
-          capabilityKey,
-        });
+        : relationMovePreviewSummary(preview.report, summaryContext);
       if (!summary) {
         new Notice(preview.error || RELATION_MOVE_PREVIEW_FAILED);
+        return false;
+      }
+      if (
+        this.relationMovePendingPicks != null &&
+        this.relationMovePendingPicks !== "none" &&
+        typeof relationMovePicksMatchOffers === "function" &&
+        !relationMovePicksMatchOffers(this.relationMovePendingPicks, summary.offers)
+      ) {
+        this.relationMovePendingPicks = null;
+        this.relationMovePendingJump = null;
+        picks = "none";
+        jump = null;
+        review(summary);
         return false;
       }
       const sameConsequence = Boolean(
@@ -490,27 +541,17 @@ class BulletPropertyPickerRelationMoveCommitMixin {
         previous.inputKey === summary.inputKey &&
         previousNonce === summary.nonce && previousKey === summary.inputKey,
       );
-      const estimateCount = state.estimate && state.estimate.available === true
-        ? state.estimate.count
+      const estimateCount = liveState.estimate && liveState.estimate.available === true
+        ? liveState.estimate.count
         : null;
       const movedCount = Array.isArray(summary.moved) ? summary.moved.length : 0;
       const closingCount = sources.length;
-      const needsConfirm = !sameConsequence && (
-        closingCount >= 2 ||
-        (estimateCount !== null && movedCount !== estimateCount)
-      );
+      const hadAuthoritative = Boolean(previous && previous.summary);
+      const firstPreviewNeedsConfirm = closingCount >= 2 ||
+        (estimateCount !== null && movedCount !== estimateCount);
+      const needsConfirm = !sameConsequence && (hadAuthoritative || firstPreviewNeedsConfirm);
       if (needsConfirm) {
-        if (typeof this.armRelationMoveConfirmation === "function") {
-          this.armRelationMoveConfirmation(summary, summary.inputKey);
-        }
-        try {
-          if (typeof this.renderResults === "function") this.renderResults();
-          if (typeof this.refreshRelationConsequenceStrip === "function") {
-            this.refreshRelationConsequenceStrip();
-          }
-        } catch (_renderError) {
-          // The second Return still confirms.
-        }
+        review(summary);
         return false;
       }
       if (sameConsequence && typeof this.armRelationMoveConfirmation === "function") {
@@ -518,7 +559,7 @@ class BulletPropertyPickerRelationMoveCommitMixin {
       }
 
       if (
-        state.effect === "complete" &&
+        liveState.effect === "complete" &&
         Array.isArray(summary.offers) &&
         summary.offers.length > 0 &&
         this.relationMovePendingPicks == null
@@ -529,6 +570,7 @@ class BulletPropertyPickerRelationMoveCommitMixin {
           const result = this.plugin && typeof this.plugin.pickSuccessorOffers === "function"
             ? await this.plugin.pickSuccessorOffers(model, { retarget: false })
             : null;
+          if (stale()) return false;
           picked = result;
         } catch (_pickerError) {
           picked = null;
@@ -544,121 +586,106 @@ class BulletPropertyPickerRelationMoveCommitMixin {
         this.relationMovePendingPicks = picks;
         this.relationMovePendingJump = jump;
         const pickedPreview = await this.previewRelationMove(sources, target, label, picks);
+        if (stale()) return false;
         if (!pickedPreview.ok) {
           new Notice(pickedPreview.error);
           return false;
         }
         const pickedSummary = typeof this.rememberRelationMovePreview === "function"
           ? this.rememberRelationMovePreview(pickedPreview.report, label, closePreview)
-          : relationMovePreviewSummary(pickedPreview.report, {
-            label,
-            effect: state.effect,
-            sources,
-            target,
-            direction: linkedFrom ? "from" : "to",
-            inputKey: state.inputKey,
-            capabilityKey,
-          });
+          : relationMovePreviewSummary(pickedPreview.report, summaryContext);
         if (!pickedSummary) {
           new Notice(RELATION_MOVE_PREVIEW_FAILED);
           return false;
         }
         if (pickedSummary.nonce !== summary.nonce) {
-          if (typeof this.armRelationMoveConfirmation === "function") {
-            this.armRelationMoveConfirmation(pickedSummary, state.inputKey);
-          }
-          try {
-            if (typeof this.renderResults === "function") this.renderResults();
-            if (typeof this.refreshRelationConsequenceStrip === "function") {
-              this.refreshRelationConsequenceStrip();
-            }
-          } catch (_pickedRenderError) {
-            // Review the new consequence on the next Return.
-          }
+          review(pickedSummary);
           return false;
         }
+        summary = pickedSummary;
       }
 
-      const plannedPaths = Array.isArray(summary.plannedPaths) ? summary.plannedPaths : [];
-      const saveAgain = await snapshotVaultDiskPaths(this.app, plannedPaths, { save: true });
-      if (!saveAgain || saveAgain.ok !== true) {
-        new Notice((saveAgain && saveAgain.message) || RELATION_DISK_SAVE_FAILED_MESSAGE);
-        return false;
-      }
-      const finalPreview = await this.previewRelationMove(sources, target, label, picks);
-      if (!finalPreview.ok) {
-        new Notice(finalPreview.error);
-        return false;
-      }
-      const finalSummary = relationMovePreviewSummary(finalPreview.report, {
-        label,
-        effect: state.effect,
-        sources,
-        target,
-        direction: linkedFrom ? "from" : "to",
-        inputKey: state.inputKey,
-        capabilityKey,
-      });
-      if (finalSummary.nonce !== summary.nonce) {
+      const RELATION_MOVE_DRIFT_BOUND = 3;
+      let working = summary;
+      let settled = false;
+      for (let attempt = 0; attempt < RELATION_MOVE_DRIFT_BOUND; attempt += 1) {
+        const plannedPaths = Array.isArray(working.plannedPaths) ? working.plannedPaths : [];
+        const saveAgain = await snapshotVaultDiskPaths(this.app, plannedPaths, { save: true });
+        if (stale()) return false;
+        if (!saveAgain || saveAgain.ok !== true) {
+          new Notice((saveAgain && saveAgain.message) || RELATION_DISK_SAVE_FAILED_MESSAGE);
+          return false;
+        }
+        const nextPreview = await this.previewRelationMove(sources, target, label, picks);
+        if (stale()) return false;
+        if (!nextPreview.ok) {
+          new Notice(nextPreview.error);
+          return false;
+        }
+        const nextSummary = relationMovePreviewSummary(nextPreview.report, summaryContext);
+        if (!nextSummary) {
+          new Notice(RELATION_MOVE_PREVIEW_FAILED);
+          return false;
+        }
+        if (nextSummary.nonce === working.nonce) {
+          working = nextSummary;
+          settled = true;
+          break;
+        }
         if (typeof this.rememberRelationMovePreview === "function") {
-          this.rememberRelationMovePreview(finalPreview.report, label, closePreview);
+          this.rememberRelationMovePreview(nextPreview.report, label, closePreview);
         }
-        if (typeof this.armRelationMoveConfirmation === "function") {
-          this.armRelationMoveConfirmation(finalSummary, state.inputKey);
-        }
-        try {
-          if (typeof this.renderResults === "function") this.renderResults();
-          if (typeof this.refreshRelationConsequenceStrip === "function") {
-            this.refreshRelationConsequenceStrip();
-          }
-        } catch (_finalRenderError) {
-          // Saving changed the plan; review before applying.
-        }
+        working = nextSummary;
+      }
+      if (!settled) {
+        review(working);
         return false;
       }
       const preimages = await snapshotVaultDiskPaths(
         this.app,
-        Array.isArray(finalSummary.plannedPaths) ? finalSummary.plannedPaths : plannedPaths,
+        Array.isArray(working.plannedPaths) ? working.plannedPaths : [],
       );
+      if (stale()) return false;
       if (!preimages || preimages.ok !== true) {
         new Notice((preimages && preimages.message) || RELATION_DISK_SAVE_FAILED_MESSAGE);
         return false;
       }
+      if (stale()) return false;
       const applied = await this.applyRelationMove(sources, target, label, picks);
       if (!applied.ok) {
         new Notice(applied.error);
         return false;
       }
-      const appliedSummary = relationMovePreviewSummary(applied.report, {
-        label,
-        effect: state.effect,
-        sources,
-        target,
-        direction: linkedFrom ? "from" : "to",
-        inputKey: state.inputKey,
-        capabilityKey,
-      });
-      const undo = await relationMoveBuildUndoRestores(
-        this.app,
-        preimages.snapshots,
-        applied.report,
-      );
-      const notice = formatRelationMoveSuccessNotice(appliedSummary, label);
-      let shown = false;
-      if (undo.ok === true && this.plugin && typeof this.plugin.showGuardedUndoNotice === "function") {
-        try {
-          this.plugin.showGuardedUndoNotice(notice, undo.restores, {
-            actionLabel: RELATION_MOVE_UNDO_ACTION,
-            successMessage: RELATION_MOVE_UNDO_SUCCESS,
-            failureLabel: RELATION_MOVE_UNDO_FAILURE,
-          });
-          shown = true;
-        } catch (_undoError) {
-          shown = false;
+      const appliedSummary = relationMovePreviewSummary(applied.report, summaryContext);
+      const closed = typeof relationMoveHasAppliedClose === "function"
+        ? relationMoveHasAppliedClose(applied.report)
+        : true;
+      if (closed) {
+        const landedJump = jump && jump.key
+          ? (relationMoveJumpFollow(appliedSummary, jump.key) || jump)
+          : jump;
+        const undo = await relationMoveBuildUndoRestores(
+          this.app,
+          preimages.snapshots,
+          applied.report,
+        );
+        const notice = formatRelationMoveSuccessNotice(appliedSummary, label);
+        let shown = false;
+        if (undo.ok === true && this.plugin && typeof this.plugin.showGuardedUndoNotice === "function") {
+          try {
+            this.plugin.showGuardedUndoNotice(notice, undo.restores, {
+              actionLabel: RELATION_MOVE_UNDO_ACTION,
+              successMessage: RELATION_MOVE_UNDO_SUCCESS,
+              failureLabel: RELATION_MOVE_UNDO_FAILURE,
+            });
+            shown = true;
+          } catch (_undoError) {
+            shown = false;
+          }
         }
+        shown = await this.settleRelationMoveWalk(notice, landedJump) || shown;
+        if (!shown) new Notice(notice);
       }
-      shown = await this.settleRelationMoveWalk(notice, jump) || shown;
-      if (!shown) new Notice(notice);
       await this.hideRelationMoveOneOff(label);
       try {
         if (typeof this.clearPendingBatch === "function") this.clearPendingBatch();
@@ -672,7 +699,7 @@ class BulletPropertyPickerRelationMoveCommitMixin {
       this.resetRelationMoveCommit();
       return true;
     } finally {
-      this.relationMoveBusy = false;
+      if (this.relationMoveTxnId === txn.id) this.relationMoveBusy = false;
     }
   }
 

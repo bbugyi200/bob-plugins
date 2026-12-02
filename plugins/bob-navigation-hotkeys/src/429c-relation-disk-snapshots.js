@@ -7,6 +7,14 @@ const RELATION_DISK_EDITOR_CONFLICT_MESSAGE =
   "Open notes disagree; save or close the duplicate editors before moving dependents.";
 const RELATION_DISK_SAVE_FAILED_MESSAGE =
   "Could not save the open notes before moving dependents.";
+const RELATION_DISK_INVALID_PATH_MESSAGE =
+  "A relate path left the vault; nothing was snapshotted or restored.";
+const RELATION_DISK_UNREADABLE_MESSAGE =
+  "Could not read a note on disk before moving dependents.";
+const RELATION_DISK_HASH_FAILED_MESSAGE =
+  "Could not hash a note on disk before moving dependents.";
+const RELATION_DISK_UNREPRESENTABLE_MESSAGE =
+  "A note on disk is not valid UTF-8 text; dependents were not moved.";
 
 function sha256HexExactBytes(bytes) {
   if (bytes == null) return null;
@@ -31,16 +39,108 @@ function sha256HexExactBytes(bytes) {
   }
 }
 
+function isValidVaultRelativePath(path) {
+  if (typeof path !== "string" || path.length === 0) return false;
+  if (path.includes("\0") || path !== path.trim()) return false;
+  if (path.startsWith("/") || path.startsWith("\\") || path.startsWith("~")) return false;
+  if (/^[a-zA-Z]:/.test(path)) return false;
+  const normalized = path.replace(/\\/g, "/").replace(/\/+/g, "/");
+  if (normalized.startsWith("/") || normalized.startsWith("./") || normalized.endsWith("/")) {
+    return false;
+  }
+  const parts = normalized.split("/");
+  if (parts.length === 0) return false;
+  for (const part of parts) {
+    if (!part || part === "." || part === "..") return false;
+  }
+  return true;
+}
+
 function relationDiskWantedPaths(paths) {
   const wanted = [];
   const seen = new Set();
   for (const raw of Array.isArray(paths) ? paths : []) {
-    const path = normalizeVaultRelativePath(String(raw || ""));
+    if (typeof raw !== "string" || !isValidVaultRelativePath(raw)) continue;
+    const path = normalizeVaultRelativePath(raw);
     if (!path || seen.has(path)) continue;
     seen.add(path);
     wanted.push(path);
   }
   return wanted;
+}
+
+function relationDiskWantedPathsStrict(paths) {
+  if (!Array.isArray(paths)) {
+    return { ok: false, code: "invalid-path", message: RELATION_DISK_INVALID_PATH_MESSAGE, wanted: [] };
+  }
+  const wanted = [];
+  const seen = new Set();
+  for (const raw of paths) {
+    if (typeof raw !== "string" || !isValidVaultRelativePath(raw)) {
+      return { ok: false, code: "invalid-path", message: RELATION_DISK_INVALID_PATH_MESSAGE, wanted: [] };
+    }
+    const path = normalizeVaultRelativePath(raw);
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    wanted.push(path);
+  }
+  return { ok: true, wanted };
+}
+
+function relationDiskMissingAdapterError(error) {
+  const code = error && error.code;
+  if (code === "ENOENT" || code === "ENOTFOUND") return true;
+  const message = String((error && error.message) || error || "").toLowerCase();
+  return message.includes("enoent") || message.includes("not found") || message.includes("no such file");
+}
+
+function decodeUtf8Exact(bytes) {
+  if (bytes == null) return null;
+  try {
+    let original = null;
+    if (typeof Buffer !== "undefined" && Buffer.isBuffer(bytes)) original = bytes;
+    else if (typeof Uint8Array !== "undefined" && bytes instanceof Uint8Array) {
+      original = typeof Buffer !== "undefined" ? Buffer.from(bytes) : bytes;
+    } else if (typeof ArrayBuffer !== "undefined" && bytes instanceof ArrayBuffer) {
+      original = typeof Buffer !== "undefined" ? Buffer.from(bytes) : new Uint8Array(bytes);
+    } else if (typeof bytes === "string") {
+      original = typeof Buffer !== "undefined" ? Buffer.from(bytes, "utf8") : bytes;
+    } else {
+      return null;
+    }
+    const text = typeof Buffer !== "undefined"
+      ? Buffer.from(original).toString("utf8")
+      : new TextDecoder("utf-8", { fatal: true }).decode(original);
+    const roundtrip = typeof Buffer !== "undefined"
+      ? Buffer.from(text, "utf8")
+      : new TextEncoder().encode(text);
+    if (typeof Buffer !== "undefined") {
+      if (!Buffer.from(original).equals(Buffer.from(roundtrip))) return null;
+      return text;
+    }
+    const left = original instanceof Uint8Array ? original : new Uint8Array(original);
+    const right = roundtrip instanceof Uint8Array ? roundtrip : new Uint8Array(roundtrip);
+    if (left.length !== right.length) return null;
+    for (let i = 0; i < left.length; i += 1) {
+      if (left[i] !== right[i]) return null;
+    }
+    return text;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function relationDiskCoerceBytes(bytes) {
+  if (bytes == null) return null;
+  if (typeof Buffer !== "undefined" && Buffer.isBuffer(bytes)) return bytes;
+  if (typeof Uint8Array !== "undefined" && bytes instanceof Uint8Array) return bytes;
+  if (typeof ArrayBuffer !== "undefined" && bytes instanceof ArrayBuffer) {
+    return typeof Buffer !== "undefined" ? Buffer.from(bytes) : new Uint8Array(bytes);
+  }
+  if (typeof bytes === "string") {
+    return typeof Buffer !== "undefined" ? Buffer.from(bytes, "utf8") : bytes;
+  }
+  return null;
 }
 
 function collectRelationDiskEditorTexts(app, wanted) {
@@ -89,61 +189,104 @@ function collectRelationDiskEditorTexts(app, wanted) {
   return { ok: true, texts: byPath };
 }
 
-async function readVaultDiskText(app, path) {
-  const normalized = normalizeVaultRelativePath(path || "");
-  if (!normalized) return null;
+async function readVaultDiskImage(app, path) {
+  if (typeof path !== "string" || !isValidVaultRelativePath(path)) {
+    return { ok: false, code: "invalid-path", message: RELATION_DISK_INVALID_PATH_MESSAGE };
+  }
+  const normalized = normalizeVaultRelativePath(path);
+  if (!normalized) {
+    return { ok: false, code: "invalid-path", message: RELATION_DISK_INVALID_PATH_MESSAGE };
+  }
   try {
     const vault = app && app.vault;
-    if (!vault) return null;
-    if (vault.adapter && typeof vault.adapter.read === "function") {
+    if (!vault) {
+      return { ok: false, code: "unreadable", message: RELATION_DISK_UNREADABLE_MESSAGE, path: normalized };
+    }
+    const adapter = vault.adapter;
+    let exists = null;
+    if (adapter && typeof adapter.exists === "function") {
       try {
-        return String(await vault.adapter.read(normalized));
-      } catch (_missing) {
-        return null;
+        exists = Boolean(await adapter.exists(normalized));
+      } catch (_existsError) {
+        exists = null;
       }
     }
-    if (typeof vault.read === "function") {
-      const file = typeof vault.getAbstractFileByPath === "function"
-        ? vault.getAbstractFileByPath(normalized)
-        : null;
-      if (!file) return null;
+    if (exists === false) {
+      return { ok: true, path: normalized, missing: true, bytes: null, text: null, sha256: null };
+    }
+    let bytes = null;
+    let threw = null;
+    if (adapter && typeof adapter.readBinary === "function") {
       try {
-        return String(await vault.read(file));
-      } catch (_missing) {
-        return null;
+        bytes = relationDiskCoerceBytes(await adapter.readBinary(normalized));
+      } catch (error) {
+        threw = error;
+        bytes = null;
+      }
+    } else if (adapter && typeof adapter.read === "function") {
+      try {
+        const text = await adapter.read(normalized);
+        bytes = relationDiskCoerceBytes(typeof text === "string" ? text : null);
+      } catch (error) {
+        threw = error;
+        bytes = null;
+      }
+    } else if (typeof vault.read === "function") {
+      try {
+        const file = typeof vault.getAbstractFileByPath === "function"
+          ? vault.getAbstractFileByPath(normalized)
+          : null;
+        if (!file) {
+          if (exists === true) {
+            return { ok: false, code: "unreadable", message: RELATION_DISK_UNREADABLE_MESSAGE, path: normalized };
+          }
+          return { ok: true, path: normalized, missing: true, bytes: null, text: null, sha256: null };
+        }
+        const text = await vault.read(file);
+        bytes = relationDiskCoerceBytes(typeof text === "string" ? text : null);
+      } catch (error) {
+        threw = error;
+        bytes = null;
       }
     }
-    return null;
+    if (bytes == null) {
+      if (exists === true) {
+        return { ok: false, code: "unreadable", message: RELATION_DISK_UNREADABLE_MESSAGE, path: normalized };
+      }
+      if (exists === false || (threw && relationDiskMissingAdapterError(threw))) {
+        return { ok: true, path: normalized, missing: true, bytes: null, text: null, sha256: null };
+      }
+      return { ok: false, code: "unreadable", message: RELATION_DISK_UNREADABLE_MESSAGE, path: normalized };
+    }
+    const sha256 = sha256HexExactBytes(bytes);
+    if (!sha256) {
+      return { ok: false, code: "hash-failed", message: RELATION_DISK_HASH_FAILED_MESSAGE, path: normalized };
+    }
+    const text = decodeUtf8Exact(bytes);
+    if (text === null) {
+      return {
+        ok: false,
+        code: "unrepresentable",
+        message: RELATION_DISK_UNREPRESENTABLE_MESSAGE,
+        path: normalized,
+      };
+    }
+    return { ok: true, path: normalized, missing: false, bytes, text, sha256 };
   } catch (_error) {
-    return null;
+    return { ok: false, code: "unreadable", message: RELATION_DISK_UNREADABLE_MESSAGE, path: normalized };
   }
 }
 
+async function readVaultDiskText(app, path) {
+  const image = await readVaultDiskImage(app, path);
+  if (!image || image.ok !== true) return null;
+  return image.missing ? null : image.text;
+}
+
 async function readVaultDiskBytes(app, path) {
-  const normalized = normalizeVaultRelativePath(path || "");
-  if (!normalized) return null;
-  try {
-    const vault = app && app.vault;
-    if (!vault) return null;
-    if (vault.adapter && typeof vault.adapter.readBinary === "function") {
-      try {
-        const bytes = await vault.adapter.readBinary(normalized);
-        if (bytes == null) return null;
-        if (typeof Buffer !== "undefined" && Buffer.isBuffer(bytes)) return bytes;
-        if (typeof Uint8Array !== "undefined" && bytes instanceof Uint8Array) return bytes;
-        if (typeof ArrayBuffer !== "undefined" && bytes instanceof ArrayBuffer) {
-          return typeof Buffer !== "undefined" ? Buffer.from(bytes) : new Uint8Array(bytes);
-        }
-      } catch (_missing) {
-        return null;
-      }
-    }
-    const text = await readVaultDiskText(app, normalized);
-    if (text === null) return null;
-    return typeof Buffer !== "undefined" ? Buffer.from(text, "utf8") : text;
-  } catch (_error) {
-    return null;
-  }
+  const image = await readVaultDiskImage(app, path);
+  if (!image || image.ok !== true) return null;
+  return image.missing ? null : image.bytes;
 }
 
 async function saveRelationDiskEditors(app, wanted) {
@@ -168,23 +311,27 @@ async function saveRelationDiskEditors(app, wanted) {
 }
 
 async function snapshotVaultDiskPaths(app, paths, options = {}) {
-  const wanted = relationDiskWantedPaths(paths);
+  const opts = options && typeof options === "object" ? options : {};
+  const listed = Array.isArray(paths) ? paths : [];
+  const strict = relationDiskWantedPathsStrict(listed);
+  if (!strict.ok) return strict;
+  const wanted = strict.wanted;
   const collected = collectRelationDiskEditorTexts(app, wanted);
   if (!collected.ok) return collected;
-  const opts = options && typeof options === "object" ? options : {};
   if (opts.save === true) {
     const saved = await saveRelationDiskEditors(app, wanted);
     if (!saved || saved.ok !== true) return saved;
   }
   const snapshots = [];
   for (const path of wanted) {
-    const text = await readVaultDiskText(app, path);
-    let sha256 = null;
-    if (text !== null) {
-      const bytes = await readVaultDiskBytes(app, path);
-      sha256 = sha256HexExactBytes(bytes != null ? bytes : text);
-    }
-    snapshots.push({ path, text, sha256 });
+    const image = await readVaultDiskImage(app, path);
+    if (!image || image.ok !== true) return image;
+    snapshots.push({
+      path,
+      text: image.missing ? null : image.text,
+      sha256: image.missing ? null : image.sha256,
+      missing: image.missing === true,
+    });
   }
   return { ok: true, snapshots };
 }

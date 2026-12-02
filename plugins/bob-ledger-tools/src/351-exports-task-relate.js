@@ -14,6 +14,8 @@ try {
       taskRelateLocatorList,
       taskRelatePicksArg,
       taskRelateArgs,
+      taskRelateWriteImagesValid,
+      taskRelateVaultRelativePathValid,
     });
   }
 } catch (error) {
