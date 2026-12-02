@@ -177,136 +177,6 @@ class BobLedgerToolsFreshnessApiMixin {
     };
   }
 
-  freshnessBuildMemo(tasks, dateText, snapshot, todayStamp) {
-    const list = Array.isArray(tasks) ? tasks : [];
-    // One supplied local date throughout the rebuild: the snapshot's
-    // date text drives lane visibility too, never a second `new Date()`.
-    const todayDay = freshnessDayNumberForDateText(dateText);
-    const context = this.freshnessContextFor(list, dateText, todayDay);
-    const rows = list.map((task, index) =>
-      freshnessRowFromTask(task, index, context),
-    );
-    const queue = freshnessQueue(rows, dateText, snapshot.config);
-    const counts = freshnessCounts(rows, dateText, snapshot.config);
-    const lints = freshnessCollectLints(rows, dateText, snapshot.config);
-    const configLints = [];
-    let configPath = "";
-    if (
-      (snapshot.config && snapshot.config.deprecatedStaleBudget) ||
-      (snapshot.config && Array.isArray(snapshot.config.stagesInvalid) &&
-        snapshot.config.stagesInvalid.length > 0)
-    ) {
-      try {
-        configPath =
-          typeof planConfigPath === "function" ? planConfigPath() : "";
-      } catch (error) {
-        configPath = "";
-      }
-    }
-    // Config diagnostics appear once per loaded config, before row lints.
-    if (snapshot.config && snapshot.config.deprecatedStaleBudget) {
-      configLints.push({
-        code: "freshness_stale_daily_budget_deprecated",
-        path: String(configPath || ""),
-        line: null,
-        message:
-          FRESHNESS_LINT_MESSAGES[
-            "freshness_stale_daily_budget_deprecated"
-          ] || "freshness_stale_daily_budget_deprecated",
-      });
-    }
-    for (const item of
-      snapshot.config && Array.isArray(snapshot.config.stagesInvalid)
-        ? snapshot.config.stagesInvalid
-        : []) {
-      if (!item || typeof item.key !== "string" || typeof item.problem !== "string") {
-        continue;
-      }
-      configLints.push({
-        code: "freshness_stages_invalid",
-        path: String(configPath || ""),
-        line: null,
-        message: freshnessStagesInvalidMessage(item),
-      });
-    }
-    lints.unshift(...configLints);
-    const rank = new Map(queue.map((entry, index) => [entry.key, index]));
-    // Key-to-evaluated-result map built once per snapshot, covering
-    // FRESH and out-of-scope rows too — not just the review queue — so
-    // warm per-row lookups never re-parse a task or re-read the config.
-    // A miss (a task object outside the snapshot) falls back to the
-    // per-row evaluator with this memo's config, never a second
-    // `ensure` call or a normal-path linear `indexOf` scan.
-    const indexByTask = new Map();
-    for (let index = 0; index < list.length; index += 1) {
-      const task = list[index];
-      if (task && typeof task === "object" && !indexByTask.has(task)) {
-        indexByTask.set(task, index);
-      }
-    }
-    // Per-row evaluated results aligned with `rows`, so a task object
-    // already in the snapshot always serves its own row even when its
-    // rank key collides with another row (duplicate block IDs). The
-    // key map below only carries unambiguous keys: an ambiguous or
-    // missing identity never borrows another row's classification and
-    // instead falls back to the per-row evaluator (the neutral policy
-    // for genuinely unresolved identity).
-    const keyCounts = new Map();
-    for (const row of rows) {
-      const key = freshnessRowKey(row);
-      keyCounts.set(key, (keyCounts.get(key) || 0) + 1);
-    }
-    const evaluatedByIndex = [];
-    const evaluatedByKey = new Map();
-    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-      const row = rows[rowIndex];
-      try {
-        const evaluated = freshnessEvaluate(row, dateText, snapshot.config);
-        const entry = {
-          state: evaluated.state,
-          bucket: freshnessBucketForState(evaluated.state),
-          tier: evaluated.tier || null,
-          lane: evaluated.lane || null,
-          fresh: evaluated.fresh,
-          dueOn: evaluated.dueOn,
-          daysOverdue: evaluated.daysOverdue,
-          intervalDays: evaluated.intervalDays,
-          intervalSource: evaluated.intervalSource,
-          returnedBy: evaluated.returnedBy || null,
-          unblockedOn: evaluated.unblockedOn || null,
-        };
-        evaluatedByIndex[rowIndex] = entry;
-        if (keyCounts.get(freshnessRowKey(row)) === 1) {
-          evaluatedByKey.set(freshnessRowKey(row), entry);
-        }
-      } catch (error) {
-        // One bad row never breaks the snapshot; lookups miss and use
-        // the per-row fallback instead.
-      }
-    }
-    return {
-      tasks,
-      dateText,
-      frontGen: this.freshnessFrontGen || 0,
-      configKey: JSON.stringify([snapshot.config, snapshot.invalid]),
-      config: snapshot.config,
-      invalid: snapshot.invalid,
-      todayStamp:
-        typeof todayStamp === "string" ? todayStamp : null,
-      tasksGen: this.freshnessTasksGen || 0,
-      tasksAvailable: Array.isArray(tasks),
-      rows,
-      indexByTask,
-      evaluatedByIndex,
-      evaluatedByKey,
-      queue,
-      counts,
-      lints,
-      rank,
-      dueKeys: queue.map((entry) => entry.key),
-    };
-  }
-
   // Snapshot key for Today membership and readiness: the cache's
   // date, daily path, and link keys. Any Today change (link, unlink,
   // daily rebuild, rollover) invalidates the memo, because rows bake
@@ -354,6 +224,7 @@ class BobLedgerToolsFreshnessApiMixin {
     const configKey = JSON.stringify([snapshot.config, snapshot.invalid]);
     const todayStamp = this.freshnessTodayStamp();
     const tasksGen = this.freshnessTasksGen || 0;
+    const noteCacheGen = this.freshnessNoteCacheGen || 0;
     const memo = this.freshnessMemo;
     if (
       memo &&
@@ -362,10 +233,25 @@ class BobLedgerToolsFreshnessApiMixin {
       (memo.frontGen || 0) === (this.freshnessFrontGen || 0) &&
       memo.configKey === configKey &&
       (memo.todayStamp || null) === (todayStamp || null) &&
-      (memo.tasksGen || 0) === tasksGen
+      (memo.tasksGen || 0) === tasksGen &&
+      (memo.noteCacheGen || 0) === noteCacheGen
     ) {
       return memo;
     }
+    const epoch = this.freshnessNoteCacheEpoch;
+    const globalInputsChanged =
+      !epoch ||
+      epoch.dateText !== dateText ||
+      epoch.configKey !== configKey ||
+      (epoch.todayStamp || null) !== (todayStamp || null);
+    if (globalInputsChanged && typeof this.freshnessClearNoteCache === "function") {
+      this.freshnessClearNoteCache();
+    }
+    this.freshnessNoteCacheEpoch = {
+      dateText,
+      configKey,
+      todayStamp: todayStamp || null,
+    };
     const previousDueKeys = memo && Array.isArray(memo.dueKeys)
       ? memo.dueKeys
       : null;
@@ -962,6 +848,9 @@ class BobLedgerToolsFreshnessApiMixin {
       }
       this.freshnessFrontValues.set(changedPath, current);
       this.freshnessFrontGen = (this.freshnessFrontGen || 0) + 1;
+      if (typeof this.freshnessInvalidateNotePath === "function") {
+        this.freshnessInvalidateNotePath(changedPath);
+      }
       try {
         this.freshnessEnsureMemo();
       } catch (error) {

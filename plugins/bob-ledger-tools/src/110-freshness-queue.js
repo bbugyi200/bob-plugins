@@ -9,14 +9,21 @@
 // tierRank, tierTotal, stage, stageIndex, stageRank, stageTotal }` with
 // 1-based `line` (Tasks' `lineNumber` is 0-based). `decide` means a
 // choice is due, not permission to execute an action.
-function freshnessQueue(rows, todayText, config) {
+function freshnessQueue(rows, todayText, config, evaluatedRows) {
   const list = Array.isArray(rows) ? rows : [];
+  const cached = Array.isArray(evaluatedRows) ? evaluatedRows : null;
   const entries = [];
-  for (const row of list) {
+  for (let index = 0; index < list.length; index += 1) {
+    const row = list[index];
     if (!row || typeof row !== "object") {
       continue;
     }
-    const evaluated = freshnessEvaluate(row, todayText, config);
+    const evaluated = freshnessResolvedEvaluation(
+      row,
+      todayText,
+      config,
+      cached ? cached[index] : null,
+    );
     if (evaluated.tier === null || evaluated.tier === undefined) {
       continue;
     }
@@ -161,9 +168,10 @@ function freshnessIsExcludedCountPath(path) {
 // `upkeepToday` counts those whose status symbol is neither `/` nor
 // `*`. `budgetMet` compares the budget against upkeep, with zero NEW.
 // Mirrors `counts` in `src/native/freshness/state.rs`.
-function freshnessCounts(rows, todayText, config) {
+function freshnessCounts(rows, todayText, config, evaluatedRows) {
   const today = freshnessNormalizeDateText(todayText);
   const list = Array.isArray(rows) ? rows : [];
+  const cached = Array.isArray(evaluatedRows) ? evaluatedRows : null;
   let due = 0;
   let freshNew = 0;
   let resurfaced = 0;
@@ -185,11 +193,17 @@ function freshnessCounts(rows, todayText, config) {
   let refreshedToday = 0;
   let upkeepToday = 0;
 
-  for (const row of list) {
+  for (let index = 0; index < list.length; index += 1) {
+    const row = list[index];
     if (!row || typeof row !== "object") {
       continue;
     }
-    const evaluated = freshnessEvaluate(row, today, config);
+    const evaluated = freshnessResolvedEvaluation(
+      row,
+      today,
+      config,
+      cached ? cached[index] : null,
+    );
     if (
       evaluated.state === "resurfaced" &&
       (evaluated.returnedBy === "scheduled" ||
@@ -299,16 +313,24 @@ const FRESHNESS_LINT_MESSAGES = {
 };
 
 // Per-occurrence lints in row order: `{ code, path, line, message }`.
-function freshnessCollectLints(rows, todayText, config) {
+function freshnessCollectLints(rows, todayText, config, evaluatedRows) {
   const today = freshnessNormalizeDateText(todayText);
   const list = Array.isArray(rows) ? rows : [];
+  const cached = Array.isArray(evaluatedRows) ? evaluatedRows : null;
   const out = [];
-  for (const row of list) {
+  for (let index = 0; index < list.length; index += 1) {
+    const row = list[index];
     if (!row || typeof row !== "object") {
       continue;
     }
-    const evaluated = freshnessEvaluate(row, today, config);
-    for (const code of evaluated.lints) {
+    const evaluated = freshnessResolvedEvaluation(
+      row,
+      today,
+      config,
+      cached ? cached[index] : null,
+    );
+    const codes = Array.isArray(evaluated.lints) ? evaluated.lints : [];
+    for (const code of codes) {
       out.push({
         code,
         path: String(row.path || ""),

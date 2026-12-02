@@ -101,6 +101,8 @@
   "200-plugin-dashboard.js",
   "210-plugin-ready-notes.js",
   "220-plugin-heading-and-review.js",
+  "225-plugin-freshness-note-cache.js",
+  "226-plugin-freshness-memo-build.js",
   "230-plugin-freshness-api.js",
   "235-plugin-stats-journal.js",
   "236-plugin-stats-data.js",

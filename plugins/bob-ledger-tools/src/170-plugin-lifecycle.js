@@ -17,6 +17,10 @@ class BobLedgerToolsPlugin extends Plugin {
     // tiered review queue plus status bar.
     this.freshnessMemo = null;
     this.freshnessFrontGen = 0;
+    this.freshnessNoteCache = new Map();
+    this.freshnessNoteCacheGen = 0;
+    this.freshnessIdentityFacts = new Map();
+    this.freshnessNoteCacheEpoch = null;
     this.blockMarksEnabled = true;
     // Freshness config snapshot cache (`{ path, statKey, checkedAt,
     // config, invalid }`): the file is stat-checked at most once per
@@ -729,6 +733,12 @@ class BobLedgerToolsPlugin extends Plugin {
       });
       this.registerEvent(ref);
     });
+
+    try {
+      this.setupFreshnessNoteCacheInvalidation();
+    } catch (error) {
+      // Note-cache listeners are best-effort; Tasks generation still rebuilds.
+    }
 
     this.setupStatusBarItems();
     this.scheduleFreshnessStatusBar();

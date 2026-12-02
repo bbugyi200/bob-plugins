@@ -21,8 +21,13 @@ test("synthetic dependency and freshness benchmark records deterministic work co
   }
   assert.equal(report.measurements.navigation.firstAccess.bodyReads.max, 27);
   assert.equal(report.measurements.cycler.firstAccess.bodyReads.max, 27);
-  assert.ok(report.measurements.freshness.firstAccess.rowAdaptations.max >= 160);
-  assert.ok(report.measurements.freshness.firstAccess.freshnessEvaluations.max >= 160);
-  assert.ok(report.measurements.freshness.repeatAccess.rowAdaptations.max >= 0);
+  assert.equal(report.measurements.freshness.firstAccess.rowAdaptations.max, 160);
+  assert.equal(report.measurements.freshness.firstAccess.freshnessEvaluations.max, 160);
+  assert.equal(report.measurements.freshness.repeatAccess.rowAdaptations.max, 0);
+  assert.equal(report.measurements.freshness.repeatAccess.freshnessEvaluations.max, 0);
+  assert.ok(report.measurements.freshness.oneNoteChanges.rowAdaptations.max > 0);
+  assert.ok(report.measurements.freshness.oneNoteChanges.rowAdaptations.max <= 80);
+  assert.ok(report.measurements.freshness.oneNoteChanges.freshnessEvaluations.max > 0);
+  assert.ok(report.measurements.freshness.oneNoteChanges.freshnessEvaluations.max <= 80);
   assert.match(markdownReport(report), /Counters are test-harness instrumentation/u);
 });
