@@ -118,6 +118,21 @@ function defineSuite(label, helpers) {
     assert.equal(second.reused, stub.notes.size);
   });
 
+  test(`${label}: cold consumers can borrow bodies without caching prose`, async () => {
+    const stub = makeStub();
+    const reader = createWarmCandidateReader(stub.callbacks);
+    const cold = await reader.ensureContentInventory({ includeContents: true });
+    assert.equal(cold.complete, true);
+    assert.equal(cold.contents.size, stub.notes.size);
+    for (const [path, text] of stub.notes) {
+      assert.equal(cold.contents.get(path), text);
+    }
+    const warm = await reader.ensureContentInventory();
+    assert.deepEqual(warm.readPaths, []);
+    assert.equal(Object.hasOwn(warm, "contents"), false);
+    assert.equal(reader.stats().verified, stub.notes.size);
+  });
+
   test(`${label}: metadata hints prioritize but never filter`, async () => {
     const stub = makeStub();
     // Stale metadata claims Prerequisite has no tasks; the file does.

@@ -778,3 +778,68 @@ test("SO33 id scans skip conflict copies and excluded directories", async () => 
   );
   assert.deepEqual([...collisions], []);
 });
+
+test("dependency ID writes discover content-only references without metadata", async () => {
+  const target = "- [ ] #task Target [id:: abc123] ^target";
+  const dependent = "- [ ] #task Dependent [dependsOn:: abc123] ^dependent";
+  const harness = createInMemoryObsidianApp({
+    "Target.md": target,
+    "Dependent.md": dependent,
+  });
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.app = harness.app;
+  const targetFile = harness.app.vault.getAbstractFileByPath("Target.md");
+
+  await plugin.normalizeVaultFileDependencyBlockIds(targetFile);
+
+  assert.equal(
+    harness.getSource("Target.md"),
+    "- [ ] #task Target [id:: Target__target] ^target",
+  );
+  assert.equal(
+    harness.getSource("Dependent.md"),
+    "- [ ] #task Dependent [dependsOn:: Target__target] ^dependent",
+  );
+});
+
+test("dependency ID uniqueness sees hidden duplicates in content", async () => {
+  const target = "- [ ] #task Target [id:: abc123] ^target";
+  const duplicate = "- [ ] #task Duplicate [id:: abc123] ^copy";
+  const harness = createInMemoryObsidianApp({
+    "Target.md": target,
+    "Hidden duplicate.md": duplicate,
+  });
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.app = harness.app;
+
+  const ambiguous = await plugin.findAmbiguousDependencyIds(
+    ["abc123"],
+    harness.app.vault.getAbstractFileByPath("Target.md"),
+    target,
+  );
+
+  assert.deepEqual([...ambiguous], ["abc123"]);
+});
+
+test("blocked recovery finds a dependent omitted by the warm Tasks cache", async () => {
+  const root = "- [x] #task Root [id:: root] ^root";
+  const dependent = "- [?] #task Dependent [dependsOn:: root] ^dependent";
+  const harness = createInMemoryObsidianApp({
+    "Root.md": root,
+    "Dependent.md": dependent,
+  });
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.app = harness.app;
+  harness.app.plugins.plugins["obsidian-tasks-plugin"] = {
+    apiV1: { getTasks: () => [], getState: () => "Warm" },
+  };
+
+  const result = await plugin.recoverBlockedDependentsNow(
+    [{ path: "Root.md", taskId: "root" }],
+    {},
+  );
+
+  assert.equal(result.reopened, 1);
+  assert.deepEqual(result.failures, []);
+  assert.match(harness.getSource("Dependent.md"), /^- \[ \] #task Dependent /);
+});

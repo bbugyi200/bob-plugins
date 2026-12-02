@@ -204,27 +204,48 @@ class TaskStatusCyclerSuccessorsMixin {
           // Best effort: the vault read below still covers the note.
         }
       }
-      const cacheRead = this.readSuccessorTasksCache();
-      if (cacheRead.ready) {
-        const buffered = new Set(noteTexts.keys());
-        const tasks = [];
-        for (const task of cacheRead.tasks) {
-          if (!buffered.has(task.path)) {
-            tasks.push(task);
-          }
-        }
-        for (const [path, text] of noteTexts) {
-          if (isExcludedSuccessorVaultPath(path)) {
-            continue;
-          }
-          for (const task of tasksFromDocuments([{ path, text }])) {
-            tasks.push(task);
-          }
-        }
+      // Tasks is useful as a hint for likely note order, but a warm metadata
+      // cache cannot prove that a dependency fan-out is complete. The reader
+      // verifies unknown and invalidated content, including targets absent
+      // from stale metadata, then supplies the complete task pool.
+      const tasksCache = this.readSuccessorTasksCache();
+      const inventory = await this.getDependencyCandidateInventory({
+        context: context || {},
+        explicitSources: noteTexts,
+      });
+      const candidateReader = this.getDependencyCandidateReader();
+      if (
+        inventory &&
+        inventory.complete &&
+        !inventory.superseded &&
+        candidateReader &&
+        candidateReader.generation === inventory.generation
+      ) {
+        const tasks = this.dependencyCandidateTasks(inventory);
+        const contentCandidates = new Set(
+          tasks
+            .filter(
+              (task) =>
+                task &&
+                Array.isArray(task.dependsOn) &&
+                task.dependsOn.some((id) => closedTaskIds.has(String(id))),
+            )
+            .map((task) => task.path),
+        );
         const candidatePaths = new Set();
+        // Reuse the warm Tasks ordering where it agrees with verified
+        // content, then append content-only candidates hidden by metadata.
+        if (tasksCache.ready) {
+          for (const task of tasksCache.tasks) {
+            if (task && task.path && contentCandidates.has(task.path)) {
+              candidatePaths.add(task.path);
+            }
+          }
+        }
         for (const task of tasks) {
           if (
             task &&
+            task.path &&
             Array.isArray(task.dependsOn) &&
             task.dependsOn.some((id) => closedTaskIds.has(String(id)))
           ) {
@@ -270,6 +291,42 @@ class TaskStatusCyclerSuccessorsMixin {
           MARKDOWN_EXTENSION_RE.test(file.path) &&
           !isExcludedSuccessorVaultPath(file.path),
       );
+      const explicitSources = new Map();
+      for (const [path, editor] of openEditors) {
+        try {
+          const text = editor.getValue();
+          if (typeof text === "string") explicitSources.set(path, text);
+        } catch (_error) {
+          // Failed buffer reads fall back to the vault read below.
+        }
+      }
+      const inventory = await this.getDependencyCandidateInventory({
+        context: context || {},
+        explicitSources,
+        includeContents: true,
+      });
+      const candidateReader = this.getDependencyCandidateReader();
+      if (
+        inventory &&
+        inventory.complete &&
+        inventory.contents instanceof Map &&
+        !inventory.aborted &&
+        !inventory.superseded &&
+        candidateReader &&
+        candidateReader.generation === inventory.generation
+      ) {
+        complete = inventory.complete === true;
+        for (const file of files) {
+          const text = inventory.contents.get(file.path);
+          if (typeof text !== "string") {
+            complete = false;
+            continue;
+          }
+          documents.push({ path: file.path, text });
+          if (cache && !cache.has(file.path)) cache.set(file.path, text);
+        }
+        return { documents, complete };
+      }
       for (const file of files) {
         try {
           const editor = openEditors.get(file.path);

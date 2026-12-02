@@ -1,4 +1,281 @@
 class TaskStatusCyclerDependencyIdsMixin {
+  getDependencyCandidateReader() {
+    const app = this.app;
+    if (!app || !app.vault) {
+      return null;
+    }
+    if (
+      this.dependencyCandidateReader &&
+      this.dependencyCandidateReaderApp === app
+    ) {
+      return this.dependencyCandidateReader;
+    }
+    if (this.dependencyCandidateReader) {
+      this.dependencyCandidateReader.unload();
+    }
+    const vault = app.vault;
+    const listFiles = () =>
+      vault && typeof vault.getMarkdownFiles === "function"
+        ? vault.getMarkdownFiles()
+        : null;
+    const getFile = (path) => {
+      if (vault && typeof vault.getAbstractFileByPath === "function") {
+        const file = vault.getAbstractFileByPath(path);
+        if (file) return file;
+      }
+      const files = listFiles();
+      return Array.isArray(files)
+        ? files.find((file) => file && file.path === path) || null
+        : null;
+    };
+    const reader = createWarmCandidateReader({
+      listEligiblePaths: () => {
+        const files = listFiles();
+        if (!Array.isArray(files)) return null;
+        return files
+          .filter(
+            (file) =>
+              file &&
+              typeof file.path === "string" &&
+              MARKDOWN_EXTENSION_RE.test(file.path) &&
+              !isExcludedSuccessorVaultPath(file.path),
+          )
+          .map((file) => file.path);
+      },
+      readMetadataHint: (path) => {
+        const cache = app.metadataCache;
+        if (!cache || typeof cache.getFileCache !== "function") return null;
+        const file = getFile(path);
+        if (!file) return null;
+        const metadata = cache.getFileCache(file);
+        if (!metadata || typeof metadata !== "object") return null;
+        const links = Array.isArray(metadata.links) ? metadata.links.length : 0;
+        const embeds = Array.isArray(metadata.embeds)
+          ? metadata.embeds.length
+          : 0;
+        const listItems = Array.isArray(metadata.listItems)
+          ? metadata.listItems.length
+          : 0;
+        const blocks =
+          metadata.blocks && typeof metadata.blocks === "object"
+            ? Object.keys(metadata.blocks).length
+            : 0;
+        return {
+          hasListItems: listItems > 0,
+          hasBlocks: blocks > 0,
+          hasLinks: links + embeds > 0,
+        };
+      },
+      recognizeContent: (text, path) =>
+        this.dependencyCandidateContentFacts(text, path),
+      collectOpenBuffers: () => this.getDependencyCandidateOpenBuffers({}),
+      readContent: async (path) => {
+        const file = getFile(path);
+        if (!file) throw new Error("note disappeared before read");
+        if (typeof vault.cachedRead === "function") {
+          return vault.cachedRead(file);
+        }
+        if (typeof vault.read === "function") return vault.read(file);
+        throw new Error("vault cannot read note");
+      },
+      prioritize: (hint) =>
+        hint && hint.hasListItems
+          ? 2
+          : hint && hint.hasBlocks
+            ? 1
+            : hint && hint.hasLinks
+              ? 0.5
+              : 0,
+    });
+    reader.attach(app);
+    this.dependencyCandidateReader = reader;
+    this.dependencyCandidateReaderApp = app;
+    this.dependencyCandidateWorkspaceSubscribed = false;
+    const workspace = app.workspace;
+    if (
+      workspace &&
+      typeof workspace.on === "function" &&
+      !this.dependencyCandidateWorkspaceSubscribed
+    ) {
+      try {
+        const ref = workspace.on("editor-change", (_editor, info) => {
+          const file =
+            (info && info.file) ||
+            (typeof workspace.getActiveFile === "function"
+              ? workspace.getActiveFile()
+              : null);
+          if (file && file.path) {
+            reader.invalidatePath(file.path);
+            this.invalidateDependencyAmbiguityCache(file.path);
+          }
+        });
+        if (ref && typeof this.registerEvent === "function") {
+          this.registerEvent(ref);
+        }
+        this.dependencyCandidateWorkspaceSubscribed = true;
+      } catch (_error) {
+        // Older workspace APIs may not expose events; buffers are still
+        // re-read and overlaid on every candidate request.
+      }
+    }
+    return reader;
+  }
+
+  getDependencyCandidateOpenBuffers(context = {}) {
+    const buffers = new Map();
+    if (typeof this.getOpenMarkdownEditors !== "function") return buffers;
+    let editors = new Map();
+    try {
+      editors = this.getOpenMarkdownEditors(context || {});
+    } catch (_error) {
+      return buffers;
+    }
+    for (const [path, editor] of editors) {
+      try {
+        const text = editor && editor.getValue();
+        if (typeof text === "string") buffers.set(path, text);
+      } catch (_error) {
+        // A failing editor read remains unknown and will use the disk path.
+      }
+    }
+    return buffers;
+  }
+
+  dependencyCandidateContentFacts(sourceText, path) {
+    const text = String(sourceText == null ? "" : sourceText);
+    const lines = splitTextByLineEndings(text).map((line) => line.text);
+    const fenced = getFencedLineNumbers(lines);
+    const inlineIds = [];
+    const blockIds = [];
+    const dependencyRefs = new Set();
+    const blockLinks = [];
+    const dependsOnField = /\[dependsOn::([ \t]*)([^\]\n]*?)([ \t]*)\]/g;
+    for (let lineNumber = 0; lineNumber < lines.length; lineNumber += 1) {
+      const line = lines[lineNumber];
+      // The legacy collision preflight counts any trailing block id, even
+      // inside a fenced example; preserve that identity rule.
+      const blockId = getTrailingBlockId(line);
+      if (blockId) blockIds.push(blockId);
+      if (fenced.has(lineNumber)) continue;
+      const idMatch = line.match(INLINE_ID_FIELD_RE);
+      if (idMatch) inlineIds.push(idMatch[2]);
+      dependsOnField.lastIndex = 0;
+      let dependencyMatch;
+      while ((dependencyMatch = dependsOnField.exec(line)) !== null) {
+        for (const part of dependencyMatch[2].split(",")) {
+          const id = part.trim();
+          if (id) dependencyRefs.add(id);
+        }
+      }
+      for (const link of getBlockLinkTokenCandidates(line)) {
+        if (link && link.blockId) {
+          blockLinks.push({
+            pathPart: String(link.pathPart || ""),
+            blockId: String(link.blockId),
+            embedded: link.embedded === true,
+          });
+        }
+      }
+    }
+    return {
+      inlineIds,
+      blockIds,
+      dependencyRefs: [...dependencyRefs],
+      blockLinks,
+      tasks: tasksFromDocuments([{ path, text }]),
+    };
+  }
+
+  async getDependencyCandidateInventory(options = {}) {
+    const reader = this.getDependencyCandidateReader();
+    if (!reader) return null;
+    const params = options && typeof options === "object" ? options : {};
+    const explicitSources = new Map(
+      this.getDependencyCandidateOpenBuffers(params.context || {}),
+    );
+    if (params.explicitSources instanceof Map) {
+      for (const [path, text] of params.explicitSources) {
+        explicitSources.set(path, text);
+      }
+    }
+    try {
+      return await reader.ensureContentInventory({
+        explicitSources,
+        ...(params.includeContents === true ? { includeContents: true } : {}),
+      });
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  dependencyCandidateTasks(inventory) {
+    const tasks = [];
+    if (!inventory || !(inventory.facts instanceof Map)) return tasks;
+    for (const [path, facts] of inventory.facts) {
+      for (const task of facts && Array.isArray(facts.tasks) ? facts.tasks : []) {
+        if (task && task.path === path) tasks.push(task);
+      }
+    }
+    return tasks;
+  }
+
+  dependencyCandidateBlockLinkPaths(inventory, identities, files) {
+    const paths = new Set();
+    for (const file of Array.isArray(files) ? files : []) {
+      if (file && file.path && isExcludedSuccessorVaultPath(file.path)) {
+        paths.add(file.path);
+      }
+    }
+    if (!inventory || !(inventory.facts instanceof Map)) return paths;
+    for (const [path, facts] of inventory.facts) {
+      if (
+        facts &&
+        Array.isArray(facts.blockLinks) &&
+        facts.blockLinks.some((link) =>
+          identities.some(
+            (identity) =>
+              identity &&
+              String(identity.blockId || "") === String(link.blockId || ""),
+          ),
+        )
+      ) {
+        paths.add(path);
+      }
+    }
+    return paths;
+  }
+
+  async dependencyCandidateReferencePaths(identities, context, openEditors, files) {
+    const explicitSources = new Map();
+    for (const [path, editor] of openEditors || []) {
+      try {
+        const text = editor.getValue();
+        if (typeof text === "string") explicitSources.set(path, text);
+      } catch (_error) {
+        // Unreadable editor content remains unknown to the inventory.
+      }
+    }
+    const inventory = await this.getDependencyCandidateInventory({
+      context: context || {},
+      explicitSources,
+    });
+    const reader = this.getDependencyCandidateReader();
+    if (
+      !inventory ||
+      !inventory.complete ||
+      inventory.superseded ||
+      !reader ||
+      reader.generation !== inventory.generation
+    ) {
+      return null;
+    }
+    return this.dependencyCandidateBlockLinkPaths(
+      inventory,
+      identities,
+      files,
+    );
+  }
+
   scheduleActiveEditorDependencyNormalize(editor, info) {
     if (!editor) {
       return;
@@ -212,8 +489,27 @@ class TaskStatusCyclerDependencyIdsMixin {
       .map((line) => line.text)
       .join("\n");
     if (!this.dependencyAmbiguityCache) this.dependencyAmbiguityCache = new Map();
+    const reader = this.getDependencyCandidateReader();
+    let currentReader = reader;
+    const generation = reader ? reader.generation : -1;
+    const openIdentitySignature = JSON.stringify(
+      [...this.getDependencyCandidateOpenBuffers({})]
+        .map(([path, text]) => {
+          const facts = this.dependencyCandidateContentFacts(text, path);
+          return [path, facts.inlineIds];
+        })
+        .sort(([left], [right]) =>
+          left < right ? -1 : left > right ? 1 : 0,
+        ),
+    );
     const cached = this.dependencyAmbiguityCache.get(originPath);
-    if (cached && cached.idsKey === idsKey && cached.identityLines === identityLines) {
+    if (
+      cached &&
+      cached.idsKey === idsKey &&
+      cached.identityLines === identityLines &&
+      cached.generation === generation &&
+      cached.openIdentitySignature === openIdentitySignature
+    ) {
       return new Set(cached.ambiguousIds);
     }
     const counts = new Map([...candidates].map((id) => [id, 0]));
@@ -230,36 +526,90 @@ class TaskStatusCyclerDependencyIdsMixin {
       }
     };
     countText(originText);
-    if (
-      candidates.size > 0 &&
-      this.app.vault &&
-      typeof this.app.vault.getMarkdownFiles === "function"
-    ) {
-      for (const file of this.app.vault.getMarkdownFiles()) {
-        if (
-          !file ||
-          (originFile && file.path === originFile.path) ||
-          isExcludedSuccessorVaultPath(file.path)
-        ) {
-          continue;
+    if (candidates.size > 0) {
+      const explicitSources = new Map();
+      if (originFile && originFile.path) {
+        explicitSources.set(originFile.path, String(originText || ""));
+      }
+      const inventory = await this.getDependencyCandidateInventory({
+        explicitSources,
+      });
+      currentReader = this.getDependencyCandidateReader();
+      if (
+        inventory &&
+        inventory.complete &&
+        !inventory.superseded &&
+        currentReader &&
+        currentReader.generation === inventory.generation
+      ) {
+        for (const [path, facts] of inventory.facts) {
+          if (originFile && path === warmCandidateNormalizePath(originPath)) {
+            continue;
+          }
+          for (const id of facts && Array.isArray(facts.inlineIds)
+            ? facts.inlineIds
+            : []) {
+            if (candidates.has(id)) {
+              counts.set(id, (counts.get(id) || 0) + 1);
+            }
+          }
         }
-        try {
-          const text = typeof this.app.vault.cachedRead === "function"
-            ? await this.app.vault.cachedRead(file)
-            : await this.app.vault.read(file);
-          countText(text);
-        } catch (error) {
-          // A file that cannot be preflighted makes every candidate unsafe.
-          return candidates;
+      } else {
+        // A missing or unreadable candidate is never proof of uniqueness.
+        // Re-run the standalone content scan with buffers first so the
+        // existing conservative refusal remains authoritative.
+        const vault = this.app && this.app.vault;
+        const files =
+          vault && typeof vault.getMarkdownFiles === "function"
+            ? vault.getMarkdownFiles()
+            : null;
+        if (!Array.isArray(files)) return candidates;
+        const buffers = this.getDependencyCandidateOpenBuffers({});
+        for (const file of files) {
+          if (
+            !file ||
+            (originFile && file.path === originFile.path) ||
+            isExcludedSuccessorVaultPath(file.path)
+          ) {
+            continue;
+          }
+          try {
+            const text = buffers.has(file.path)
+              ? buffers.get(file.path)
+              : typeof vault.cachedRead === "function"
+                ? await vault.cachedRead(file)
+                : await vault.read(file);
+            countText(text);
+          } catch (_error) {
+            return candidates;
+          }
         }
       }
     }
     const ambiguousIds = new Set(
       [...counts].filter(([, count]) => count !== 1).map(([id]) => id),
     );
+    const finalOpenIdentitySignature = JSON.stringify(
+      [...this.getDependencyCandidateOpenBuffers({})]
+        .map(([path, text]) => {
+          const facts = this.dependencyCandidateContentFacts(text, path);
+          return [path, facts.inlineIds];
+        })
+        .sort(([left], [right]) =>
+          left < right ? -1 : left > right ? 1 : 0,
+        ),
+    );
+    if (
+      (currentReader && currentReader.generation !== generation) ||
+      finalOpenIdentitySignature !== openIdentitySignature
+    ) {
+      return candidates;
+    }
     this.dependencyAmbiguityCache.set(originPath, {
       idsKey,
       identityLines,
+      generation: currentReader ? currentReader.generation : -1,
+      openIdentitySignature,
       ambiguousIds: [...ambiguousIds],
     });
     return ambiguousIds;
@@ -278,7 +628,30 @@ class TaskStatusCyclerDependencyIdsMixin {
     const originPath = originFile && originFile.path ? originFile.path : null;
     const allFiles = this.app.vault.getMarkdownFiles();
     const openPaths = new Set(this.getOpenMarkdownFilePaths());
-    // Narrow pass over open/current files first, then the rest of the vault.
+    const inventory = await this.getDependencyCandidateInventory();
+    const reader = this.getDependencyCandidateReader();
+    let candidatePaths = null;
+    if (
+      inventory &&
+      inventory.complete &&
+      !inventory.superseded &&
+      reader &&
+      reader.generation === inventory.generation
+    ) {
+      candidatePaths = new Set();
+      const requested = new Set(ids);
+      for (const [path, facts] of inventory.facts) {
+        if (
+          facts &&
+          Array.isArray(facts.dependencyRefs) &&
+          facts.dependencyRefs.some((id) => requested.has(id))
+        ) {
+          candidatePaths.add(path);
+        }
+      }
+    }
+    // Preserve the open-first order, while a complete verified inventory
+    // avoids visiting notes whose content has no matching dependency field.
     const orderedFiles = [
       ...allFiles.filter((candidate) => candidate && openPaths.has(candidate.path)),
       ...allFiles.filter((candidate) => candidate && !openPaths.has(candidate.path)),
@@ -288,20 +661,25 @@ class TaskStatusCyclerDependencyIdsMixin {
       if (
         !candidate ||
         candidate.path === originPath ||
-        isExcludedSuccessorVaultPath(candidate.path)
+        isExcludedSuccessorVaultPath(candidate.path) ||
+        (candidatePaths instanceof Set &&
+          !candidatePaths.has(warmCandidateNormalizePath(candidate.path)))
       ) {
         continue;
       }
 
       let cachedText;
       try {
-        cachedText =
-          typeof this.app.vault.cachedRead === "function"
+        const openEditor = this.getOpenMarkdownEditor(candidate.path);
+        cachedText = openEditor && typeof openEditor.getValue === "function"
+          ? openEditor.getValue()
+          : typeof this.app.vault.cachedRead === "function"
             ? await this.app.vault.cachedRead(candidate)
             : await this.app.vault.read(candidate);
       } catch (error) {
         continue;
       }
+      if (typeof cachedText !== "string") continue;
 
       const present = ids.filter((id) => cachedText.includes(id));
       if (!present.length) {
@@ -468,7 +846,26 @@ class TaskStatusCyclerDependencyIdsMixin {
     ) {
       return collisions;
     }
-    for (const file of this.app.vault.getMarkdownFiles()) {
+    const files = this.app.vault.getMarkdownFiles();
+    const inventory = await this.getDependencyCandidateInventory();
+    const reader = this.getDependencyCandidateReader();
+    let blockIdsByPath = null;
+    if (
+      inventory &&
+      inventory.complete &&
+      !inventory.superseded &&
+      reader &&
+      reader.generation === inventory.generation
+    ) {
+      blockIdsByPath = new Map();
+      for (const [path, facts] of inventory.facts) {
+        blockIdsByPath.set(
+          path,
+          facts && Array.isArray(facts.blockIds) ? facts.blockIds : [],
+        );
+      }
+    }
+    for (const file of files) {
       if (
         !file ||
         (originFile && file.path === originFile.path) ||
@@ -476,9 +873,22 @@ class TaskStatusCyclerDependencyIdsMixin {
       ) {
         continue;
       }
-      const text = typeof this.app.vault.cachedRead === "function"
-        ? await this.app.vault.cachedRead(file)
-        : await this.app.vault.read(file);
+      const cachedBlockIds = blockIdsByPath instanceof Map
+        ? blockIdsByPath.get(warmCandidateNormalizePath(file.path))
+        : undefined;
+      if (cachedBlockIds !== undefined) {
+        for (const blockId of cachedBlockIds) {
+          const canonicalId = dependencyId(file.path, blockId);
+          if (canonicalId && newIds.has(canonicalId)) collisions.add(canonicalId);
+        }
+        continue;
+      }
+      const openEditor = this.getOpenMarkdownEditor(file.path);
+      const text = openEditor && typeof openEditor.getValue === "function"
+        ? openEditor.getValue()
+        : typeof this.app.vault.cachedRead === "function"
+          ? await this.app.vault.cachedRead(file)
+          : await this.app.vault.read(file);
       for (const line of splitTextByLineEndings(text)) {
         const blockId = getTrailingBlockId(line.text);
         if (blockId) {

@@ -160,6 +160,11 @@ class TaskStatusCyclerPlugin extends Plugin {
 
   onunload() {
     this.taskSettleShuttingDown = true;
+    if (this.dependencyCandidateReader) {
+      this.dependencyCandidateReader.unload();
+      this.dependencyCandidateReader = null;
+      this.dependencyCandidateReaderApp = null;
+    }
     if (this.pendingPomodoroCenterDeferred) {
       cancelDeferred(this.pendingPomodoroCenterDeferred);
       this.pendingPomodoroCenterDeferred = null;

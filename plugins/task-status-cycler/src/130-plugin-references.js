@@ -875,6 +875,13 @@ class TaskStatusCyclerReferencesMixin {
     const linkerPaths = mutation && mutation.linkerPaths instanceof Set
       ? mutation.linkerPaths
       : null;
+    // Null keeps the full scan.
+    const matchingLinkerPaths = await this.dependencyCandidateReferencePaths(
+      identities,
+      context || {},
+      openEditors,
+      vault.getMarkdownFiles(),
+    );
 
     const applyEditorBuffer = (buffer, bufferPath) => {
       const before = buffer.getValue();
@@ -914,6 +921,13 @@ class TaskStatusCyclerReferencesMixin {
       const openEditor = openEditors.get(file.path) || null;
       if (
         linkerPaths && !linkerPaths.has(file.path) && !openEditor
+      ) {
+        continue;
+      }
+      if (
+        matchingLinkerPaths instanceof Set &&
+        !matchingLinkerPaths.has(warmCandidateNormalizePath(file.path)) &&
+        !openEditor
       ) {
         continue;
       }
@@ -983,5 +997,4 @@ class TaskStatusCyclerReferencesMixin {
     }
     return { count, failures };
   }
-
 }

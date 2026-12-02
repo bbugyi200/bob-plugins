@@ -2791,6 +2791,57 @@ test("SO33 warm pool builds no tasks from an open excluded buffer", async () => 
   assert.equal(pool.noteTexts.get(SO33_COPY_PATH), SO33_LIVE_TEXT);
 });
 
+test("warm successor gesture recovers a content-only dependent hidden by stale Tasks metadata", async () => {
+  notices.length = 0;
+  const day = fixDay();
+  const dependent =
+    "- [?] #task Re-launch all failed agents on apollo! [dependsOn:: sase__fix-apollo] ^relaunch-failed";
+  const harness = createInMemoryObsidianApp({
+    "sase.md": [FIX_DONE_LINE, dependent].join("\n"),
+    [DAILY_PATH]: day,
+  });
+  const editor = createTextEditor(day, { line: 4, ch: 5 });
+  const plugin = makePlugin(harness, editor, DAILY_PATH);
+  const seen = [];
+  installNavStub(plugin, seen);
+  installTasksStub(plugin, [
+    {
+      path: "sase.md",
+      lineNumber: 0,
+      status: "x",
+      originalMarkdown: FIX_DONE_LINE,
+      description: "Fix apollo machine!",
+      blockId: "fix-apollo",
+      id: "sase__fix-apollo",
+      dependsOn: [],
+    },
+  ]);
+
+  const result = await plugin.finalizeClosedTasks(
+    [{
+      path: "sase.md",
+      blockId: "fix-apollo",
+      taskId: "sase__fix-apollo",
+    }],
+    { editor, activePath: DAILY_PATH },
+  );
+
+  assert.ok(result.successors);
+  assert.equal(result.reopened, 1);
+  assert.deepEqual(result.recoveryFailures, []);
+  assert.equal(result.successors.unblocked.length, 1);
+  assert.ok(result.successors.unblocked[0].link);
+  assert.equal(
+    harness.getSource("sase.md").split("\n")[1],
+    DEPENDENT_NEXT_LINE,
+  );
+  assert.ok(
+    editor.getValue().includes("\t- [[sase#^relaunch-failed]]"),
+    "the normal successor picker write still lands",
+  );
+  assert.equal(seen.length, 1);
+});
+
 test("SO33 open twin in a conflict copy never keeps the prerequisite open", async () => {
   notices.length = 0;
   // Cold recovery derives the open-id set from parsed documents: an open
