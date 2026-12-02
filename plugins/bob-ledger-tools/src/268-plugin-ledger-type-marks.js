@@ -72,15 +72,24 @@ class BobLedgerToolsLedgerTypeMarksMixin {
               this.decorations = null;
             }
           }
+          this.visibleSpans = typeof editorVisibleLineSpans === "function"
+            ? editorVisibleLineSpans(view.state.doc, view.visibleRanges)
+            : [];
         }
 
         update(u) {
           try {
+            // Selection movement never changes ledger-type output: the marks
+            // are selection independent, so pure cursor updates keep the set.
             if (
               u &&
-              (u.docChanged || u.viewportChanged || u.selectionSet)
+              (u.docChanged || u.viewportChanged ||
+                plugin.ledgerTypeMarkNeedsFullRender(u))
             ) {
-              this.decorations = plugin.buildLedgerTypeMarkDecorations(u.view);
+              this.decorations = updateDailyContextDecorations(plugin, this.decorations, u, this, {
+                build: (view, options) => plugin.buildLedgerTypeMarkDecorations(view, options),
+                selectionSensitive: false,
+              });
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -197,7 +206,34 @@ class BobLedgerToolsLedgerTypeMarksMixin {
     }
   }
 
-  buildLedgerTypeMarkDecorations(view) {
+  ledgerTypeMarkNeedsFullRender(update) {
+    try {
+      if (typeof dailyContextNeedsFullRender === "function" &&
+          dailyContextNeedsFullRender(update, null)) {
+        return true;
+      }
+      return false;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  ledgerTypeMarkCachedLinks(doc) {
+    try {
+      const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
+      if (!docState) return [];
+      const store = typeof dailyContextStore === "function" ? dailyContextStore(doc) : null;
+      const cached = store ? store.ledgerLinks : null;
+      if (cached && cached.content === docState.text) return cached.links;
+      const links = ledgerTypeMarkLinks(docState.text);
+      if (store) store.ledgerLinks = { content: docState.text, links };
+      return links;
+    } catch (error) {
+      return [];
+    }
+  }
+
+  buildLedgerTypeMarkDecorations(view, options = {}) {
     try {
       if (!this.ledgerTypeMarksEnabled) {
         return Decoration.none;
@@ -234,24 +270,32 @@ class BobLedgerToolsLedgerTypeMarksMixin {
       if (!doc || typeof doc.toString !== "function") {
         return Decoration.none;
       }
-      const content = doc.toString();
+      const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
+      const content = docState ? docState.text : String(doc.toString());
       const dailyPath =
         typeof this.pomodoroThemeTodayPath === "function"
           ? this.pomodoroThemeTodayPath()
           : filePath;
-      const links = ledgerTypeMarkLinks(content);
+      const links = this.ledgerTypeMarkCachedLinks(doc);
       if (!links.length) {
         return Decoration.none;
       }
+      const wanted = typeof dailyContextWantedIndexes === "function"
+        ? dailyContextWantedIndexes(view, doc, options)
+        : null;
       const sources =
         typeof this.taskTypeSources === "function"
           ? this.taskTypeSources()
           : { vocab: null, exempt: ["PLAN"], inventory: [] };
       const builder = new RangeSetBuilder();
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       const ranges = (view && view.visibleRanges) || [];
       for (const link of links) {
         try {
           if (!link || typeof link.blockId !== "string") {
+            continue;
+          }
+          if (wanted && !wanted.has(link.line)) {
             continue;
           }
           const lineText = this.ledgerTypeLineTextFor(
@@ -277,17 +321,23 @@ class BobLedgerToolsLedgerTypeMarksMixin {
           if (!kind) {
             continue;
           }
-          let line = null;
-          try {
-            line = doc.line(link.line + 1);
-          } catch (error) {
-            continue;
+          let from = -1;
+          if (docState && Number.isInteger(link.line) && link.line >= 0 && link.line < docState.count) {
+            from = docState.starts[link.line];
+          } else {
+            let line = null;
+            try {
+              line = doc.line(link.line + 1);
+            } catch (error) {
+              continue;
+            }
+            if (!line || typeof line.from !== "number") {
+              continue;
+            }
+            from = line.from;
           }
-          if (!line || typeof line.from !== "number") {
-            continue;
-          }
-          const pos = line.from + link.ch;
-          let visible = false;
+          const pos = from + link.ch;
+          let visible = wanted !== null;
           for (const range of ranges) {
             try {
               if (
@@ -307,19 +357,19 @@ class BobLedgerToolsLedgerTypeMarksMixin {
           if (!visible) {
             continue;
           }
-          builder.add(
-            pos,
-            pos,
-            Decoration.widget({
-              widget: new LedgerTypeMarkWidget({
-                type: typeName,
-                hue: identity.hue || null,
-                kind,
-                entryName: link.entryName,
-              }),
-              side: -2,
+          const widget = Decoration.widget({
+            widget: new LedgerTypeMarkWidget({
+              type: typeName,
+              hue: identity.hue || null,
+              kind,
+              entryName: link.entryName,
             }),
-          );
+            side: -2,
+          });
+          builder.add(pos, pos, widget);
+          if (additions && typeof dailyContextEmit === "function") {
+            dailyContextEmit(null, additions, pos, pos, widget);
+          }
         } catch (error) {
           continue;
         }

@@ -60,11 +60,42 @@ class BobLedgerToolsNoReplyPillsMixin {
         constructor(view) {
           try { this.decorations = plugin.buildNoReplyPillDecorations(view); }
           catch (error) { this.decorations = Decoration.none; }
+          this.visibleSpans = typeof editorVisibleLineSpans === "function"
+            ? editorVisibleLineSpans(view.state.doc, view.visibleRanges)
+            : [];
+          this.syntaxTree = typeof editorSyntaxTree === "function"
+            ? editorSyntaxTree(view, view.state)
+            : null;
         }
         update(update) {
           try {
             if (plugin.noReplyPillsShouldRebuild(update)) {
-              this.decorations = plugin.buildNoReplyPillDecorations(update.view);
+              this.decorations = updateDailyContextDecorations(plugin, this.decorations, update, this, {
+                build: (view, options) => plugin.buildNoReplyPillDecorations(view, options),
+                refreshEffect: () => ensureNoReplyPillsRefresh(),
+                extraFullRender: (candidate) => {
+                  try {
+                    const refresh = typeof ensureTaskTagMarksRefresh === "function"
+                      ? ensureTaskTagMarksRefresh()
+                      : null;
+                    if (!refresh || !candidate || !Array.isArray(candidate.transactions)) return false;
+                    for (const transaction of candidate.transactions) {
+                      const effects = transaction && transaction.effects;
+                      const list = Array.isArray(effects) ? effects : effects ? [effects] : [];
+                      for (const effect of list) {
+                        if (!effect) continue;
+                        if (effect === refresh) return true;
+                        if (typeof effect.is === "function" && effect.is(refresh)) return true;
+                      }
+                    }
+                  } catch (error) {
+                    return false;
+                  }
+                  return false;
+                },
+                selectionSensitive: true,
+                usesSyntax: true,
+              });
             }
           } catch (error) {
             // Keep the last good decoration set.
@@ -98,7 +129,7 @@ class BobLedgerToolsNoReplyPillsMixin {
     }
   }
 
-  buildNoReplyPillDecorations(view) {
+  buildNoReplyPillDecorations(view, options = {}) {
     try {
       if (!this.taskTagMarksEnabled || !Decoration || !RangeSetBuilder || !NoReplyPillWidget) {
         return Decoration.none;
@@ -112,9 +143,11 @@ class BobLedgerToolsNoReplyPillsMixin {
       if (!doc || typeof doc.lineAt !== "function") return Decoration.none;
       let today = null;
       try { today = this.dateMarksToday(); } catch (error) { today = null; }
+      const updateToken = options && options.updateToken;
       let tree = null;
       try {
-        if (syntaxTree && typeof syntaxTree === "function" && view.state) tree = syntaxTree(view.state);
+        if (typeof editorSyntaxTree === "function") tree = editorSyntaxTree(view, updateToken);
+        else if (syntaxTree && typeof syntaxTree === "function" && view.state) tree = syntaxTree(view.state);
       } catch (error) {
         tree = null;
       }
@@ -122,66 +155,74 @@ class BobLedgerToolsNoReplyPillsMixin {
       try { selectionRanges = (view.state.selection && view.state.selection.ranges) || []; } catch (error) {
         selectionRanges = [];
       }
-      const ranges = view.visibleRanges || [];
+      const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
+      let rows = typeof dailyContextVisibleRows === "function"
+        ? dailyContextVisibleRows(view, doc, options && Array.isArray(options.lineNumbers) ? options.lineNumbers : null)
+        : null;
+      if (rows === null && docState) {
+        rows = docState.lines.map((text, index) => ({ index, text, from: docState.starts[index] }));
+      }
+      if (!rows) return Decoration.none;
       const builder = new RangeSetBuilder();
-      const docLength = typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      for (const range of ranges) {
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
+      for (const row of rows) {
         try {
-          if (!range || typeof range.from !== "number") continue;
-          let pos = Math.max(0, range.from);
-          const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            let line = null;
-            try { line = doc.lineAt(pos); } catch (error) { break; }
-            if (!line || typeof line.text !== "string") break;
-            try {
-              if (line.text.indexOf("#awaiting_reply") !== -1) {
-                const facts = typeof this.mailNoteFacts === "function"
-                  ? this.mailNoteFacts(line.text, sourcePath)
-                  : { turnSince: "" };
-                const model = noReplyPillModel(line.text, {
-                  today,
-                  turnSince: facts && facts.turnSince,
-                });
-                if (model) {
-                  const absFrom = line.from + model.from;
-                  const absTo = line.from + model.to;
-                  let revealed = false;
-                  for (const selection of selectionRanges) {
-                    if (
-                      selection &&
-                      typeof selection.from === "number" &&
-                      typeof selection.to === "number" &&
-                      selection.from <= absTo &&
-                      selection.to >= absFrom
-                    ) {
-                      revealed = true;
-                      break;
-                    }
+          const line = {
+            from: row.from,
+            to: row.from + String(row.text).length,
+            text: String(row.text),
+            number: row.index + 1,
+          };
+          try {
+            if (line.text.indexOf("#awaiting_reply") !== -1) {
+              const facts = typeof this.mailNoteFacts === "function"
+                ? this.mailNoteFacts(line.text, sourcePath)
+                : { turnSince: "" };
+              const model = noReplyPillModel(line.text, {
+                today,
+                turnSince: facts && facts.turnSince,
+              });
+              if (model) {
+                const absFrom = line.from + model.from;
+                const absTo = line.from + model.to;
+                let revealed = false;
+                for (const selection of selectionRanges) {
+                  if (
+                    selection &&
+                    typeof selection.from === "number" &&
+                    typeof selection.to === "number" &&
+                    selection.from <= absTo &&
+                    selection.to >= absFrom
+                  ) {
+                    revealed = true;
+                    break;
                   }
-                  let inCode = false;
-                  try {
-                    if (!revealed && tree && typeof freshnessMarkPosInCode === "function") {
+                }
+                let inCode = false;
+                try {
+                  if (!revealed) {
+                    if (typeof editorPositionExcludedBySyntax === "function" && updateToken) {
+                      inCode = editorPositionExcludedBySyntax(view, updateToken, absFrom + 1);
+                    } else if (tree && typeof freshnessMarkPosInCode === "function") {
                       inCode = freshnessMarkPosInCode(tree, absFrom + 1);
                     }
-                  } catch (error) {
-                    inCode = false;
                   }
-                  if (!revealed && !inCode) {
-                    builder.add(absFrom, absTo, Decoration.replace({
-                      widget: new NoReplyPillWidget(model),
-                    }));
+                } catch (error) {
+                  inCode = false;
+                }
+                if (!revealed && !inCode) {
+                  const pill = Decoration.replace({
+                    widget: new NoReplyPillWidget(model),
+                  });
+                  builder.add(absFrom, absTo, pill);
+                  if (additions && typeof dailyContextEmit === "function") {
+                    dailyContextEmit(null, additions, absFrom, absTo, pill);
                   }
                 }
               }
-            } catch (error) {
-              // One bad line never breaks the build.
             }
-            if (typeof line.to !== "number" || line.to >= end) break;
-            if (line.to < pos) break;
-            pos = line.to + 1;
+          } catch (error) {
+            // One bad line never breaks the build.
           }
         } catch (error) {
           continue;

@@ -242,12 +242,27 @@ class BobLedgerToolsPomodoroThemeChipsMixin {
       const plugin = this;
       const ThemeChipView = class {
         constructor(view) {
-          this.decorations = plugin.buildPomodoroThemeDecorations(view);
+          try {
+            this.decorations = plugin.buildPomodoroThemeDecorations(view);
+          } catch (error) {
+            this.decorations = Decoration.none;
+          }
+          this.visibleSpans = typeof editorVisibleLineSpans === "function"
+            ? editorVisibleLineSpans(view.state.doc, view.visibleRanges)
+            : [];
         }
 
         update(update) {
-          if (plugin.pomodoroThemeShouldRebuild(update)) {
-            this.decorations = plugin.buildPomodoroThemeDecorations(update.view);
+          try {
+            if (plugin.pomodoroThemeShouldRebuild(update)) {
+              this.decorations = updateDailyContextDecorations(plugin, this.decorations, update, this, {
+                build: (view, options) => plugin.buildPomodoroThemeDecorations(view, options),
+                refreshEffect: () => ensurePomodoroThemeChipsRefresh(),
+                selectionSensitive: true,
+              });
+            }
+          } catch (error) {
+            // Keep the last good decoration set.
           }
         }
       };
@@ -312,7 +327,19 @@ class BobLedgerToolsPomodoroThemeChipsMixin {
     }
   }
 
-  buildPomodoroThemeDecorations(view) {
+  pomodoroThemeSectionContext(docState) {
+    try {
+      if (!docState || !Array.isArray(docState.lines)) return null;
+      const lines = docState.lines;
+      const section = planSectionRange(lines);
+      if (!section) return null;
+      return { section, fenced: planFencedLines(lines, section.start, section.end) };
+    } catch (error) {
+      return null;
+    }
+  }
+
+  buildPomodoroThemeDecorations(view, options = {}) {
     try {
       if (!this.pomodoroThemeChipAvailable() || !Decoration || !RangeSetBuilder) {
         return Decoration ? Decoration.none : null;
@@ -331,13 +358,22 @@ class BobLedgerToolsPomodoroThemeChipsMixin {
       if (!this.pomodoroThemeChipDailyPath(dailyPath)) {
         return Decoration.none;
       }
-      const source = view.state.doc.toString();
-      const lines = source.split("\n");
-      const section = planSectionRange(lines);
-      if (!section) {
+      const doc = view.state.doc;
+      const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
+      const lines = docState ? docState.lines : String(doc.toString()).split("\n");
+      const store = typeof dailyContextStore === "function" ? dailyContextStore(doc) : null;
+      let context = store ? store.pomodoroTheme : null;
+      if (!context) {
+        context = this.pomodoroThemeSectionContext({ lines });
+        if (store && context) store.pomodoroTheme = context;
+      }
+      if (!context) {
         return Decoration.none;
       }
-      const fenced = planFencedLines(lines, section.start, section.end);
+      const { section, fenced } = context;
+      const wanted = typeof dailyContextWantedIndexes === "function"
+        ? dailyContextWantedIndexes(view, doc, options)
+        : null;
       let cursorLine = -1;
       try {
         const head = view.state.selection && view.state.selection.main
@@ -349,14 +385,19 @@ class BobLedgerToolsPomodoroThemeChipsMixin {
       }
       const known = this.pomodoroThemeKnownKeys();
       // Absolute document offsets per line for decoration ranges.
-      const lineStart = [];
-      let offset = 0;
-      for (const line of lines) {
-        lineStart.push(offset);
-        offset += line.length + 1;
-      }
+      const lineStart = docState ? docState.starts : (() => {
+        const starts = [];
+        let offset = 0;
+        for (const line of lines) {
+          starts.push(offset);
+          offset += line.length + 1;
+        }
+        return starts;
+      })();
       const builder = new RangeSetBuilder();
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       for (let index = section.start; index <= section.end; index += 1) {
+        if (wanted && !wanted.has(index)) continue;
         try {
           if (fenced.has(index) || /^[ \t]/.test(String(lines[index] || ""))) {
             continue;
@@ -395,14 +436,14 @@ class BobLedgerToolsPomodoroThemeChipsMixin {
             if (hue) {
               attributes["data-theme-hue"] = hue;
             }
-            builder.add(
-              base + component.start,
-              base + component.end,
-              Decoration.mark({
-                class: `bob-pomo-theme${muted ? " bob-pomo-theme-muted" : ""}${unconfigured && !neutral ? " bob-pomo-theme-unconfigured" : ""}${neutral ? " bob-pomo-theme-unknown" : ""}`,
-                attributes,
-              }),
-            );
+            const themeDecoration = Decoration.mark({
+              class: `bob-pomo-theme${muted ? " bob-pomo-theme-muted" : ""}${unconfigured && !neutral ? " bob-pomo-theme-unconfigured" : ""}${neutral ? " bob-pomo-theme-unknown" : ""}`,
+              attributes,
+            });
+            builder.add(base + component.start, base + component.end, themeDecoration);
+            if (additions && typeof dailyContextEmit === "function") {
+              dailyContextEmit(null, additions, base + component.start, base + component.end, themeDecoration);
+            }
           }
         } catch (error) {
           continue;

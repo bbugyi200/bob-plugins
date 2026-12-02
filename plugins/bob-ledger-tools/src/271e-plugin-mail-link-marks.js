@@ -402,11 +402,22 @@ class BobLedgerToolsMailLinkMarksMixin {
         constructor(view) {
           try { this.decorations = plugin.buildMailLinkMarkDecorations(view); }
           catch (error) { this.decorations = Decoration.none; }
+          this.visibleSpans = typeof editorVisibleLineSpans === "function"
+            ? editorVisibleLineSpans(view.state.doc, view.visibleRanges)
+            : [];
+          this.syntaxTree = typeof editorSyntaxTree === "function"
+            ? editorSyntaxTree(view, view.state)
+            : null;
         }
         update(update) {
           try {
             if (plugin.mailLinkMarksShouldRebuild(update)) {
-              this.decorations = plugin.buildMailLinkMarkDecorations(update.view);
+              this.decorations = updateDailyContextDecorations(plugin, this.decorations, update, this, {
+                build: (view, options) => plugin.buildMailLinkMarkDecorations(view, options),
+                refreshEffect: () => ensureMailLinkMarksRefresh(),
+                selectionSensitive: false,
+                usesSyntax: true,
+              });
             }
           } catch (error) {
             // Keep the last good decoration set.
@@ -443,7 +454,7 @@ class BobLedgerToolsMailLinkMarksMixin {
     }
   }
 
-  buildMailLinkMarkDecorations(view) {
+  buildMailLinkMarkDecorations(view, options = {}) {
     try {
       if (!this.mailLinkMarksEnabled || !Decoration || !RangeSetBuilder || !MailReplyBadgeWidget) {
         return Decoration.none;
@@ -458,73 +469,87 @@ class BobLedgerToolsMailLinkMarksMixin {
       let today = null;
       try { today = this.dateMarksToday(); } catch (error) { today = null; }
       const now = new Date();
+      const updateToken = options && options.updateToken;
       let tree = null;
       try {
-        if (syntaxTree && typeof syntaxTree === "function" && view.state) tree = syntaxTree(view.state);
+        if (typeof editorSyntaxTree === "function") tree = editorSyntaxTree(view, updateToken);
+        else if (syntaxTree && typeof syntaxTree === "function" && view.state) tree = syntaxTree(view.state);
       } catch (error) {
         tree = null;
       }
-      const ranges = view.visibleRanges || [];
+      const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
+      const lines = docState ? docState.lines : (typeof doc.toString === "function" ? String(doc.toString()).split("\n") : null);
+      let rows = typeof dailyContextVisibleRows === "function"
+        ? dailyContextVisibleRows(view, doc, options && Array.isArray(options.lineNumbers) ? options.lineNumbers : null)
+        : null;
+      if (rows === null && docState) {
+        rows = docState.lines.map((text, index) => ({ index, text, from: docState.starts[index] }));
+      }
+      if (!rows) return Decoration.none;
       const builder = new RangeSetBuilder();
-      const docLength = typeof doc.length === "number" ? doc.length : Number.MAX_SAFE_INTEGER;
-      const lines = typeof doc.toString === "function" ? String(doc.toString()).split("\n") : null;
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       const archiveLines = new Set();
-      for (const range of ranges) {
+      for (const row of rows) {
         try {
-          if (!range || typeof range.from !== "number") continue;
-          let pos = Math.max(0, range.from);
-          const end = Math.min(typeof range.to === "number" ? range.to : docLength, docLength);
-          let guard = 0;
-          while (pos <= end && guard < 10000) {
-            guard += 1;
-            let line = null;
-            try { line = doc.lineAt(pos); } catch (error) { break; }
-            if (!line || typeof line.text !== "string") break;
-            try {
-              if (line.text.indexOf("#task") !== -1 && lines && typeof line.number === "number" && !archiveLines.has(line.number)) {
-                archiveLines.add(line.number);
-                const models = this.mailArchiveReceiptModelsForTask(lines, line.number - 1, sourcePath, today, tree, line.from);
-                if (models.length > 0 && MailArchiveChipWidget) {
-                  builder.add(line.to, line.to, Decoration.widget({
-                    widget: new MailArchiveChipWidget(models),
-                    side: MAIL_ARCHIVE_CHIP_SIDE,
-                  }));
+          const line = {
+            from: row.from,
+            to: row.from + String(row.text).length,
+            text: String(row.text),
+            number: row.index + 1,
+          };
+          try {
+            const lineKey = Number.isInteger(line.number) && line.number > 0 ? line.number : `from:${line.from}`;
+            const archiveIndex = Number.isInteger(line.number) && line.number > 0 ? line.number - 1 : -1;
+            if (line.text.indexOf("#task") !== -1 && lines && archiveIndex >= 0 && !archiveLines.has(lineKey)) {
+              archiveLines.add(lineKey);
+              const models = this.mailArchiveReceiptModelsForTask(lines, archiveIndex, sourcePath, today, tree, line.from);
+              if (models.length > 0 && MailArchiveChipWidget) {
+                const chip = Decoration.widget({
+                  widget: new MailArchiveChipWidget(models),
+                  side: MAIL_ARCHIVE_CHIP_SIDE,
+                });
+                builder.add(line.to, line.to, chip);
+                if (additions && typeof dailyContextEmit === "function") {
+                  dailyContextEmit(null, additions, line.to, line.to, chip);
                 }
               }
-              if (line.text.indexOf("[[") !== -1 && line.text.indexOf("#task") !== -1) {
-                const tokens = mailLinkMarkTokens(line.text);
-                const facts = tokens.length ? this.mailNoteFacts(line.text, sourcePath) : null;
-                const model = facts ? mailReplyBadgeModel(line.text, facts, today, now) : null;
-                if (model) {
-                  for (const token of tokens) {
+            }
+            if (line.text.indexOf("[[") !== -1 && line.text.indexOf("#task") !== -1) {
+              const tokens = mailLinkMarkTokens(line.text);
+              const facts = tokens.length ? this.mailNoteFacts(line.text, sourcePath) : null;
+              const model = facts ? mailReplyBadgeModel(line.text, facts, today, now) : null;
+              if (model) {
+                for (const token of tokens) {
+                  try {
+                    const abs = line.from + token.end;
+                    let inCode = false;
                     try {
-                      const abs = line.from + token.end;
-                      let inCode = false;
-                      try {
-                        if (tree && typeof freshnessMarkPosInCode === "function") {
-                          inCode = freshnessMarkPosInCode(tree, line.from + token.start + 1);
-                        }
-                      } catch (error) {
-                        inCode = false;
+                      if (typeof editorPositionExcludedBySyntax === "function" && updateToken) {
+                        inCode = editorPositionExcludedBySyntax(view, updateToken, line.from + token.start + 1);
+                      } else if (tree && typeof freshnessMarkPosInCode === "function") {
+                        inCode = freshnessMarkPosInCode(tree, line.from + token.start + 1);
                       }
-                      if (inCode) continue;
-                      builder.add(abs, abs, Decoration.widget({
-                        widget: new MailReplyBadgeWidget(model),
-                        side: MAIL_REPLY_BADGE_SIDE,
-                      }));
-                      break;
                     } catch (error) {
-                      continue;
+                      inCode = false;
                     }
+                    if (inCode) continue;
+                    const badge = Decoration.widget({
+                      widget: new MailReplyBadgeWidget(model),
+                      side: MAIL_REPLY_BADGE_SIDE,
+                    });
+                    builder.add(abs, abs, badge);
+                    if (additions && typeof dailyContextEmit === "function") {
+                      dailyContextEmit(null, additions, abs, abs, badge);
+                    }
+                    break;
+                  } catch (error) {
+                    continue;
                   }
                 }
               }
-            } catch (error) {
-              // One bad line never breaks the build.
             }
-            if (typeof line.to !== "number" || line.to >= end) break;
-            if (line.to < pos) break;
-            pos = line.to + 1;
+          } catch (error) {
+            // One bad line never breaks the build.
           }
         } catch (error) {
           continue;

@@ -163,11 +163,21 @@ class BobLedgerToolsGmailOpenHintMixin {
         constructor(view) {
           try { this.decorations = plugin.buildGmailOpenHintDecorations(view); }
           catch (error) { this.decorations = Decoration.none; }
+          this.visibleSpans = typeof editorVisibleLineSpans === "function"
+            ? editorVisibleLineSpans(view.state.doc, view.visibleRanges)
+            : [];
         }
         update(update) {
           try {
             if (plugin.gmailOpenHintShouldRebuild(update)) {
-              this.decorations = plugin.buildGmailOpenHintDecorations(update.view);
+              this.decorations = updateDailyContextDecorations(plugin, this.decorations, update, this, {
+                build: (view, options) => plugin.buildGmailOpenHintDecorations(view, options),
+                refreshEffect: () => ensureGmailOpenHintRefresh(),
+                extraFullRender: (candidate) => plugin.gmailOpenHintHighlightsCueChanged(candidate),
+                selectionSensitive: true,
+                viewportSensitive: false,
+                cursorLineOnly: true,
+              });
             }
           } catch (error) {
             // Keep the last good decoration set.
@@ -238,7 +248,23 @@ class BobLedgerToolsGmailOpenHintMixin {
     }
   }
 
-  buildGmailOpenHintDecorations(view) {
+  gmailOpenHintHighlightsCueChanged(update) {
+    try {
+      const api = this.gmailOpenHintHighlightsCueApi();
+      const field = api && api.field;
+      if (field && update && update.startState && update.state &&
+          typeof update.startState.field === "function" &&
+          typeof update.state.field === "function" &&
+          update.startState.field(field, false) !== update.state.field(field, false)) {
+        return true;
+      }
+    } catch (error) {
+      // Feature-detect only; an older nav keeps today's rebuild.
+    }
+    return false;
+  }
+
+  buildGmailOpenHintDecorations(view, options = {}) {
     try {
       if (!this.gmailOpenHintGateOn() || !Decoration || !RangeSetBuilder || !GmailOpenHintWidget) {
         return Decoration.none;
@@ -264,7 +290,13 @@ class BobLedgerToolsGmailOpenHintMixin {
       if (typeof cursorLine.number !== "number" || typeof cursorLine.from !== "number") return Decoration.none;
       const lineIndex = cursorLine.number - 1;
       const lineText = cursorLine.text;
-      const lines = this.gmailOpenHintDocLines(doc);
+      const updateToken = options && options.updateToken;
+      if (options && Array.isArray(options.lineNumbers) &&
+          !options.lineNumbers.includes(cursorLine.number)) {
+        return new RangeSetBuilder().finish();
+      }
+      const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
+      const lines = docState ? docState.lines : this.gmailOpenHintDocLines(doc);
       const plugin = this;
       const resolvers = {
         getDest: (target, source) => {
@@ -353,7 +385,8 @@ class BobLedgerToolsGmailOpenHintMixin {
       if (this.gmailOpenHintYieldsToHighlightsCue(view)) return Decoration.none;
       let tree = null;
       try {
-        if (syntaxTree && typeof syntaxTree === "function" && view.state) tree = syntaxTree(view.state);
+        if (typeof editorSyntaxTree === "function") tree = editorSyntaxTree(view, updateToken);
+        else if (syntaxTree && typeof syntaxTree === "function" && view.state) tree = syntaxTree(view.state);
       } catch (error) {
         tree = null;
       }
@@ -371,10 +404,14 @@ class BobLedgerToolsGmailOpenHintMixin {
       } catch (error) {
         label = "⌘↵ Gmail";
       }
-      builder.add(cursorLine.to, cursorLine.to, Decoration.widget({
+      const hint = Decoration.widget({
         widget: new GmailOpenHintWidget(label),
         side: GMAIL_OPEN_HINT_SIDE,
-      }));
+      });
+      builder.add(cursorLine.to, cursorLine.to, hint);
+      if (options && Array.isArray(options.additions) && typeof dailyContextEmit === "function") {
+        dailyContextEmit(null, options.additions, cursorLine.to, cursorLine.to, hint);
+      }
       return builder.finish();
     } catch (error) {
       try { return Decoration.none; } catch (inner) { return null; }

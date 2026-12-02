@@ -563,13 +563,32 @@ class BobLedgerToolsGcalEventsMixin {
       if (!ViewPlugin || !Decoration || !RangeSetBuilder || !editorInfoField || !editorLivePreviewField) return null;
       const plugin = this;
       const viewPlugin = class {
-        constructor(view) { this.decorations = plugin.buildCalendarEventDecorations(view); }
+        constructor(view) {
+          try {
+            this.decorations = plugin.buildCalendarEventDecorations(view);
+          } catch (error) {
+            this.decorations = Decoration.none;
+          }
+          this.visibleSpans = typeof editorVisibleLineSpans === "function"
+            ? editorVisibleLineSpans(view.state.doc, view.visibleRanges)
+            : [];
+        }
         update(update) {
-          const refresh = ensureGcalEventsRefreshEffect();
-          const requested = (update.transactions || []).some((transaction) =>
-            (transaction.effects || []).some((effect) => refresh && effect && typeof effect.is === "function" && effect.is(refresh)),
-          );
-          if (update.docChanged || update.viewportChanged || update.selectionSet || requested) this.decorations = plugin.buildCalendarEventDecorations(update.view);
+          try {
+            const refresh = ensureGcalEventsRefreshEffect();
+            const requested = (update.transactions || []).some((transaction) =>
+              (transaction.effects || []).some((effect) => refresh && effect && typeof effect.is === "function" && effect.is(refresh)),
+            );
+            if (update.docChanged || update.viewportChanged || update.selectionSet || requested) {
+              this.decorations = updateDailyContextDecorations(plugin, this.decorations, update, this, {
+                build: (view, options) => plugin.buildCalendarEventDecorations(view, options),
+                refreshEffect: () => ensureGcalEventsRefreshEffect(),
+                selectionSensitive: true,
+              });
+            }
+          } catch (error) {
+            // Keep the last good decoration set.
+          }
         }
       };
       return Prec.highest(ViewPlugin.fromClass(viewPlugin, { decorations: (value) => value.decorations }));
@@ -582,15 +601,12 @@ class BobLedgerToolsGcalEventsMixin {
     const sourcePath = typeof path === "string" ? path : "";
     try {
       const doc = view && view.state && view.state.doc ? view.state.doc : null;
-      const cache = this.calendarEventScanCache;
-      if (
-        cache &&
-        cache.doc === doc &&
-        cache.isToday === isToday &&
-        cache.nowMinutes === nowMinutes &&
-        cache.path === sourcePath
-      ) {
-        return cache;
+      const cached = typeof dailyContextScanCached === "function"
+        ? dailyContextScanCached(doc, lines, sourcePath, isToday, nowMinutes, this.calendarEventScanCache)
+        : this.calendarEventScanCache;
+      if (cached) {
+        this.calendarEventScanCache = cached;
+        return cached;
       }
     } catch (error) {
       // A cache miss rescans below.
@@ -611,7 +627,9 @@ class BobLedgerToolsGcalEventsMixin {
       nowMinutes,
       scanned,
       starts,
+      lines,
     };
+    if (typeof dailyContextScanStore === "function") dailyContextScanStore(entry.doc, entry);
     this.calendarEventScanCache = entry;
     return entry;
   }
@@ -620,14 +638,19 @@ class BobLedgerToolsGcalEventsMixin {
     return gcalEventsShowDeprecationNotice(this, report, { now });
   }
 
-  buildCalendarEventDecorations(view) {
+  buildCalendarEventDecorations(view, options = {}) {
     try {
       if (!this.calendarEventsPaintEnabled || !view || !view.state || !Decoration || !RangeSetBuilder) return Decoration ? Decoration.none : null;
       let info;
       try { info = view.state.field(editorInfoField); } catch (error) { return Decoration.none; }
       if (!info || !info.file || !PLAN_DAILY_PATH_RE.test(String(info.file.path || ""))) return Decoration.none;
       try { if (!view.state.field(editorLivePreviewField)) return Decoration.none; } catch (error) { return Decoration.none; }
-      const lines = view.state.doc.toString().split("\n");
+      const doc = view.state.doc;
+      const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
+      const lines = docState ? docState.lines : String(doc.toString()).split("\n");
+      const wanted = typeof dailyContextWantedIndexes === "function"
+        ? dailyContextWantedIndexes(view, doc, options)
+        : null;
       const today = isTodayDailyFile(this.app, info.file);
       const now = new Date();
       const nowMinutes = now.getHours() * 60 + now.getMinutes();
@@ -643,7 +666,7 @@ class BobLedgerToolsGcalEventsMixin {
       }
       const decorations = [];
       const hue = this.calendarEventMeetHue();
-      if (scanned.stamp && typeof Decoration.line === "function") {
+      if (scanned.stamp && typeof Decoration.line === "function" && (!wanted || wanted.has(scanned.stamp.line))) {
         const state = gcalEventsStampState(scanned.stamp, { isToday: today, now });
         decorations.push({
           from: starts[scanned.stamp.line],
@@ -655,6 +678,7 @@ class BobLedgerToolsGcalEventsMixin {
         });
       }
       for (const row of scanned.rows) {
+        if (wanted && !wanted.has(row.line)) continue;
         const base = starts[row.line];
         if (row.kind === "context" && typeof Decoration.line === "function") {
           decorations.push({ from: base, to: base, decoration: Decoration.line({ class: "bob-calendar-event-context" }) });
@@ -677,6 +701,9 @@ class BobLedgerToolsGcalEventsMixin {
       decorations.sort((left, right) => left.from - right.from || left.to - right.to);
       const builder = new RangeSetBuilder();
       for (const item of decorations) builder.add(item.from, item.to, item.decoration);
+      if (options && Array.isArray(options.additions) && typeof dailyContextEmit === "function") {
+        for (const item of decorations) dailyContextEmit(null, options.additions, item.from, item.to, item.decoration);
+      }
       return builder.finish();
     } catch (error) {
       return Decoration ? Decoration.none : null;

@@ -66,6 +66,9 @@ class BobLedgerToolsPomodoroHomeChipsMixin {
       if (!(this.pomodoroHomeChipWarnings instanceof Set)) {
         this.pomodoroHomeChipWarnings = new Set();
       }
+      if (!Number.isFinite(this.pomodoroHomeChipCacheSeq)) {
+        this.pomodoroHomeChipCacheSeq = 0;
+      }
       if (!(this.pomodoroHomeChipReadingWidgets instanceof Set)) {
         this.pomodoroHomeChipReadingWidgets = new Set();
       }
@@ -352,12 +355,27 @@ class BobLedgerToolsPomodoroHomeChipsMixin {
       const plugin = this;
       const HomeChipView = class {
         constructor(view) {
-          this.decorations = plugin.buildPomodoroHomeChipDecorations(view);
+          try {
+            this.decorations = plugin.buildPomodoroHomeChipDecorations(view);
+          } catch (error) {
+            this.decorations = Decoration.none;
+          }
+          this.visibleSpans = typeof editorVisibleLineSpans === "function"
+            ? editorVisibleLineSpans(view.state.doc, view.visibleRanges)
+            : [];
         }
 
         update(update) {
-          if (plugin.pomodoroHomeChipShouldRebuild(update)) {
-            this.decorations = plugin.buildPomodoroHomeChipDecorations(update.view);
+          try {
+            if (plugin.pomodoroHomeChipShouldRebuild(update)) {
+              this.decorations = updateDailyContextDecorations(plugin, this.decorations, update, this, {
+                build: (view, options) => plugin.buildPomodoroHomeChipDecorations(view, options),
+                refreshEffect: () => ensurePomodoroHomeChipsRefresh(),
+                selectionSensitive: false,
+              });
+            }
+          } catch (error) {
+            // Keep the last good decoration set.
           }
         }
       };
@@ -422,7 +440,25 @@ class BobLedgerToolsPomodoroHomeChipsMixin {
     }
   }
 
-  buildPomodoroHomeChipDecorations(view) {
+  pomodoroHomeChipCachedModel(doc, dailyPath) {
+    try {
+      const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
+      const content = docState ? docState.text : String(doc.toString());
+      const store = typeof dailyContextStore === "function" ? dailyContextStore(doc) : null;
+      const seq = Number.isFinite(this.pomodoroHomeChipCacheSeq) ? this.pomodoroHomeChipCacheSeq : 0;
+      const cached = store ? store.home : null;
+      if (cached && cached.path === dailyPath && cached.seq === seq && cached.content === content) {
+        return cached.model;
+      }
+      const model = this.pomodoroHomeChipModels(content, dailyPath);
+      if (store) store.home = { path: dailyPath, seq, content, model };
+      return model;
+    } catch (error) {
+      return { entries: [], warnings: [], health: {} };
+    }
+  }
+
+  buildPomodoroHomeChipDecorations(view, options = {}) {
     try {
       if (!this.pomodoroHomeChipAvailable() || !Decoration || !RangeSetBuilder) {
         return Decoration ? Decoration.none : null;
@@ -441,22 +477,37 @@ class BobLedgerToolsPomodoroHomeChipsMixin {
       if (!this.pomodoroHomeChipDailyPath(dailyPath)) {
         return Decoration.none;
       }
-      const source = view.state.doc.toString();
-      const model = this.pomodoroHomeChipModels(source, dailyPath);
+      const doc = view.state.doc;
+      const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
+      const model = this.pomodoroHomeChipCachedModel(doc, dailyPath);
+      const wanted = typeof dailyContextWantedIndexes === "function"
+        ? dailyContextWantedIndexes(view, doc, options)
+        : null;
       const builder = new RangeSetBuilder();
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
       for (const entry of model.entries) {
         if (!entry.chip) {
           continue;
         }
-        const line = view.state.doc.line(entry.line + 1);
-        builder.add(
-          line.to,
-          line.to,
-          Decoration.widget({
-            widget: new PomodoroHomeChipWidget(entry),
-            side: 1,
-          }),
-        );
+        if (wanted && !wanted.has(entry.line)) continue;
+        let to = -1;
+        if (docState && Number.isInteger(entry.line) && entry.line >= 0 && entry.line < docState.count) {
+          to = docState.starts[entry.line] + docState.lines[entry.line].length;
+        } else {
+          try {
+            to = view.state.doc.line(entry.line + 1).to;
+          } catch (error) {
+            continue;
+          }
+        }
+        const widget = Decoration.widget({
+          widget: new PomodoroHomeChipWidget(entry),
+          side: 1,
+        });
+        builder.add(to, to, widget);
+        if (additions && typeof dailyContextEmit === "function") {
+          dailyContextEmit(null, additions, to, to, widget);
+        }
       }
       return builder.finish();
     } catch (error) {
@@ -466,6 +517,9 @@ class BobLedgerToolsPomodoroHomeChipsMixin {
 
   refreshPomodoroHomeChipEditors() {
     try {
+      this.pomodoroHomeChipCacheSeq = (Number.isFinite(this.pomodoroHomeChipCacheSeq)
+        ? this.pomodoroHomeChipCacheSeq
+        : 0) + 1;
       const workspace = this.app && this.app.workspace;
       if (!workspace || typeof workspace.getLeavesOfType !== "function") {
         return false;

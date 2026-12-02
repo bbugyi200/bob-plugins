@@ -16,6 +16,15 @@ tokens across requesting providers. Per-view selections, source paths, visible s
 and syntax-tree results stay on the view/update side of the cache. Each provider keeps
 its own grammar and decoration precedence.
 
+`plugins/bob-ledger-tools/src/015b-daily-context-incremental.js` adds the
+daily-context conveniences: one cached source-row table per document
+(`dailyContextDocState`), one namespaced per-document sidecar
+(`dailyContextStore`), and the shared incremental driver
+(`updateDailyContextDecorations`), which maps retained decorations through the
+transaction ChangeSet and rebuilds only dirty visible rows (every visible row on
+document edits, added/removed rows on viewport movement, selection-dirty rows
+for selection-sensitive marks, old/new cursor rows for cursor-owned marks).
+
 Consumers use `editorVisibleLineFacts(view, update, lineNumbers?)`. Selection-sensitive
 providers use `editorSelectionDirtyLineNumbers(update)` to include every old and new
 selection range and its extent. Edit handlers use `editorChangedLineNumbers(update)`;
@@ -56,36 +65,36 @@ still involved and is a migration target unless the row calls out a structural r
 | `plugins/bob-ledger-tools/src/241t-plugin-album-records.js` | D/M | Rebuilds the record-card decoration after model or note changes; selection independent. | Card-hosts; preserve layout-producing record rows. |
 | `plugins/bob-ledger-tools/src/249db-plugin-home-card-vim-navigation.js` | key/focus | Reads card title and line structure for navigation commands; no decoration rebuild. | Card-hosts audit; command-only reads are not editor-renderer work. |
 | `plugins/bob-ledger-tools/src/250-plugin-freshness-mark-model.js` | D/V/S/E/M | Uses shared visible-line facts and cached syntax exclusions; snapshot/clock inputs stay separate and selection reveals source. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates, full rebuild only for refresh effects, Live Preview/path changes, or fence edits. |
-| `plugins/bob-ledger-tools/src/264b-plugin-no-reply-pills.js` | D/V/S | Scans visible mail task rows for no-reply pills. | Daily-context (`bob-cli-s9.15.1.2`); retain pill output and mail refresh inputs. |
+| `plugins/bob-ledger-tools/src/264b-plugin-no-reply-pills.js` | D/V/S | Shared visible rows and cached syntax exclusions; selection updates only dirty lines. | Daily-context (`bob-cli-s9.15.1.2`); retain pill output and mail refresh inputs. |
 | `plugins/bob-ledger-tools/src/264-plugin-task-anatomy-marks.js` | D/V/S | Reads visible lines against the cached anatomy forest; syntax exclusions apply. | Task-structure; reuse the forest and line index. |
 | `plugins/bob-ledger-tools/src/264-plugin-task-drawer-marks.js` | D/V/S | Reads visible drawer rows against task structure; selection reveals the authored source. | Task-structure; preserve bold drawer names and ordinary ALL-CAPS bullets. |
 | `plugins/bob-ledger-tools/src/264-plugin-task-reqs.js` | D/V/S | Builds a document requirement forest, then paints visible lines; owner rows can be offscreen. | Task-structure; cache the forest and preserve requirement ownership/state. |
 | `plugins/bob-ledger-tools/src/264-plugin-task-tag-marks.js` | D/V/S/E | Uses shared visible-line facts and cached syntax exclusions. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates, task grammar unchanged. |
 | `plugins/bob-ledger-tools/src/265-plugin-priority-marks.js` | D/V/S/E/M | Uses shared visible line facts; updates dirty selection/edit/viewport spans and maps retained decorations. | Editor-core (`bob-cli-s9.15.1.1`); representative migrated provider. |
 | `plugins/bob-ledger-tools/src/266-plugin-date-marks.js` | D/V/S/E | Uses shared visible-line facts and cached syntax exclusions; selection controls source reveal. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates, date rules authoritative. |
-| `plugins/bob-ledger-tools/src/268-plugin-ledger-type-marks.js` | D/V/S/M | Builds a document link index and paints visible catalog targets; selection refreshes current output. | Daily-context; cache target lookup and keep metadata/config separate. |
+| `plugins/bob-ledger-tools/src/268-plugin-ledger-type-marks.js` | D/V/M | Cached document link index, visible catalog targets, selection-independent output (pure cursor movement keeps the set). | Daily-context; cache target lookup and keep metadata/config separate. |
 | `plugins/bob-ledger-tools/src/268-plugin-progress-marks.js` | D/V/E | Uses shared document text and indexed visible rows; selection is deliberately ignored. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates, progress output unchanged. |
 | `plugins/bob-ledger-tools/src/270-plugin-dependency-model.js` | D/V/S/E | Scans visible task lines using dependency context; selection can reveal the token. | Link-marks; keep dependency grammar and staging behavior unchanged. |
 | `plugins/bob-ledger-tools/src/271b-plugin-frees-marks.js` | D/V/M | Reads full source to find candidate links, then paints visible candidates; selection independent. | Link-marks; cache document candidates and keep time/memo inputs separate. |
 | `plugins/bob-ledger-tools/src/271c-plugin-off-clock-link-chips.js` | D/V | Splits the full note, then paints visible links; selection independent. | Link-marks; use shared source rows while preserving cross-note lookup. |
-| `plugins/bob-ledger-tools/src/271e-plugin-mail-link-marks.js` | D/V/M | Splits the full note and paints visible mail receipts; selection independent. | Daily-context; retain task-child context and the mail refresh TTL/relevance gate. |
+| `plugins/bob-ledger-tools/src/271e-plugin-mail-link-marks.js` | D/V/M | Shared visible rows against the cached document, cached syntax exclusions; selection independent. | Daily-context; retain task-child context and the mail refresh TTL/relevance gate. |
 | `plugins/bob-ledger-tools/src/271g-plugin-keep-moving-marks.js` | D/V/M | Reads full note candidates and paints visible rows; selection independent. | Link-marks; keep rings/pills selection independent. |
-| `plugins/bob-ledger-tools/src/271i-plugin-gmail-open-hint.js` | D/V/S/M | Materializes note lines to resolve cursor-owned hints and same-note targets. | Daily-context; update old/new cursor lines and preserve target/highlights refresh. |
+| `plugins/bob-ledger-tools/src/271i-plugin-gmail-open-hint.js` | D/S/M | Cursor-owned hint from cached same-note context; viewport-only movement keeps the set, selection replaces old/new cursor rows. | Daily-context; update old/new cursor lines and preserve target/highlights refresh. |
 | `plugins/bob-ledger-tools/src/271-plugin-unblocked-glyph.js` | D/V/E | Uses shared document text and indexed visible rows; selection is deliberately ignored. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates, no-selection-refresh preserved. |
 | `plugins/bob-ledger-tools/src/272d-plugin-block-mark-folds.js` | D/V/S | Scans visible block rows and selection-sensitive folds. | Link-marks; retain folds and editable source reveal. |
 | `plugins/bob-ledger-tools/src/272-plugin-blocks-model.js` | D/V/S/E | Scans visible block-chip rows with indexed task/block context. | Link-marks; preserve widget ordering, targets, and metadata refresh. |
-| `plugins/bob-ledger-tools/src/273-plugin-pomodoro-home-chips.js` | D/V/M | Reads full daily-note text, then places visible home chips. | Daily-context; cache section boundaries and row indexes. |
+| `plugins/bob-ledger-tools/src/273-plugin-pomodoro-home-chips.js` | D/V/M | Per-document cached home model (metadata/refresh-seq keyed), visible entries only. | Daily-context; cache section boundaries and row indexes. |
 | `plugins/bob-ledger-tools/src/275-plugin-today-marks.js` | D/V/E/M | Uses shared visible-line facts, cached syntax exclusions, and cached Today rows; selection is deliberately ignored. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates, current-day refresh preserved. |
 | `plugins/bob-ledger-tools/src/277a-plugin-snooze-marks.js` | D/V/E/M | Uses shared visible-line facts, cached syntax exclusions, and snooze context; selection is deliberately ignored. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates, clock/snapshot inputs stay separate. |
 | `plugins/bob-ledger-tools/src/278a-plugin-snooze-row-paint.js` | D/V/E/M | Uses shared document text with dirty-line scoping; selection independent. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates through one visibility predicate, full-note classification unchanged. |
 | `plugins/bob-ledger-tools/src/278-plugin-relation-model.js` | D/V/S/E | Scans visible relation/task lines using the relation index. | Link-marks; preserve relation grammar and refresh effects. |
-| `plugins/bob-ledger-tools/src/279-plugin-pomodoro-theme-chips.js` | D/V/S/M | Reads daily-note context and cursor-line theme state; only relevant cursor movement changes output. | Daily-context; preserve configured/unconfigured hue and clock inputs. |
+| `plugins/bob-ledger-tools/src/279-plugin-pomodoro-theme-chips.js` | D/V/S/M | Per-document section/fence context, visible theme rows; selection updates only affected lines. | Daily-context; preserve configured/unconfigured hue and clock inputs. |
 | `plugins/bob-ledger-tools/src/279-plugin-root-marks.js` | D/V/S/E | Uses shared visible-line facts and cached syntax exclusions. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates, root semantics preserved. |
 | `plugins/bob-ledger-tools/src/279-plugin-task-theme-editor.js` | D/V/S/E/M | Uses shared visible-line facts and cached syntax exclusions; some selection transitions reveal field text. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates, theme/catalog inputs and the single hue resolver preserved. |
 | `plugins/bob-ledger-tools/src/284-plugin-task-link-marks.js` | D/V/E/M | Reads the full note model for same-note task targets, then paints visible links; selection-independent. | Link-marks; index same-note targets and retain cross-note refresh behavior. |
 | `plugins/bob-ledger-tools/src/291e-plugin-event-link-times.js` | D/V/E/M | Reads full event/link context and paints visible time pills; selection-independent. | Daily-context / link-marks; retain event-time refresh and click targets. |
 | `plugins/bob-ledger-tools/src/291h-plugin-snooze-woken-pills.js` | D/V/E/M | Uses shared document text and indexed visible rows; selection-independent. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates, clock refresh separate from parsing. |
-| `plugins/bob-ledger-tools/src/291-plugin-gcal-events.js` | D/V/S/E/M | Splits the daily note for event ownership and paints visible event rows; effects include minute/day refresh. | Daily-context; cache section/fence/block lookup and keep clock refresh distinct. |
+| `plugins/bob-ledger-tools/src/291-plugin-gcal-events.js` | D/V/S/E/M | Per-document scan cache (minute/day/path keyed, thrash-free across editors), visible event rows, selection updates only dirty lines. | Daily-context; cache section/fence/block lookup and keep clock refresh distinct. |
 | `plugins/bob-mail/src/055-plugin-archive-banner.js` | D/V/M | Reads note lines and visible mail rows; selection independent. | Card-hosts audit; preserve banner placement and mail metadata refresh. |
 | `plugins/bob-navigation-hotkeys/src/490-plugin-lifecycle.js` | S/F/E | Selection and focus drive navigation/action state, not selection-independent marks. | Separate navigation behavior; retain task identity and gesture semantics. |
 
