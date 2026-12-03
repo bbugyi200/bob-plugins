@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const fixtureLib = require("./obsidian-editor-viewport-e2e-lib.cjs");
+const viewportProbe = require("./obsidian-editor-viewport-e2e.cjs");
 
 test("viewport fixture uses canonical daily and bank notes and carries each probe surface", () => {
   const fixture = fixtureLib.buildFixture("2026-12-02");
@@ -11,6 +12,7 @@ test("viewport fixture uses canonical daily and bank notes and carries each prob
   assert.equal(fixture.bankPath, "bank/2026-12.md");
   assert.equal(fixture.targetPath, "viewport-target.md");
   assert.ok(lines.length >= 2000);
+  assert.ok(lines.some((line) => line.includes("[scheduled:: 2026-12-02]")), "fixture is missing the Dataview inline-field visibility probe");
   for (const token of [
     "[priority:: high]",
     "[scheduled:: 2026-12-02]",
@@ -36,6 +38,16 @@ test("viewport fixture uses canonical daily and bank notes and carries each prob
   assert.match(fixture.target, /probe_state: before/);
   assert.match(fixture.target, /\[id:: viewport-target\]/);
   assert.equal(fixtureLib.bankDayHeading("2026-12-02"), "## Wed Dec 2");
+});
+
+test("visible provider assertions require an active-editor element intersecting the viewport", () => {
+  const expression = viewportProbe.visibleInEditorExpression('.dataview.inline-field-value[data-dv-key="scheduled"]');
+  assert.match(expression, /activeLeaf\?\.view\?\.containerEl/);
+  assert.match(expression, /getClientRects\(\)/);
+  assert.match(expression, /getBoundingClientRect\(\)/);
+  assert.match(expression, /rect\.left<innerWidth/);
+  assert.match(expression, /rect\.top<innerHeight/);
+  assert.match(expression, /dataview\.inline-field-value/);
 });
 
 test("canonical snapshots preserve order and compare data and widget labels without exposing them", () => {

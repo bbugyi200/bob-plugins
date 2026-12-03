@@ -507,28 +507,31 @@ async function scrollEditorToLine(client, needle) {
   return result;
 }
 
+function visibleInEditorExpression(selector) {
+  return `(()=>{
+    const root=app.workspace.activeLeaf?.view?.containerEl;
+    if(!root)return {visible:false,count:0,inActiveEditor:false};
+    const visible=(el)=>{
+      if(!el.isConnected||!el.getClientRects().length)return false;
+      const rect=el.getBoundingClientRect(),style=getComputedStyle(el);
+      return style.display!=="none"&&style.visibility!=="hidden"&&Number(style.opacity||1)>0
+        &&rect.width>0&&rect.height>0&&rect.right>0&&rect.bottom>0&&rect.left<innerWidth&&rect.top<innerHeight;
+    };
+    const rows=Array.from(root.querySelectorAll(${JSON.stringify(selector)})).filter(visible);
+    return {visible:rows.length>0,count:rows.length,inActiveEditor:true};
+  })()`;
+}
+
 async function visibleFamilyReport(client, families) {
   const output = [];
   for (const family of families) {
     await scrollEditorToLine(client, family.needle);
-    const expression = `(()=>{
-      const root=app.workspace.activeLeaf?.view?.containerEl;
-      const selector=${JSON.stringify(family.selector)};
-      if(!root)return {visible:false,count:0,inActiveEditor:false};
-      const visible=(el)=>{
-        if(!el.isConnected||!el.getClientRects().length)return false;
-        const rect=el.getBoundingClientRect(),style=getComputedStyle(el);
-        return style.display!=="none"&&style.visibility!=="hidden"&&Number(style.opacity||1)>0
-          &&rect.width>0&&rect.height>0&&rect.right>0&&rect.bottom>0&&rect.left<innerWidth&&rect.top<innerHeight;
-      };
-      const rows=Array.from(root.querySelectorAll(selector)).filter(visible);
-      return {visible:rows.length>0,count:rows.length,inActiveEditor:true};
-    })()`;
     let result = { visible: false, count: 0, inActiveEditor: false };
     try {
-      result = await waitFor(client, expression, (value) => value && value.visible, family.family + " visible in active editor", 1_800);
+      result = await waitFor(client, visibleInEditorExpression(family.selector), (value) => value && value.visible,
+        family.family + " visible in active editor", 1_800);
     } catch (error) {
-      const last = await client.evaluate(expression).catch(() => null);
+      const last = await client.evaluate(visibleInEditorExpression(family.selector)).catch(() => null);
       if (last) result = last;
     }
     output.push({ family: family.family, visible: Boolean(result.visible), count: Number(result.count) || 0,
@@ -775,10 +778,13 @@ async function run(args) {
     const baselineClasses = fixtureLib.snapshotSummary(baseline).classes;
     report.initialDecorationClasses = baselineClasses;
     report.providerFamilies = { daily: [], bank: [] };
-    report.fixture.scheduledPillVisible = await waitFor(client,
-      `(()=>{const root=app.workspace.activeLeaf?.view?.containerEl;
-        return Boolean(root?.querySelector('.dataview.inline-field-value[data-dv-key="scheduled"]'))})()`,
-      Boolean, "visible Dataview scheduled inline-field pill", 12_000);
+    await setCursorLine(client, "## Work");
+    await scrollEditorToLine(client, "[scheduled:: " + fixture.isoDate + "]");
+    const scheduledPill = await waitFor(client,
+      visibleInEditorExpression('.dataview.inline-field-value[data-dv-key="scheduled"]'),
+      (value) => value && value.visible,
+      "visible Dataview scheduled inline-field pill in active editor", 12_000);
+    report.fixture.scheduledPillVisible = scheduledPill.visible;
     await captureStep({ client, vault, expected, steps, label: "initial-live-preview" });
 
     await openNote(client, fixture.bankPath, "live");
@@ -972,4 +978,4 @@ async function main(argv = process.argv.slice(2)) {
 }
 
 if (require.main === module) void main();
-module.exports = { HELP, SNAPSHOT_EXPRESSION, parseArgs, selfTest };
+module.exports = { HELP, SNAPSHOT_EXPRESSION, parseArgs, selfTest, visibleInEditorExpression };
