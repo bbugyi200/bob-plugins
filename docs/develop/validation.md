@@ -406,6 +406,13 @@ claims no speedup.
 
 ## Plugin bundle and editor CPU budgets
 
+After checkout or a `package-lock.json` change, run `npm ci` before tests. The
+`test`, `test:unit`, and `test:perf` scripts first run
+`scripts/test-preflight.cjs`, which checks that `@codemirror/state` and
+`@codemirror/view` resolve and that `node_modules/.package-lock.json` is at least as
+new as `package-lock.json`. It prints an actionable `npm ci` message when the install
+is missing or stale; it never installs packages or accesses the network.
+
 `scripts/plugin-bundle-budgets.json` is the reviewable ceiling file for
 every manifest-backed `plugins/*/main.js`. Each ceiling is
 `ceil(current_bytes * 1.05)` at the recorded SHA. The gate
@@ -419,9 +426,12 @@ The synthetic editor-update CPU gate
 (`scripts/test-editor-update-cpu-performance.cjs`, serial `test:perf`)
 loads production ledger-tools and bob-chips bundles through their production setup
 functions, captures registered extensions, and installs the title-slot update listener.
-It keeps the historical timing workload separately comparable and adds an expanded
-workload that registers all 21 migrated task, structure, link, snooze, daily-context,
-and chip providers through production setup. The expanded report names each provider,
+It rebuilds the historical timing workload after bob-chips settles, so the legacy
+typing, cursor, selection, and viewport samples include `chips:livePreview`. The legacy
+composition excludes only task-drawer and task-anatomy providers; the expanded workload
+measures those under separate ceilings. It adds an expanded workload that registers all
+21 migrated task, structure, link, snooze, daily-context, and chip providers through
+production setup. The expanded report names each provider,
 records which providers painted fixture output, and checks shared line facts, full-text
 materialization, selection-only updates, viewport movement, and retained decorations.
 Existing focused provider suites supply representative output fixtures for providers
@@ -438,14 +448,11 @@ outside steady-state batches. Listener errors fail the gate.
 
 Enforcement uses best-of-batch CPU time: 3 warmups and 7 measured batches of 20
 operations, with `process.cpuUsage()` divided by batch size. The checked-in
-historical ceilings are 13 ms for typing and 4.5 ms for cursor plus scroll.
-They come from three unchanged-tree athena runs on Node 22.14.0, 64 CPUs,
-plugin SHA `33490e2e64e2d69011af008809572895b8f1be5a`, and run-start load
-values 4.43/4.27/4.21. Historical typing run-bests were 9.83/9.48/10.06 ms;
-cursor run-bests were 3.04/3.22/3.10 ms. Applying max run-best × 1.25,
-rounded up to 0.5 ms, gives 13 ms and 4.5 ms. Both are below the prior
-14 ms ceilings. Full per-run min/best/median/p95, first-use results, and
-counter records are in the [editor performance inventory](editor-performance.md#synthetic-cpu-calibration).
+historical ceilings are calibrated on both athena runtimes, Node 22.14.0 and
+system Node 20.19.2, using three unchanged-tree runs each. Applying max run-best ×
+1.25, rounded up to 0.5 ms, sets the ceilings. Both legacy ceilings remain below
+14 ms. The [editor performance inventory](editor-performance.md#synthetic-cpu-calibration)
+records each runtime, source SHA, load, sample, and derived ceiling.
 
 The expanded workload has separate enforced best-of-batch ceilings: typing
 47 ms, cursor plus scroll 28 ms, pure selection 1.5 ms, and viewport-only
@@ -457,9 +464,49 @@ remain diagnostics in the linked inventory. A deliberately expensive update
 must still fail the legacy gate.
 
 Change a ceiling only with reviewed measurements that record the SHA, host,
-fixture, load, and samples. The bob-ledger-tools and bob-chips bundle entries
-were reviewed; only bob-ledger-tools needed a new byte baseline and ceiling.
-Unrelated plugin ceilings stay unchanged. Production editor paths stay unchanged.
+fixture, load, and samples. The historical bob-ledger-tools ceiling increase from
+8,752,094 to 9,213,842 bytes followed a bundle whose size moved from 8,335,327 to
+8,775,087 bytes between `460476d8` and `33490e2e`. The per-commit split below
+shows +106,635 bytes from this editor epic and +333,125 bytes from concurrent work,
+for +439,760 bytes total. Epic commits carry `SASE_BEAD=bob-cli-s9.15.1.*`.
+
+| Commit | Byte delta | Scope |
+| --- | ---: | --- |
+| `1c01e1a8` | +2,076 | concurrent |
+| `443f9e7e` | +11,517 | concurrent |
+| `bee22015` | +4,265 | concurrent |
+| `82720477` | +5,572 | concurrent |
+| `87f352b5` | +16,260 | concurrent |
+| `d2f141ba` | +10,055 | concurrent |
+| `9569c9e0` | +7,521 | concurrent |
+| `0e41ceee` | +7,699 | concurrent |
+| `335e444c` | +339 | concurrent |
+| `f488a4c8` | +58,734 | concurrent |
+| `bacf5d52` | +28,391 | concurrent |
+| `243c4f3d` | +47,525 | concurrent |
+| `d507182a` | +348 | concurrent |
+| `096ddcf7` | +3,190 | concurrent |
+| `6ed82c08` | +36 | concurrent |
+| `c239fe98` | +31,105 | concurrent |
+| `b3c3bfc3` | +18,971 | concurrent |
+| `52934af1` | +1,616 | concurrent |
+| `38f5880c` | +9,510 | concurrent |
+| `572e8336` | +14,049 | concurrent |
+| `33b4bfe1` | +18,650 | editor epic |
+| `04d79925` | +11,613 | editor epic |
+| `4a257f62` | +32,361 | editor epic |
+| `22c3cf62` | +19,400 | editor epic |
+| `db304faf` | +2,339 | editor epic |
+| `2cceb14b` | +1,202 | concurrent |
+| `d9f08fb5` | +22,272 | editor epic |
+| `4e45d0c5` | +21,135 | concurrent |
+| `e02ab2a0` | +947 | concurrent |
+| `5a425242` | +30,085 | concurrent |
+| `33490e2e` | +977 | concurrent |
+
+After this landing's source changes, run `scripts/test-plugin-bundle-budgets.cjs`.
+Only raise the bob-ledger-tools ceiling if this landing's own bytes require it;
+leave every unrelated plugin ceiling unchanged.
 
 The plugin-background CPU gate
 (`scripts/test-plugin-background-cpu-performance.cjs`, serial `test:perf`)

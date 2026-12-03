@@ -159,6 +159,21 @@ const LedgerToolsPlugin = require("../plugins/bob-ledger-tools/main.js");
 Module._load = originalLoad;
 const helpers = LedgerToolsPlugin.helpers;
 
+test("daily context state resolves only requested source lines and delays full text", () => {
+  const doc = Text.of(Array.from({ length: 2_000 }, (_, index) => `row ${index + 1}`));
+  helpers.editorFactsTestCountersReset();
+  const state = helpers.dailyContextDocState(doc);
+  assert.equal(state.count, 2_000);
+  assert.equal(helpers.editorFactsTestCountersSnapshot().commonLineScans, 0, "state creation does not build line facts");
+  assert.equal(helpers.editorFactsTestCountersSnapshot().fullTextMaterializations, 0, "state creation does not stringify the document");
+  assert.equal(state.lines[1_499], "row 1500");
+  assert.equal(state.starts[1_899], doc.line(1_900).from);
+  assert.equal(helpers.editorFactsTestCountersSnapshot().commonLineScans, 2, "only requested lines acquire shared facts");
+  assert.equal(helpers.editorFactsTestCountersSnapshot().fullTextMaterializations, 0);
+  assert.equal(state.text, doc.toString());
+  assert.equal(helpers.editorFactsTestCountersSnapshot().fullTextMaterializations, 1, "full text is materialized only when requested");
+});
+
 // ---------------------------------------------------------------------------
 // Fixture: one daily note exercising every migrated renderer.
 // ---------------------------------------------------------------------------
@@ -489,6 +504,7 @@ test("viewport-only movement matches a fresh build and keeps the cursor hint", (
   const doc = Text.of(lines);
   const cursor = mailCursor(lines, doc);
   const started = instantiate(ledger, lines, doc, { cursor });
+  helpers.editorFactsTestCountersReset();
   const emptyChanges = ChangeSet.of([], doc.length);
   const state = stateFor(doc, { cursor });
   for (const entry of started) {

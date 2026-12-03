@@ -714,19 +714,19 @@ function buildWorkload(dailyLines, bankLines, { includeExpanded = false } = {}) 
     .filter(({ extension }) => extension && extension._syntheticViewPlugin && typeof extension.cls === "function")
     .map(({ label, extension }) => ({ label, cls: extension.cls }));
   // Keep the original timed composition available as the legacy comparison.
-  // The expanded acceptance test measures all registered view plugins
-  // separately, including drawer and anatomy.
-  const timedViewPlugins = viewPlugins.filter((entry) => (
-    entry.label !== "ledger:createTaskDrawerMarkExtension"
-    && entry.label !== "ledger:createTaskAnatomyMarkExtension"
-  ));
+  // It is finalized only after bob-chips settles, as it was before the editor
+  // hot-path phases. The expanded acceptance test measures every provider,
+  // including drawer and anatomy.
+  let timedViewPlugins = [];
 
   // bob-chips Live Preview via its production onload registration path.
   const chips = new ChipsPlugin(fakeApp());
   chips.copyChipEditorViews = new Set();
   const chipsReady = chips.onload();
+  let chipsSettled = false;
   const settleChips = () =>
     Promise.resolve(chipsReady).then(() => {
+      if (chipsSettled) return;
       assert.ok(
         Array.isArray(chips.extensions) && chips.extensions.length > 0,
         "bob-chips must register editor extensions",
@@ -735,10 +735,15 @@ function buildWorkload(dailyLines, bankLines, { includeExpanded = false } = {}) 
       assert.ok(chipsViews.length > 0, "bob-chips must register its Live Preview ViewPlugin");
       chipsViews.forEach((extension, index) => {
         const clsName = (extension.cls && extension.cls.name) || `view${index}`;
-        const label = /PluginClass/.test(clsName) ? "chips:livePreview" : `chips:${clsName}`;
+        const label = index === 0 ? "chips:livePreview" : `chips:${clsName}`;
         viewPlugins.push({ label, cls: extension.cls });
         registered.push({ label, extension });
       });
+      timedViewPlugins = viewPlugins.filter((entry) => (
+        entry.label !== "ledger:createTaskDrawerMarkExtension"
+        && entry.label !== "ledger:createTaskAnatomyMarkExtension"
+      ));
+      chipsSettled = true;
     });
 
   return { ledger, chips, registered, viewPlugins, timedViewPlugins, updateListeners, settleChips };
@@ -1470,6 +1475,109 @@ test("task-structure providers cache forests and update only dirty visible lines
   );
 });
 
+test("task requirement incremental models match full rebuilds across safe, structural, and undo edits", () => {
+  const helpers = LedgerToolsPlugin.helpers;
+  const ledger = new LedgerToolsPlugin(fakeApp());
+  let doc = makeDoc([
+    "# Requirements",
+    "- [ ] #task Offscreen owner [type:: BUILD] ^offscreen",
+    "\t- [ ] Root requirement",
+    "\t\t- [ ] Nested requirement",
+    "\t- [-] Dropped requirement",
+    "\t\t- [ ] Excluded nested requirement",
+    "\t- [>] Carried requirement",
+    "\t- **Notes**",
+    "\t\t- [ ] checkbox inside drawer",
+    "```",
+    "- [ ] #task Fenced owner ^fenced",
+    "\t- [ ] Fenced requirement",
+    "```",
+    "Plain outside note",
+    "- [ ] #task Another owner ^another",
+    "\t- [ ] Another requirement",
+  ]);
+  ledger.taskReqModelForDoc(doc);
+
+  const apply = (changes, expectedCarry) => {
+    const previous = doc;
+    const next = changes.apply(previous);
+    const carried = ledger.taskReqCarryModel({
+      startState: { doc: previous },
+      state: { doc: next },
+      changes,
+    });
+    if (expectedCarry !== undefined) assert.equal(carried, expectedCarry);
+    doc = next;
+    assert.deepEqual(
+      ledger.taskReqModelForDoc(doc).rows,
+      helpers.taskReqForest(doc.toString()),
+      `incremental requirement model matches a full rebuild after ${doc.toString()}`,
+    );
+    return carried;
+  };
+  const replace = (lineNumber, needle, replacement, expectedCarry = true) => {
+    const line = doc.line(lineNumber);
+    const at = line.text.indexOf(needle);
+    assert.notEqual(at, -1, `line ${lineNumber} contains ${needle}`);
+    return apply(ChangeSet.of([{
+      from: line.from + at,
+      to: line.from + at + needle.length,
+      insert: replacement,
+    }], doc.length), expectedCarry);
+  };
+
+  replace(2, "Offscreen", "Renamed");
+  assert.equal(ledger.taskReqModelForDoc(doc).byLine.get(2).ownerName, "Renamed owner");
+  replace(3, "Root", "Primary");
+  replace(4, "Nested", "Inner");
+  replace(14, "Plain", "Edited");
+  replace(12, "Fenced", "Changed");
+
+  const openFence = doc.line(10);
+  let fenceChange = ChangeSet.of([{
+    from: openFence.from,
+    to: openFence.to,
+    insert: "~~~",
+  }], doc.length);
+  const beforeFence = doc;
+  assert.equal(apply(fenceChange, false), false, "fence changes can reveal or hide offscreen rows");
+  const undoFence = fenceChange.invert(beforeFence);
+  assert.equal(apply(undoFence, false), false, "undo of a fence edit also rebuilds structurally");
+
+  const owner = doc.line(2);
+  const ownerChange = ChangeSet.of([{
+    from: owner.from + 3,
+    to: owner.from + 4,
+    insert: "x",
+  }], doc.length);
+  const beforeOwner = doc;
+  assert.equal(apply(ownerChange, false), false, "owner status changes rebuild descendants, including offscreen ones");
+  assert.equal(ledger.taskReqModelForDoc(doc).byLine.get(2).state, "met");
+  const undoOwner = ownerChange.invert(beforeOwner);
+  assert.equal(apply(undoOwner, false), false, "undo of an owner status change rebuilds the forest");
+
+  const line = doc.line(14);
+  const newlineChange = ChangeSet.of([{ from: line.to, to: line.to, insert: "\nextra" }], doc.length);
+  const beforeNewline = doc;
+  assert.equal(apply(newlineChange, false), false, "newline insertion changes line ownership");
+  const undoNewline = newlineChange.invert(beforeNewline);
+  assert.equal(apply(undoNewline, false), false, "newline deletion rebuilds line ownership");
+
+  let seed = 0x5eed;
+  const candidates = [3, 4, 5, 6, 16];
+  for (let iteration = 0; iteration < 12; iteration += 1) {
+    seed = (seed * 1_103_515_245 + 12_345) >>> 0;
+    const lineNumber = candidates[seed % candidates.length];
+    const current = doc.line(lineNumber);
+    const word = current.text.includes("requirement") ? "requirement" : "Another";
+    const at = current.text.indexOf(word) + (seed % word.length);
+    const change = ChangeSet.of([{ from: current.from + at, to: current.from + at, insert: "x" }], doc.length);
+    const before = doc;
+    assert.equal(apply(change, true), true, "same-classification text edits reuse the model");
+    assert.equal(apply(change.invert(before), true), true, "undo of same-classification text edits remains incremental");
+  }
+});
+
 function decorationSize(decorations) {
   if (!decorations) return 0;
   if (Array.isArray(decorations.adds)) return decorations.adds.length;
@@ -1599,9 +1707,17 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
   const workload = buildWorkload(dailyLines, bankLines);
   await workload.settleChips();
   assert.ok(workload.registered.length >= 13, `expected >=13 registered extensions, saw ${workload.registered.length}`);
+  const timedLabels = workload.timedViewPlugins.map((entry) => entry.label);
+  assert.ok(timedLabels.includes("chips:livePreview"), "legacy timing must include bob-chips Live Preview");
   for (const name of HISTORICAL_HOTSPOTS) {
     assert.ok(workload.registered.some((entry) => entry.label === `ledger:${name}`), `${name} must be registered`);
+    assert.ok(timedLabels.includes(`ledger:${name}`), `${name} must be in the legacy timed composition`);
   }
+  assert.deepEqual(
+    workload.viewPlugins.filter((entry) => !timedLabels.includes(entry.label)).map((entry) => entry.label).sort(),
+    ["ledger:createTaskAnatomyMarkExtension", "ledger:createTaskDrawerMarkExtension"].sort(),
+    "legacy timing excludes only drawer and anatomy; expanded timing covers both",
+  );
 
   const dailyView = makeView(dailyLines, { fromLine: VISIBLE_FROM_LINE, toLine: VISIBLE_TO_LINE });
   const bankView = makeView(bankLines, { fromLine: 0, toLine: bankLines.length - 1, path: "bank/2026-11.md" });

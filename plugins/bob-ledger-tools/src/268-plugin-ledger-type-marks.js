@@ -81,6 +81,7 @@ class BobLedgerToolsLedgerTypeMarksMixin {
           try {
             // Selection movement never changes ledger-type output: the marks
             // are selection independent, so pure cursor updates keep the set.
+            if (u && u.docChanged) plugin.ledgerTypeMarkCarryLinks(u);
             if (
               u &&
               (u.docChanged || u.viewportChanged ||
@@ -106,7 +107,7 @@ class BobLedgerToolsLedgerTypeMarksMixin {
     }
   }
 
-  ledgerTypeLineTextFor(target, blockId, dailyPath, liveDocText) {
+  ledgerTypeLineTextFor(target, blockId, dailyPath, liveDocSource) {
     try {
       const resolved =
         typeof this.progressMarkResolveTarget === "function"
@@ -146,12 +147,23 @@ class BobLedgerToolsLedgerTypeMarksMixin {
       let lineText = null;
       try {
         if (
-          typeof liveDocText === "string" &&
-          liveDocText !== "" &&
           typeof sameVaultPath === "function" &&
           sameVaultPath(resolved, dailyPath)
         ) {
-          lineText = findLine(liveDocText);
+          if (typeof liveDocSource === "string" && liveDocSource !== "") {
+            lineText = findLine(liveDocSource);
+          } else if (liveDocSource && Array.isArray(liveDocSource.lines)) {
+            const count = Number.isInteger(liveDocSource.count) ? liveDocSource.count : liveDocSource.lines.length;
+            const escaped = progressMarkEscapeBlockId(id);
+            const pattern = new RegExp("(?:^|\\s)\\^" + escaped + "(?:\\s|$)");
+            for (let index = 0; index < count; index += 1) {
+              const line = liveDocSource.lines[index];
+              if (pattern.test(String(line || ""))) {
+                lineText = String(line);
+                break;
+              }
+            }
+          }
         }
       } catch (error) {
         lineText = null;
@@ -224,12 +236,92 @@ class BobLedgerToolsLedgerTypeMarksMixin {
       if (!docState) return [];
       const store = typeof dailyContextStore === "function" ? dailyContextStore(doc) : null;
       const cached = store ? store.ledgerLinks : null;
-      if (cached && cached.content === docState.text) return cached.links;
-      const links = ledgerTypeMarkLinks(docState.text);
-      if (store) store.ledgerLinks = { content: docState.text, links };
+      if (cached && cached.doc === doc) return cached.links;
+      const content = docState.text;
+      const links = ledgerTypeMarkLinks(content).map((link) => {
+        const offset = docState.starts[link.line] + link.ch;
+        return Object.freeze({ ...link, offset });
+      });
+      const section = typeof planSectionRange === "function"
+        ? planSectionRange(content.split("\n"))
+        : null;
+      if (store) store.ledgerLinks = { doc, links, section };
       return links;
     } catch (error) {
       return [];
+    }
+  }
+
+  ledgerTypeMarkCarryLinks(update) {
+    try {
+      const oldDoc = update && update.startState && update.startState.doc;
+      const doc = update && update.state && update.state.doc;
+      const changes = update && update.changes;
+      if (!oldDoc || !doc || oldDoc === doc || !changes || typeof changes.iterChangedRanges !== "function") return false;
+      const oldStore = typeof dailyContextStore === "function" ? dailyContextStore(oldDoc) : null;
+      const cached = oldStore && oldStore.ledgerLinks;
+      if (!cached || cached.doc !== oldDoc || !Array.isArray(cached.links)) return false;
+      let safe = true;
+      let changed = false;
+      const lineAt = (source, position) => {
+        try {
+          return typeof source.lineAt === "function" ? source.lineAt(position) : null;
+        } catch (error) {
+          return null;
+        }
+      };
+      const isStructuralLine = (line, lineIndex) => {
+        const text = line && typeof line.text === "string" ? line.text : "";
+        const inSection = cached.section && lineIndex >= cached.section.start && lineIndex <= cached.section.end;
+        return (inSection && !text.trim()) ||
+          /^#{1,6}\s/.test(text) ||
+          /^\s{0,3}(?:`{3,}|~{3,})/.test(text) ||
+          /^---\s*$/.test(text) ||
+          (inSection && typeof planParseEntry === "function" && Boolean(planParseEntry(text))) ||
+          (inSection && typeof todayWikilinkTokens === "function" && todayWikilinkTokens(text).length > 0);
+      };
+      changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+        changed = true;
+        if (!safe) return;
+        if (typeof oldDoc.sliceString !== "function" || typeof doc.sliceString !== "function") {
+          safe = false;
+          return;
+        }
+        const removed = oldDoc.sliceString(fromA, toA);
+        const inserted = doc.sliceString(fromB, toB);
+        if (/[\r\n]/.test(removed) || /[\r\n]/.test(inserted)) {
+          safe = false;
+          return;
+        }
+        const before = lineAt(oldDoc, fromA);
+        const after = lineAt(doc, fromB);
+        if (!before || !after || before.number !== after.number) {
+          safe = false;
+          return;
+        }
+        if (isStructuralLine(before, before.number - 1) || isStructuralLine(after, after.number - 1)) {
+          safe = false;
+          return;
+        }
+        const inSection = cached.section && before.number - 1 >= cached.section.start && before.number - 1 <= cached.section.end;
+        if (inSection && typeof todayIsSubBulletLine === "function" &&
+            todayIsSubBulletLine(before.text) !== todayIsSubBulletLine(after.text)) {
+          safe = false;
+        }
+      });
+      if (!safe || !changed || typeof changes.mapPos !== "function" || typeof doc.lineAt !== "function") return false;
+      const links = cached.links.map((link) => {
+        const offset = changes.mapPos(link.offset, -1);
+        const line = doc.lineAt(offset);
+        if (!line || !Number.isInteger(line.number)) throw new Error("cannot map ledger link");
+        return Object.freeze({ ...link, line: line.number - 1, ch: offset - line.from, offset });
+      });
+      const store = typeof dailyContextStore === "function" ? dailyContextStore(doc) : null;
+      if (!store) return false;
+      store.ledgerLinks = { doc, links, section: cached.section };
+      return true;
+    } catch (error) {
+      return false;
     }
   }
 
@@ -271,7 +363,6 @@ class BobLedgerToolsLedgerTypeMarksMixin {
         return Decoration.none;
       }
       const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
-      const content = docState ? docState.text : String(doc.toString());
       const dailyPath =
         typeof this.pomodoroThemeTodayPath === "function"
           ? this.pomodoroThemeTodayPath()
@@ -302,7 +393,7 @@ class BobLedgerToolsLedgerTypeMarksMixin {
             link.target,
             link.blockId,
             dailyPath,
-            content,
+            docState || String(doc.toString()),
           );
           if (!lineText) {
             continue;

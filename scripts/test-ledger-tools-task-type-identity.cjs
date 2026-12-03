@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Module = require("node:module");
 const test = require("node:test");
+const { ChangeSet, Text } = require("@codemirror/state");
 
 const editorInfoField = { _taskTypeField: "info" };
 const editorLivePreviewField = { _taskTypeField: "live" };
@@ -471,6 +472,64 @@ test("ledgerTypeMarkLinks find dedicated Task Links and keep the entry name", ()
   assert.equal(found[0].target, "T");
   assert.equal(found[0].blockId, "fix");
   assert.equal(found[0].entryName, "BUILD");
+});
+
+test("ledger type links carry across safe edits and match a fresh scan", () => {
+  const plugin = new LedgerToolsPlugin({});
+  let doc = Text.of([
+    "Daily note",
+    "## Pomodoros",
+    "- [ ] () — BUILD",
+    "\t- ordinary note",
+    "\t- [[Task#^first]]",
+    "- [ ] () — FIX",
+    "\t- [[Task#^second]]",
+    "## Tasks",
+    "Plain note",
+  ]);
+  const mapped = (links) => links.map(({ offset, ...link }) => link);
+  const assertFreshParity = () => {
+    assert.deepEqual(mapped(plugin.ledgerTypeMarkCachedLinks(doc)), ledgerTypeMarkLinks(doc.toString()));
+  };
+  assertFreshParity();
+
+  const changeAt = (lineNumber, needle, replacement) => {
+    const line = doc.line(lineNumber);
+    const start = line.text.indexOf(needle);
+    assert.notEqual(start, -1, `line ${lineNumber} contains ${needle}`);
+    const changes = ChangeSet.of([{
+      from: line.from + start,
+      to: line.from + start + needle.length,
+      insert: replacement,
+    }], doc.length);
+    const next = changes.apply(doc);
+    const carried = plugin.ledgerTypeMarkCarryLinks({
+      startState: { doc },
+      state: { doc: next },
+      changes,
+    });
+    doc = next;
+    assertFreshParity();
+    return carried;
+  };
+
+  assert.equal(changeAt(1, "Daily", "Daily edited"), true, "edits above Pomodoros reuse links and map offsets");
+  assert.equal(changeAt(4, "ordinary", "updated"), true, "non-link sub-bullets inside an entry reuse links");
+  assert.equal(changeAt(9, "Plain", "Edited"), true, "unrelated text below Pomodoros reuses links");
+  assert.equal(changeAt(3, "BUILD", "BUILD + FIX"), false, "entry-name edits trigger a fresh scan");
+  assert.equal(changeAt(5, "first", "changed"), false, "Task Link token edits trigger a fresh scan");
+
+  const line = doc.line(1);
+  let changes = ChangeSet.of([{ from: line.to, to: line.to, insert: "\nAdded line" }], doc.length);
+  let next = changes.apply(doc);
+  assert.equal(plugin.ledgerTypeMarkCarryLinks({ startState: { doc }, state: { doc: next }, changes }), false, "newline insertion triggers a fresh scan");
+  doc = next;
+  assertFreshParity();
+  changes = ChangeSet.of([{ from: line.to, to: line.to + "\nAdded line".length, insert: "" }], doc.length);
+  next = changes.apply(doc);
+  assert.equal(plugin.ledgerTypeMarkCarryLinks({ startState: { doc }, state: { doc: next }, changes }), false, "newline deletion triggers a fresh scan");
+  doc = next;
+  assertFreshParity();
 });
 
 test("buildLedgerTypeMarkElement paints disagree and composite", () => {

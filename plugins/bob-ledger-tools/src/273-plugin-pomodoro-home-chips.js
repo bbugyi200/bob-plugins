@@ -368,6 +368,7 @@ class BobLedgerToolsPomodoroHomeChipsMixin {
         update(update) {
           try {
             if (plugin.pomodoroHomeChipShouldRebuild(update)) {
+              if (update && update.docChanged) plugin.pomodoroHomeChipCarryModel(update);
               this.decorations = updateDailyContextDecorations(plugin, this.decorations, update, this, {
                 build: (view, options) => plugin.buildPomodoroHomeChipDecorations(view, options),
                 refreshEffect: () => ensurePomodoroHomeChipsRefresh(),
@@ -442,19 +443,76 @@ class BobLedgerToolsPomodoroHomeChipsMixin {
 
   pomodoroHomeChipCachedModel(doc, dailyPath) {
     try {
-      const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
-      const content = docState ? docState.text : String(doc.toString());
       const store = typeof dailyContextStore === "function" ? dailyContextStore(doc) : null;
       const seq = Number.isFinite(this.pomodoroHomeChipCacheSeq) ? this.pomodoroHomeChipCacheSeq : 0;
       const cached = store ? store.home : null;
-      if (cached && cached.path === dailyPath && cached.seq === seq && cached.content === content) {
+      if (cached && cached.doc === doc && cached.path === dailyPath && cached.seq === seq) {
         return cached.model;
       }
+      const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
+      const content = docState ? docState.text : String(doc.toString());
       const model = this.pomodoroHomeChipModels(content, dailyPath);
-      if (store) store.home = { path: dailyPath, seq, content, model };
+      const section = typeof planSectionRange === "function" ? planSectionRange(content.split("\n")) : null;
+      if (store) store.home = { doc, path: dailyPath, seq, section, model };
       return model;
     } catch (error) {
       return { entries: [], warnings: [], health: {} };
+    }
+  }
+
+  pomodoroHomeChipCarryModel(update) {
+    try {
+      const oldDoc = update && update.startState && update.startState.doc;
+      const doc = update && update.state && update.state.doc;
+      const changes = update && update.changes;
+      if (!oldDoc || !doc || oldDoc === doc || !changes || typeof changes.iterChangedRanges !== "function") return false;
+      const oldStore = typeof dailyContextStore === "function" ? dailyContextStore(oldDoc) : null;
+      const cached = oldStore && oldStore.home;
+      if (!cached || cached.doc !== oldDoc || !cached.model) return false;
+      let safe = true;
+      let changed = false;
+      changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+        changed = true;
+        if (!safe) return;
+        if (typeof oldDoc.sliceString !== "function" || typeof doc.sliceString !== "function") {
+          safe = false;
+          return;
+        }
+        const removed = oldDoc.sliceString(fromA, toA);
+        const inserted = doc.sliceString(fromB, toB);
+        if (/[\r\n]/.test(removed) || /[\r\n]/.test(inserted)) {
+          safe = false;
+          return;
+        }
+        let before = null;
+        let after = null;
+        try {
+          before = typeof oldDoc.lineAt === "function" ? oldDoc.lineAt(fromA) : null;
+          after = typeof doc.lineAt === "function" ? doc.lineAt(fromB) : null;
+        } catch (error) {
+          safe = false;
+          return;
+        }
+        if (!before || !after || before.number !== after.number) {
+          safe = false;
+          return;
+        }
+        const lineIndex = before.number - 1;
+        const inSection = cached.section && lineIndex >= cached.section.start && lineIndex <= cached.section.end;
+        for (const line of [before.text, after.text]) {
+          if (/^#{1,6}\s/.test(line) || /^\s{0,3}(?:`{3,}|~{3,})/.test(line) || /^---\s*$/.test(line) || inSection) {
+            safe = false;
+            return;
+          }
+        }
+      });
+      if (!safe || !changed) return false;
+      const store = typeof dailyContextStore === "function" ? dailyContextStore(doc) : null;
+      if (!store) return false;
+      store.home = { ...cached, doc };
+      return true;
+    } catch (error) {
+      return false;
     }
   }
 

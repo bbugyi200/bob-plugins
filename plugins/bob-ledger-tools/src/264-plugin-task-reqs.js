@@ -5,6 +5,49 @@
 const TASK_REQ_TOOLTIP_PREFIX = "Requirement";
 const TASK_REQ_DOC_FORESTS = new WeakMap();
 
+function taskReqLineGrammarClass(line) {
+  try {
+    const text = String(line || "");
+    const item = taskReqListItem(text);
+    const checkbox = item && taskReqParseCheckbox(item.body);
+    const marker = item
+      ? (/^\d+[.)]|^[-*+]/.exec(text.slice(item.indent)) || [""])[0]
+      : null;
+    const fence = typeof taskReqFenceMarker === "function" ? taskReqFenceMarker(text) : null;
+    return JSON.stringify({
+      marker,
+      indent: item ? item.indent : null,
+      checkbox: checkbox ? checkbox.mark : null,
+      globalFilter: Boolean(checkbox && taskReqCarriesGlobalFilter(checkbox.rest)),
+      taskTag: /(?:^|\s)#task(?=\s|$)/.test(text),
+      requirementToken: Boolean(checkbox),
+      structural: typeof taskReqIsStructuralContainer === "function" && taskReqIsStructuralContainer(text),
+      fence: fence ? text.trim() : null,
+      frontmatter: text.trimEnd() === "---",
+    });
+  } catch (error) {
+    return "";
+  }
+}
+
+function taskReqRefreshLineRow(row, line) {
+  try {
+    const item = taskReqListItem(line);
+    const checkbox = item && taskReqParseCheckbox(item.body);
+    if (!item || !checkbox) return row;
+    const cleaned = taskReqCleanText(checkbox.rest);
+    return {
+      ...row,
+      text: cleaned.text,
+      anchor: cleaned.anchor,
+      markerFrom: item.bodyFrom + item.body.indexOf("["),
+      markerTo: item.bodyFrom + checkbox.markerLength,
+    };
+  } catch (error) {
+    return row;
+  }
+}
+
 class BobLedgerToolsTaskReqMarksMixin {
   setupTaskReqMarks() {
     try {
@@ -76,6 +119,7 @@ class BobLedgerToolsTaskReqMarksMixin {
         update(update) {
           try {
             if (plugin.taskReqMarkShouldRebuild(update)) {
+              if (update && update.docChanged) plugin.taskReqCarryModel(update);
               this.decorations = updateIncrementalEditorDecorations(
                 plugin,
                 this.decorations,
@@ -171,6 +215,64 @@ class BobLedgerToolsTaskReqMarksMixin {
       return model && model.byLine ? model : { rows: [], byLine: new Map() };
     } catch (error) {
       return { rows: [], byLine: new Map() };
+    }
+  }
+
+  taskReqCarryModel(update) {
+    try {
+      const oldDoc = update && update.startState && update.startState.doc;
+      const doc = update && update.state && update.state.doc;
+      const changes = update && update.changes;
+      if (!oldDoc || !doc || oldDoc === doc || !changes || typeof changes.iterChangedRanges !== "function") return false;
+      const previous = TASK_REQ_DOC_FORESTS.get(oldDoc);
+      if (!previous || !Array.isArray(previous.rows) || !previous.byLine) return false;
+      const edits = new Map();
+      let safe = true;
+      let changed = false;
+      const lineAt = (source, position) => {
+        try {
+          return typeof source.lineAt === "function" ? source.lineAt(position) : null;
+        } catch (error) {
+          return null;
+        }
+      };
+      changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+        changed = true;
+        if (!safe) return;
+        if (typeof oldDoc.sliceString !== "function" || typeof doc.sliceString !== "function") {
+          safe = false;
+          return;
+        }
+        const removed = oldDoc.sliceString(fromA, toA);
+        const inserted = doc.sliceString(fromB, toB);
+        if (/[\r\n]/.test(removed) || /[\r\n]/.test(inserted)) {
+          safe = false;
+          return;
+        }
+        const before = lineAt(oldDoc, fromA);
+        const after = lineAt(doc, fromB);
+        if (!before || !after || before.number !== after.number ||
+            taskReqLineGrammarClass(before.text) !== taskReqLineGrammarClass(after.text)) {
+          safe = false;
+          return;
+        }
+        edits.set(before.number - 1, { line: after.text });
+      });
+      if (!safe || !changed) return false;
+      const rows = previous.rows.map((row) => {
+        const edit = edits.get(row.lineIndex);
+        if (edit) return taskReqRefreshLineRow(row, edit.line);
+        const ownerEdit = edits.get(row.ownerLine - 1);
+        if (ownerEdit && taskReqCarriesGlobalFilter((taskReqParseCheckbox((taskReqListItem(ownerEdit.line) || {}).body) || {}).rest)) {
+          return { ...row, ownerText: ownerEdit.line, ownerName: taskReqOwnerName(ownerEdit.line) };
+        }
+        return row;
+      });
+      const model = { rows, byLine: new Map(rows.map((row) => [row.lineIndex, row])) };
+      TASK_REQ_DOC_FORESTS.set(doc, model);
+      return true;
+    } catch (error) {
+      return false;
     }
   }
 

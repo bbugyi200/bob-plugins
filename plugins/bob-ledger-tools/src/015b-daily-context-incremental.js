@@ -60,34 +60,96 @@ function dailyContextDocState(doc) {
     if (!doc || (typeof doc !== "object" && typeof doc !== "function")) return null;
     const cached = dailyContextDocStates.get(doc);
     if (cached) return cached;
-    let lines = null;
     const facts = typeof editorDocumentFacts === "function" ? editorDocumentFacts(doc) : null;
-    if (facts && Number.isInteger(facts.lineCount) && facts.lineCount !== null && typeof facts.lines === "function") {
-      lines = Array.from(facts.lines());
-    } else if (
-      typeof doc.toString === "function" &&
-      doc.toString !== Object.prototype.toString
-    ) {
+    let fallbackLines = null;
+    let count = facts && Number.isInteger(facts.lineCount) ? facts.lineCount : null;
+    if (!Number.isInteger(count) && Number.isInteger(doc.lines)) count = doc.lines;
+    if (!Number.isInteger(count) && typeof doc.toString === "function" && doc.toString !== Object.prototype.toString) {
       try {
-        lines = String(doc.toString()).split("\n");
+        fallbackLines = String(doc.toString()).split("\n");
+        count = fallbackLines.length;
       } catch (error) {
         return null;
       }
-    } else {
-      // No trustworthy full-text source; callers fall back to `lineAt` walks.
+    }
+    if (!Number.isInteger(count) || count < 0) {
+      // No trustworthy line count; callers fall back to `lineAt` walks.
       return null;
     }
-    const starts = [];
-    let offset = 0;
-    for (const line of lines) {
-      starts.push(offset);
-      offset += String(line).length + 1;
-    }
+    const lineCache = new Map();
+    const startCache = new Map();
+    const lineTextAt = (index) => {
+      if (lineCache.has(index)) return lineCache.get(index);
+      let text = null;
+      try {
+        const fact = facts && typeof facts.line === "function" ? facts.line(index + 1) : null;
+        if (fact && fact.hasText) text = fact.text;
+        else if (fallbackLines && index < fallbackLines.length) text = fallbackLines[index];
+        else if (typeof doc.line === "function") {
+          const line = doc.line(index + 1);
+          if (line && typeof line.text === "string") text = line.text;
+        }
+      } catch (error) {
+        text = null;
+      }
+      const value = typeof text === "string" ? text : "";
+      lineCache.set(index, value);
+      return value;
+    };
+    const lineStartAt = (index) => {
+      if (startCache.has(index)) return startCache.get(index);
+      let start = null;
+      try {
+        const fact = facts && typeof facts.line === "function" ? facts.line(index + 1) : null;
+        if (fact && Number.isFinite(fact.from)) start = fact.from;
+        else if (typeof doc.line === "function") {
+          const line = doc.line(index + 1);
+          if (line && Number.isFinite(line.from)) start = line.from;
+        }
+      } catch (error) {
+        start = null;
+      }
+      if (!Number.isFinite(start)) {
+        start = 0;
+        for (let previous = 0; previous < index; previous += 1) {
+          start += lineTextAt(previous).length + 1;
+        }
+      }
+      startCache.set(index, start);
+      return start;
+    };
+    const indexFromProperty = (property) => {
+      if (typeof property !== "string" || !/^(?:0|[1-9]\d*)$/.test(property)) return -1;
+      const index = Number(property);
+      return Number.isSafeInteger(index) && index >= 0 && index < count ? index : -1;
+    };
+    // Array-shaped lazy views preserve the existing provider API (`map`, index
+    // reads, and Array.isArray) while asking shared facts for only requested rows.
+    const lines = new Proxy(new Array(count).fill(undefined), {
+      get(target, property, receiver) {
+        const index = indexFromProperty(property);
+        return index >= 0 ? lineTextAt(index) : Reflect.get(target, property, receiver);
+      },
+    });
+    const starts = new Proxy(new Array(count).fill(undefined), {
+      get(target, property, receiver) {
+        const index = indexFromProperty(property);
+        return index >= 0 ? lineStartAt(index) : Reflect.get(target, property, receiver);
+      },
+    });
     const entry = {
       lines,
       starts,
-      text: lines.join("\n"),
-      count: lines.length,
+      get text() {
+        if (facts && typeof facts.text === "function") return facts.text();
+        if (fallbackLines) return fallbackLines.join("\n");
+        try {
+          return typeof doc.toString === "function" ? String(doc.toString()) : "";
+        } catch (error) {
+          return "";
+        }
+      },
+      count,
     };
     dailyContextDocStates.set(doc, entry);
     return entry;

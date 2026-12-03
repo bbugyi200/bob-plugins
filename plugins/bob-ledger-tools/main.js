@@ -1846,34 +1846,96 @@ function dailyContextDocState(doc) {
     if (!doc || (typeof doc !== "object" && typeof doc !== "function")) return null;
     const cached = dailyContextDocStates.get(doc);
     if (cached) return cached;
-    let lines = null;
     const facts = typeof editorDocumentFacts === "function" ? editorDocumentFacts(doc) : null;
-    if (facts && Number.isInteger(facts.lineCount) && facts.lineCount !== null && typeof facts.lines === "function") {
-      lines = Array.from(facts.lines());
-    } else if (
-      typeof doc.toString === "function" &&
-      doc.toString !== Object.prototype.toString
-    ) {
+    let fallbackLines = null;
+    let count = facts && Number.isInteger(facts.lineCount) ? facts.lineCount : null;
+    if (!Number.isInteger(count) && Number.isInteger(doc.lines)) count = doc.lines;
+    if (!Number.isInteger(count) && typeof doc.toString === "function" && doc.toString !== Object.prototype.toString) {
       try {
-        lines = String(doc.toString()).split("\n");
+        fallbackLines = String(doc.toString()).split("\n");
+        count = fallbackLines.length;
       } catch (error) {
         return null;
       }
-    } else {
-      // No trustworthy full-text source; callers fall back to `lineAt` walks.
+    }
+    if (!Number.isInteger(count) || count < 0) {
+      // No trustworthy line count; callers fall back to `lineAt` walks.
       return null;
     }
-    const starts = [];
-    let offset = 0;
-    for (const line of lines) {
-      starts.push(offset);
-      offset += String(line).length + 1;
-    }
+    const lineCache = new Map();
+    const startCache = new Map();
+    const lineTextAt = (index) => {
+      if (lineCache.has(index)) return lineCache.get(index);
+      let text = null;
+      try {
+        const fact = facts && typeof facts.line === "function" ? facts.line(index + 1) : null;
+        if (fact && fact.hasText) text = fact.text;
+        else if (fallbackLines && index < fallbackLines.length) text = fallbackLines[index];
+        else if (typeof doc.line === "function") {
+          const line = doc.line(index + 1);
+          if (line && typeof line.text === "string") text = line.text;
+        }
+      } catch (error) {
+        text = null;
+      }
+      const value = typeof text === "string" ? text : "";
+      lineCache.set(index, value);
+      return value;
+    };
+    const lineStartAt = (index) => {
+      if (startCache.has(index)) return startCache.get(index);
+      let start = null;
+      try {
+        const fact = facts && typeof facts.line === "function" ? facts.line(index + 1) : null;
+        if (fact && Number.isFinite(fact.from)) start = fact.from;
+        else if (typeof doc.line === "function") {
+          const line = doc.line(index + 1);
+          if (line && Number.isFinite(line.from)) start = line.from;
+        }
+      } catch (error) {
+        start = null;
+      }
+      if (!Number.isFinite(start)) {
+        start = 0;
+        for (let previous = 0; previous < index; previous += 1) {
+          start += lineTextAt(previous).length + 1;
+        }
+      }
+      startCache.set(index, start);
+      return start;
+    };
+    const indexFromProperty = (property) => {
+      if (typeof property !== "string" || !/^(?:0|[1-9]\d*)$/.test(property)) return -1;
+      const index = Number(property);
+      return Number.isSafeInteger(index) && index >= 0 && index < count ? index : -1;
+    };
+    // Array-shaped lazy views preserve the existing provider API (`map`, index
+    // reads, and Array.isArray) while asking shared facts for only requested rows.
+    const lines = new Proxy(new Array(count).fill(undefined), {
+      get(target, property, receiver) {
+        const index = indexFromProperty(property);
+        return index >= 0 ? lineTextAt(index) : Reflect.get(target, property, receiver);
+      },
+    });
+    const starts = new Proxy(new Array(count).fill(undefined), {
+      get(target, property, receiver) {
+        const index = indexFromProperty(property);
+        return index >= 0 ? lineStartAt(index) : Reflect.get(target, property, receiver);
+      },
+    });
     const entry = {
       lines,
       starts,
-      text: lines.join("\n"),
-      count: lines.length,
+      get text() {
+        if (facts && typeof facts.text === "function") return facts.text();
+        if (fallbackLines) return fallbackLines.join("\n");
+        try {
+          return typeof doc.toString === "function" ? String(doc.toString()) : "";
+        } catch (error) {
+          return "";
+        }
+      },
+      count,
     };
     dailyContextDocStates.set(doc, entry);
     return entry;
@@ -162626,6 +162688,49 @@ class BobLedgerToolsTaskTagMarksMixin {
 const TASK_REQ_TOOLTIP_PREFIX = "Requirement";
 const TASK_REQ_DOC_FORESTS = new WeakMap();
 
+function taskReqLineGrammarClass(line) {
+  try {
+    const text = String(line || "");
+    const item = taskReqListItem(text);
+    const checkbox = item && taskReqParseCheckbox(item.body);
+    const marker = item
+      ? (/^\d+[.)]|^[-*+]/.exec(text.slice(item.indent)) || [""])[0]
+      : null;
+    const fence = typeof taskReqFenceMarker === "function" ? taskReqFenceMarker(text) : null;
+    return JSON.stringify({
+      marker,
+      indent: item ? item.indent : null,
+      checkbox: checkbox ? checkbox.mark : null,
+      globalFilter: Boolean(checkbox && taskReqCarriesGlobalFilter(checkbox.rest)),
+      taskTag: /(?:^|\s)#task(?=\s|$)/.test(text),
+      requirementToken: Boolean(checkbox),
+      structural: typeof taskReqIsStructuralContainer === "function" && taskReqIsStructuralContainer(text),
+      fence: fence ? text.trim() : null,
+      frontmatter: text.trimEnd() === "---",
+    });
+  } catch (error) {
+    return "";
+  }
+}
+
+function taskReqRefreshLineRow(row, line) {
+  try {
+    const item = taskReqListItem(line);
+    const checkbox = item && taskReqParseCheckbox(item.body);
+    if (!item || !checkbox) return row;
+    const cleaned = taskReqCleanText(checkbox.rest);
+    return {
+      ...row,
+      text: cleaned.text,
+      anchor: cleaned.anchor,
+      markerFrom: item.bodyFrom + item.body.indexOf("["),
+      markerTo: item.bodyFrom + checkbox.markerLength,
+    };
+  } catch (error) {
+    return row;
+  }
+}
+
 class BobLedgerToolsTaskReqMarksMixin {
   setupTaskReqMarks() {
     try {
@@ -162697,6 +162802,7 @@ class BobLedgerToolsTaskReqMarksMixin {
         update(update) {
           try {
             if (plugin.taskReqMarkShouldRebuild(update)) {
+              if (update && update.docChanged) plugin.taskReqCarryModel(update);
               this.decorations = updateIncrementalEditorDecorations(
                 plugin,
                 this.decorations,
@@ -162792,6 +162898,64 @@ class BobLedgerToolsTaskReqMarksMixin {
       return model && model.byLine ? model : { rows: [], byLine: new Map() };
     } catch (error) {
       return { rows: [], byLine: new Map() };
+    }
+  }
+
+  taskReqCarryModel(update) {
+    try {
+      const oldDoc = update && update.startState && update.startState.doc;
+      const doc = update && update.state && update.state.doc;
+      const changes = update && update.changes;
+      if (!oldDoc || !doc || oldDoc === doc || !changes || typeof changes.iterChangedRanges !== "function") return false;
+      const previous = TASK_REQ_DOC_FORESTS.get(oldDoc);
+      if (!previous || !Array.isArray(previous.rows) || !previous.byLine) return false;
+      const edits = new Map();
+      let safe = true;
+      let changed = false;
+      const lineAt = (source, position) => {
+        try {
+          return typeof source.lineAt === "function" ? source.lineAt(position) : null;
+        } catch (error) {
+          return null;
+        }
+      };
+      changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+        changed = true;
+        if (!safe) return;
+        if (typeof oldDoc.sliceString !== "function" || typeof doc.sliceString !== "function") {
+          safe = false;
+          return;
+        }
+        const removed = oldDoc.sliceString(fromA, toA);
+        const inserted = doc.sliceString(fromB, toB);
+        if (/[\r\n]/.test(removed) || /[\r\n]/.test(inserted)) {
+          safe = false;
+          return;
+        }
+        const before = lineAt(oldDoc, fromA);
+        const after = lineAt(doc, fromB);
+        if (!before || !after || before.number !== after.number ||
+            taskReqLineGrammarClass(before.text) !== taskReqLineGrammarClass(after.text)) {
+          safe = false;
+          return;
+        }
+        edits.set(before.number - 1, { line: after.text });
+      });
+      if (!safe || !changed) return false;
+      const rows = previous.rows.map((row) => {
+        const edit = edits.get(row.lineIndex);
+        if (edit) return taskReqRefreshLineRow(row, edit.line);
+        const ownerEdit = edits.get(row.ownerLine - 1);
+        if (ownerEdit && taskReqCarriesGlobalFilter((taskReqParseCheckbox((taskReqListItem(ownerEdit.line) || {}).body) || {}).rest)) {
+          return { ...row, ownerText: ownerEdit.line, ownerName: taskReqOwnerName(ownerEdit.line) };
+        }
+        return row;
+      });
+      const model = { rows, byLine: new Map(rows.map((row) => [row.lineIndex, row])) };
+      TASK_REQ_DOC_FORESTS.set(doc, model);
+      return true;
+    } catch (error) {
+      return false;
     }
   }
 
@@ -170386,6 +170550,7 @@ class BobLedgerToolsLedgerTypeMarksMixin {
           try {
             // Selection movement never changes ledger-type output: the marks
             // are selection independent, so pure cursor updates keep the set.
+            if (u && u.docChanged) plugin.ledgerTypeMarkCarryLinks(u);
             if (
               u &&
               (u.docChanged || u.viewportChanged ||
@@ -170411,7 +170576,7 @@ class BobLedgerToolsLedgerTypeMarksMixin {
     }
   }
 
-  ledgerTypeLineTextFor(target, blockId, dailyPath, liveDocText) {
+  ledgerTypeLineTextFor(target, blockId, dailyPath, liveDocSource) {
     try {
       const resolved =
         typeof this.progressMarkResolveTarget === "function"
@@ -170451,12 +170616,23 @@ class BobLedgerToolsLedgerTypeMarksMixin {
       let lineText = null;
       try {
         if (
-          typeof liveDocText === "string" &&
-          liveDocText !== "" &&
           typeof sameVaultPath === "function" &&
           sameVaultPath(resolved, dailyPath)
         ) {
-          lineText = findLine(liveDocText);
+          if (typeof liveDocSource === "string" && liveDocSource !== "") {
+            lineText = findLine(liveDocSource);
+          } else if (liveDocSource && Array.isArray(liveDocSource.lines)) {
+            const count = Number.isInteger(liveDocSource.count) ? liveDocSource.count : liveDocSource.lines.length;
+            const escaped = progressMarkEscapeBlockId(id);
+            const pattern = new RegExp("(?:^|\\s)\\^" + escaped + "(?:\\s|$)");
+            for (let index = 0; index < count; index += 1) {
+              const line = liveDocSource.lines[index];
+              if (pattern.test(String(line || ""))) {
+                lineText = String(line);
+                break;
+              }
+            }
+          }
         }
       } catch (error) {
         lineText = null;
@@ -170529,12 +170705,92 @@ class BobLedgerToolsLedgerTypeMarksMixin {
       if (!docState) return [];
       const store = typeof dailyContextStore === "function" ? dailyContextStore(doc) : null;
       const cached = store ? store.ledgerLinks : null;
-      if (cached && cached.content === docState.text) return cached.links;
-      const links = ledgerTypeMarkLinks(docState.text);
-      if (store) store.ledgerLinks = { content: docState.text, links };
+      if (cached && cached.doc === doc) return cached.links;
+      const content = docState.text;
+      const links = ledgerTypeMarkLinks(content).map((link) => {
+        const offset = docState.starts[link.line] + link.ch;
+        return Object.freeze({ ...link, offset });
+      });
+      const section = typeof planSectionRange === "function"
+        ? planSectionRange(content.split("\n"))
+        : null;
+      if (store) store.ledgerLinks = { doc, links, section };
       return links;
     } catch (error) {
       return [];
+    }
+  }
+
+  ledgerTypeMarkCarryLinks(update) {
+    try {
+      const oldDoc = update && update.startState && update.startState.doc;
+      const doc = update && update.state && update.state.doc;
+      const changes = update && update.changes;
+      if (!oldDoc || !doc || oldDoc === doc || !changes || typeof changes.iterChangedRanges !== "function") return false;
+      const oldStore = typeof dailyContextStore === "function" ? dailyContextStore(oldDoc) : null;
+      const cached = oldStore && oldStore.ledgerLinks;
+      if (!cached || cached.doc !== oldDoc || !Array.isArray(cached.links)) return false;
+      let safe = true;
+      let changed = false;
+      const lineAt = (source, position) => {
+        try {
+          return typeof source.lineAt === "function" ? source.lineAt(position) : null;
+        } catch (error) {
+          return null;
+        }
+      };
+      const isStructuralLine = (line, lineIndex) => {
+        const text = line && typeof line.text === "string" ? line.text : "";
+        const inSection = cached.section && lineIndex >= cached.section.start && lineIndex <= cached.section.end;
+        return (inSection && !text.trim()) ||
+          /^#{1,6}\s/.test(text) ||
+          /^\s{0,3}(?:`{3,}|~{3,})/.test(text) ||
+          /^---\s*$/.test(text) ||
+          (inSection && typeof planParseEntry === "function" && Boolean(planParseEntry(text))) ||
+          (inSection && typeof todayWikilinkTokens === "function" && todayWikilinkTokens(text).length > 0);
+      };
+      changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+        changed = true;
+        if (!safe) return;
+        if (typeof oldDoc.sliceString !== "function" || typeof doc.sliceString !== "function") {
+          safe = false;
+          return;
+        }
+        const removed = oldDoc.sliceString(fromA, toA);
+        const inserted = doc.sliceString(fromB, toB);
+        if (/[\r\n]/.test(removed) || /[\r\n]/.test(inserted)) {
+          safe = false;
+          return;
+        }
+        const before = lineAt(oldDoc, fromA);
+        const after = lineAt(doc, fromB);
+        if (!before || !after || before.number !== after.number) {
+          safe = false;
+          return;
+        }
+        if (isStructuralLine(before, before.number - 1) || isStructuralLine(after, after.number - 1)) {
+          safe = false;
+          return;
+        }
+        const inSection = cached.section && before.number - 1 >= cached.section.start && before.number - 1 <= cached.section.end;
+        if (inSection && typeof todayIsSubBulletLine === "function" &&
+            todayIsSubBulletLine(before.text) !== todayIsSubBulletLine(after.text)) {
+          safe = false;
+        }
+      });
+      if (!safe || !changed || typeof changes.mapPos !== "function" || typeof doc.lineAt !== "function") return false;
+      const links = cached.links.map((link) => {
+        const offset = changes.mapPos(link.offset, -1);
+        const line = doc.lineAt(offset);
+        if (!line || !Number.isInteger(line.number)) throw new Error("cannot map ledger link");
+        return Object.freeze({ ...link, line: line.number - 1, ch: offset - line.from, offset });
+      });
+      const store = typeof dailyContextStore === "function" ? dailyContextStore(doc) : null;
+      if (!store) return false;
+      store.ledgerLinks = { doc, links, section: cached.section };
+      return true;
+    } catch (error) {
+      return false;
     }
   }
 
@@ -170576,7 +170832,6 @@ class BobLedgerToolsLedgerTypeMarksMixin {
         return Decoration.none;
       }
       const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
-      const content = docState ? docState.text : String(doc.toString());
       const dailyPath =
         typeof this.pomodoroThemeTodayPath === "function"
           ? this.pomodoroThemeTodayPath()
@@ -170607,7 +170862,7 @@ class BobLedgerToolsLedgerTypeMarksMixin {
             link.target,
             link.blockId,
             dailyPath,
-            content,
+            docState || String(doc.toString()),
           );
           if (!lineText) {
             continue;
@@ -177794,6 +178049,7 @@ class BobLedgerToolsPomodoroHomeChipsMixin {
         update(update) {
           try {
             if (plugin.pomodoroHomeChipShouldRebuild(update)) {
+              if (update && update.docChanged) plugin.pomodoroHomeChipCarryModel(update);
               this.decorations = updateDailyContextDecorations(plugin, this.decorations, update, this, {
                 build: (view, options) => plugin.buildPomodoroHomeChipDecorations(view, options),
                 refreshEffect: () => ensurePomodoroHomeChipsRefresh(),
@@ -177868,19 +178124,76 @@ class BobLedgerToolsPomodoroHomeChipsMixin {
 
   pomodoroHomeChipCachedModel(doc, dailyPath) {
     try {
-      const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
-      const content = docState ? docState.text : String(doc.toString());
       const store = typeof dailyContextStore === "function" ? dailyContextStore(doc) : null;
       const seq = Number.isFinite(this.pomodoroHomeChipCacheSeq) ? this.pomodoroHomeChipCacheSeq : 0;
       const cached = store ? store.home : null;
-      if (cached && cached.path === dailyPath && cached.seq === seq && cached.content === content) {
+      if (cached && cached.doc === doc && cached.path === dailyPath && cached.seq === seq) {
         return cached.model;
       }
+      const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
+      const content = docState ? docState.text : String(doc.toString());
       const model = this.pomodoroHomeChipModels(content, dailyPath);
-      if (store) store.home = { path: dailyPath, seq, content, model };
+      const section = typeof planSectionRange === "function" ? planSectionRange(content.split("\n")) : null;
+      if (store) store.home = { doc, path: dailyPath, seq, section, model };
       return model;
     } catch (error) {
       return { entries: [], warnings: [], health: {} };
+    }
+  }
+
+  pomodoroHomeChipCarryModel(update) {
+    try {
+      const oldDoc = update && update.startState && update.startState.doc;
+      const doc = update && update.state && update.state.doc;
+      const changes = update && update.changes;
+      if (!oldDoc || !doc || oldDoc === doc || !changes || typeof changes.iterChangedRanges !== "function") return false;
+      const oldStore = typeof dailyContextStore === "function" ? dailyContextStore(oldDoc) : null;
+      const cached = oldStore && oldStore.home;
+      if (!cached || cached.doc !== oldDoc || !cached.model) return false;
+      let safe = true;
+      let changed = false;
+      changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+        changed = true;
+        if (!safe) return;
+        if (typeof oldDoc.sliceString !== "function" || typeof doc.sliceString !== "function") {
+          safe = false;
+          return;
+        }
+        const removed = oldDoc.sliceString(fromA, toA);
+        const inserted = doc.sliceString(fromB, toB);
+        if (/[\r\n]/.test(removed) || /[\r\n]/.test(inserted)) {
+          safe = false;
+          return;
+        }
+        let before = null;
+        let after = null;
+        try {
+          before = typeof oldDoc.lineAt === "function" ? oldDoc.lineAt(fromA) : null;
+          after = typeof doc.lineAt === "function" ? doc.lineAt(fromB) : null;
+        } catch (error) {
+          safe = false;
+          return;
+        }
+        if (!before || !after || before.number !== after.number) {
+          safe = false;
+          return;
+        }
+        const lineIndex = before.number - 1;
+        const inSection = cached.section && lineIndex >= cached.section.start && lineIndex <= cached.section.end;
+        for (const line of [before.text, after.text]) {
+          if (/^#{1,6}\s/.test(line) || /^\s{0,3}(?:`{3,}|~{3,})/.test(line) || /^---\s*$/.test(line) || inSection) {
+            safe = false;
+            return;
+          }
+        }
+      });
+      if (!safe || !changed) return false;
+      const store = typeof dailyContextStore === "function" ? dailyContextStore(doc) : null;
+      if (!store) return false;
+      store.home = { ...cached, doc };
+      return true;
+    } catch (error) {
+      return false;
     }
   }
 

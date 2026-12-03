@@ -9,6 +9,10 @@ fragment must stay at or below 1000 lines. Run `npm run build:check` (also inclu
 first in `npm test` and `npm run validate`) to verify generated entrypoints are current.
 Plugins without `src/fragments.json` remain hand-edited in `main.js`.
 
+After checkout or a package-lock change, run `npm ci` before tests. The `test`,
+`test:unit`, and `test:perf` scripts run a local preflight that checks the CodeMirror
+packages and installed lockfile freshness; it does not install or fetch dependencies.
+
 After any changes to files in this repo, you MUST run `bob plugins sync` to sync the
 repo changes to the vault.
 

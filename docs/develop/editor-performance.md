@@ -146,14 +146,30 @@ still involved and is a migration target unless the row calls out a structural r
 
 ## Acceptance coverage
 
-`scripts/test-editor-update-cpu-performance.cjs` preserves its historical timing
-composition and separately exercises the migrated providers through their production
-setup methods. The expanded fixture records provider identities and painted output,
+`scripts/test-editor-update-cpu-performance.cjs` builds its historical timing
+composition after bob-chips settles, preserving `chips:livePreview` in typing, cursor,
+selection, and viewport timing. Task drawer and anatomy stay outside this legacy
+comparison and are measured under separate expanded ceilings. The gate also exercises
+the migrated providers through their production setup methods. The expanded fixture
+records provider identities and painted output,
 then checks shared document facts, selection-only updates, viewport movement, and
 decoration reuse. Provider-specific test files remain the source of representative
 output for renderer states that require explicit mail, clock, task, or relation data.
 The validation guide records the CPU measurement method and the separate real-Obsidian
 acceptance commands.
+
+## Same-harness baseline comparison
+
+Run typing and cursor comparisons on one harness for both trees. Archive the pre-epic
+baseline `52934af1650fbb01060701047cf6e42ec8239ffd` into a private temporary directory
+outside every repository, initialize and commit it there so the harness has a stable
+`git rev-parse HEAD`, then copy in the candidate CPU gate and
+`scripts/cpu-work-perf-support.cjs` under distinct filenames. Rewrite the copied gate's
+helper import and copy the existing `node_modules` tree. Run only the legacy timing test
+(`--test-name-pattern='synthetic editor updates fit CPU budgets'`) on baseline and
+candidate, interleaved, for at least three rounds on each runtime (`node` and
+`/usr/bin/node`). Record load, source SHA (or scratch SHA plus working-diff hash), and
+typing and cursor best/median values. Never commit the baseline tree or profiles.
 
 ## Synthetic CPU calibration
 
