@@ -185,6 +185,7 @@ function installVault(vault, profile, xdg, fixture) {
   fs.mkdirSync(vault, { recursive: true });
   writeNote(vault, fixture.mainPath, fixture.main);
   writeNote(vault, fixture.bankPath, fixture.bank);
+  writeNote(vault, fixture.bankHubPath, fixture.bankHub);
   writeNote(vault, fixture.targetPath, fixture.target);
   const obsidian = path.join(vault, ".obsidian");
   fs.mkdirSync(obsidian, { recursive: true });
@@ -344,18 +345,21 @@ async function editorState(client) {
 }
 
 async function restoreEditorViewport(client, state) {
-  const restored = await client.evaluate(`(()=>{
+  const restored = await client.evaluate(`(async()=>{
     const view=app.workspace.activeLeaf?.view,editor=view?.editor,scroller=editor?.cm?.scrollDOM;
     if(!view||!editor||!scroller||view.file?.path!==${JSON.stringify(state.path)})return {ok:false};
-    if(typeof editor.setSelections==="function")editor.setSelections(${JSON.stringify(state.selections || [])},0);
+    if(typeof view.setState==="function") await view.setState({...view.getState(),mode:${JSON.stringify(state.mode)},source:${JSON.stringify(state.source)}},{history:false});
+    const activeView=app.workspace.activeLeaf?.view,activeEditor=activeView?.editor,activeScroller=activeEditor?.cm?.scrollDOM;
+    if(!activeView||!activeEditor||!activeScroller||activeView.file?.path!==${JSON.stringify(state.path)})return {ok:false};
+    if(typeof activeEditor.setSelections==="function")activeEditor.setSelections(${JSON.stringify(state.selections || [])},0);
     else if(Array.isArray(${JSON.stringify(state.selections || [])})&&${JSON.stringify((state.selections || []).length)}===1)
-      editor.setCursor(${JSON.stringify((state.selections || [])[0]?.head || null)});
-    editor.focus?.();
-    scroller.scrollTop=${JSON.stringify(state.scrollTop)};
-    scroller.dispatchEvent(new Event("scroll"));
+      activeEditor.setCursor(${JSON.stringify((state.selections || [])[0]?.head || null)});
+    activeEditor.focus?.();
+    activeScroller.scrollTop=${JSON.stringify(state.scrollTop)};
+    activeScroller.dispatchEvent(new Event("scroll"));
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     return {ok:true};
   })()`);
-  if (restored?.ok) await client.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
   return Boolean(restored?.ok);
 }
 
@@ -452,14 +456,17 @@ async function captureStep({ client, vault, expected, steps, label, rebuild = tr
   let reference = incremental;
   let viewportRestored = true;
   let viewportAfter = viewportBefore;
+  let viewportRestoreAttempts = 0;
   if (rebuild) {
     await reloadPlugins(client, afterReload);
-    viewportRestored = await restoreEditorViewport(client, viewportBefore);
-    if (viewportRestored) {
+    viewportRestored = false;
+    while (!viewportRestored && viewportRestoreAttempts < 6) {
+      viewportRestoreAttempts += 1;
+      await restoreEditorViewport(client, viewportBefore);
       await sleep(250);
-      viewportRestored = await restoreEditorViewport(client, viewportBefore);
+      viewportAfter = await editorState(client);
+      viewportRestored = sameEditorViewport(viewportBefore, viewportAfter);
     }
-    viewportAfter = await editorState(client);
     reference = await snapshot(client);
   }
   const afterBytes = await checkNoteBytes(client, vault, expected);
@@ -472,6 +479,19 @@ async function captureStep({ client, vault, expected, steps, label, rebuild = tr
     equal,
     decorationsEqual,
     viewportEqual,
+    viewportBefore: {
+      mode: viewportBefore.mode,
+      source: viewportBefore.source,
+      scrollTop: Math.round(Number(viewportBefore.scrollTop) || 0),
+      selectionCount: Array.isArray(viewportBefore.selections) ? viewportBefore.selections.length : 0,
+    },
+    viewportAfter: {
+      mode: viewportAfter.mode,
+      source: viewportAfter.source,
+      scrollTop: Math.round(Number(viewportAfter.scrollTop) || 0),
+      selectionCount: Array.isArray(viewportAfter.selections) ? viewportAfter.selections.length : 0,
+    },
+    viewportRestoreAttempts,
     viewport: {
       path: viewportBefore.path,
       scrollTop: Math.round(Number(viewportBefore.scrollTop) || 0),
@@ -754,7 +774,12 @@ async function run(args) {
   child.once("exit", () => { exited = true; });
   let client = null;
   const steps = [];
-  const expected = { [fixture.mainPath]: fixture.main, [fixture.bankPath]: fixture.bank, [fixture.targetPath]: fixture.target };
+  const expected = {
+    [fixture.mainPath]: fixture.main,
+    [fixture.bankPath]: fixture.bank,
+    [fixture.bankHubPath]: fixture.bankHub,
+    [fixture.targetPath]: fixture.target,
+  };
   const report = {
     schemaVersion: 1,
     pass: false,
@@ -762,7 +787,7 @@ async function run(args) {
     fixture: {
       date: fixture.isoDate,
       lineCount: fixture.main.split("\n").length,
-      syntheticNotes: 3,
+      syntheticNotes: 4,
       tasksPlugin: setup.tasksPlugin,
       dataviewPlugin: setup.dataviewPlugin,
       dataviewPillsEnabled: true,

@@ -67,6 +67,23 @@ function bankNote(isoDate) {
   ].join("\n");
 }
 
+function bankHubNote(isoDate) {
+  return [
+    "---",
+    'parent: "[[cash]]"',
+    "bank:",
+    "  accounts:",
+    "    checking:",
+    "      label: Synthetic Checking",
+    "      kind: checking",
+    "      start: " + normalizeIsoDate(isoDate),
+    "---",
+    "",
+    "# Synthetic Bank",
+    "",
+  ].join("\n");
+}
+
 function mainNote(isoDate) {
   const iso = normalizeIsoDate(isoDate);
   const { year, month } = localDateParts(iso);
@@ -123,9 +140,11 @@ function buildFixture(isoDate = new Date().toISOString().slice(0, 10)) {
     isoDate: iso,
     mainPath: dailyNotePath(iso),
     bankPath: bankNotePath(iso),
+    bankHubPath: "bank.md",
     targetPath: TARGET_NOTE_PATH,
     main: mainNote(iso),
     bank: bankNote(iso),
+    bankHub: bankHubNote(iso),
     target: targetNote(),
   };
 }
@@ -188,6 +207,7 @@ module.exports = {
   TARGET_NOTE_PATH,
   dailyNotePath,
   bankDayHeading,
+  bankHubNote,
   bankNote,
   bankNotePath,
   buildFixture,

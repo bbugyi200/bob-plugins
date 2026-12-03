@@ -10,6 +10,9 @@ test("viewport fixture uses canonical daily and bank notes and carries each prob
   const lines = fixture.main.split("\n");
   assert.equal(fixture.mainPath, "2026/20261202.md");
   assert.equal(fixture.bankPath, "bank/2026-12.md");
+  assert.equal(fixture.bankHubPath, "bank.md");
+  assert.match(fixture.bankHub, /bank:\n  accounts:\n    checking:/);
+  assert.match(fixture.bankHub, /start: 2026-12-02/);
   assert.equal(fixture.targetPath, "viewport-target.md");
   assert.ok(lines.length >= 2000);
   assert.ok(lines.some((line) => line.includes("[scheduled:: 2026-12-02]")), "fixture is missing the Dataview inline-field visibility probe");
