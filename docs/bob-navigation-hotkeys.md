@@ -3,8 +3,6 @@ title: "Bob Navigation Hotkeys"
 description: "Navigate and edit Bob notes with keyboard commands."
 ---
 
-Navigate and edit Bob notes with keyboard commands.
-
 `Cmd+Y` opens the [Copy card](copy-card.md): one key per path, link, block ID, or template row.
 
 <!-- BEGIN GENERATED: facts -->
@@ -160,16 +158,13 @@ tabs round-trip. Bank filings add `api.recordJump`.
 
 ## Section map
 
-Every successful `Ctrl+J` / `Ctrl+K` section-header jump briefly shows a
-passive Section Map in the jumping pane: the note's headings at real nesting
-depth, a pill and rail on the section holding the cursor, a hollow ring on
-the section just left, `⌃J` / `⌃K` chips on the rows where the next press in
-each direction would land (accented with `↻` when that press would wrap), a
-`↻ wrapped` pill and an `n / total` counter in the header, and exact
-`⋯ N more` gap rows when a long note windows. With no current section the
-counter reads `– / total`; a single-heading note shows `1 / 1 · only section`
-with no chips; a note with no headings keeps the `No section headers` notice
-and shows no card.
+Every `Ctrl+J` / `Ctrl+K` section jump briefly shows a passive Section Map
+in the jumping pane: headings at real nesting depth; a pill/rail on the current
+section; a hollow ring on the section just left; `⌃J` / `⌃K` chips where each
+next press lands, accented `↻` when wrapping; a `↻ wrapped` pill and `n / total`
+counter in the header; exact `⋯ N more` gaps on long notes. With no current
+section the counter reads `– / total`; one heading shows `1 / 1 · only section`
+without chips; no headings keep `No section headers` and show no card.
 
 Placement is margin (a wide enough gutter beside the readable-length column),
 overlay at the pane's top-right, or a one-line compact strip docked at the
@@ -187,34 +182,32 @@ mobile, and any display preference or off switch.
 
 ## Parent note
 
-`Ctrl+-` opens the parent, `Ctrl+=` a child, and `Ctrl+Shift+-` changes the
-parent. **Open vault root** is available in the command palette and opens the
-canonical `root.md` directly. It has no default hotkey because Option can change
-the key reported for `Ctrl+Alt+-` on macOS, and this chord has not been verified
-through Obsidian's matcher there. On `root.md`, `Ctrl+-` shows “Already at the
-vault root.” The prefilled Change parent panel selects the current parent; typing
-replaces it, while Backspace clears it and suggests the current parent,
-grandparent (`up a level`), recent notes, then most-used parents. Search ranks
-exact, prefix, word-start, substring, path, then fuzzy matches; ties use current
-parent, areas/open projects, child count, and recency. Rows show child-picker
-badges plus `current` / `up a level` / `recent`, a faint child count, and Album
-or Record icons. Its **MOVES TO** / **STAYS UNDER** breadcrumb previews ancestry.
-Albums may parent under areas or projects of any status; records under albums.
+`Ctrl+-` opens the parent; `Ctrl+=` a child; `Ctrl+Shift+-` changes it.
+**Open vault root** in the command palette opens canonical `root.md`. No default
+hotkey: macOS Option may change `Ctrl+Alt+-` reporting, and Obsidian's matcher
+is unverified there. On `root.md`, `Ctrl+-` reports “Already at the vault root.”
 
-Enter or click changes only `parent:` to a canonical quoted wikilink. It
-preserves trailing comments and line endings, inserts a missing key first in
-YAML, or creates three-line frontmatter. Cycles, stale edits, unclosed
-frontmatter, duplicate keys, unquotable names, and [notebook parent
-rules](notebook-gestures.md) refuse with an explanation; Enter rechecks the
-live vault. It never creates a note, and one editor undo reverts the write.
+Change parent preselects the current parent. Typing replaces it; Backspace
+clears it and suggests current parent, grandparent (`up a level`), recent, then
+most-used. Search ranks exact, prefix, word-start, substring, path, fuzzy; ties
+use current parent, areas/open projects, child count, recency. Rows show
+child-picker badges, `current` / `up a level` / `recent`, a faint child count,
+and Album or Record icons. **MOVES TO** / **STAYS UNDER** previews ancestry.
+Albums may parent under any-status areas/projects; records under albums.
 
-`api.parentPicker` v1 exposes the same ranking without writing:
-`list(sourcePath, query?, limit?)` serves the Property Editor's Lives under
-stage; `choose(sourcePath, { candidatePath? })` validates a headless pick or
-opens the panel. The editor commits through Bob's `setting.set parent` instead.
-Root-parent grouping uses the new tree at read time; the next
-`bob task reconcile` repairs inherited `#prj_is_blocked`.
-See the [Cross-plugin API reference](https://bobs-org.github.io/develop/plugins/plugin-apis/).
+Enter/click rewrites only `parent:` as a canonical quoted wikilink, preserving
+trailing comments and line endings. Missing keys go first in YAML; absent
+frontmatter becomes three lines. It explains and refuses cycles, stale edits,
+unclosed frontmatter, duplicate keys, unquotable names, and [notebook parent
+rules](notebook-gestures.md); Enter rechecks the live vault. No note is created;
+one editor undo reverts the write.
+
+`api.parentPicker` v1 gives this ranking read-only: `list(sourcePath, query?,
+limit?)` serves the Property Editor's Lives under stage;
+`choose(sourcePath, { candidatePath? })` validates a headless pick or opens the
+panel. The editor commits through Bob's `setting.set parent`. Root-parent
+grouping uses the new tree at read time; the next `bob task reconcile` repairs
+inherited `#prj_is_blocked`. See the [Cross-plugin API reference](https://bobs-org.github.io/develop/plugins/plugin-apis/).
 
 ## Deleting the current file
 
@@ -573,12 +566,11 @@ sentinel `[[area]]` / `[[project]]` is **Top level**, never a member or
 group still reads **Top level**, and `↑` opens `root.md` with the landing
 label `root`. Derived tree stops open only existing notes.
 
-A link inside inline code never matches a step. Doubled arrows never
-step. Tree steps count only on a nav line; calendar and record still
-match steps in the body. Distinct «/» destinations refuse. Empty
-rings and tours show the tree reason (`bar has no parent — Ctrl+Shift+-
-sets one`; `foo holds every open project — ]n walks them`). The rail is
-the card's floor, below every cabinet.
+Inline-code links and doubled arrows never step. Tree steps require a nav line;
+calendar and record steps may match in body. Distinct «/» destinations refuse.
+Empty rings/tours show the tree reason (`bar has no parent — Ctrl+Shift+-
+sets one`; `foo holds every open project — ]n walks them`). The rail is the
+card floor, below every cabinet.
 
 ## Bracket repeat
 
