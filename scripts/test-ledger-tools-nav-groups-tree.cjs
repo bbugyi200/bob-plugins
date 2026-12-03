@@ -333,6 +333,41 @@ test("untyped sentinel notes are never members and never targets", () => {
   assert.equal(harnessed.plugin.navGroupsResolve({ path: "project.md" }).route, null);
 });
 
+test("re-rooted top-level areas walk under Top level with an up stop to root.md", () => {
+  const harnessed = makeHarness({
+    "root.md": { frontmatter: {} },
+    "area.md": { frontmatter: {} },
+    "pig.md": areaNote("[[root]]"),
+    "zebra.md": areaNote("[[root]]"),
+    "legacy.md": areaNote("[[area]]"),
+    "nested.md": areaNote("[[pig]]"),
+  });
+  const pig = harnessed.plugin.navGroupsResolve({ path: "pig.md" });
+  assert.equal(pig.route, "tree");
+  assert.equal(pig.kind, "area");
+  assert.equal(pig.group.label, "Top level");
+  assert.equal(pig.step.parent.path, "root.md");
+  assert.equal(pig.step.parent.landingLabel, "root");
+  assert.equal(pig.step.parent.groupLabel, "Top level");
+  assert.equal(pig.step.next.path, "zebra.md");
+  assert.equal(harnessed.plugin.navGroupsResolve({ path: "root.md" }).route, null);
+
+  const nested = harnessed.plugin.navGroupsResolve({ path: "nested.md" });
+  assert.equal(nested.group.label, "pig");
+  assert.equal(nested.step.parent.path, "pig.md");
+  assert.equal(nested.step.parent.groupLabel, "Top level");
+
+  const legacy = harnessed.plugin.navGroupsResolve({ path: "legacy.md" });
+  assert.equal(legacy.group.label, "Top level");
+  assert.equal(legacy.step.parent, null, "legacy [[area]] parents stay sentinels with no up stop");
+  assert.equal(legacy.none, null, "mixed root and area parents are two Top-level rings");
+  assert.equal(pig.group.index, 1, "the empty outline key sorts the root-parented ring first");
+  assert.equal(legacy.group.index, 2);
+  assert.equal(nested.group.index, 3);
+  assert.equal(nested.nextGroup.groupLabel, "Top level");
+  assert.equal(nested.nextGroup.path, "pig.md");
+});
+
 test("notebooks nest under areas, projects, and notebooks in title order", () => {
   const harnessed = makeHarness({
     "area.md": { frontmatter: {} },

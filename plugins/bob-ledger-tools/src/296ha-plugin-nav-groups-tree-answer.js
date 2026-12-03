@@ -14,7 +14,10 @@ function navGroupsTreeLabelOf(nodes, path) {
 function navGroupsTreeParentLabel(nodes, node) {
   try {
     if (!node || node.parentStatus === "sentinel") return "Top level";
-    if (node.parentStatus === "ok" && node.parentPath) return navGroupsTreeLabelOf(nodes, node.parentPath);
+    if (node.parentStatus === "ok" && node.parentPath) {
+      if (navGroupsTreeIsTopLevelParentPath(node.parentPath)) return "Top level";
+      return navGroupsTreeLabelOf(nodes, node.parentPath);
+    }
   } catch (_) {}
   return "Top level";
 }
@@ -149,9 +152,12 @@ function navGroupsTreeAnswerFor(tables, path) {
       const parentNode = navGroupsTreeLookup(nodes, parentPath);
       let grandLabel = navGroupsTreeLabelOf(nodes, parentPath);
       try {
-        if (parentNode) {
+        if (navGroupsTreeIsVaultRootPath(parentPath)) grandLabel = "Top level";
+        else if (parentNode) {
           if (parentNode.parentStatus === "sentinel") grandLabel = "Top level";
-          else if (parentNode.parentStatus === "ok" && parentNode.parentPath) {
+          else if (parentNode.parentStatus === "ok" && parentNode.parentPath && navGroupsTreeIsTopLevelParentPath(parentNode.parentPath)) {
+            grandLabel = "Top level";
+          } else if (parentNode.parentStatus === "ok" && parentNode.parentPath) {
             grandLabel = navGroupsTreeLabelOf(nodes, parentNode.parentPath);
           } else grandLabel = parentNode.label || grandLabel;
         }
@@ -243,7 +249,7 @@ function navGroupsTreeAnswerFor(tables, path) {
 
 function navGroupsTreeParentLabelFromPath(nodes, parentPath) {
   try {
-    if (navGroupsTreeIsSentinelPath(parentPath)) return "Top level";
+    if (navGroupsTreeIsTopLevelParentPath(parentPath)) return "Top level";
     return navGroupsTreeLabelOf(nodes, parentPath);
   } catch (_) {
     return "Top level";

@@ -203,6 +203,20 @@ test("copy: lanes, wraps, sentinel parents, and the authored cue", () => {
   const sentinelModel = H.treeWalkRailModel({ answer: treeAnswerFrom(noParent), provider: noParent });
   assert.equal(sentinelModel.step.parent, null, "sentinel parents drop the up item");
 
+  const rooted = treeProvider({ kind: "area", lane: null, parentLabel: "Top level", parentPath: "root.md" });
+  const rootedProvider = Object.freeze({
+    ...rooted,
+    step: Object.freeze({
+      ...rooted.step,
+      parent: treeStop("root.md", { groupLabel: "Top level", landingLabel: "root" }),
+    }),
+  });
+  const rootedModel = H.treeWalkRailModel({ answer: treeAnswerFrom(rootedProvider), provider: rootedProvider });
+  assert.equal(rootedModel.step.parent.path, "root.md");
+  assert.equal(rootedModel.step.parent.label, "root");
+  assert.match(rootedModel.step.parent.tooltip, /parent: root/);
+  assert.equal(rootedModel.group.center.text, "AREA · Top level · 2 of 3");
+
   const authored = treeProvider();
   const authoredAnswer = treeAnswerFrom(authored, {
     next: treeStop("curated.md", { groupLabel: "bob", landingLabel: "curated", source: "authored" }),

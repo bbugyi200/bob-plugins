@@ -569,7 +569,9 @@ tours occupied parents in outline order (each parent before its
 children, children in cabinet order). `done/`, `_templates/`,
 `_conflicts/`, `area.md`, `project.md`, `bank.md`, and `root.md` never walk. A
 sentinel `[[area]]` / `[[project]]` is **Top level**, never a member or
-`↑` target. Derived tree stops open only existing notes.
+`↑` target. A parent that resolves to exact `root.md` is a ring parent: the
+group still reads **Top level**, and `↑` opens `root.md` with the landing
+label `root`. Derived tree stops open only existing notes.
 
 A link inside inline code never matches a step. Doubled arrows never
 step. Tree steps count only on a nav line; calendar and record still

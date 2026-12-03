@@ -34,6 +34,8 @@ try {
       navGroupsTreeKindOfScan,
       navGroupsTreeSpeciesFastNormalized,
       navGroupsTreeIsSentinelPath,
+      navGroupsTreeIsVaultRootPath,
+      navGroupsTreeIsTopLevelParentPath,
       navGroupsTreeNodeFor,
       navGroupsTreeResolveParents,
       navGroupsTreeLookup,

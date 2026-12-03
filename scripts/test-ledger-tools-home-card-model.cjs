@@ -152,6 +152,45 @@ test("ancestry omits the area sentinel and self, collapses the middle, and never
   assert.equal(top.where.parent, undefined);
 });
 
+test("ancestry omits the exact vault root and stops the walk at untyped root.md", () => {
+  assert.equal(H.homeCardIsVaultRoot({ path: "root.md" }), true);
+  assert.equal(H.homeCardIsVaultRoot({ path: "sub/root.md" }), false);
+  assert.equal(H.homeCardOmitsCrumb({ path: "root.md", stem: "root" }), true);
+  assert.equal(H.homeCardOmitsCrumb({ path: "area.md", stem: "area" }), true);
+  assert.equal(H.homeCardOmitsCrumb({ path: "sub/root.md", stem: "root", kind: "area" }), false);
+
+  const provided = model("love.md", { type: "[[area]]", parent: "[[root]]" }, {
+    sourceText: yaml({ type: "\"[[area]]\"", parent: "\"[[root]]\"" }, "# love\n"),
+    ancestors: [
+      { path: "root.md", stem: "root", title: "root", kind: "area" },
+      { path: "dev.md", stem: "dev", title: "dev", kind: "area", hue: "green" },
+    ],
+  });
+  assert.deepEqual(provided.crumbs.map((crumb) => crumb.target), ["dev.md"]);
+  assert.equal(provided.crumbs.some((crumb) => crumb.target === "root.md" || crumb.text === "root"), false);
+
+  const notes = {
+    "love.md": { path: "love.md", kind: "area", parent: "[[root]]", title: "love" },
+    "root.md": { path: "root.md", title: "root" },
+    "nested.md": { path: "nested.md", kind: "area", parent: "[[love]]", title: "nested" },
+    "sub/root.md": { path: "sub/root.md", kind: "area", parent: "[[love]]", title: "folder root" },
+  };
+  const resolve = (target) => notes[`${String(target).replace(/\.md$/i, "")}.md`]
+    || (target === "sub/root" ? notes["sub/root.md"] : null);
+  const nested = model("nested.md", { type: "[[area]]", parent: "[[love]]" }, {
+    sourceText: yaml({ type: "\"[[area]]\"", parent: "\"[[love]]\"" }, "# nested\n"),
+    resolveParent: resolve,
+  });
+  assert.deepEqual(nested.crumbs.map((crumb) => crumb.target), ["love.md"]);
+  assert.equal(nested.crumbs.some((crumb) => crumb.target === "root.md"), false);
+
+  const folder = model("tool.md", { type: "[[area]]", parent: "[[sub/root]]" }, {
+    sourceText: yaml({ type: "\"[[area]]\"", parent: "\"[[sub/root]]\"" }, "# tool\n"),
+    resolveParent: resolve,
+  });
+  assert.equal(folder.crumbs.some((crumb) => crumb.target === "sub/root.md"), true);
+});
+
 test("pending source defers lifecycle and chips so WIP never flickers", () => {
   const pending = model("sase_blog.md", { type: "[[project]]", task_type: "BUILD" });
   assert.equal(pending.sourcePending, true);

@@ -61,7 +61,8 @@ function propertyCardCabinetContextSource(context, path) {
   try {
     const file = context?.plugin?.app?.vault?.getAbstractFileByPath?.(path);
     const cached = context?.plugin?.homeCardSourceCache?.get?.(path)
-      ?? context?.plugin?.albumHeaderSourceCache?.get?.(path);
+      ?? context?.plugin?.albumHeaderSourceCache?.get?.(path)
+      ?? context?.plugin?.rootCardSourceCache?.get?.(path);
     if (typeof cached === "string") return cached;
     if (file && typeof context?.plugin?.app?.metadataCache?.getFileCache === "function") {
       const cache = context.plugin.app.metadataCache.getFileCache(file);

@@ -19,9 +19,9 @@ present; a missing summary shows a quiet `＋ Add summary` ghost that opens
 focus-or-add on `summary`. Stray `type:` or `parent:` keys paint a lint chip
 that opens the Property Editor on that key.
 
-The **LIFE** row lists depth-1 areas from the Areas report (the same notes
-as the root catalog's depth-0 rows). Each chip is an internal link with a
-hue pip. A cold or failed report omits the row entirely: never an empty
+The **LIFE** row lists the top-level areas that hang from `root.md` (depth-1
+in the Areas report, the same notes as the root catalog's depth-0 rows). Each
+chip is an internal link with a hue pip. A cold or failed report omits the row entirely: never an empty
 LIFE row, never a zero. The **TIME** row is All time › ISO year › `Qn` ›
 `Ww` › today's daily note. Missing period notes render dashed and
 `aria-disabled`. Today's chip uses the day accent. ISO week-year edges
@@ -47,11 +47,11 @@ failed mounts, and unload keep or restore native Properties.
 
 ## Cabinets
 
-The stack is Areas (when Bob's Areas report lists a `root.md` catalog),
-Branches, then Properties. The stored `[!areas]` callout stays in `root.md`;
-the working Areas cabinet absorbs its rendered section and reuses the usual
-Sync and problem handling. Before the report names `root.md`, that cabinet is
-absent.
+The stack is Areas (live when Bob's Areas report lists a `root.md` catalog),
+Branches, then Properties. Top-level areas are `root.md`'s children. The stored
+`[!areas]` callout stays in `root.md`; the working Areas cabinet absorbs its
+rendered section and reuses the usual Sync and problem handling. Before the
+report names `root.md`, that cabinet is absent.
 
 Branches is derived from every direct child whose `parent:` resolves to
 `root.md`, except `all_time.md` (shown in TIME), notes whose local `type:` is

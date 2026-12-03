@@ -212,13 +212,42 @@ async function injectAreas(client, report) {
     const plugin = app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}];
     if (!plugin) return { ok: false };
     plugin.apiAreasReport = async () => plugin.areasReportState();
-    plugin.areasReport = ${report == null ? "null" : JSON.stringify(report)};
+    const raw = ${report == null ? "null" : JSON.stringify(report)};
+    const index = (body) => {
+      if (!body || typeof body !== "object") return body;
+      const helpers = plugin.constructor?.helpers;
+      if (typeof helpers?.areasIndexReport === "function") return helpers.areasIndexReport(body);
+      const catalogsByHostPath = new Map();
+      const areasByPath = new Map();
+      const areasByStem = new Map();
+      const areasByLink = new Map();
+      for (const entry of body.areas || []) {
+        const path = String(entry && entry.path || "").replace(/\\\\/g, "/");
+        if (path) areasByPath.set(path, entry);
+        if (entry && entry.stem) {
+          const rows = areasByStem.get(entry.stem) || [];
+          rows.push(entry);
+          areasByStem.set(entry.stem, rows);
+        }
+        if (entry && entry.link) {
+          const rows = areasByLink.get(entry.link) || [];
+          rows.push(entry);
+          areasByLink.set(entry.link, rows);
+        }
+      }
+      for (const catalog of body.catalogs || []) {
+        const path = String(catalog && catalog.path || "").replace(/\\\\/g, "/");
+        if (path) catalogsByHostPath.set(path, catalog);
+      }
+      return Object.assign({}, body, { areasByPath, areasByStem, areasByLink, catalogsByHostPath });
+    };
+    plugin.areasReport = raw ? index(raw) : raw;
     plugin.areasReportError = null;
     plugin.areasReportStale = false;
     plugin.areasReportGeneration = plugin.areasVaultGeneration || 1;
     plugin.areasNotify?.();
     plugin.scheduleRootCardRefresh?.();
-    return { ok: true, warm: Boolean(plugin.areasReport) };
+    return { ok: true, warm: Boolean(plugin.areasReport), catalogs: plugin.areasReport?.catalogsByHostPath instanceof Map };
   })()`);
 }
 
@@ -426,6 +455,7 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     JSON.stringify({ time: rolled?.time, todayChip }));
   await pinFixtureClock(client);
 
+  await injectAreas(client, lib.WARM_AREAS_REPORT);
   await shared.openNote(client, P.root, "live");
   const branches = await waitSnapshot("branches", (s) => s?.path === P.root && (s?.cabinetKinds || []).includes("branches"), 20000);
   const branchText = String(branches?.branchesText || "") + " " + String(branches?.branchesSummary || "");
@@ -434,6 +464,11 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
   record("branches-lists-children", Boolean(lists && attention && branches?.propertiesLast),
     JSON.stringify({ cabinetKinds: branches?.cabinetKinds, summary: branches?.branchesSummary,
       attention: branches?.branchesAttention, text: String(branches?.branchesText || "").slice(0, 600) }));
+  const areasCap = (branches?.cabinetKeycaps || []).find((row) => row.kind === "areas");
+  const kinds = branches?.cabinetKinds || [];
+  record("areas-cabinet-minus-2", kinds[0] === "areas" && kinds.includes("branches") && kinds[kinds.length - 1] === "properties"
+    && (areasCap?.rest === "-2" || areasCap?.rest === "2"),
+    JSON.stringify({ cabinetKinds: kinds, cabinetKeycaps: branches?.cabinetKeycaps }));
 
   {
     const beforeKinds = branches?.cabinetKinds || [];
@@ -464,6 +499,19 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
       && beforeKinds.includes("branches"),
       JSON.stringify({ after0: after0?.cabinetKinds, after1: after1?.branchesExpanded,
         afterDash: afterDash?.cabinetKinds, editorOpen, editorClosed }));
+    await sendKey(client, "-");
+    await sendKey(client, "2");
+    await sleep(250);
+    const after2 = await probe();
+    await sendKey(client, "-");
+    await sendKey(client, "-");
+    await sleep(200);
+    const afterLadder = await probe();
+    const areasPresent = (after2?.cabinetKinds || []).includes("areas");
+    record("areas-ladder", areasPresent && Boolean(after2?.areasExpanded || afterLadder?.areasExpanded
+      || (after2?.cabinetKeycaps || []).some((row) => row.kind === "areas")),
+      JSON.stringify({ after2: after2?.cabinetKeycaps, afterLadder: afterLadder?.cabinetKeycaps,
+        areasExpanded: after2?.areasExpanded }));
   }
 
   {
@@ -510,6 +558,41 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     const after = await probe();
     record("life-chip-opens", Boolean(clicked?.ok) && after?.path && after.path !== P.root,
       JSON.stringify({ clicked, path: after?.path, readyLife: ready?.life }));
+  }
+
+  {
+    await injectAreas(client, lib.WARM_AREAS_REPORT);
+    await shared.openNote(client, P.love, "live");
+    await sleep(600);
+    const walk = await client.evaluate(`(() => {
+      const plugin = app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}];
+      const answer = plugin?.api?.navGroups?.resolve?.({ path: ${JSON.stringify(P.love)} }) || plugin?.navGroupsResolve?.({ path: ${JSON.stringify(P.love)} });
+      const view = app.workspace.activeLeaf?.view;
+      const root = view?.getMode?.() === "preview" ? (view.previewMode?.containerEl || document)
+        : (view?.containerEl || document);
+      const card = root.querySelector(".bob-home-card, .bob-property-card");
+      const crumbs = Array.from(card?.querySelectorAll(".bob-property-card-kicker-link") || []).map((el) => ({
+        text: String(el.textContent || "").replace(/\\s+/g, " ").trim(),
+        href: el.getAttribute("href") || el.getAttribute("data-href") || "",
+      }));
+      const railParent = card?.querySelector('.bob-property-card-rail-item[data-rail="parent"]');
+      const center = card?.querySelector(".bob-property-card-group-center");
+      return {
+        path: view?.file?.path || null,
+        group: answer?.group?.label || null,
+        parentPath: answer?.step?.parent?.path || null,
+        landing: answer?.step?.parent?.landingLabel || null,
+        crumbs,
+        kicker: String(card?.querySelector(".bob-property-card-kicker")?.textContent || "").replace(/\\s+/g, " ").trim(),
+        railParent: railParent ? String(railParent.getAttribute("href") || railParent.getAttribute("data-href") || railParent.textContent || "").trim() : null,
+        center: String(center?.textContent || "").replace(/\\s+/g, " ").trim(),
+      };
+    })()`, 15000);
+    const crumbHitsRoot = (walk?.crumbs || []).some((row) => /root/i.test(row.text + " " + row.href));
+    record("top-level-up-root", walk?.parentPath === P.root && walk?.landing === "root" && walk?.group === "Top level",
+      JSON.stringify(walk));
+    record("no-root-crumb", Boolean(walk?.path === P.love) && crumbHitsRoot === false && !/\broot\b/i.test(String(walk?.kicker || "")),
+      JSON.stringify(walk));
   }
 
   {

@@ -1,12 +1,24 @@
 // Pure presentation models for the display-only Areas card. Bob's report is
 // authoritative for host membership, row order, nested depth, and hue.
 
+function areasCardHostPathKey(value) {
+  const path = areasReportPath(value);
+  return path ? path.replace(/\.md$/i, "") + ".md" : "";
+}
+
 function areasCardHost(state, sourcePath) {
   const report = state && state.report;
-  if (!report || !(report.catalogsByHostPath instanceof Map)) return null;
   const path = areasReportPath(sourcePath);
-  if (!path) return null;
-  return report.catalogsByHostPath.get(path) || report.catalogsByHostPath.get(path.replace(/\.md$/i, "") + ".md") || null;
+  if (!report || !path) return null;
+  const keyed = areasCardHostPathKey(path);
+  if (report.catalogsByHostPath instanceof Map) {
+    return report.catalogsByHostPath.get(path) || report.catalogsByHostPath.get(keyed) || null;
+  }
+  if (!Array.isArray(report.catalogs)) return null;
+  return report.catalogs.find((catalog) => {
+    const catalogPath = areasReportPath(catalog?.path);
+    return catalogPath === path || catalogPath === keyed;
+  }) || null;
 }
 
 function areasCardHostEntry(state, sourcePath) {

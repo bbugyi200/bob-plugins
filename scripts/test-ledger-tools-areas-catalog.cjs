@@ -202,6 +202,19 @@ function rowByStem(root, stem) {
 
 test("Areas host, row, hue, health, status, and unplaced models follow Bob's report", () => {
   const current = state();
+  const rooted = reportWith(
+    [{ host: "root", path: "root.md", kind: "root", state: "current", rows: [{ path: "cash.md", link: "cash", depth: 0 }, { path: "bank.md", link: "bank", depth: 1 }], issues: [] }],
+    entries.map((entry) => entry.stem === "cash" ? { ...entry, parent: "root.md", parent_raw: "[[root]]" } : entry),
+  );
+  const rootedState = state(rooted);
+  assert.equal(areasCardHost(rootedState, "root.md").kind, "root");
+  assert.equal(areasCardHost(rootedState, "area.md"), null);
+  const roundTripped = JSON.parse(JSON.stringify(rooted));
+  assert.equal(roundTripped.catalogsByHostPath instanceof Map, false);
+  assert.equal(areasCardHost(state(roundTripped), "root.md").kind, "root",
+    "a JSON-roundtripped report still hosts the root catalog");
+  assert.equal(areasCardHost(state(roundTripped), "area.md"), null);
+  assert.equal(areasCardRows(rootedState, "root.md").length, 2);
   assert.equal(areasCardHost(current, "area.md").kind, "root");
   assert.equal(areasCardHost(current, "plain.md"), null);
   assert.equal(areasCardHostHue(current, "area.md"), null, "root remains neutral");

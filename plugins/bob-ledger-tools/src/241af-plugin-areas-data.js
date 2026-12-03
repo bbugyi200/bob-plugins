@@ -77,6 +77,20 @@ function areasReportPath(value) {
   return path.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
+function areasVaultRootPath() {
+  try {
+    if (typeof VAULT_ROOT_PATH === "string" && VAULT_ROOT_PATH) return VAULT_ROOT_PATH;
+  } catch (_error) { /* fragment order before concat-time hoist */ }
+  return "root.md";
+}
+
+function areasIsVaultRootPath(path) {
+  try {
+    if (typeof vaultRootIsPath === "function") return vaultRootIsPath(path);
+  } catch (_error) { /* vaultRootIsPath lives in a later fragment */ }
+  return areasReportPath(path) === "root.md";
+}
+
 function areasIndexReport(report) {
   const areasByPath = new Map();
   const areasByStem = new Map();
@@ -179,6 +193,7 @@ function areasRelevantPath(fileOrPath, options = {}) {
   const normalized = path.toLowerCase();
   const rootPath = areasReportPath(options.rootPath).toLowerCase();
   const dailyPath = areasReportPath(options.dailyPath).toLowerCase();
+  if (areasIsVaultRootPath(path)) return true;
   if ((rootPath && normalized === rootPath) || (dailyPath && normalized === dailyPath)) return true;
   if ((normalized.split("/").pop() || "").replace(/\.md$/i, "") === "area") return true;
   const frontmatter = options.frontmatter || (fileOrPath && typeof fileOrPath === "object" ? fileOrPath.frontmatter : null) || {};

@@ -509,6 +509,19 @@ function navGroupsTreeIsSentinelPath(path) {
   }
 }
 
+function navGroupsTreeIsVaultRootPath(path) {
+  try {
+    if (typeof vaultRootIsPath === "function") return vaultRootIsPath(path);
+    return navGroupsNormalizePath(path) === "root.md";
+  } catch (_) {
+    return false;
+  }
+}
+
+function navGroupsTreeIsTopLevelParentPath(path) {
+  return navGroupsTreeIsSentinelPath(path) || navGroupsTreeIsVaultRootPath(path);
+}
+
 // One unresolved node per scanned file. Resolution, cycle detection, and
 // ring/tour building run in later passes over the table. Pass a memoized
 // kindOfType over many files; a single file can omit it.
@@ -565,8 +578,9 @@ function navGroupsTreeProblemReason(status) {
 }
 
 // Resolve every node's parent link against the vault. Identity is the
-// resolved vault path; the root area.md and project.md type notes are
-// sentinel group parents, never members and never navigable targets.
+// resolved vault path; area.md and project.md are sentinel group parents
+// (no ↑ stop). Exact root.md is a ring parent with an ↑ stop, never a
+// member.
 function navGroupsTreeResolveParents(nodes, resolveLink, classifyMemo) {
   try {
     const resolve = typeof resolveLink === "function" ? resolveLink : null;
@@ -755,12 +769,12 @@ function navGroupsTreeBuildDirectChildren(nodes) {
 // 16 hops.
 function navGroupsTreeOutlineKeyFor(parentPath, nodes) {
   try {
-    if (navGroupsTreeIsSentinelPath(parentPath)) return [];
+    if (navGroupsTreeIsTopLevelParentPath(parentPath)) return [];
     const parts = [];
     const seen = new Set();
     let current = parentPath;
     for (let hop = 0; hop < NAV_GROUPS_TREE_MAX_HOPS && current; hop += 1) {
-      if (navGroupsTreeIsSentinelPath(current)) break;
+      if (navGroupsTreeIsTopLevelParentPath(current)) break;
       const key = String(current).toLowerCase();
       if (seen.has(key)) break;
       seen.add(key);

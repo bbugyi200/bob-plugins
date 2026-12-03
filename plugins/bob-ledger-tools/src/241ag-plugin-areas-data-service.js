@@ -178,7 +178,7 @@ class BobLedgerToolsAreasDataMixin {
     const path = areasReportPath(fileOrPath);
     if (!path) return false;
     if (this.areasKnownPaths instanceof Set && this.areasKnownPaths.has(path)) return true;
-    const rootPath = this.areasReport?.root?.path || "area.md";
+    const rootPath = this.areasReport?.root?.path || areasVaultRootPath();
     return areasRelevantPath(fileOrPath, {
       rootPath,
       dailyPath: this.areasDailyPath(),
@@ -192,7 +192,7 @@ class BobLedgerToolsAreasDataMixin {
     const wasRelevant = this.areasKnownPaths.has(path) || this.areasIsRelevant(path);
     const frontmatter = this.areasFrontmatterFor(file, eventData);
     const relevant = areasRelevantPath(file, {
-      rootPath: this.areasReport?.root?.path || "area.md",
+      rootPath: this.areasReport?.root?.path || areasVaultRootPath(),
       dailyPath: this.areasDailyPath(),
       frontmatter,
     });
@@ -221,7 +221,7 @@ class BobLedgerToolsAreasDataMixin {
     if (event === "rename" && oldKey) this.areasKnownPaths.delete(oldKey);
     const frontmatter = this.areasFrontmatterFor(file);
     const currentRelevant = areasRelevantPath(file, {
-      rootPath: this.areasReport?.root?.path || "area.md",
+      rootPath: this.areasReport?.root?.path || areasVaultRootPath(),
       dailyPath: this.areasDailyPath(),
       frontmatter,
     });
@@ -235,7 +235,7 @@ class BobLedgerToolsAreasDataMixin {
     const paths = new Set();
     try {
       const sourceFiles = Array.isArray(files) ? files : this.app?.vault?.getMarkdownFiles?.() || [];
-      const rootPath = this.areasReport?.root?.path || "area.md";
+      const rootPath = this.areasReport?.root?.path || areasVaultRootPath();
       const dailyPath = this.areasDailyPath();
       for (const file of sourceFiles) {
         if (areasRelevantPath(file, { rootPath, dailyPath, frontmatter: this.areasFrontmatterFor(file) })) paths.add(areasReportPath(file));

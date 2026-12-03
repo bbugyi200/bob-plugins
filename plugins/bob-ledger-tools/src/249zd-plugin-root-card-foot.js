@@ -148,7 +148,7 @@ class BobLedgerToolsRootCardFootMixin {
     return propertyCardFootAdapterAppend(
       card, filePath, doc, options.keyLive === true ? { ...spec, keyLive: true } : spec,
       this.rootCardFootHandlers(filePath), this.rootCardFootPendingScroll,
-      { species: "root" },
+      { species: "root", plugin: this },
     );
   }
 }

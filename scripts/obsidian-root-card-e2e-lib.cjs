@@ -135,6 +135,11 @@ function fixtureNotes() {
       "into [[area|areas]], time into [[all_time|periods]], and notes into [[type|types]];",
       "the zorg-era hubs rest in [[legacy_org]]. Day-to-day work happens on [[dash]].",
       "",
+      "## Areas",
+      "",
+      "> [!areas]",
+      ...AREA_HUES.map((row) => `> - [[${row.path.replace(/\.md$/i, "")}]]`),
+      "",
     ].join("\n"),
     [PATHS.namesake]: yaml({ aliases: ["Tag root"] }, "# Tag page named root\n\nA namesake that must never mount the Root Card.\n"),
     [PATHS.legacyOrg]: yaml({
@@ -230,6 +235,7 @@ const REQUIRED_CHECKS = Object.freeze([
   "stale-late-native",
   "bytes-unchanged", "no-paint-spawn",
   "screenshots-captured", "no-console-exceptions",
+  "areas-cabinet-minus-2", "areas-ladder", "top-level-up-root", "no-root-crumb",
 ]);
 
 function takeoverFailures(probe, mode) {
@@ -315,6 +321,13 @@ const PROBE_SOURCE = `(() => {
     lifeRow: Boolean(card?.querySelector?.(".bob-root-card-row-life") && vis(card.querySelector(".bob-root-card-row-life"))),
     timeRow: Boolean(card?.querySelector?.(".bob-root-card-row-time") && vis(card.querySelector(".bob-root-card-row-time"))),
     cabinetKinds: Array.from(stack?.querySelectorAll?.("[data-cabinet-kind]") || []).map((el) => el.getAttribute("data-cabinet-kind")),
+    cabinetKeycaps: Array.from(stack?.querySelectorAll?.("[data-cabinet-kind]") || []).map((el) => ({
+      kind: el.getAttribute("data-cabinet-kind"),
+      rest: el.querySelector("[data-cabinet-keycap]")?.getAttribute("data-cabinet-rest-key")
+        || el.querySelector(".bob-property-card-fold-keycap")?.textContent || "",
+      expanded: el.querySelector(".bob-cabinet-toggle")?.getAttribute("aria-expanded") === "true",
+    })),
+    areasExpanded: stack?.querySelector?.('[data-cabinet-kind="areas"] .bob-cabinet-toggle')?.getAttribute("aria-expanded") === "true",
     branchesExpanded: branches?.querySelector?.(".bob-cabinet-toggle")?.getAttribute("aria-expanded") === "true",
     branchesSummary: text(branches?.querySelector?.(".bob-cabinet-summary")),
     branchesAttention: text(branches?.querySelector?.(".bob-cabinet-attention")),
@@ -337,6 +350,8 @@ function selfTest() {
   for (const name of Object.values(PATHS)) assert.ok(notes[name], "fixture missing " + name);
   assert.match(notes[PATHS.root], /Every note's parent chain ends here/);
   assert.match(notes[PATHS.root], /aliases:\n  - org/);
+  assert.match(notes[PATHS.root], /\[!areas\]/);
+  assert.match(notes[PATHS.root], /\[\[love\]\]/);
   assert.doesNotMatch(notes[PATHS.root], /^type:/m);
   assert.doesNotMatch(notes[PATHS.root], /^parent:/m);
   assert.match(notes[PATHS.legacyOrg], /parent: "\[\[root\]\]"/);

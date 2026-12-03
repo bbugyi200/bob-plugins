@@ -282,6 +282,35 @@ test("LIFE comes from root-catalog depth-0 else areas depth-1, and stays absent 
   assert.equal(empty.ring, null);
 });
 
+test("LIFE lists six named root-catalog areas in catalog order", () => {
+  const six = [
+    { path: "body.md", title: "Body", hue: "orange" },
+    { path: "cash.md", title: "Cash", hue: "yellow" },
+    { path: "dev.md", title: "Dev", hue: "blue" },
+    { path: "gtd.md", title: "GTD", hue: "green" },
+    { path: "job.md", title: "Job", hue: "violet" },
+    { path: "love.md", title: "Love", hue: "magenta" },
+  ];
+  const model = H.vaultRootCardModel({
+    path: "root.md",
+    frontmatter: {},
+    clock: "2026-12-02",
+    areas: {
+      unavailable: false,
+      report: {
+        areas: six.map((row) => ({ ...row, depth: 1 })),
+        catalogs: [{
+          kind: "root",
+          rows: six.map((row) => ({ path: row.path, link: row.title.toLowerCase(), depth: 0 })),
+        }],
+      },
+    },
+  });
+  assert.deepEqual(model.life.map((chip) => chip.label), six.map((row) => row.title));
+  assert.deepEqual(model.life.map((chip) => chip.path), six.map((row) => row.path));
+  assert.equal(model.life.length, 6);
+});
+
 test("TIME uses ISO week-year edges and dashes missing notes", () => {
   const week53 = H.vaultRootCardModel({
     path: "root.md",

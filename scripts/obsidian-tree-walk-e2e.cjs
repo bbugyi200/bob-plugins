@@ -19,7 +19,7 @@ const ACTIVE = "app.workspace.getActiveFile()?.path || null";
 const SURFACE = "(() => { const view = app.workspace.activeLeaf?.view; return view?.getMode?.() === 'preview' ? view.previewMode?.containerEl : view?.contentEl?.querySelector('.markdown-source-view'); })()";
 
 const TREE_CASES = Object.freeze([
-  Object.freeze({ kind: "area", path: "areas/goo.md", prev: "areas/foo.md", next: "areas/zoo.md", prevGroup: "areas/pig.md", nextGroup: "areas/inner.md" }),
+  Object.freeze({ kind: "area", path: "areas/goo.md", prev: "areas/foo.md", next: "areas/zoo.md", prevGroup: "areas/legacy.md", nextGroup: "areas/inner.md" }),
   Object.freeze({ kind: "project", path: "projects/baz.md", prev: "projects/bar.md", next: "projects/bop.md", prevGroup: "projects/foo.md", nextGroup: "projects/alpha.md" }),
   Object.freeze({ kind: "notebook", path: "notebooks/n1b.md", prev: "notebooks/n1a.md", next: "notebooks/n1c.md", prevGroup: "notebooks/n3a.md", nextGroup: "notebooks/n2a.md" }),
   Object.freeze({ kind: "prose", path: "prose/beta.md", prev: "prose/alpha.md", next: "prose/gamma.md", prevGroup: "prose/authored_prev.md", nextGroup: "prose/foo_story.md" }),
@@ -71,10 +71,15 @@ function project(title, parent, closed = false) {
 function fixtureNotes() {
   const notes = {
     ".gitignore": ".obsidian/\n.trash/\n",
+    "root.md": [
+      "---", "summary:", "aliases:", "  - org", "---", "", "# Root", "",
+      "## Areas", "", "> [!areas]", "> - [[areas/pig]]", "> - [[areas/zebra]]", "",
+    ].join("\n"),
     "area.md": "# Area sentinel\n",
     "project.md": "# Project sentinel\n",
-    "areas/pig.md": note("area", "area", "Pig", "# Pig\n"),
-    "areas/zebra.md": note("area", "area", "Zebra", "# Zebra\n"),
+    "areas/pig.md": note("area", "root", "Pig", "# Pig\n"),
+    "areas/zebra.md": note("area", "root", "Zebra", "# Zebra\n"),
+    "areas/legacy.md": note("area", "area", "Legacy", "# Legacy\n"),
     "areas/foo.md": note("area", "areas/pig", "Foo", "# Foo\n"),
     "areas/goo.md": note("area", "areas/pig", "Goo", "# Goo\n"),
     "areas/zoo.md": note("area", "areas/pig", "Zoo", "# Zoo\n"),
@@ -148,6 +153,9 @@ function selfTest() {
   assert.ok(notes["prose/inline_code.md"].includes(String.fromCharCode(96)));
   assert.match(notes["prose/list_parent.md"], /parent:\n  -/);
   assert.match(notes["projects/closed_a.md"], /^\-\s+\[x\]/m);
+  assert.match(notes["root.md"], /\[!areas\]/);
+  assert.match(notes["areas/pig.md"], /parent: "\[\[root\]\]"/);
+  assert.match(notes["areas/legacy.md"], /parent: "\[\[area\]\]"/);
   assert.equal(recordWalk.reportFixture().albums.length, 3);
   assert.deepEqual(parseArgs(["-e", "/x/obsidian", "-o", "/tmp/shots", "-r", "/tmp/report.json", "-s"]), {
     executable: "/x/obsidian", out: "/tmp/shots", report: "/tmp/report.json", selfTest: true, help: false,
@@ -193,6 +201,9 @@ function surfaceProbe() {
     "rail: rail ? { prev: one('.bob-property-card-rail-item[data-rail=\"prev\"]'), parent: one('.bob-property-card-rail-item[data-rail=\"parent\"]'), next: one('.bob-property-card-rail-item[data-rail=\"next\"]'), prevGroup: one('.bob-property-card-group-arm[data-group=\"prev\"]'), nextGroup: one('.bob-property-card-group-arm[data-group=\"next\"]') } : null,",
     "footer: view ? { panel: view.panel, dueText: view.dueText, contextText: view.contextText, prev: arm(view.linkPrev), next: arm(view.linkNext), prevGroup: arm(view.linkGroupPrev), nextGroup: arm(view.linkGroupNext) } : null,",
     'floor: floor ? { last: children[children.length - 1] === floor, className: String(floor.className || ""), childCount: children.length } : null,',
+    'center: (rail?.querySelector(".bob-property-card-group-center")?.innerText || "").replace(/\\s+/g, " ").trim(),',
+    'crumbs: Array.from(card?.querySelectorAll(".bob-property-card-kicker-link") || []).map((el) => (el.getAttribute("href") || el.getAttribute("data-href") || el.innerText || "").trim()),',
+    'kicker: (card?.querySelector(".bob-property-card-kicker")?.innerText || "").replace(/\\s+/g, " ").trim(),',
     'cardText: card ? (card.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 240) : "" };',
     "})()",
   ].join("\n");
@@ -353,6 +364,28 @@ async function runE2e(args) {
       check(spec.kind + " rail is the card floor", probe.floor.last, probe.floor);
       result[spec.kind + "Start"] = probe;
     }
+
+    await open("areas/pig.md", "live");
+    const pigAnswer = await harness.waitFor(client, activeTreeAnswer("areas/pig.md"),
+      (answer) => answer?.step?.parent?.path === "root.md" && answer?.group?.label === "Top level",
+      "pig up-root answer");
+    const pigProbe = await harness.waitFor(client, surfaceProbe(),
+      (value) => value?.rail?.parent && /root/i.test(String(value.rail.parent.target || value.rail.parent.text || "")),
+      "pig up-root rail");
+    check("pig ↑ opens root.md under Top level",
+      pigAnswer?.step?.parent?.path === "root.md"
+      && pigAnswer?.step?.parent?.landingLabel === "root"
+      && pigAnswer?.group?.label === "Top level"
+      && (pigProbe?.rail?.parent?.target === "root" || pigProbe?.rail?.parent?.target === "root.md"),
+      { answer: pigAnswer?.step?.parent, group: pigAnswer?.group?.label, rail: pigProbe?.rail?.parent, center: pigProbe?.center });
+    check("pig crumbs omit the vault root",
+      !(pigProbe?.crumbs || []).some((href) => /(^|\/)root(\.md)?$/i.test(href) || href === "root")
+      && !/\broot\b/i.test(String(pigProbe?.kicker || "")),
+      { crumbs: pigProbe?.crumbs, kicker: pigProbe?.kicker });
+    const legacyAnswer = await client.evaluate(activeTreeAnswer("areas/legacy.md"));
+    check("legacy [[area]] parent keeps the sentinel with no ↑ stop",
+      legacyAnswer?.group?.label === "Top level" && legacyAnswer?.step?.parent == null,
+      { group: legacyAnswer?.group?.label, parent: legacyAnswer?.step?.parent });
 
     for (const spec of TREE_CASES) {
       for (const key of KEYS) {

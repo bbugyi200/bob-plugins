@@ -108,6 +108,8 @@ cabinets:
     notebooks: { open_up_to: 5 }
   album:
     schema: open
+  root:
+    areas: open
 ```
 
 Card-type keys are the property-card kinds (`album`, `record`, `day`,

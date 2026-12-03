@@ -124,6 +124,78 @@ test("Areas on the Root Card require the report's exact root.md catalog", () => 
   assert.equal(H.propertyCardCabinetHostApply(plugin([["sub/root.md", rootCatalog]]), "areas", {
     path: "sub/root.md", species: "root", source,
   }), null, "a nested namesake is never the vault-root host");
+
+  const rawPlugin = {
+    areasCatalogState: () => ({
+      report: {
+        catalogs: [rootCatalog],
+        areas: [{ path: "body.md", stem: "body", link: "body", hue: "blue" }],
+      },
+      stale: false, refreshing: false, syncBusy: false,
+    }),
+  };
+  const fromArray = H.propertyCardCabinetHostApply(rawPlugin, "areas", {
+    path: "root.md", species: "", source,
+  });
+  assert.ok(fromArray, "a JSON catalogs array is enough to host Areas on root.md");
+  assert.equal(fromArray.count, 1);
+  const emptySource = H.propertyCardCabinetHostApply(rawPlugin, "areas", {
+    path: "root.md", species: "root", source: "",
+  });
+  assert.ok(emptySource, "the root catalog still hosts Areas while source is catching up");
+  assert.equal(emptySource.count, 1);
+});
+
+test("re-rooted Root Card Areas cabinet mounts six depth-0 rows, Sync, and problems", () => {
+  const six = ["body", "cash", "dev", "gtd", "job", "love"];
+  const source = [
+    "---", "---", "", "## Areas", "", "> [!areas]",
+    ...six.map((stem) => `> - [[${stem}]]`),
+    "",
+  ].join("\n");
+  const rootCatalog = {
+    path: "root.md", host: "root", kind: "root", state: "stale",
+    rows: six.map((stem) => ({ path: `${stem}.md`, link: stem, depth: 0 })),
+    issues: [{ path: "root.md", code: "area_catalog_stale", severity: "warning", line: null, message: "catalog missing" }],
+  };
+  const plugin = {
+    areasCatalogState: () => ({
+      report: { catalogsByHostPath: new Map([["root.md", rootCatalog]]), areasByPath: new Map() },
+      stale: true, refreshing: false, syncBusy: false,
+    }),
+    areasCatalogOptions: () => ({ handlers: { sync() {}, retry() {} } }),
+  };
+  const applied = H.propertyCardCabinetHostApply(plugin, "areas", {
+    path: "root.md", species: "root", source,
+  });
+  assert.ok(applied, "the six-row root catalog receives the Areas provider");
+  assert.equal(applied.count, 6);
+  assert.equal(applied.attention.word, "stale");
+  assert.match(applied.actions[0].label, /sync/i);
+  assert.match(applied.problems, /stale/);
+  assert.deepEqual(H.propertyCardCabinetNumbering(["areas", "branches"]), [
+    { kind: "areas", number: 2 }, { kind: "branches", number: 1 },
+  ], "Areas is cabinet -2 when Branches is -1");
+
+  const heading = new ReadingNode("h2", "", "Areas");
+  const callout = new ReadingNode("div", "callout", "", { "data-callout": "areas" });
+  const preview = new ReadingNode("div", "markdown-preview-view").append(
+    new ReadingNode("div", "markdown-preview-sizer").append(
+      new ReadingNode("div").append(heading),
+      new ReadingNode("div").append(callout),
+    ),
+  );
+  const view = { containerEl: preview, file: { path: "root.md" } };
+  const host = { homeCardSourceCache: new Map([["root.md", source]]) };
+  const plan = H.propertyCardCatalogRegionForHide(source, "areas");
+  const release = H.propertyCardCabinetHostMountClaim("areas", host, {
+    path: "root.md", view, panel: {}, applied: { plan }, source, readingScope: preview,
+  });
+  assert.equal(typeof release, "function");
+  assert.equal(heading.classList.contains("bob-cabinet-absorbed"), true);
+  assert.equal(callout.classList.contains("bob-cabinet-absorbed"), true);
+  release();
+  assert.equal(heading.classList.contains("bob-cabinet-absorbed"), false);
 });
 
 test("provider installation registers each host catalog and digest follows report changes", () => {

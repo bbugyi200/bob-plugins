@@ -903,7 +903,8 @@ The production-adapter runner, `scripts/obsidian-frontmatter-takeover-e2e.cjs`, 
 synthetic notes in an isolated vault. Area, sub-area, inbox (INBOX pill), active
 Project, terminal Project, and Bank each show one card, one title, and one Properties
 foot, with native Properties hidden, in Live Preview and Reading. Untyped `area.md` and
-`project.md`, and Area notes under `_templates/`, `done/`, and `_conflicts/`, stay
+`project.md` stay native type notes. Untyped `root.md` mounts the Root Card. Area notes
+under `_templates/`, `done/`, and `_conflicts/` stay
 native. A `props_v1`-only bob keeps Area and Project native (fail open) while Bank stays
 owned. Bank never takes Area ownership.
 

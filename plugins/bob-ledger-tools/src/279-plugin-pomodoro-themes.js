@@ -282,11 +282,12 @@ class BobLedgerToolsPomodoroThemesMixin {
     }
   }
 
-  // Top-level area stems (an area whose parent is `[[area]]`) to their
-  // resolved hues: a frontmatter `color:` palette slot, null for a grey
-  // area (R8 mute), else the stem hash (an invalid value hashes too). This
-  // is the JS half of the PT5 area rule; the Rust half owns the report
-  // hues on desktop. Rebuilt at most once per 60 s.
+  // Top-level area stems (a vault-root-directory area whose parent is
+  // `[[root]]` or, for the legacy train, `[[area]]`) to their resolved
+  // hues: a frontmatter `color:` palette slot, null for a grey area (R8
+  // mute), else the stem hash (an invalid value hashes too). This is the
+  // JS half of the PT5 area rule; the Rust half owns the report hues on
+  // desktop. Rebuilt at most once per 60 s.
   pomodoroThemesAreasMap() {
     try {
       const nowMs = Date.now();
@@ -326,7 +327,8 @@ class BobLedgerToolsPomodoroThemesMixin {
             if (pomodoroHomeType(frontmatter) !== "area") {
               continue;
             }
-            if (pomodoroHomeParentTarget(frontmatter.parent) !== "area") {
+            const parent = pomodoroHomeParentTarget(frontmatter.parent);
+            if (parent !== "root" && parent !== "area") {
               continue;
             }
             const stem = pomodoroHomeStem(path);

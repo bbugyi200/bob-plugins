@@ -2,6 +2,7 @@
 // source, an areas-report snapshot, period helpers, a clock, and an injected
 // exists-by-path function. Never throws, never writes, never spawns.
 const VAULT_ROOT_PATH = "root.md";
+// Marker searched by the areas re-root epic: bob-areas-vault-root-v1
 const VAULT_ROOT_CARD_KIND = "root";
 const VAULT_ROOT_TIME_WEEKDAYS = Object.freeze(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]);
 const VAULT_ROOT_TIME_MONTHS = Object.freeze([

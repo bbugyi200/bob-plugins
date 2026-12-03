@@ -13,6 +13,8 @@ try {
       areasDecodeSyncReport,
       areasIndexReport,
       areasReportPath,
+      areasVaultRootPath,
+      areasIsVaultRootPath,
       areasTypeNames,
       areasRelevantPath,
       areasLocalDate,

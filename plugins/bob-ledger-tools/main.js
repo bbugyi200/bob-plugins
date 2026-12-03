@@ -76210,7 +76210,8 @@ function propertyCardCabinetContextSource(context, path) {
   try {
     const file = context?.plugin?.app?.vault?.getAbstractFileByPath?.(path);
     const cached = context?.plugin?.homeCardSourceCache?.get?.(path)
-      ?? context?.plugin?.albumHeaderSourceCache?.get?.(path);
+      ?? context?.plugin?.albumHeaderSourceCache?.get?.(path)
+      ?? context?.plugin?.rootCardSourceCache?.get?.(path);
     if (typeof cached === "string") return cached;
     if (file && typeof context?.plugin?.app?.metadataCache?.getFileCache === "function") {
       const cache = context.plugin.app.metadataCache.getFileCache(file);
@@ -82455,6 +82456,20 @@ function areasReportPath(value) {
   return path.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
+function areasVaultRootPath() {
+  try {
+    if (typeof VAULT_ROOT_PATH === "string" && VAULT_ROOT_PATH) return VAULT_ROOT_PATH;
+  } catch (_error) { /* fragment order before concat-time hoist */ }
+  return "root.md";
+}
+
+function areasIsVaultRootPath(path) {
+  try {
+    if (typeof vaultRootIsPath === "function") return vaultRootIsPath(path);
+  } catch (_error) { /* vaultRootIsPath lives in a later fragment */ }
+  return areasReportPath(path) === "root.md";
+}
+
 function areasIndexReport(report) {
   const areasByPath = new Map();
   const areasByStem = new Map();
@@ -82557,6 +82572,7 @@ function areasRelevantPath(fileOrPath, options = {}) {
   const normalized = path.toLowerCase();
   const rootPath = areasReportPath(options.rootPath).toLowerCase();
   const dailyPath = areasReportPath(options.dailyPath).toLowerCase();
+  if (areasIsVaultRootPath(path)) return true;
   if ((rootPath && normalized === rootPath) || (dailyPath && normalized === dailyPath)) return true;
   if ((normalized.split("/").pop() || "").replace(/\.md$/i, "") === "area") return true;
   const frontmatter = options.frontmatter || (fileOrPath && typeof fileOrPath === "object" ? fileOrPath.frontmatter : null) || {};
@@ -82762,7 +82778,7 @@ class BobLedgerToolsAreasDataMixin {
     const path = areasReportPath(fileOrPath);
     if (!path) return false;
     if (this.areasKnownPaths instanceof Set && this.areasKnownPaths.has(path)) return true;
-    const rootPath = this.areasReport?.root?.path || "area.md";
+    const rootPath = this.areasReport?.root?.path || areasVaultRootPath();
     return areasRelevantPath(fileOrPath, {
       rootPath,
       dailyPath: this.areasDailyPath(),
@@ -82776,7 +82792,7 @@ class BobLedgerToolsAreasDataMixin {
     const wasRelevant = this.areasKnownPaths.has(path) || this.areasIsRelevant(path);
     const frontmatter = this.areasFrontmatterFor(file, eventData);
     const relevant = areasRelevantPath(file, {
-      rootPath: this.areasReport?.root?.path || "area.md",
+      rootPath: this.areasReport?.root?.path || areasVaultRootPath(),
       dailyPath: this.areasDailyPath(),
       frontmatter,
     });
@@ -82805,7 +82821,7 @@ class BobLedgerToolsAreasDataMixin {
     if (event === "rename" && oldKey) this.areasKnownPaths.delete(oldKey);
     const frontmatter = this.areasFrontmatterFor(file);
     const currentRelevant = areasRelevantPath(file, {
-      rootPath: this.areasReport?.root?.path || "area.md",
+      rootPath: this.areasReport?.root?.path || areasVaultRootPath(),
       dailyPath: this.areasDailyPath(),
       frontmatter,
     });
@@ -82819,7 +82835,7 @@ class BobLedgerToolsAreasDataMixin {
     const paths = new Set();
     try {
       const sourceFiles = Array.isArray(files) ? files : this.app?.vault?.getMarkdownFiles?.() || [];
-      const rootPath = this.areasReport?.root?.path || "area.md";
+      const rootPath = this.areasReport?.root?.path || areasVaultRootPath();
       const dailyPath = this.areasDailyPath();
       for (const file of sourceFiles) {
         if (areasRelevantPath(file, { rootPath, dailyPath, frontmatter: this.areasFrontmatterFor(file) })) paths.add(areasReportPath(file));
@@ -82955,12 +82971,24 @@ class BobLedgerToolsAreasDataMixin {
 // Pure presentation models for the display-only Areas card. Bob's report is
 // authoritative for host membership, row order, nested depth, and hue.
 
+function areasCardHostPathKey(value) {
+  const path = areasReportPath(value);
+  return path ? path.replace(/\.md$/i, "") + ".md" : "";
+}
+
 function areasCardHost(state, sourcePath) {
   const report = state && state.report;
-  if (!report || !(report.catalogsByHostPath instanceof Map)) return null;
   const path = areasReportPath(sourcePath);
-  if (!path) return null;
-  return report.catalogsByHostPath.get(path) || report.catalogsByHostPath.get(path.replace(/\.md$/i, "") + ".md") || null;
+  if (!report || !path) return null;
+  const keyed = areasCardHostPathKey(path);
+  if (report.catalogsByHostPath instanceof Map) {
+    return report.catalogsByHostPath.get(path) || report.catalogsByHostPath.get(keyed) || null;
+  }
+  if (!Array.isArray(report.catalogs)) return null;
+  return report.catalogs.find((catalog) => {
+    const catalogPath = areasReportPath(catalog?.path);
+    return catalogPath === path || catalogPath === keyed;
+  }) || null;
 }
 
 function areasCardHostEntry(state, sourcePath) {
@@ -84676,11 +84704,15 @@ function propertyCardCabinetHostApply(plugin, kind, context = {}) {
   try {
     const path = String(context.path || "");
     const species = String(context.species || "");
-    const source = typeof context.source === "string" ? context.source : null;
-    const isRootAreasHost = kind === "areas" && species === "root"
-      && typeof vaultRootIsPath === "function" && vaultRootIsPath(path);
-    if (!path || (species !== "area" && species !== "project" && !isRootAreasHost)
-      || source === null || source.trim() === "") return null;
+    const source = typeof context.source === "string" ? context.source : "";
+    const pathIsVaultRoot = typeof vaultRootIsPath === "function"
+      ? vaultRootIsPath(path)
+      : (typeof areasIsVaultRootPath === "function" ? areasIsVaultRootPath(path) : path.replace(/\\/g, "/") === "root.md");
+    // Identity is the exact vault-root path. Species "root" is usual, but a
+    // missing data-card-kind stamp must not hide the Areas cabinet.
+    const isRootAreasHost = kind === "areas" && pathIsVaultRoot;
+    if (!path || (species !== "area" && species !== "project" && !isRootAreasHost)) return null;
+    if (!source.trim() && !isRootAreasHost) return null;
     const scans = propertyCardCatalogRegions(source);
     const scan = scans?.[kind] || { regions: [], damage: null };
     const region = !scan.damage && Array.isArray(scan.regions) ? scan.regions[0] || null : null;
@@ -124029,6 +124061,19 @@ function homeCardIsAreaSentinel(entry) {
   return false;
 }
 
+function homeCardIsVaultRoot(entry) {
+  if (!entry) return false;
+  const path = homeCardPath(entry.path);
+  try {
+    if (typeof vaultRootIsPath === "function") return vaultRootIsPath(path);
+  } catch (_) { /* vaultRootIsPath lives in a later fragment */ }
+  return path === "root.md";
+}
+
+function homeCardOmitsCrumb(entry) {
+  return homeCardIsAreaSentinel(entry) || homeCardIsVaultRoot(entry);
+}
+
 function homeCardEligible(path, frontmatter) {
   const normalized = homeCardPath(path);
   if (!normalized || homeCardPathExcluded(normalized)) return null;
@@ -124175,7 +124220,7 @@ function homeCardCollapseCrumbs(crumbs) {
 function homeCardWalkAncestry(path, frontmatter, options = {}) {
   if (Array.isArray(options.ancestors)) {
     return {
-      crumbs: options.ancestors.filter((row) => row && !homeCardIsAreaSentinel(row)),
+      crumbs: options.ancestors.filter((row) => row && !homeCardOmitsCrumb(row)),
       broken: options.ancestryBroken === true,
       cyclic: options.ancestryCyclic === true,
       truncated: options.ancestryTruncated === true,
@@ -124219,7 +124264,7 @@ function homeCardWalkAncestry(path, frontmatter, options = {}) {
       kind,
       hue: next.hue || "",
     };
-    if (!homeCardIsAreaSentinel(entry) && nextPath.toLowerCase() !== homeCardPath(path).toLowerCase()) {
+    if (!homeCardOmitsCrumb(entry) && nextPath.toLowerCase() !== homeCardPath(path).toLowerCase()) {
       chain.push(entry);
     }
     const nextParent = homeCardParentTarget(next.parent !== undefined ? next.parent : (next.frontmatter && next.frontmatter.parent));
@@ -134099,6 +134144,7 @@ class BobLedgerToolsGapNotePromptsMixin {
 // source, an areas-report snapshot, period helpers, a clock, and an injected
 // exists-by-path function. Never throws, never writes, never spawns.
 const VAULT_ROOT_PATH = "root.md";
+// Marker searched by the areas re-root epic: bob-areas-vault-root-v1
 const VAULT_ROOT_CARD_KIND = "root";
 const VAULT_ROOT_TIME_WEEKDAYS = Object.freeze(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]);
 const VAULT_ROOT_TIME_MONTHS = Object.freeze([
@@ -135418,7 +135464,7 @@ class BobLedgerToolsRootCardFootMixin {
     return propertyCardFootAdapterAppend(
       card, filePath, doc, options.keyLive === true ? { ...spec, keyLive: true } : spec,
       this.rootCardFootHandlers(filePath), this.rootCardFootPendingScroll,
-      { species: "root" },
+      { species: "root", plugin: this },
     );
   }
 }
@@ -185355,11 +185401,12 @@ class BobLedgerToolsPomodoroThemesMixin {
     }
   }
 
-  // Top-level area stems (an area whose parent is `[[area]]`) to their
-  // resolved hues: a frontmatter `color:` palette slot, null for a grey
-  // area (R8 mute), else the stem hash (an invalid value hashes too). This
-  // is the JS half of the PT5 area rule; the Rust half owns the report
-  // hues on desktop. Rebuilt at most once per 60 s.
+  // Top-level area stems (a vault-root-directory area whose parent is
+  // `[[root]]` or, for the legacy train, `[[area]]`) to their resolved
+  // hues: a frontmatter `color:` palette slot, null for a grey area (R8
+  // mute), else the stem hash (an invalid value hashes too). This is the
+  // JS half of the PT5 area rule; the Rust half owns the report hues on
+  // desktop. Rebuilt at most once per 60 s.
   pomodoroThemesAreasMap() {
     try {
       const nowMs = Date.now();
@@ -185399,7 +185446,8 @@ class BobLedgerToolsPomodoroThemesMixin {
             if (pomodoroHomeType(frontmatter) !== "area") {
               continue;
             }
-            if (pomodoroHomeParentTarget(frontmatter.parent) !== "area") {
+            const parent = pomodoroHomeParentTarget(frontmatter.parent);
+            if (parent !== "root" && parent !== "area") {
               continue;
             }
             const stem = pomodoroHomeStem(path);
@@ -214089,6 +214137,19 @@ function navGroupsTreeIsSentinelPath(path) {
   }
 }
 
+function navGroupsTreeIsVaultRootPath(path) {
+  try {
+    if (typeof vaultRootIsPath === "function") return vaultRootIsPath(path);
+    return navGroupsNormalizePath(path) === "root.md";
+  } catch (_) {
+    return false;
+  }
+}
+
+function navGroupsTreeIsTopLevelParentPath(path) {
+  return navGroupsTreeIsSentinelPath(path) || navGroupsTreeIsVaultRootPath(path);
+}
+
 // One unresolved node per scanned file. Resolution, cycle detection, and
 // ring/tour building run in later passes over the table. Pass a memoized
 // kindOfType over many files; a single file can omit it.
@@ -214145,8 +214206,9 @@ function navGroupsTreeProblemReason(status) {
 }
 
 // Resolve every node's parent link against the vault. Identity is the
-// resolved vault path; the root area.md and project.md type notes are
-// sentinel group parents, never members and never navigable targets.
+// resolved vault path; area.md and project.md are sentinel group parents
+// (no ↑ stop). Exact root.md is a ring parent with an ↑ stop, never a
+// member.
 function navGroupsTreeResolveParents(nodes, resolveLink, classifyMemo) {
   try {
     const resolve = typeof resolveLink === "function" ? resolveLink : null;
@@ -214335,12 +214397,12 @@ function navGroupsTreeBuildDirectChildren(nodes) {
 // 16 hops.
 function navGroupsTreeOutlineKeyFor(parentPath, nodes) {
   try {
-    if (navGroupsTreeIsSentinelPath(parentPath)) return [];
+    if (navGroupsTreeIsTopLevelParentPath(parentPath)) return [];
     const parts = [];
     const seen = new Set();
     let current = parentPath;
     for (let hop = 0; hop < NAV_GROUPS_TREE_MAX_HOPS && current; hop += 1) {
-      if (navGroupsTreeIsSentinelPath(current)) break;
+      if (navGroupsTreeIsTopLevelParentPath(current)) break;
       const key = String(current).toLowerCase();
       if (seen.has(key)) break;
       seen.add(key);
@@ -214432,7 +214494,10 @@ function navGroupsTreeLabelOf(nodes, path) {
 function navGroupsTreeParentLabel(nodes, node) {
   try {
     if (!node || node.parentStatus === "sentinel") return "Top level";
-    if (node.parentStatus === "ok" && node.parentPath) return navGroupsTreeLabelOf(nodes, node.parentPath);
+    if (node.parentStatus === "ok" && node.parentPath) {
+      if (navGroupsTreeIsTopLevelParentPath(node.parentPath)) return "Top level";
+      return navGroupsTreeLabelOf(nodes, node.parentPath);
+    }
   } catch (_) {}
   return "Top level";
 }
@@ -214567,9 +214632,12 @@ function navGroupsTreeAnswerFor(tables, path) {
       const parentNode = navGroupsTreeLookup(nodes, parentPath);
       let grandLabel = navGroupsTreeLabelOf(nodes, parentPath);
       try {
-        if (parentNode) {
+        if (navGroupsTreeIsVaultRootPath(parentPath)) grandLabel = "Top level";
+        else if (parentNode) {
           if (parentNode.parentStatus === "sentinel") grandLabel = "Top level";
-          else if (parentNode.parentStatus === "ok" && parentNode.parentPath) {
+          else if (parentNode.parentStatus === "ok" && parentNode.parentPath && navGroupsTreeIsTopLevelParentPath(parentNode.parentPath)) {
+            grandLabel = "Top level";
+          } else if (parentNode.parentStatus === "ok" && parentNode.parentPath) {
             grandLabel = navGroupsTreeLabelOf(nodes, parentNode.parentPath);
           } else grandLabel = parentNode.label || grandLabel;
         }
@@ -214661,7 +214729,7 @@ function navGroupsTreeAnswerFor(tables, path) {
 
 function navGroupsTreeParentLabelFromPath(nodes, parentPath) {
   try {
-    if (navGroupsTreeIsSentinelPath(parentPath)) return "Top level";
+    if (navGroupsTreeIsTopLevelParentPath(parentPath)) return "Top level";
     return navGroupsTreeLabelOf(nodes, parentPath);
   } catch (_) {
     return "Top level";
@@ -239944,6 +240012,8 @@ try {
       areasDecodeSyncReport,
       areasIndexReport,
       areasReportPath,
+      areasVaultRootPath,
+      areasIsVaultRootPath,
       areasTypeNames,
       areasRelevantPath,
       areasLocalDate,
@@ -240802,6 +240872,9 @@ try {
       homeCardPathExcluded,
       homeCardKindFromFrontmatter,
       homeCardEligible,
+      homeCardIsAreaSentinel,
+      homeCardIsVaultRoot,
+      homeCardOmitsCrumb,
       homeCardCalendarDate,
       homeCardTitleModel,
       homeCardEligibleHeading,
@@ -241523,6 +241596,8 @@ try {
       navGroupsTreeKindOfScan,
       navGroupsTreeSpeciesFastNormalized,
       navGroupsTreeIsSentinelPath,
+      navGroupsTreeIsVaultRootPath,
+      navGroupsTreeIsTopLevelParentPath,
       navGroupsTreeNodeFor,
       navGroupsTreeResolveParents,
       navGroupsTreeLookup,

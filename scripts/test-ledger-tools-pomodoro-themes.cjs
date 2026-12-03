@@ -440,11 +440,12 @@ test("a type named after a grey area mutes in pills, the area map, and the Stats
   );
   assert.deepEqual([ref.hue, ref.gray, ref.hue_source], ["gray", true, "area"]);
   const frontmatter = {
-    "gtd.md": { type: [["area"]], parent: [["area"]], color: "Grey" },
-    "quiet.md": { type: [["area"]], parent: [["area"]], color: "gray" },
+    "gtd.md": { type: [["area"]], parent: [["root"]], color: "Grey" },
+    "quiet.md": { type: [["area"]], parent: [["root.md"]], color: "gray" },
     "dev.md": { type: [["area"]], parent: [["area"]], color: "blue" },
     "job.md": { type: [["area"]], parent: [["area"]], color: "ultraviolet" },
     "inbox.md": { type: [["area"]], parent: [["gtd"]], color: "red" },
+    "nested/love.md": { type: [["area"]], parent: [["root"]], color: "magenta" },
   };
   const plugin = new LedgerToolsPlugin({
     vault: { getMarkdownFiles: () => Object.keys(frontmatter).map((path) => ({ path })) },

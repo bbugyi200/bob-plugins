@@ -13,6 +13,8 @@ const {
   areasDecodeSyncReport,
   areasIndexReport,
   areasRelevantPath,
+  areasVaultRootPath,
+  areasIsVaultRootPath,
   areasTypeNames,
 } = LedgerToolsPlugin.helpers;
 
@@ -124,10 +126,30 @@ test("relevance is limited to area, project, root, and today's note", () => {
   assert.equal(areasRelevantPath("sase.md", { ...opts, frontmatter: { type: "project" } }), true);
   assert.equal(areasRelevantPath("special/area-root.md", opts), true);
   assert.equal(areasRelevantPath("area.md", opts), true, "the bare [[area]] candidate stays relevant before a report resolves its path");
+  assert.equal(areasRelevantPath("root.md", opts), true, "the exact vault root is relevant before the report names it");
+  assert.equal(areasRelevantPath("sub/root.md", opts), false, "a nested namesake is never the vault root");
   assert.equal(areasRelevantPath("daily/2026-11-15.md", opts), true);
   assert.equal(areasRelevantPath("plain.md", opts), false);
   assert.equal(areasRelevantPath("done/old-area.md", { ...opts, frontmatter: { type: "area" } }), false);
   assert.equal(areasRelevantPath(".bob/areas.json", opts), false);
+});
+
+test("cold Areas fallback uses root.md and still seeds the area stem", () => {
+  assert.equal(areasVaultRootPath(), "root.md");
+  assert.equal(areasIsVaultRootPath("root.md"), true);
+  assert.equal(areasIsVaultRootPath("./root.md"), true);
+  assert.equal(areasIsVaultRootPath("sub/root.md"), false);
+  const { plugin } = makeAreasPlugin();
+  try {
+    assert.equal(plugin.areasReport, null);
+    assert.equal(plugin.areasIsRelevant("root.md"), true);
+    assert.equal(plugin.areasIsRelevant("area.md"), true);
+    assert.equal(plugin.areasIsRelevant("sub/root.md"), false);
+    plugin.areasSeedRelevantPaths([{ path: "root.md" }, { path: "area.md" }, { path: "plain.md" }]);
+    assert.equal(plugin.areasKnownPaths.has("root.md"), true);
+    assert.equal(plugin.areasKnownPaths.has("area.md"), true);
+    assert.equal(plugin.areasKnownPaths.has("plain.md"), false);
+  } finally { plugin.teardownAreasData(); }
 });
 
 test("report refreshes are debounced, stale rows survive a failed refresh, and sync is explicit", async () => {

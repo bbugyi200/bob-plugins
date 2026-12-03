@@ -82,6 +82,19 @@ function homeCardIsAreaSentinel(entry) {
   return false;
 }
 
+function homeCardIsVaultRoot(entry) {
+  if (!entry) return false;
+  const path = homeCardPath(entry.path);
+  try {
+    if (typeof vaultRootIsPath === "function") return vaultRootIsPath(path);
+  } catch (_) { /* vaultRootIsPath lives in a later fragment */ }
+  return path === "root.md";
+}
+
+function homeCardOmitsCrumb(entry) {
+  return homeCardIsAreaSentinel(entry) || homeCardIsVaultRoot(entry);
+}
+
 function homeCardEligible(path, frontmatter) {
   const normalized = homeCardPath(path);
   if (!normalized || homeCardPathExcluded(normalized)) return null;
@@ -228,7 +241,7 @@ function homeCardCollapseCrumbs(crumbs) {
 function homeCardWalkAncestry(path, frontmatter, options = {}) {
   if (Array.isArray(options.ancestors)) {
     return {
-      crumbs: options.ancestors.filter((row) => row && !homeCardIsAreaSentinel(row)),
+      crumbs: options.ancestors.filter((row) => row && !homeCardOmitsCrumb(row)),
       broken: options.ancestryBroken === true,
       cyclic: options.ancestryCyclic === true,
       truncated: options.ancestryTruncated === true,
@@ -272,7 +285,7 @@ function homeCardWalkAncestry(path, frontmatter, options = {}) {
       kind,
       hue: next.hue || "",
     };
-    if (!homeCardIsAreaSentinel(entry) && nextPath.toLowerCase() !== homeCardPath(path).toLowerCase()) {
+    if (!homeCardOmitsCrumb(entry) && nextPath.toLowerCase() !== homeCardPath(path).toLowerCase()) {
       chain.push(entry);
     }
     const nextParent = homeCardParentTarget(next.parent !== undefined ? next.parent : (next.frontmatter && next.frontmatter.parent));

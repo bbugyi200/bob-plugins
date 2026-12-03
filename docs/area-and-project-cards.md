@@ -20,7 +20,8 @@ editable control.
 An Area card has a soft field tile with the `layers` icon and an `AREA` kicker. Its
 title uses the first eligible body H1, then the first alias, then the file name without
 changing its case or underscores. Parent links appear as clickable breadcrumbs; the
-root `area` sentinel and the current note are omitted. The top-level ancestor has a
+root `area` sentinel, the exact vault root `root.md`, and the current note are
+omitted. The top-level ancestor has a
 small hue pip. Inbox notes also show an `INBOX` pill.
 
 An authored `summary` appears as a subtitle and can wrap to two lines. Areas do not
@@ -101,7 +102,8 @@ and absorption.
 When the note has a sibling ring or a parent tour, the card docks a
 [link-walk](bob-navigation-hotkeys.md#link-walk) rail as its floor: the last
 child, below the cabinet stack. `‹ prev · ↑ parent · next ›` steps the ring
-(the `↑` item is absent for a Top-level sentinel). `⏮ parent · ticks · parent ⏭`
+(the `↑` item is absent for a Top-level sentinel, and present as `↑ root` when
+the parent is the vault root). `⏮ parent · ticks · parent ⏭`
 tours occupied parents in outline order; a wrapping arm shows `↺`. A singleton
 with no other parent has no rail — the kicker already names the parent. The
 rail is compass chrome, not a cabinet: it has no digit and never sits
