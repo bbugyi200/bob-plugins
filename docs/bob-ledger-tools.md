@@ -628,7 +628,7 @@ For auto-sync, event painting, and clock behavior, see
 ## Period Notes
 
 The hook stays inert until the vault adopts period notes (`all_time.md` next
-to `org.md`); without them, nothing spawns and **Open this week's note** names
+to `root.md`); without them, nothing spawns and **Open this week's note** names
 `bob periods migrate`. Once adopted, Ledger Tools runs `bob periods ensure -q
 -f json` (15 s timeout) on daily-note creation, once per local day after
 layout loads, and on the first tick after local midnight, so the week →

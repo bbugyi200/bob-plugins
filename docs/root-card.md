@@ -6,8 +6,9 @@ description: "Reference for the vault-root title card: identity, LIFE, TIME, and
 Bob Ledger Tools paints a **root card** in the title slot of vault-relative
 `root.md` in desktop Reading view and Live Preview. Identity is the exact
 path after `\` and `./` normalization: `projects/root.md` is an ordinary
-note, and a `type:` or `parent:` on `root.md` never makes it an Area. When
-eligible, the card replaces the in-document native Properties block. The
+note, and a `type:` or `parent:` on `root.md` never makes it an Area. The
+vault-side contract is [Vault root](https://bobs-org.github.io/reference/vault-format/#vault-root).
+When eligible, the card replaces the in-document native Properties block. The
 **ROOT** kicker names the species, and the medallion tile carries Lucide
 `tree-deciduous` (or `compass` when that icon is missing). A 2px ring around
 the tile shows the LIFE hues, or a neutral outline when LIFE is absent.
