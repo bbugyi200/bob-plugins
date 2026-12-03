@@ -425,9 +425,7 @@ each numeric fact), then the shared day ribbon, then two lanes on the same
 working minutes: the root-parent legend with `so far · HH:MM` over the
 root-parent bar, then a type legend over the full-width type bar separating
 the strip from the badges — painted from bob's Stats report; it never writes
-the vault. The sixth fact is GAPS: settled uncovered minutes inside the day's
-span, with bob's typical line unchanged. When at least one gap is noted, a
-quiet `◦ N noted` caption sits beside that typical. The top-lane switch cycles both
+the vault. The sixth fact is GAPS (settled uncovered minutes). Noted gaps add a `◦ N noted` caption. The top-lane switch cycles both
 bars → root parents only → types only for every daily note at once; the choice
 is remembered on this device. Closed review shows a green check, red ✕, or
 yellow In Progress half-ring while today's review stays open. The roots bar
@@ -436,27 +434,11 @@ predates `root_parent`); grey roots sort last. The type bar groups the same
 minutes by task type in each type's hue; clicking opens Stats on Types. Each
 legend fits its line. When Worked carries positive off-clock time,
 `◌ +<display> off-clock` under WORKED opens Stats on that day with the
-Off-clock lens. Today only, GAPS carries a `┄ +<open> open` hint that opens
-Stats with D pinned and gaps focused; Worked still excludes off-clock time
-while Gap Time counts it as tracked. Notes without `bob-plan` show no strip.
+Off-clock lens. Today only, GAPS carries a `┄ +<open> open` hint. Notes without `bob-plan` show no strip.
 Place one explicitly with a `bob-day-stats` fence in any note, optionally with
 `day: YYYY-MM-DD`; a fence inside a daily note renders its own strip.
 
-The ribbon paints one `day_span`: sessions are beads in the lane hue,
-off-clock beads keep that identity dashed, gaps are neutral hairlines labelled
-only where bob marks them `labelled`, the open gap is a dashed accent thread
-to a now tick, and the running bead ends at now. A noted gap wears a hollow
-ring (`◦`) centred on that note's slice (hidden when the slice is narrower
-than the ring plus 2 px); the tooltip still carries `· ◦ <text>`. No span, or an older bob
-without `day_spans`, means no ribbon. Hovering shows the Gap Time tooltip;
-clicking a gap today copies its `x=~HHMM` fill, Alt+Click or keyboard `n` opens
-the Gap Note card, a past-day gap click opens the card, clicking a session
-opens its ledger line, and blank track opens Stats with D pinned and `gaps`
-focused. One `role="img"` tab stop with bob's summary: Left/Right walk,
-Enter acts, `◆` warning rows jump to the ledger line. A 60-second clock
-advances only the live edge from `as_of` while a live current-day ribbon is
-visible. `Toggle Day ribbon` and `stats.day_ribbon` (default true) hide the
-ribbon while leaving GAPS available, repainting from cache.
+The ribbon paints one `day_span`: session beads, dashed off-clock beads, neutral gap hairlines (`labelled` only), open-gap thread to now, running bead at now. Noted gaps wear a hollow ring (`◦`); the tooltip carries `· ◦ <text>`. No span, or older bob, means no ribbon. Hover shows Gap Time; gap clicks copy `x=~HHMM` or open the card (`n`/Alt+Click), sessions open lines, blank opens Stats. Left/Right walk, Enter acts, `◆` rows jump to lines. A 60-second clock advances the live edge. `Toggle Day ribbon` and `stats.day_ribbon` (default true) hide the ribbon while leaving GAPS available.
 
 Strips add When: aligned week ribbons and clipped period spans. Week rows
 inherit the compact rings and append `◦ N of M` when any gap is noted. The per-device view is separate from Day Strip visibility; live weeks share its timer. Navigation opens days/ranges; Alt+Enter opens Stats with `gaps` focused. Older Bob falls back to supported charts.
@@ -485,11 +467,7 @@ Off-clock time renders as dashed outlines in the item's hue across tiles, focus
 charts, window lanes, and time breakdowns; under Total, a solid worked span ends
 in a dashed off-clock tail and off-clock sessions get a dashed edge. Total sums
 session minutes, so overlapping sessions count twice; neither occupied nor free
-time. Focusing **Gaps** or **Coverage** draws clock-blind span bars (day-span
-height, tracked solid below, gap bare above) and a Gap time family with ranked
-day gaps (note text after each range, `Add note` / `Edit note` beside Copy fill
-for any day), today's copy fill, size buckets, a 24-hour heatmap, and a
-compact Where the gaps went list from `gap_time.by_note` when present. Values: [Bob Stats page](https://bobs-org.github.io/stats/). The `★` type
+time. **Gaps**/**Coverage** draws span bars and a Gap family with ranked day gaps, note text, `Add`/`Edit note`, copy fill, buckets, heatmap, and Where-the-gaps-went list. Values: [Bob Stats page](https://bobs-org.github.io/stats/). The `★` type
 line of the plan block renders the same pills. The read-only
 `bob-reading-board` shows Reading / Next / Ready / Snoozed lanes from
 `bob ref list` JSON. `bob` supplies wake dates and waiting-on reasons. Cards offer the
@@ -691,40 +669,15 @@ struck links, and unresolved hops stay quiet.
 
 ## Gap Note card
 
-`api.gapNotes` (v1) opens the Gap Note card for a bob offer or a date+pin.
-The card shows bob's kicker and prompt, a mini-ribbon of the neighbour
-sessions, and a USED BEFORE band over the `gap` catalog; the fill chip copies
-`x=~HHMM`. `Esc` and `Ctrl+[` back out, `q` types, and blank `Enter` skips.
-Saving dry-runs `bob gaps note -d`, then applies the `## Gaps` twin
-pre-image-guarded; refusals render inline with the draft kept. `supported()`
-probes `bob gaps` once per session.
+`api.gapNotes` (v1) opens the card for an offer or date+pin: kicker, prompt, neighbour mini-ribbon, USED BEFORE band; the fill chip copies `x=~HHMM`. `Esc`/`Ctrl+[` back out, `q` types, blank `Enter` skips. Saves dry-run then apply twin-guarded; refusals stay inline. `supported()` probes once per session. Rules: [Gap Notes](https://bobs-org.github.io/gap-notes/).
 
 ## Gap Note prompts
 
-After a Ctrl+Enter Pomodoro close lands in today's daily note,
-task-status-cycler saves the note and asks
-`api.gapNotes.offerForLine` for the closed row; a late close that leaves an
-open tail opens the card. Expanding a range-writing start snippet (Tab or
-Expand Bob snippet) does the same for the started row once the expansion
-lands, and skipping the card returns the caret exactly where the snippet
-left it. Both prompts run only on desktop in today's daily note, stay silent
-on an older bob, and remember skips per session as `{ key: minutes }`: the
-same gap prompts again only after growing by a full threshold.
+After a Ctrl+Enter close, task-status-cycler asks `offerForLine` for the closed row; a late-close tail opens the card. A range-writing start expansion does the same for the started row, returning the caret on skip. Desktop, today's note only; silent on older bob. Skips remember `{key: minutes}` per session; re-prompt after a full threshold of growth.
 
 ## Gaps section paint
 
-The daily note's `## Gaps` section paints in Live Preview and Reading: a
-hollow ring replaces the bullet dot, the pin renders quiet `HH:MM`, and an
-extent pill (`11:15–13:15 · 2h 00m`) rides the row end, matched by source
-line with a `(pin, text)` fallback. The heading carries
-`gap_notes.display.summary` (`◦ 4 of 8 noted · …`); covered and outside rows
-stay muted with bob's reason label (`covered by MEET`, `before the first
-session`). Unnoted gaps at or above the threshold get quiet ghost rows
-(`＋ 14:15–14:50 · 35m`) after the last row; clicking one opens the Gap Note
-card. Paint is decoration only and never writes. Data comes from the Day
-Strip's stats fetch and cache for that day — the section never spawns bob
-per keystroke, and a cold cache still paints rings and pins. An older bob
-(without `gap_notes`) degrades to the same structural paint.
+`## Gaps` paints in Live Preview and Reading: hollow-ring dots, quiet `HH:MM` pins, extent pills, `(pin, text)` fallback. The heading shows the noted summary; covered/outside rows stay muted with reasons. Unnoted gaps at threshold get ghost rows that open the card. Paint never writes; it reuses the Day Strip cache, painting rings and pins even cold. Older bob degrades gracefully.
 
 ## Gmail archive receipts
 

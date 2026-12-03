@@ -115,21 +115,17 @@ now Notice, with the destination-name segment omitted.
 | `navGroups` | 1 | Resolve derived group and step stops for `[N` / `]N` and `[n` / `]n`. Dispatch is record, then tree, then calendar. `lane` and `stepNone` are additive and null on existing routes. |
 
 `api.gapNotes` is namespace version 2 and never throws. `open({ offer } |
-{ date, pin })` resolves `{ ok: true }`, or `{ ok: false, reason }` for
-`invalid-request`, `unavailable` (mobile), `unsupported` (older bob; one
-Notice), or `open-failed`. `supported()` probes `bob gaps` once per session.
-`offerForLine(line)` fetches `bob gaps offer -l LINE -f json` for the 1-based
-ledger line and resolves `{ ok, offer, thresholdMinutes }`, with `offer: null`
-when bob offers nothing or the offer was dismissed; reasons are
-`invalid-line`, `unavailable`, `unsupported`, `fetch-failed`, or `dismissed`.
-A skipped offer card remembers its key as `{ key: minutes }` for the session,
-and later offers for the same key stay silent until the gap grows by a full
-threshold. Post-gesture prompts share this path: a Ctrl+Enter Pomodoro close
-in task-status-cycler and a range-writing start snippet in Bob Ledger Tools
-save the note, fetch the touched line, and open the card, only on desktop in
-today's daily note. Saves validate with `bob gaps note -d`, then apply the
-twin pre-image-guarded; refusals keep the draft inline, and writes call
-`api.logs.noteUsed("gap", text)`. Recalled kind: `gap` (`◦ Gap Notes`).
+{ date, pin })` resolves `{ ok: true }` or `{ ok: false, reason }`
+(`invalid-request`, `unavailable` on mobile, `unsupported` on older bob,
+`open-failed`). `supported()` probes `bob gaps` once per session.
+`offerForLine(line)` resolves `{ ok, offer, thresholdMinutes }` with
+`offer: null` when bob offers nothing or dismissed it (`invalid-line`,
+`unavailable`, `unsupported`, `fetch-failed`, `dismissed`). Skipped keys
+remember `{ key: minutes }`; re-prompt after a full threshold of growth.
+Post-gesture prompts (Ctrl+Enter close, start-snippet expansion) share this
+path on desktop in today's note. Saves validate with `bob gaps note -d`,
+then apply twin-guarded; refusals keep the draft, writes call
+`api.logs.noteUsed("gap", text)` (`◦ Gap Notes`).
 
 ### `taskSettle` v1
 
