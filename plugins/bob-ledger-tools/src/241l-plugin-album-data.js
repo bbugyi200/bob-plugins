@@ -382,8 +382,37 @@ function albumDirname(path) {
   return index < 0 ? "" : slash.slice(0, index);
 }
 
+// Canonical track shape: `<stem>/tracks/<field>/<value>.md`. Bob owns every
+// path under `<stem>/tracks/` (members, orphans, and deeper strays alike),
+// so none of them is ever an album member and none ever schedules a sync.
+// Before the first report lands there are no known stems, so only the exact
+// four-segment shape counts as a track.
+function albumIsTrackPath(path, knownStems) {
+  const parts = albumReportPath(path).split("/");
+  if (parts.length < 3) {
+    return false;
+  }
+  if (parts.some((part) => part === "")) {
+    return false;
+  }
+  if (parts[1] !== "tracks") {
+    return false;
+  }
+  if (!/\.md$/i.test(parts[parts.length - 1])) {
+    return false;
+  }
+  const stems = knownStems instanceof Set ? knownStems : new Set();
+  if (stems.size > 0) {
+    return stems.has(parts[0]);
+  }
+  return parts.length === 4;
+}
+
 function albumIsMember(fingerprint, path, knownStems) {
   if (!fingerprint) {
+    return false;
+  }
+  if (albumIsTrackPath(path, knownStems)) {
     return false;
   }
   const stems = knownStems instanceof Set ? knownStems : new Set();
@@ -412,6 +441,12 @@ function albumIsMember(fingerprint, path, knownStems) {
 function albumFingerprintNeedsSync(previous, next, path, knownStems) {
   const stems = knownStems instanceof Set ? knownStems : new Set();
   const key = albumReportPath(path);
+  // Track files are bob-owned projections: they invalidate the cached list
+  // through the invalidation path, but they never schedule a sync — not
+  // even for bob's own sync writes echoing back through the vault.
+  if (albumIsTrackPath(key, stems)) {
+    return false;
+  }
   if (!next) {
     if (!previous) {
       return false;

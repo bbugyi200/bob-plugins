@@ -325,3 +325,11 @@ test("inbox routing shares the task-home whitelist", () => {
   assert.equal(routed.ok, false);
   assert.match(routed.reason, /area or open project/);
 });
+
+test("track notes are a kind of their own, never records", () => {
+  assert.equal(helpers.parentRuleKindOf({ type: "[[track]]" }), "track");
+  assert.equal(helpers.parentRuleKindOf({ type: ["[[track]]"] }), "track");
+  assert.ok(helpers.PARENT_RULE_NON_RECORD_TYPES.has("track"));
+  // Mixed with a record type, the explicit record claim still wins.
+  assert.equal(helpers.parentRuleKindOf({ type: ["[[track]]", "[[record]]"] }), "record");
+});

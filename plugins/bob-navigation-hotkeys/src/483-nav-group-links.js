@@ -181,9 +181,19 @@ class BobNavigationHotkeysGroupLinksMixin {
       return false;
     }
     if (options.viaRepeat && stop.state !== "exists") {
-      const key = `${role === "prev" ? "[" : "]"}${options.group ? "N" : "n"}`;
-      new Notice(`${stop.text} isn't created yet — press ${key} to create it`);
-      return false;
+      // A missing canonical track never waits for an explicit create key:
+      // `]n` / `]N` onto it syncs the album and opens the generated page.
+      let missingTrack = null;
+      try {
+        missingTrack = typeof this.isMissingTrackLinkTarget === "function"
+          ? this.isMissingTrackLinkTarget(stop.target, sourcePath)
+          : null;
+      } catch (_) { missingTrack = null; }
+      if (!missingTrack) {
+        const key = `${role === "prev" ? "[" : "]"}${options.group ? "N" : "n"}`;
+        new Notice(`${stop.text} isn't created yet — press ${key} to create it`);
+        return false;
+      }
     }
     let jump = null;
     try { jump = this.beginVimLinkJump(); } catch (_) { /* History is best effort. */ }

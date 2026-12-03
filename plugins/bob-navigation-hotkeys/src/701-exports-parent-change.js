@@ -8,6 +8,7 @@ Object.assign(module.exports.helpers, {
   parentChangeWouldCycle,
   parentEmptyStateText,
   parentRuleKindOf,
+  PARENT_RULE_NON_RECORD_TYPES,
   parentKindRefusal,
   parentKindRefusalText,
   parentChangeKindRefusal,

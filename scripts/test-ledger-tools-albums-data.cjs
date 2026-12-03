@@ -21,6 +21,7 @@ const {
   albumFrontmatterFingerprint,
   albumFingerprintNeedsSync,
   albumIsMember,
+  albumIsTrackPath,
   albumRelevantPath,
   albumReportPath,
   albumLocalDate,
@@ -1161,4 +1162,148 @@ test("real bob fixtures decode: healthy and broken albums in one vault", async (
   assert.equal(dryDecoded.ok, true, `fixture sync did not decode: ${dryDecoded.code} ${dryDecoded.message}`);
   assert.equal(dryDecoded.report.command, "sync");
   assert.ok(dryDecoded.report.changed.includes("eat.md"), "dry run names the album index write");
+});
+
+test("track paths resolve under known stems and by shape before the first report", () => {
+  const stems = new Set(["eat"]);
+  for (const path of [
+    "eat/tracks/status/liked.md",
+    "eat/tracks/category/coffee.md",
+    "eat/tracks/status.md",
+    "eat/tracks/notes.md",
+    "eat/tracks/a/b/c.md",
+  ]) {
+    assert.equal(albumIsTrackPath(path, stems), true, path);
+  }
+  for (const path of [
+    "eat/one.md",
+    "eat.md",
+    "tracks/status/liked.md",
+    "eat/tracks.md",
+    "eat/tracks/status/liked.txt",
+    "eat/tracks//liked.md",
+    "body.md",
+    "2026/20261126.md",
+  ]) {
+    assert.equal(albumIsTrackPath(path, stems), false, path);
+  }
+  // A field folder that collides with an unrelated album stem still reads
+  // as a track of its own album, never as a member of the collision.
+  assert.equal(albumIsTrackPath("eat/tracks/status/liked.md", new Set(["eat", "status"])), true);
+  // Before the first report lands there are no known stems: only the exact
+  // four-segment canonical shape counts as a track.
+  assert.equal(albumIsTrackPath("eat/tracks/status/liked.md", new Set()), true);
+  assert.equal(albumIsTrackPath("eat/tracks/status.md", new Set()), false);
+  assert.equal(albumIsTrackPath("eat/tracks/a/b/c.md", new Set()), false);
+  assert.equal(albumIsTrackPath("eat/one.md", new Set()), false);
+});
+
+test("track files are never album members, even across stem collisions", () => {
+  const trackFingerprint = albumFrontmatterFingerprint({
+    type: "[[track]]",
+    album: "[[eat]]",
+    track_field: "status",
+    track_value: "liked",
+  });
+  const stems = new Set(["eat", "status"]);
+  assert.equal(albumIsMember(trackFingerprint, "eat/tracks/status/liked.md", stems), false);
+  assert.equal(albumIsMember(trackFingerprint, "eat/tracks/notes.md", stems), false);
+  const recordFingerprint = albumFrontmatterFingerprint({ type: "[[restaurant]]", parent: "[[eat]]" });
+  assert.equal(albumIsMember(recordFingerprint, "eat/one.md", stems), true);
+});
+
+test("track frontmatter transitions never schedule a sync", () => {
+  const trackFrontmatter = {
+    type: "[[track]]",
+    album: "[[eat]]",
+    track_field: "status",
+    track_value: "liked",
+  };
+  const edited = { ...trackFrontmatter, title: "Liked" };
+  const before = albumFrontmatterFingerprint(trackFrontmatter);
+  const after = albumFrontmatterFingerprint(edited);
+  const stems = new Set(["eat"]);
+  assert.equal(albumFingerprintNeedsSync(null, after, "eat/tracks/status/liked.md", stems), false);
+  assert.equal(albumFingerprintNeedsSync(before, after, "eat/tracks/status/liked.md", stems), false);
+  assert.equal(albumFingerprintNeedsSync(after, null, "eat/tracks/status/liked.md", stems), false);
+  // Pre-report shape rule applies too: a track create schedules nothing.
+  assert.equal(albumFingerprintNeedsSync(null, after, "eat/tracks/status/liked.md", new Set()), false);
+  // Track paths stay relevant so the events still invalidate the cached list.
+  assert.equal(albumRelevantPath("eat/tracks/status/liked.md"), true);
+});
+
+test("track vault events invalidate the list but never schedule a sync", () => {
+  const { plugin, ready, metadataChanged, vaultEvent, cache } = seedAlbumVault();
+  const trackFrontmatter = {
+    type: "[[track]]",
+    album: "[[eat]]",
+    track_field: "status",
+    track_value: "liked",
+  };
+  try {
+    ready();
+    assert.ok(plugin.albumKnownStems.has("eat"));
+    const track = { path: "eat/tracks/status/liked.md", extension: "md" };
+    // Bob's own sync write echoing back: a create plus a modify schedule
+    // no sync, but the cached list is still invalidated for revalidate.
+    vaultEvent("create", track);
+    metadataChanged(track, { ...trackFrontmatter });
+    assert.equal(plugin.albumSyncDebounceTimer, null, "track creates never schedule sync");
+    assert.equal(plugin.albumVaultGeneration > 0, true, "track creates invalidate the report");
+    metadataChanged(track, { ...trackFrontmatter, title: "Liked" });
+    assert.equal(plugin.albumSyncDebounceTimer, null, "track modifies never schedule sync");
+    vaultEvent("delete", track);
+    assert.equal(plugin.albumSyncDebounceTimer, null, "track deletes never schedule sync");
+    // A record edit in the same session still syncs: the guard is scoped
+    // to track paths, not a global suppression.
+    metadataChanged({ path: "eat/one.md", extension: "md" }, {
+      type: "[[restaurant]]",
+      parent: "[[eat]]",
+      title: "One",
+      status: "liked",
+      location: "home",
+      created: "2026-11-01",
+    });
+    assert.notEqual(plugin.albumSyncDebounceTimer, null, "record edits still schedule sync");
+    plugin.albumClearTimeout(plugin.albumSyncDebounceTimer);
+    plugin.albumSyncDebounceTimer = null;
+    void cache;
+  } finally {
+    plugin.teardownAlbumData();
+  }
+});
+
+test("a sync flight's own track writes never set a trailing sync", async () => {
+  const { plugin, ready, metadataChanged } = seedAlbumVault();
+  const syncFlight = deferred();
+  let syncCalls = 0;
+  plugin.albumSpawnSync = () => {
+    syncCalls += 1;
+    return syncFlight.promise;
+  };
+  plugin.albumSpawnList = async () => decodedList();
+  try {
+    ready();
+    const manual = plugin.apiAlbumSync();
+    await flushMicrotasks();
+    assert.equal(plugin.albumSyncBusy, true);
+    // Bob's sync writes the new track files mid-flight; their vault events
+    // must echo-suppress like any other self-write.
+    const track = { path: "eat/tracks/status/liked.md", extension: "md" };
+    metadataChanged(track, {
+      type: "[[track]]",
+      album: "[[eat]]",
+      track_field: "status",
+      track_value: "liked",
+    });
+    assert.equal(plugin.albumSyncTrailing, false, "track self-writes set no trailing sync");
+    assert.equal(plugin.albumSyncDebounceTimer, null, "track self-writes schedule no sync");
+    syncFlight.resolve({ ok: true, report: syncReport() });
+    const result = await manual;
+    assert.equal(result.ok, true);
+    assert.equal(syncCalls, 1);
+    assert.equal(plugin.albumSyncDebounceTimer, null, "no trailing sync follows track writes");
+  } finally {
+    plugin.teardownAlbumData();
+  }
 });

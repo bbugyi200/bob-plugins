@@ -80,6 +80,7 @@ try {
       albumIndexReport,
       albumReportPath,
       albumDirname,
+      albumIsTrackPath,
       albumTypeNames,
       albumNormalizeParent,
       albumNormalizeSummary,

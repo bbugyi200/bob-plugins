@@ -398,6 +398,12 @@ class BobNavigationHotkeysNotesMoveMixin {
       return this.openPeriodNoteThroughBob(creation);
     }
 
+    // Generated track pages are never created from a link: sync the album
+    // and open the page once it exists.
+    if (typeof this.isAlbumTrackCreationTarget === "function" && this.isAlbumTrackCreationTarget(creation)) {
+      return this.openMissingTrackThroughSync(creation);
+    }
+
     if (this.isAlbumFolderCreationTarget(creation)) {
       this.requestAlbumSyncForMissingRecord();
       new Notice(`Record walk is catching up — ${creation.path} isn't there yet`);

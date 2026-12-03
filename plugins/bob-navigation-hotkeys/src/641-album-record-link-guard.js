@@ -33,4 +33,93 @@ Object.assign(BobNavigationHotkeysNotesMoveMixin.prototype, {
       // A failed optional sync request must not make link navigation unsafe.
     }
   },
+
+  // A canonical track creation target: `<stem>/tracks/<field>/<value>.md`
+  // whose stem names an album (`<stem>.md` with `type: [[album]]`). Missing
+  // tracks belong to `bob albums sync`, never to Obsidian or Templater note
+  // creation.
+  isAlbumTrackCreationTarget(creation) {
+    const path = normalizeVaultRelativePath(creation && creation.path || "");
+    const match = /^([^/]+)\/tracks\/([^/]+)\/([^/]+)\.md$/i.exec(path);
+    if (!match) {
+      return false;
+    }
+    const stem = match[1];
+    if (!stem || !match[2] || !match[3]) {
+      return false;
+    }
+
+    const albumFile = this.app.vault.getAbstractFileByPath(`${stem}.md`);
+    if (!this.isMarkdownFile(albumFile)) {
+      return false;
+    }
+    try {
+      const frontmatter = this.app.metadataCache.getFileCache(albumFile)?.frontmatter;
+      return Boolean(frontmatter && isAlbumType(frontmatter.type));
+    } catch (error) {
+      return false;
+    }
+  },
+
+  // The live creation target for a missing canonical track link, or null
+  // when the target exists, is not a track, or track helpers are missing.
+  isMissingTrackLinkTarget(target, sourcePath) {
+    try {
+      if (typeof this.getCreationTargetForLinkTarget !== "function") {
+        return null;
+      }
+      const creation = this.getCreationTargetForLinkTarget(target);
+      if (!creation || typeof this.isAlbumTrackCreationTarget !== "function") {
+        return null;
+      }
+      if (!this.isAlbumTrackCreationTarget(creation)) {
+        return null;
+      }
+      if (
+        typeof this.resolveLinkTargetFile === "function" &&
+        this.resolveLinkTargetFile(target, sourcePath)
+      ) {
+        return null;
+      }
+      return creation;
+    } catch (error) {
+      return null;
+    }
+  },
+
+  // A missing canonical track never creates a note. Instead it shows the
+  // teaching notice, runs one shared sync flight, and opens the generated
+  // page once it exists.
+  async openMissingTrackThroughSync(creation) {
+    const path = normalizeVaultRelativePath(creation && creation.path || "");
+    const stem = path.split("/")[0] || "album";
+    try {
+      new Notice(`This track hasn't been generated yet — syncing ${stem}…`);
+    } catch (error) {
+      // The sync and open still run when notices are unavailable.
+    }
+    try {
+      const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+      const ledger = plugins && plugins["bob-ledger-tools"];
+      if (ledger && typeof ledger.apiAlbumSync === "function") {
+        // `apiAlbumSync` coalesces with a running flight: one sync no
+        // matter how many missing-track links are opened at once.
+        await ledger.apiAlbumSync({ automatic: true });
+      } else if (ledger && typeof ledger.albumScheduleSync === "function") {
+        ledger.albumScheduleSync("missing-track-link");
+      }
+    } catch (error) {
+      // A failed optional sync still falls through to the existence check.
+    }
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (this.isMarkdownFile(file)) {
+      return this.openMarkdownFileWithLeafReuse(file, "Could not open track");
+    }
+    try {
+      new Notice(`Still no track at ${path} — run Sync albums and retry`);
+    } catch (error) {
+      // The failed open is itself the signal.
+    }
+    return false;
+  },
 });

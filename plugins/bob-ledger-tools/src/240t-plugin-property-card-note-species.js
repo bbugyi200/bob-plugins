@@ -77,6 +77,19 @@ function noteCardIsRefKind(frontmatter) {
   }
 }
 
+// Track guard (bob-cli-tz album tracks): a note whose type is exactly
+// [[track]] (scalar or a single-item list) is a generated projection, never
+// a record or any other species. Until the track_card phase lands it mounts
+// no card and keeps native Properties.
+function noteCardIsTrackKind(frontmatter) {
+  try {
+    const names = noteCardTypeNames(noteCardFrontmatterType(frontmatter));
+    return names.length === 1 && names[0] === "track";
+  } catch (_) {
+    return false;
+  }
+}
+
 // Ref library coverage (bob-cli-qp ref-kit): the note lives under bob's
 // library coverage (`ref/`), excluding hidden directories, `*.assets/`,
 // `_generated/`, `_templates/`, `_conflicts/`, `ref_history/`, and conflict
@@ -180,12 +193,12 @@ function noteCardTemporalKind(path, today) {
 }
 
 // One kit function resolves a note's top species in bob's props order:
-// bank path; root path; album; record; area/project; temporal; notebook;
-// prose; ref; none. The bank and vault-root hub paths win before exclusions
-// (they are themselves type notes); every other claim needs a non-excluded
-// path. Ref additionally needs its library coverage path. Existing species
-// keep their own predicates — this function only composes them, and never
-// throws.
+// bank path; root path; album; record; track (no card yet); area/project;
+// temporal; notebook; prose; ref; none. The bank and vault-root hub paths
+// win before exclusions (they are themselves type notes); every other claim
+// needs a non-excluded path. Ref additionally needs its library coverage
+// path. Existing species keep their own predicates — this function only
+// composes them, and never throws.
 function propertyCardNoteSpecies(input = {}) {
   try {
     const path = noteCardPathText(input && input.path);
@@ -199,6 +212,7 @@ function propertyCardNoteSpecies(input = {}) {
     if (noteCardPathExcluded(path)) return null;
     if (noteCardAlbumKind(frontmatter)) return "album";
     if (noteCardRecordKind(frontmatter)) return "record";
+    if (noteCardIsTrackKind(frontmatter)) return null;
     const home = noteCardHomeKind(path, frontmatter);
     if (home) return home;
     const temporal = noteCardTemporalKind(path, today);

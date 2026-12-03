@@ -116,6 +116,7 @@ try {
       noteCardIsNotebookKind,
       noteCardIsProseKind,
       noteCardIsRefKind,
+      noteCardIsTrackKind,
       noteCardIsRefLibraryPath,
       noteCardPathExcluded,
       propertyCardNoteSpecies,

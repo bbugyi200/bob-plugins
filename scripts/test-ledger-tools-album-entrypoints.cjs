@@ -192,6 +192,76 @@ test("missing, cyclic, ambiguous, and non-album parents teach instead of guessin
   assert.equal(unrelated.reason, "not-album-or-record");
 });
 
+test("track notes are a kind of their own, never records", () => {
+  assert.equal(helpers.albumSchemaEntryKindOf({ type: "[[track]]" }), "track");
+  assert.equal(helpers.albumSchemaEntryKindOf({ type: ["[[track]]"] }), "track");
+  assert.equal(helpers.albumSchemaEntryKindOf({ type: " [[track]] " }), "track");
+  assert.ok(helpers.ALBUM_SCHEMA_ENTRY_NON_RECORD_TYPES.has("track"));
+  // Mixed with a record type, the explicit record claim still wins.
+  assert.equal(helpers.albumSchemaEntryKindOf({ type: ["[[track]]", "[[record]]"] }), "record");
+  assert.equal(helpers.albumSchemaEntryKindOf({ type: ["[[track]]", "[[prose]]"] }), "track");
+});
+
+test("track notes resolve their album through the album key", () => {
+  const report = reportWith(["eat.md"]);
+  const vault = vaultOf(["eat.md", "eat/tracks/status/liked.md"]);
+  const trackFrontmatter = {
+    type: "[[track]]",
+    album: "[[eat]]",
+    track_field: "status",
+    track_value: "liked",
+  };
+  const ok = helpers.albumResolveSchemaTargetForFile("eat/tracks/status/liked.md", {
+    frontmatter: trackFrontmatter,
+    metadataCache: cacheOf({}),
+    vault,
+    report,
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.kind, "track");
+  assert.equal(ok.albumPath, "eat.md");
+
+  const missing = helpers.albumResolveSchemaTargetForFile("eat/tracks/status/liked.md", {
+    frontmatter: { type: "[[track]]" },
+    metadataCache: cacheOf({}),
+    vault,
+    report,
+  });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.reason, "missing-track-album");
+  assert.match(missing.message, /album link/);
+  assert.doesNotMatch(helpers.albumSchemaEntryTeach(missing), /parent/i);
+
+  const gone = helpers.albumResolveSchemaTargetForFile("eat/tracks/status/liked.md", {
+    frontmatter: { type: "[[track]]", album: "[[ghost]]" },
+    metadataCache: cacheOf({}),
+    vault,
+    report,
+  });
+  assert.equal(gone.ok, false);
+  assert.equal(gone.reason, "missing-track-album");
+  assert.match(gone.message, /could not be found/);
+
+  const ambiguous = helpers.albumResolveSchemaTargetForFile("eat/tracks/status/liked.md", {
+    frontmatter: { type: "[[track]]", album: ["[[eat]]", "[[dev]]"] },
+    metadataCache: cacheOf({}),
+    vault,
+    report,
+  });
+  assert.equal(ambiguous.ok, false);
+  assert.equal(ambiguous.reason, "missing-track-album");
+
+  const nonAlbum = helpers.albumResolveSchemaTargetForFile("eat/tracks/status/liked.md", {
+    frontmatter: { type: "[[track]]", album: "[[dev]]" },
+    metadataCache: cacheOf({}),
+    vault: vaultOf(["eat.md", "dev.md", "eat/tracks/status/liked.md"]),
+    report,
+  });
+  assert.equal(nonAlbum.ok, false);
+  assert.equal(nonAlbum.reason, "non-album-track-album");
+  assert.match(nonAlbum.message, /not an album/);
+});
+
 test("palette command is registered as a literal addCommand for the inventory", () => {
   const mainPath = path.join(__dirname, "..", "plugins", "bob-ledger-tools", "main.js");
   const built = fs.readFileSync(mainPath, "utf8");

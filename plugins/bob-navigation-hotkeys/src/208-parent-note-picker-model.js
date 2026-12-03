@@ -26,6 +26,7 @@ const PARENT_RULE_NON_RECORD_TYPES = new Set([
   "mail",
   "day",
   "done",
+  "track",
   "type",
 ]);
 
@@ -55,7 +56,7 @@ function parentRuleTypeNames(frontmatter) {
   return names;
 }
 
-// "area" | "project" | "notebook" | "reference" | "album" | "record" | "other".
+// "area" | "project" | "notebook" | "reference" | "album" | "record" | "track" | "other".
 function parentRuleKindOf(frontmatter) {
   const names = parentRuleTypeNames(frontmatter);
   if (names.includes("area")) {
@@ -78,6 +79,10 @@ function parentRuleKindOf(frontmatter) {
   }
   if (names.includes("record")) {
     return "record";
+  }
+  // Generated track projections are never records.
+  if (names.includes("track")) {
+    return "track";
   }
   if (names.some((name) => !PARENT_RULE_NON_RECORD_TYPES.has(name))) {
     return "record";

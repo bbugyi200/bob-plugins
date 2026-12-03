@@ -255,6 +255,47 @@ test("link index builds lazily from the metadata cache", () => {
   assert.equal(rows[0].replacement, "Plans]]");
 });
 
+test("track pages index by exact path and suggestions insert the exact path", () => {
+  const files = [
+    { path: "eat.md", basename: "eat" },
+    { path: "eat/tracks/status/liked.md", basename: "liked" },
+    { path: "liked.md", basename: "liked" },
+  ];
+  const app = {
+    vault: {
+      getMarkdownFiles: () => files,
+      getFiles: () => files,
+      on: () => ({}),
+    },
+    metadataCache: {
+      getFileCache: () => null,
+      resolvedLinks: {},
+      on: () => ({}),
+    },
+  };
+  const index = helpers.createLinkIndex(app, { registerEvent: () => {} });
+  const notes = index.ensure();
+  const track = notes.find((note) => note.path === "eat/tracks/status/liked.md");
+  assert.ok(track, "tracks stay in the link index");
+  assert.equal(track.insertTarget, "eat/tracks/status/liked");
+  assert.equal(track.stem, "liked");
+  // Exact paths resolve to the track even when a bare stem collides.
+  assert.deepEqual(
+    helpers.resolveLinkTarget(notes, "eat/tracks/status/liked").map((note) => note.path),
+    ["eat/tracks/status/liked.md"],
+  );
+  assert.deepEqual(
+    helpers.resolveLinkTarget(notes, "eat/tracks/status/liked.md").map((note) => note.path),
+    ["eat/tracks/status/liked.md"],
+  );
+  // `[[` suggestions insert the track by exact path, mirroring bob.
+  const field = helpers.linkFieldAt("Read [[eat/tracks/status/lik", 28, "Current.md");
+  const rows = helpers.rankLinkNoteCandidates(field, notes);
+  assert.ok(rows.length > 0);
+  assert.equal(rows[0].path, "eat/tracks/status/liked.md");
+  assert.equal(rows[0].replacement, "eat/tracks/status/liked]]");
+});
+
 test("nearby rows follow parent, linked, recent order with tier filter", () => {
   const entries = vectorNoteEntries(vectors.rank.notes);
   const index = new Map(entries.map((note) => [note.path, note]));

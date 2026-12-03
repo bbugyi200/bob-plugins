@@ -193,3 +193,36 @@ test("precedence resolves at most one species per note", () => {
   assert.equal(H.propertyCardNoteSpecies({ path: PLAIN, frontmatter: fm(["custom"]), today: TODAY }), null);
   assert.equal(H.propertyCardNoteSpecies({ path: "", frontmatter: fm(["notebook"]), today: TODAY }), null);
 });
+
+test("the track predicate claims exactly [[track]]", () => {
+  assert.equal(H.noteCardIsTrackKind({ type: "[[track]]" }), true);
+  assert.equal(H.noteCardIsTrackKind({ type: "track" }), true);
+  assert.equal(H.noteCardIsTrackKind({ type: ["[[track]]"] }), true);
+  assert.equal(H.noteCardIsTrackKind({ type: ["[[track]]", "[[track]]"] }), false);
+  assert.equal(H.noteCardIsTrackKind({ type: ["[[track]]", "[[record]]"] }), false);
+  assert.equal(H.noteCardIsTrackKind({ type: "[[Track]]" }), true);
+  assert.equal(H.noteCardIsTrackKind({ type: "[[record]]" }), false);
+  assert.equal(H.noteCardIsTrackKind({}), false);
+  assert.equal(H.noteCardIsTrackKind(null), false);
+});
+
+test("a track note mounts no species until the track card lands", () => {
+  const track = { type: "[[track]]", album: "[[eat]]", track_field: "status", track_value: "liked" };
+  assert.equal(
+    H.propertyCardNoteSpecies({ path: "eat/tracks/status/liked.md", frontmatter: track, today: TODAY }),
+    null,
+    "a track keeps native Properties",
+  );
+  assert.equal(
+    H.propertyCardNoteSpecies({ path: PLAIN, frontmatter: { type: ["[[track]]", "[[record]]"] }, today: TODAY }),
+    null,
+    "even a mixed track/record note never resolves to the record species",
+  );
+  assert.equal(
+    H.propertyCardNoteSpecies({ path: PLAIN, frontmatter: { type: ["[[track]]", "[[notebook]]"] }, today: TODAY }),
+    null,
+    "a mixed track/notebook note mounts nothing either",
+  );
+  // Neighbouring species are untouched.
+  assert.equal(H.propertyCardNoteSpecies({ path: PLAIN, frontmatter: { type: "[[record]]" }, today: TODAY }), "record");
+});

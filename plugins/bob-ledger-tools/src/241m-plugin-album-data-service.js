@@ -338,7 +338,13 @@ class BobLedgerToolsAlbumDataMixin {
     if (options.invalidate !== false) {
       this.apiAlbumInvalidate(options.reason || "markdown-change");
     }
+    // Track files still invalidate the cached list above (debounced
+    // revalidate), but they never schedule a sync: bob's own sync writes
+    // echo back through this same path and must not start a trailing sync.
+    const isTrackPath = typeof albumIsTrackPath === "function" &&
+      albumIsTrackPath(path, this.albumKnownStemsStore());
     if (
+      !isTrackPath &&
       this.albumMetadataReady &&
       albumFingerprintNeedsSync(previous, next, path, this.albumKnownStemsStore())
     ) {

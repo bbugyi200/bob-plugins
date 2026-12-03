@@ -319,3 +319,175 @@ test("period creation surfaces the pre-adoption refusal without opening", async 
   assert.equal(await nav.openPeriodNoteThroughBob({ path: "2025/2025-W40.md", basename: "2025-W40" }), false);
   assert.deepEqual(notices, ["Before Bob's period notes — navigation never creates it"]);
 });
+
+function trackHarness({ frontmatter = {}, syncImpl = null } = {}) {
+  const nav = Object.create(NavigationHotkeysPlugin.prototype);
+  const files = new Map([
+    ["eat.md", { path: "eat.md", extension: "md", basename: "eat" }],
+  ]);
+  const cache = new Map([["eat.md", { frontmatter: { type: "[[album]]", ...frontmatter } }]]);
+  const syncCalls = [];
+  const opened = [];
+  let templaterCalls = 0;
+  nav.app = {
+    vault: { getAbstractFileByPath: (path) => files.get(path) || null },
+    metadataCache: {
+      getFileCache: (file) => cache.get(file && file.path) || null,
+      getFirstLinkpathDest: (target) => files.get(String(target).replace(/\.md$/, "") + ".md") || null,
+    },
+    plugins: {
+      plugins: {
+        "bob-ledger-tools": {
+          apiAlbumSync: async (options) => {
+            syncCalls.push(options || {});
+            if (typeof syncImpl === "function") await syncImpl(files);
+            return { ok: true, refreshed: null };
+          },
+        },
+      },
+    },
+  };
+  nav.isMarkdownFile = (file) => Boolean(file && typeof file.path === "string" && file.path.endsWith(".md"));
+  nav.captureActiveFilePosition = () => {};
+  nav.openMarkdownFileWithLeafReuse = async (file) => {
+    opened.push(file.path);
+    return true;
+  };
+  nav.getTemplaterPlugin = () => {
+    templaterCalls += 1;
+    return null;
+  };
+  return { nav, files, cache, syncCalls, opened, templaterCalls: () => templaterCalls };
+}
+
+test("canonical track creations belong to the album, not to templates", () => {
+  const { nav } = trackHarness();
+  const creation = { basename: "liked", folderPath: "eat/tracks/status", path: "eat/tracks/status/liked.md" };
+  assert.equal(nav.isAlbumTrackCreationTarget(creation), true);
+  for (const path of [
+    "eat/one.md",
+    "eat.md",
+    "eat/tracks/status.md",
+    "eat/tracks/status/liked.txt",
+    "tracks/status/liked.md",
+    "eat/tracks/status/liked",
+  ]) {
+    assert.equal(
+      nav.isAlbumTrackCreationTarget({ basename: "x", folderPath: "y", path }),
+      false,
+      path,
+    );
+  }
+  // No album note, or a non-album note at the stem, is never a track.
+  const { nav: missing } = trackHarness();
+  missing.app.vault.getAbstractFileByPath = () => null;
+  assert.equal(missing.isAlbumTrackCreationTarget(creation), false);
+  const { nav: plain } = trackHarness({ frontmatter: { type: "[[project]]" } });
+  assert.equal(plain.isAlbumTrackCreationTarget(creation), false);
+});
+
+test("a missing track syncs once and opens instead of creating a note", async () => {
+  const { nav, syncCalls, opened, templaterCalls } = trackHarness({
+    syncImpl: (vaultFiles) => {
+      vaultFiles.set("eat/tracks/status/liked.md", {
+        path: "eat/tracks/status/liked.md",
+        extension: "md",
+        basename: "liked",
+      });
+    },
+  });
+  const creation = { basename: "liked", folderPath: "eat/tracks/status", path: "eat/tracks/status/liked.md" };
+  notices.length = 0;
+  assert.equal(await nav.createNoteFromLinkCandidate({ creation, target: "eat/tracks/status/liked" }), true);
+  assert.deepEqual(notices, ["This track hasn't been generated yet — syncing eat…"]);
+  assert.equal(syncCalls.length, 1, "one shared sync flight");
+  assert.deepEqual(syncCalls[0], { automatic: true });
+  assert.deepEqual(opened, ["eat/tracks/status/liked.md"]);
+  assert.equal(templaterCalls(), 0, "no Templater create");
+});
+
+test("missing-track opens wait out the sync before checking existence", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { nav, files, syncCalls, opened } = trackHarness({
+    syncImpl: async (vaultFiles) => {
+      await gate;
+      vaultFiles.set("eat/tracks/status/liked.md", {
+        path: "eat/tracks/status/liked.md",
+        extension: "md",
+        basename: "liked",
+      });
+    },
+  });
+  const creation = { basename: "liked", folderPath: "eat/tracks/status", path: "eat/tracks/status/liked.md" };
+  notices.length = 0;
+  const pending = nav.openMissingTrackThroughSync(creation);
+  for (let i = 0; i < 12; i += 1) await Promise.resolve();
+  assert.equal(syncCalls.length, 1, "the sync starts first");
+  assert.deepEqual(opened, [], "nothing opens before the sync lands");
+  release();
+  assert.equal(await pending, true);
+  assert.deepEqual(opened, ["eat/tracks/status/liked.md"]);
+  assert.ok(files.has("eat/tracks/status/liked.md"));
+});
+
+test("a track that never generates explains instead of creating", async () => {
+  const { nav, opened, templaterCalls } = trackHarness();
+  const creation = { basename: "liked", folderPath: "eat/tracks/status", path: "eat/tracks/status/liked.md" };
+  notices.length = 0;
+  assert.equal(await nav.createNoteFromLinkCandidate({ creation, target: "eat/tracks/status/liked" }), false);
+  assert.deepEqual(notices, [
+    "This track hasn't been generated yet — syncing eat…",
+    "Still no track at eat/tracks/status/liked.md — run Sync albums and retry",
+  ]);
+  assert.deepEqual(opened, []);
+  assert.equal(templaterCalls(), 0, "no Templater create");
+});
+
+test("isMissingTrackLinkTarget stays null for existing notes and plain links", () => {
+  const { nav, files } = trackHarness();
+  files.set("eat/tracks/status/liked.md", {
+    path: "eat/tracks/status/liked.md",
+    extension: "md",
+    basename: "liked",
+  });
+  assert.equal(nav.isMissingTrackLinkTarget("eat/tracks/status/liked", "plain.md"), null);
+  assert.equal(nav.isMissingTrackLinkTarget("eat/one", "plain.md"), null);
+  assert.equal(nav.isMissingTrackLinkTarget("missing", "plain.md"), null);
+});
+
+test("bracket-repeat onto a missing track syncs and opens; other missing links wait", async () => {
+  const { nav, opened } = trackHarness({
+    syncImpl: (vaultFiles) => {
+      vaultFiles.set("eat/tracks/status/liked.md", {
+        path: "eat/tracks/status/liked.md",
+        extension: "md",
+        basename: "liked",
+      });
+    },
+  });
+  const trackStop = {
+    target: "eat/tracks/status/liked",
+    text: "Liked",
+    path: null,
+    exists: false,
+    createEligible: true,
+    state: "creatable",
+  };
+  const plainStop = {
+    target: "missing",
+    text: "Missing",
+    path: null,
+    exists: false,
+    createEligible: true,
+    state: "creatable",
+  };
+  notices.length = 0;
+  assert.equal(await nav.openNavLinkStop(trackStop, "plain.md", "next", { viaRepeat: true }), true);
+  assert.deepEqual(opened, ["eat/tracks/status/liked.md"]);
+  assert.match(notices[0], /hasn't been generated yet/);
+  notices.length = 0;
+  assert.equal(await nav.openNavLinkStop(plainStop, "plain.md", "next", { viaRepeat: true }), false);
+  assert.match(notices[0], /press \]n to create it/);
+  assert.equal(opened.length, 1, "the plain missing link opens nothing");
+});

@@ -49978,6 +49978,7 @@ const PARENT_RULE_NON_RECORD_TYPES = new Set([
   "mail",
   "day",
   "done",
+  "track",
   "type",
 ]);
 
@@ -50007,7 +50008,7 @@ function parentRuleTypeNames(frontmatter) {
   return names;
 }
 
-// "area" | "project" | "notebook" | "reference" | "album" | "record" | "other".
+// "area" | "project" | "notebook" | "reference" | "album" | "record" | "track" | "other".
 function parentRuleKindOf(frontmatter) {
   const names = parentRuleTypeNames(frontmatter);
   if (names.includes("area")) {
@@ -50030,6 +50031,10 @@ function parentRuleKindOf(frontmatter) {
   }
   if (names.includes("record")) {
     return "record";
+  }
+  // Generated track projections are never records.
+  if (names.includes("track")) {
+    return "track";
   }
   if (names.some((name) => !PARENT_RULE_NON_RECORD_TYPES.has(name))) {
     return "record";
@@ -103712,9 +103717,19 @@ class BobNavigationHotkeysGroupLinksMixin {
       return false;
     }
     if (options.viaRepeat && stop.state !== "exists") {
-      const key = `${role === "prev" ? "[" : "]"}${options.group ? "N" : "n"}`;
-      new Notice(`${stop.text} isn't created yet — press ${key} to create it`);
-      return false;
+      // A missing canonical track never waits for an explicit create key:
+      // `]n` / `]N` onto it syncs the album and opens the generated page.
+      let missingTrack = null;
+      try {
+        missingTrack = typeof this.isMissingTrackLinkTarget === "function"
+          ? this.isMissingTrackLinkTarget(stop.target, sourcePath)
+          : null;
+      } catch (_) { missingTrack = null; }
+      if (!missingTrack) {
+        const key = `${role === "prev" ? "[" : "]"}${options.group ? "N" : "n"}`;
+        new Notice(`${stop.text} isn't created yet — press ${key} to create it`);
+        return false;
+      }
     }
     let jump = null;
     try { jump = this.beginVimLinkJump(); } catch (_) { /* History is best effort. */ }
@@ -134225,6 +134240,12 @@ class BobNavigationHotkeysNotesMoveMixin {
       return this.openPeriodNoteThroughBob(creation);
     }
 
+    // Generated track pages are never created from a link: sync the album
+    // and open the page once it exists.
+    if (typeof this.isAlbumTrackCreationTarget === "function" && this.isAlbumTrackCreationTarget(creation)) {
+      return this.openMissingTrackThroughSync(creation);
+    }
+
     if (this.isAlbumFolderCreationTarget(creation)) {
       this.requestAlbumSyncForMissingRecord();
       new Notice(`Record walk is catching up — ${creation.path} isn't there yet`);
@@ -134769,6 +134790,95 @@ Object.assign(BobNavigationHotkeysNotesMoveMixin.prototype, {
     } catch (error) {
       // A failed optional sync request must not make link navigation unsafe.
     }
+  },
+
+  // A canonical track creation target: `<stem>/tracks/<field>/<value>.md`
+  // whose stem names an album (`<stem>.md` with `type: [[album]]`). Missing
+  // tracks belong to `bob albums sync`, never to Obsidian or Templater note
+  // creation.
+  isAlbumTrackCreationTarget(creation) {
+    const path = normalizeVaultRelativePath(creation && creation.path || "");
+    const match = /^([^/]+)\/tracks\/([^/]+)\/([^/]+)\.md$/i.exec(path);
+    if (!match) {
+      return false;
+    }
+    const stem = match[1];
+    if (!stem || !match[2] || !match[3]) {
+      return false;
+    }
+
+    const albumFile = this.app.vault.getAbstractFileByPath(`${stem}.md`);
+    if (!this.isMarkdownFile(albumFile)) {
+      return false;
+    }
+    try {
+      const frontmatter = this.app.metadataCache.getFileCache(albumFile)?.frontmatter;
+      return Boolean(frontmatter && isAlbumType(frontmatter.type));
+    } catch (error) {
+      return false;
+    }
+  },
+
+  // The live creation target for a missing canonical track link, or null
+  // when the target exists, is not a track, or track helpers are missing.
+  isMissingTrackLinkTarget(target, sourcePath) {
+    try {
+      if (typeof this.getCreationTargetForLinkTarget !== "function") {
+        return null;
+      }
+      const creation = this.getCreationTargetForLinkTarget(target);
+      if (!creation || typeof this.isAlbumTrackCreationTarget !== "function") {
+        return null;
+      }
+      if (!this.isAlbumTrackCreationTarget(creation)) {
+        return null;
+      }
+      if (
+        typeof this.resolveLinkTargetFile === "function" &&
+        this.resolveLinkTargetFile(target, sourcePath)
+      ) {
+        return null;
+      }
+      return creation;
+    } catch (error) {
+      return null;
+    }
+  },
+
+  // A missing canonical track never creates a note. Instead it shows the
+  // teaching notice, runs one shared sync flight, and opens the generated
+  // page once it exists.
+  async openMissingTrackThroughSync(creation) {
+    const path = normalizeVaultRelativePath(creation && creation.path || "");
+    const stem = path.split("/")[0] || "album";
+    try {
+      new Notice(`This track hasn't been generated yet — syncing ${stem}…`);
+    } catch (error) {
+      // The sync and open still run when notices are unavailable.
+    }
+    try {
+      const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+      const ledger = plugins && plugins["bob-ledger-tools"];
+      if (ledger && typeof ledger.apiAlbumSync === "function") {
+        // `apiAlbumSync` coalesces with a running flight: one sync no
+        // matter how many missing-track links are opened at once.
+        await ledger.apiAlbumSync({ automatic: true });
+      } else if (ledger && typeof ledger.albumScheduleSync === "function") {
+        ledger.albumScheduleSync("missing-track-link");
+      }
+    } catch (error) {
+      // A failed optional sync still falls through to the existence check.
+    }
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (this.isMarkdownFile(file)) {
+      return this.openMarkdownFileWithLeafReuse(file, "Could not open track");
+    }
+    try {
+      new Notice(`Still no track at ${path} — run Sync albums and retry`);
+    } catch (error) {
+      // The failed open is itself the signal.
+    }
+    return false;
   },
 });
 // ---- src/641-plugin-copy-card.js ----
@@ -159529,6 +159639,7 @@ Object.assign(module.exports.helpers, {
   parentChangeWouldCycle,
   parentEmptyStateText,
   parentRuleKindOf,
+  PARENT_RULE_NON_RECORD_TYPES,
   parentKindRefusal,
   parentKindRefusalText,
   parentChangeKindRefusal,
