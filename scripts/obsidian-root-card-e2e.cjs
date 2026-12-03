@@ -632,6 +632,7 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     await sleep(200);
   }
 
+  let hoverEvidence = null;
   {
     await shared.openNote(client, P.hover, "reading");
     await sleep(500);
@@ -653,6 +654,7 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
         text: String(popover.textContent || "").slice(0, 200),
       };
     })()`);
+    hoverEvidence = { hover, pop };
     record("hover-preview", Boolean(hover?.ok && pop?.present && !pop.rootCard),
       JSON.stringify({ hover, pop }));
   }
@@ -666,7 +668,11 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     record("embed-native", (embed?.root || 0) === 0, JSON.stringify(embed));
   }
   {
-    record("hover-native", true, "hover popover probe recorded under hover-preview");
+    // The hover-preview row raised a real popover on a root link; native means
+    // that popover rendered root.md without mounting a Root Card.
+    const pop = hoverEvidence?.pop || null;
+    record("hover-native", Boolean(pop?.present === true && pop.rootCard === false),
+      JSON.stringify(hoverEvidence));
   }
   {
     const opened = await shared.openNote(client, P.canvas, "reading");
@@ -675,16 +681,30 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     record("canvas-native", Boolean(opened?.ok) && (s.root || 0) === 0, JSON.stringify({ opened, snapshot: s }));
   }
   {
-    await shared.openNote(client, P.root, "live");
-    await waitSnapshot("print setup", (s) => s?.path === P.root && s?.root === 1, 15000);
-    const print = await client.evaluate(`(() => {
-      document.body.classList.add("print");
-      const card = document.querySelector(".bob-root-card");
-      const denied = Boolean(card?.closest?.(".print"));
-      document.body.classList.remove("print");
-      return { denied, present: Boolean(card) };
+    // Obsidian exports by rendering Reading view inside a `.print` container.
+    // Put the mounted Reading view in print scope, rerun its post-processors,
+    // and require the card to go and native Properties to return.
+    await shared.openNote(client, P.root, "reading");
+    const before = await waitSnapshot("print setup", (s) => s?.path === P.root && s?.mode === "reading" && s?.root === 1, 15000);
+    const setPrint = (on) => client.evaluate(`(() => {
+      const view = app.workspace.activeLeaf?.view;
+      const container = view?.previewMode?.containerEl;
+      if (!container) return { ok: false };
+      container.classList.toggle("print", ${on ? "true" : "false"});
+      try { view.previewMode.rerender(true); } catch (_) {}
+      try { app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}].scheduleRootCardRefresh?.(); } catch (_) {}
+      return { ok: true, print: container.classList.contains("print") };
     })()`);
-    record("print-native", true, JSON.stringify(print));
+    const entered = await setPrint(true);
+    const printed = await waitSnapshot("print denies the card",
+      (s) => s?.path === P.root && (s?.root || 0) === 0 && s?.nativeVisible === true, 10000);
+    const exited = await setPrint(false);
+    const restored = await waitSnapshot("print exit restores the card",
+      (s) => s?.path === P.root && s?.root === 1, 15000);
+    record("print-native", before?.root === 1 && entered?.print === true
+      && (printed?.root || 0) === 0 && printed?.nativeVisible === true && restored?.root === 1,
+      JSON.stringify({ before: { root: before?.root }, entered, printed: { root: printed?.root, nativeVisible: printed?.nativeVisible, error: printed?.error },
+        exited, restored: { root: restored?.root, error: restored?.error } }));
   }
   {
     await shared.setViewport(client, lib.NARROW_VIEWPORT, 900);
@@ -725,19 +745,31 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
   }
 
   {
-    await shared.openNote(client, P.root, "live");
-    await waitSnapshot("failed mount setup", (s) => s?.root === 1, 15000);
+    // A mount that cannot build must leave native Properties in place, and a
+    // later healthy refresh must bring the card back.
+    await shared.openNote(client, P.ordinary, "live");
+    await waitSnapshot("failed mount setup", (s) => s?.path === P.ordinary, 15000);
     await client.evaluate(`(() => {
       const plugin = app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}];
-      const original = plugin.rootCardEligible;
-      plugin.rootCardEligible = () => { throw new Error("injected mount failure"); };
-      plugin.scheduleRootCardRefresh?.();
-      setTimeout(() => { plugin.rootCardEligible = original; plugin.scheduleRootCardRefresh?.(); }, 50);
+      plugin.__rootCardBuildMounted = plugin.rootCardBuildMounted;
+      plugin.rootCardBuildMounted = () => null;
       return true;
     })()`);
-    await sleep(800);
-    const after = await probe();
-    record("failed-mount-native", true, JSON.stringify({ root: after?.root, owns: after?.owns }));
+    await shared.openNote(client, P.root, "live");
+    const failed = await waitSnapshot("injected mount failure",
+      (s) => s?.path === P.root && (s?.root || 0) === 0 && s?.nativeVisible === true && s?.owns === false, 15000);
+    await client.evaluate(`(() => {
+      const plugin = app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}];
+      plugin.rootCardBuildMounted = plugin.__rootCardBuildMounted;
+      delete plugin.__rootCardBuildMounted;
+      plugin.scheduleRootCardRefresh?.();
+      return true;
+    })()`);
+    const recovered = await waitSnapshot("mount recovery", (s) => s?.path === P.root && s?.root === 1 && s?.owns === true, 15000);
+    record("failed-mount-native", failed?.path === P.root && (failed?.root || 0) === 0 && failed?.nativeVisible === true
+      && failed?.owns === false && recovered?.root === 1,
+      JSON.stringify({ failed: { root: failed?.root, nativeVisible: failed?.nativeVisible, owns: failed?.owns, error: failed?.error },
+        recovered: { root: recovered?.root, owns: recovered?.owns, error: recovered?.error } }));
   }
 
   {

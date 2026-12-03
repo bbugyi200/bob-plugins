@@ -215,6 +215,7 @@ class BobLedgerToolsNavGroupsTreeMixin {
         rings: built.rings,
         tours: built.tours,
         children: built.children,
+        directChildRows: new Map(),
         builtGeneration: this.navGroupsTreeGeneration,
       };
       try {
@@ -314,23 +315,30 @@ class BobLedgerToolsNavGroupsTreeMixin {
           : String(parentPath || "");
       } catch (_) {}
       if (!normalized) return Object.freeze([]);
-      const buckets = this.navGroupsTreeTables?.children;
+      const tables = this.navGroupsTreeTables;
+      const memo = tables && tables.directChildRows instanceof Map ? tables.directChildRows : null;
+      if (memo && memo.has(normalized)) return memo.get(normalized);
+      const buckets = tables?.children;
       const bucket = buckets && typeof buckets.get === "function" ? buckets.get(normalized) || [] : [];
       const rows = [];
       for (const node of bucket) {
         try {
           if (!node || typeof node.path !== "string" || !node.path || node.excluded === true) continue;
-          const label = typeof node.childLabel === "string" && node.childLabel
-            ? node.childLabel
-            : (typeof navGroupsTreeStem === "function" ? navGroupsTreeStem(node.path) : node.path);
-          rows.push(Object.freeze({
-            path: node.path,
-            label: String(label),
-            kind: typeof node.kind === "string" ? node.kind : null,
-          }));
+          let label = "";
+          try { label = navGroupsTreeChildLabel(node.path, node.frontmatter); } catch (_) {}
+          if (!label) label = typeof navGroupsTreeStem === "function" ? navGroupsTreeStem(node.path) : node.path;
+          label = String(label);
+          rows.push({ path: node.path, label, kind: typeof node.kind === "string" ? node.kind : null, folded: navGroupsTreeFolded(label) });
         } catch (_) {}
       }
-      return Object.freeze(rows);
+      rows.sort((left, right) => {
+        if (left.folded < right.folded) return -1;
+        if (left.folded > right.folded) return 1;
+        return left.path < right.path ? -1 : left.path > right.path ? 1 : 0;
+      });
+      const frozen = Object.freeze(rows.map((row) => Object.freeze({ path: row.path, label: row.label, kind: row.kind })));
+      if (memo) memo.set(normalized, frozen);
+      return frozen;
     } catch (_) {
       return null;
     }

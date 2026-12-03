@@ -539,7 +539,6 @@ function navGroupsTreeNodeFor(path, fileCache, today, kindOfType) {
     const label = kind
       ? navGroupsTreeLabelFor(kind, normalized, frontmatter, cache, scan.stem)
       : scan.stem;
-    const childLabel = navGroupsTreeChildLabel(normalized, frontmatter);
     let parentRaw = null;
     try {
       parentRaw = Object.prototype.hasOwnProperty.call(frontmatter, "parent")
@@ -555,8 +554,9 @@ function navGroupsTreeNodeFor(path, fileCache, today, kindOfType) {
       lane,
       label,
       folded: navGroupsTreeFolded(label),
-      childLabel,
-      childFolded: navGroupsTreeFolded(childLabel),
+      // Branches labels are derived lazily per requested parent
+      // (navGroupsTreeDirectChildrenOf), never once per vault note here.
+      frontmatter,
       stem: scan.stem,
       parentRaw,
       parentStatus: "missing",
@@ -734,7 +734,9 @@ function navGroupsTreeBuildRings(nodes) {
 
 // The Branches cabinet needs every direct child, including ordinary notes
 // outside the area/project/notebook/prose rings. Build this path-keyed map
-// alongside those rings so paint reads one indexed parent bucket.
+// alongside those rings so paint reads one indexed parent bucket. Buckets
+// stay unsorted and unlabeled: the reader labels and sorts only the bucket
+// it asks for, so the build pays no per-note label cost.
 function navGroupsTreeBuildDirectChildren(nodes) {
   const children = new Map();
   try {
@@ -747,17 +749,6 @@ function navGroupsTreeBuildDirectChildren(nodes) {
         if (!children.has(parentPath)) children.set(parentPath, []);
         children.get(parentPath).push(node);
       } catch (_) {}
-    }
-    for (const rows of children.values()) {
-      rows.sort((left, right) => {
-        const a = typeof left?.childFolded === "string" ? left.childFolded : "";
-        const b = typeof right?.childFolded === "string" ? right.childFolded : "";
-        if (a < b) return -1;
-        if (a > b) return 1;
-        const aPath = typeof left?.path === "string" ? left.path : "";
-        const bPath = typeof right?.path === "string" ? right.path : "";
-        return aPath < bPath ? -1 : aPath > bPath ? 1 : 0;
-      });
     }
   } catch (_) {}
   return children;
