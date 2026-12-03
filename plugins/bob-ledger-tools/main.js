@@ -204018,7 +204018,9 @@ class BobLedgerToolsGcalEventsMixin {
             const requested = (update.transactions || []).some((transaction) =>
               (transaction.effects || []).some((effect) => refresh && effect && typeof effect.is === "function" && effect.is(refresh)),
             );
-            if (update.docChanged || update.viewportChanged || update.selectionSet || requested) {
+            const modeOrFileChanged = typeof dailyContextNeedsFullRender === "function" &&
+              dailyContextNeedsFullRender(update, {});
+            if (update.docChanged || update.viewportChanged || update.selectionSet || requested || modeOrFileChanged) {
               this.decorations = updateDailyContextDecorations(plugin, this.decorations, update, this, {
                 build: (view, options) => plugin.buildCalendarEventDecorations(view, options),
                 refreshEffect: () => ensureGcalEventsRefreshEffect(),
