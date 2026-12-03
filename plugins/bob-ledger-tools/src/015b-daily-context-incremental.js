@@ -137,6 +137,7 @@ function dailyContextDocState(doc) {
         return index >= 0 ? lineStartAt(index) : Reflect.get(target, property, receiver);
       },
     });
+    let materializedLines = fallbackLines;
     const entry = {
       lines,
       starts,
@@ -148,6 +149,18 @@ function dailyContextDocState(doc) {
         } catch (error) {
           return "";
         }
+      },
+      fullLines() {
+        if (materializedLines) return materializedLines;
+        let source = "";
+        try {
+          if (facts && typeof facts.text === "function") source = facts.text();
+          else if (typeof doc.toString === "function") source = String(doc.toString());
+        } catch (error) {
+          source = "";
+        }
+        materializedLines = String(source).split("\n");
+        return materializedLines;
       },
       count,
     };

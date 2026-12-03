@@ -657,7 +657,9 @@ class BobLedgerToolsGcalEventsMixin {
       try { if (!view.state.field(editorLivePreviewField)) return Decoration.none; } catch (error) { return Decoration.none; }
       const doc = view.state.doc;
       const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
-      const lines = docState ? docState.lines : String(doc.toString()).split("\n");
+      const lines = docState && typeof docState.fullLines === "function"
+        ? docState.fullLines()
+        : String(doc.toString()).split("\n");
       const wanted = typeof dailyContextWantedIndexes === "function"
         ? dailyContextWantedIndexes(view, doc, options)
         : null;

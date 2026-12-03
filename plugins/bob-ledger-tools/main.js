@@ -1923,6 +1923,7 @@ function dailyContextDocState(doc) {
         return index >= 0 ? lineStartAt(index) : Reflect.get(target, property, receiver);
       },
     });
+    let materializedLines = fallbackLines;
     const entry = {
       lines,
       starts,
@@ -1934,6 +1935,18 @@ function dailyContextDocState(doc) {
         } catch (error) {
           return "";
         }
+      },
+      fullLines() {
+        if (materializedLines) return materializedLines;
+        let source = "";
+        try {
+          if (facts && typeof facts.text === "function") source = facts.text();
+          else if (typeof doc.toString === "function") source = String(doc.toString());
+        } catch (error) {
+          source = "";
+        }
+        materializedLines = String(source).split("\n");
+        return materializedLines;
       },
       count,
     };
@@ -204531,7 +204544,9 @@ class BobLedgerToolsGcalEventsMixin {
       try { if (!view.state.field(editorLivePreviewField)) return Decoration.none; } catch (error) { return Decoration.none; }
       const doc = view.state.doc;
       const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
-      const lines = docState ? docState.lines : String(doc.toString()).split("\n");
+      const lines = docState && typeof docState.fullLines === "function"
+        ? docState.fullLines()
+        : String(doc.toString()).split("\n");
       const wanted = typeof dailyContextWantedIndexes === "function"
         ? dailyContextWantedIndexes(view, doc, options)
         : null;

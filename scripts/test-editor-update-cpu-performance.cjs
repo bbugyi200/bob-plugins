@@ -563,6 +563,11 @@ const HISTORICAL_HOTSPOTS = [
   "createCalendarEventExtension",
   "createEventLinkTimesExtension",
 ];
+const LEGACY_TIMED_EXCLUSIONS = new Set([
+  "createTaskDrawerMarkExtension",
+  "createTaskAnatomyMarkExtension",
+]);
+const LEGACY_TIMED_HOTSPOTS = HISTORICAL_HOTSPOTS.filter((name) => !LEGACY_TIMED_EXCLUSIONS.has(name));
 
 const EXPANDED_HOTSPOTS = [
   "createFreshnessMarkExtension",
@@ -717,7 +722,7 @@ function buildWorkload(dailyLines, bankLines, { includeExpanded = false } = {}) 
   // It is finalized only after bob-chips settles, as it was before the editor
   // hot-path phases. The expanded acceptance test measures every provider,
   // including drawer and anatomy.
-  let timedViewPlugins = [];
+  const timedViewPlugins = [];
 
   // bob-chips Live Preview via its production onload registration path.
   const chips = new ChipsPlugin(fakeApp());
@@ -735,14 +740,15 @@ function buildWorkload(dailyLines, bankLines, { includeExpanded = false } = {}) 
       assert.ok(chipsViews.length > 0, "bob-chips must register its Live Preview ViewPlugin");
       chipsViews.forEach((extension, index) => {
         const clsName = (extension.cls && extension.cls.name) || `view${index}`;
-        const label = index === 0 ? "chips:livePreview" : `chips:${clsName}`;
+        // onload registers command-hint painting before the Live Preview view.
+        const label = index === chipsViews.length - 1 ? "chips:livePreview" : `chips:${clsName}`;
         viewPlugins.push({ label, cls: extension.cls });
         registered.push({ label, extension });
       });
-      timedViewPlugins = viewPlugins.filter((entry) => (
+      timedViewPlugins.push(...viewPlugins.filter((entry) => (
         entry.label !== "ledger:createTaskDrawerMarkExtension"
         && entry.label !== "ledger:createTaskAnatomyMarkExtension"
-      ));
+      )));
       chipsSettled = true;
     });
 
@@ -818,7 +824,10 @@ test("expanded editor workload registers and paints migrated renderer families",
     ["bob-chips", ["chips:livePreview"]],
   ];
   for (const [family, providers] of paintedFamilies) {
-    assert.ok(providers.some((provider) => paintedLabels.has(provider)), `${family} has identified production output`);
+    assert.ok(
+      providers.some((provider) => paintedLabels.has(provider)),
+      `${family} has identified production output (${JSON.stringify(coverage)})`,
+    );
   }
   const totalDecorations = coverage.reduce((sum, entry) => sum + entry.decorations, 0);
   assert.ok(totalDecorations > 0, "expanded workload produces editor output");
@@ -1711,10 +1720,12 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
   assert.ok(timedLabels.includes("chips:livePreview"), "legacy timing must include bob-chips Live Preview");
   for (const name of HISTORICAL_HOTSPOTS) {
     assert.ok(workload.registered.some((entry) => entry.label === `ledger:${name}`), `${name} must be registered`);
+  }
+  for (const name of LEGACY_TIMED_HOTSPOTS) {
     assert.ok(timedLabels.includes(`ledger:${name}`), `${name} must be in the legacy timed composition`);
   }
   assert.deepEqual(
-    workload.viewPlugins.filter((entry) => !timedLabels.includes(entry.label)).map((entry) => entry.label).sort(),
+    [...new Set(workload.viewPlugins.filter((entry) => !timedLabels.includes(entry.label)).map((entry) => entry.label))].sort(),
     ["ledger:createTaskAnatomyMarkExtension", "ledger:createTaskDrawerMarkExtension"].sort(),
     "legacy timing excludes only drawer and anatomy; expanded timing covers both",
   );
