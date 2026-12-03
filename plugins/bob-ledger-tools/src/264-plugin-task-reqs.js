@@ -10,7 +10,6 @@ class BobLedgerToolsTaskReqMarksMixin {
     try {
       this.taskReqCheckboxesByView = new Map();
       this.taskReqCheckboxOriginals = new WeakMap();
-      this.taskReqDestroyedViews = new WeakSet();
       this.taskReqRenderedOriginals = new WeakMap();
       this.taskReqRenderedInputOriginals = new WeakMap();
       this.taskReqRenderedModels = new WeakMap();
@@ -67,10 +66,11 @@ class BobLedgerToolsTaskReqMarksMixin {
       const RequirementMarkPlugin = class {
         constructor(view) {
           this.view = view;
+          this.destroyed = false;
           this.decorations = plugin.buildTaskReqDecorations(view);
           this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
           this.syntaxTree = editorSyntaxTree(view, view.state);
-          plugin.taskReqScheduleCheckboxInputSync(view);
+          plugin.taskReqScheduleCheckboxInputSync(view, this);
         }
 
         update(update) {
@@ -88,15 +88,18 @@ class BobLedgerToolsTaskReqMarksMixin {
                   refreshEffect: ensureTaskTagMarksRefresh,
                 },
               );
-              plugin.taskReqScheduleCheckboxInputSync(update.view);
+              plugin.taskReqScheduleCheckboxInputSync(update.view, this);
             }
           } catch (error) {
             // Keep the last valid decoration set if a refresh fails.
           }
         }
 
+        // CodeMirror destroys and recreates plugin instances on setState (a
+        // file switch in the same pane) while the EditorView lives on, so
+        // liveness belongs to this instance, never to the view.
         destroy() {
-          plugin.taskReqDestroyedViews.add(this.view);
+          this.destroyed = true;
           plugin.taskReqRestoreCheckboxInputs(this.view);
         }
       };
@@ -351,10 +354,10 @@ class BobLedgerToolsTaskReqMarksMixin {
     }
   }
 
-  taskReqScheduleCheckboxInputSync(view) {
+  taskReqScheduleCheckboxInputSync(view, owner = null) {
     try {
       const sync = () => {
-        if (this.taskReqDestroyedViews && this.taskReqDestroyedViews.has(view)) return;
+        if (owner && owner.destroyed) return;
         this.taskReqAnnotateCheckboxInputs(view);
       };
       if (typeof queueMicrotask === "function") queueMicrotask(sync);

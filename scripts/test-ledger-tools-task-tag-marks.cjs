@@ -830,6 +830,50 @@ test("Live Preview input labels restore original attributes on reveal and teardo
   assert.equal(plugin.taskReqCheckboxesByView.size, 0);
 });
 
+test("requirement checkbox labels survive a same-view plugin swap from a file switch", async () => {
+  // Opening another note in the same pane calls CodeMirror setState: the
+  // EditorView lives on while its plugin instances are destroyed and rebuilt.
+  const fx = fakeRenderTree();
+  const line = fx.makeEl("div");
+  const tooltip = "Requirement of “Ship” · Pending";
+  line.setAttribute("data-bob-req-label", tooltip);
+  const checkbox = () => {
+    const input = fx.makeEl("input");
+    input.closest = () => line;
+    return input;
+  };
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const view = makeView({ lines: ["- [ ] #task Ship", "\t- [ ] Pending"] });
+  const plugin = pluginWithTaskTag();
+  capturedMarkClass = null;
+  plugin.setupTaskReqMarks();
+  const RequirementMarkPlugin = capturedMarkClass;
+  assert.ok(RequirementMarkPlugin);
+
+  const before = checkbox();
+  view.dom = { querySelectorAll: () => [before] };
+  const first = new RequirementMarkPlugin(view);
+  await flush();
+  assert.equal(before.getAttribute("aria-label"), tooltip);
+  first.destroy();
+  assert.equal(before.getAttribute("aria-label"), null);
+
+  const after = checkbox();
+  view.dom = { querySelectorAll: () => [after] };
+  const second = new RequirementMarkPlugin(view);
+  await flush();
+  assert.equal(after.getAttribute("aria-label"), tooltip);
+  assert.equal(after.getAttribute("aria-readonly"), "true");
+  assert.equal(after.getAttribute("data-tooltip-position"), "top");
+
+  // A sync queued by an instance that is destroyed before it runs stays inert.
+  plugin.taskReqScheduleCheckboxInputSync(view, second);
+  second.destroy();
+  await flush();
+  assert.equal(after.getAttribute("aria-label"), null);
+  assert.equal(after.getAttribute("data-tooltip-position"), null);
+});
+
 test("requirement labels and click guards cover every state without writing", () => {
   const source = ["- [ ] #task Ship", "\t- [ ] Pending", "\t\t- [?] Flagged", "\t- [-] Drop", "\t\t- [ ] Excluded", "\t- [>] Carried", "\t- [x] Hand met", "- [x] #task Done", "\t- [ ] Derived met", "- [-] #task Cancelled", "\t- [ ] Moot"].join("\n");
   const rows = taskReqForest(source);

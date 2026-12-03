@@ -398,6 +398,7 @@ function sameEditorViewport(left, right) {
 }
 
 const SNAPSHOT_EXPRESSION = `(()=>{
+  const snapshotRowLabel=${fixtureLib.snapshotRowLabel.toString()};
   const leaf=app.workspace.activeLeaf,root=leaf?.view?.containerEl;
   if(!root)return [];
   const visible=(el)=>{
@@ -411,7 +412,7 @@ const SNAPSHOT_EXPRESSION = `(()=>{
     const attrs=Array.from(el.attributes||[]).filter((attr)=>attr.name.startsWith("data-"));
     if(!classes.some((name)=>name.startsWith("bob-"))&&!attrs.some((attr)=>/^data-(bob|task)/.test(attr.name)))return null;
     return {tag:el.tagName,classes,data:Object.fromEntries(attrs.map((attr)=>[attr.name,attr.value])),
-      label:String(el.textContent||"").replace(/\\s+/g," ").trim().slice(0,240)};
+      label:snapshotRowLabel(el.textContent,el.matches(".cm-content")||Boolean(el.querySelector(".cm-content")))};
   }).filter(Boolean);
 })()`;
 
@@ -659,17 +660,35 @@ async function editLine(client, line, text) {
   await sleep(400);
 }
 
+// Switch Live Preview/Source with the user's own command. Obsidian's
+// editor:toggle-source goes through leaf.setViewState, which fires the
+// workspace layout-change event that editor plugins such as Dataview use to
+// notice the mode flip; a bare view.setState skips that event.
 async function setMode(client, source) {
   const result = await client.evaluate(`(async()=>{
     const leaf=app.workspace.activeLeaf,view=leaf?.view;
-    if(!view?.setState)return {ok:false};
-    await view.setState({...view.getState(),mode:"source",source:${source ? "true" : "false"}},{history:false});
+    if(!view?.getState)return {ok:false};
     app.workspace.setActiveLeaf(leaf,{focus:true});
-    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    return {ok:true,source:Boolean(view.getState?.().source)};
+    let layoutChanges=0;
+    const ref=app.workspace.on("layout-change",()=>{layoutChanges+=1;});
+    let executed=false;
+    try {
+      if(Boolean(view.getState().source)!==${source ? "true" : "false"})executed=app.commands.executeCommandById("editor:toggle-source");
+      // The command does not await leaf.setViewState; layout-change follows
+      // the mode flip once the view state settles.
+      const deadline=performance.now()+3000;
+      while(performance.now()<deadline&&(Boolean(view.getState().source)!==${source ? "true" : "false"}||layoutChanges<1))
+        await new Promise(resolve=>setTimeout(resolve,16));
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    } finally { app.workspace.offref(ref); }
+    return {ok:true,executed:Boolean(executed),layoutChanges,source:Boolean(view.getState?.().source)};
   })()`);
-  if (!result?.ok || result.source !== Boolean(source)) throw new Error("could not switch Markdown editor mode");
+  if (!result?.ok || !result.executed || result.source !== Boolean(source)) {
+    throw new Error("editor:toggle-source did not switch the Markdown editor mode");
+  }
+  if (result.layoutChanges < 1) throw new Error("editor:toggle-source switched modes without a workspace layout-change");
   await sleep(350);
+  return { gesture: "editor:toggle-source", layoutChanges: result.layoutChanges };
 }
 
 async function setMultipleSelections(client) {
@@ -742,9 +761,35 @@ async function copyChipAction(client) {
     const r=chip.getBoundingClientRect();
     return chip.getClientRects().length>0&&r.width>0&&r.height>0&&r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight;
   })()`, Boolean, "copy chip visible in Live Preview editor");
+  await client.evaluate(`(()=>{
+    const root=app.workspace.activeLeaf?.view?.containerEl;
+    window.__bobViewportCopyFeedback={seen:false};
+    if(!root)return false;
+    const observer=new MutationObserver(()=>{
+      if(root.querySelector(".bob-copy-chip.is-copied"))window.__bobViewportCopyFeedback.seen=true;
+    });
+    observer.observe(root,{subtree:true,attributes:true,attributeFilter:["class"]});
+    window.__bobViewportCopyFeedback.observer=observer;
+    return true;
+  })()`);
   await clickTarget(client, ".bob-copy-chip");
   const copied = await waitFor(client, "navigator.clipboard.readText().catch(()=>null)", (value) => value === "viewport synthetic payload", "copy chip clipboard action", 8_000);
-  return { copied: copied === "viewport synthetic payload", characters: copied.length, view: "live-preview" };
+  // The success check mark and the hover tip are transient: Bob clears
+  // is-copied after its feedback dwell, and the tip shows only while hovered.
+  // A plugin reload legitimately drops both, so compare only after the pointer
+  // leaves and the dwell expires, and record that the feedback did appear.
+  await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+  const settled = await waitFor(client, `(()=>{
+    const root=app.workspace.activeLeaf?.view?.containerEl,feedback=window.__bobViewportCopyFeedback||{};
+    const visibleTip=Array.from(root?.querySelectorAll(".bob-copy-chip-tip")||[]).some((tip)=>{
+      const style=getComputedStyle(tip);return tip.getClientRects().length>0&&style.display!=="none"&&style.visibility!=="hidden"&&Number(style.opacity||1)>0;
+    });
+    return {seen:Boolean(feedback.seen),copied:Boolean(root?.querySelector(".bob-copy-chip.is-copied")),visibleTip};
+  })()`, (value) => value && !value.copied && !value.visibleTip, "copy chip feedback dwell and hover tip settle", 6_000);
+  await client.evaluate("(()=>{window.__bobViewportCopyFeedback?.observer?.disconnect?.();delete window.__bobViewportCopyFeedback;return true})()");
+  if (!settled.seen) throw new Error("copy chip success feedback never appeared");
+  return { copied: copied === "viewport synthetic payload", characters: copied.length, view: "live-preview",
+    feedback: { copiedShown: true, settledBeforeComparison: true } };
 }
 
 function insertAtLine(source, line, text) {
@@ -965,9 +1010,9 @@ async function run(args) {
     expected[fixture.mainPath] = baselineMain;
     await captureStep({ client, vault, expected, steps, label: "undo-restore" });
 
-    await setMode(client, true);
+    report.modeProbe = { toSource: await setMode(client, true) };
     await captureStep({ client, vault, expected, steps, label: "switch-to-source-mode" });
-    await setMode(client, false);
+    report.modeProbe.toLivePreview = await setMode(client, false);
     await captureStep({ client, vault, expected, steps, label: "switch-back-to-live-preview" });
     const selection = await setMultipleSelections(client);
     await captureStep({ client, vault, expected, steps, label: "multiple-nonempty-selections-enter-tokens" });

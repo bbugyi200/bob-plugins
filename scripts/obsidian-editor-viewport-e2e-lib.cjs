@@ -154,6 +154,17 @@ function labelDigest(value) {
   return text ? crypto.createHash("sha256").update(text).digest("hex") : "";
 }
 
+// A row's label is the text its owner renders. Editor containers (the
+// .cm-editor root, which carries Bob's editor attributes, and anything that
+// holds .cm-content) would instead label the whole rendered document: lines in
+// CodeMirror's off-screen render margin, plus Obsidian and Dataview rendering.
+// Such rows still compare tag, classes, and data; every Bob element inside them
+// is its own row with its own label.
+function snapshotRowLabel(text, editorContainer) {
+  if (editorContainer) return "";
+  return String(text || "").replace(/\s+/g, " ").trim().slice(0, 240);
+}
+
 function canonicalSnapshot(rows) {
   return (Array.isArray(rows) ? rows : []).map((row) => ({
     tag: String(row && row.tag || "").toLowerCase(),
@@ -250,6 +261,7 @@ module.exports = {
   normalizeIsoDate,
   safeSnapshotMismatch,
   snapshotEqual,
+  snapshotRowLabel,
   snapshotSummary,
   targetNote,
 };

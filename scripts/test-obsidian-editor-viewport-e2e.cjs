@@ -119,3 +119,20 @@ test("snapshot mismatch reports capped row, class, data-hash, and label changes 
   assert.ok(!report.includes("private-right"));
   assert.ok(!report.includes("private label"));
 });
+
+test("editor-container rows compare classes and data but never label the whole rendered document", () => {
+  assert.equal(fixtureLib.snapshotRowLabel("  Copy   chip\nface ", false), "Copy chip face");
+  assert.equal(fixtureLib.snapshotRowLabel("x".repeat(300), false).length, 240);
+  assert.equal(fixtureLib.snapshotRowLabel("# Title line\nOff-screen render margin", true), "");
+  assert.ok(viewportProbe.SNAPSHOT_EXPRESSION.includes("const snapshotRowLabel=function snapshotRowLabel("));
+  assert.ok(viewportProbe.SNAPSHOT_EXPRESSION.includes(
+    'snapshotRowLabel(el.textContent,el.matches(".cm-content")||Boolean(el.querySelector(".cm-content")))',
+  ));
+  const [root] = fixtureLib.canonicalSnapshot([{
+    tag: "DIV",
+    classes: ["cm-editor", "bob-property-card-owns-title"],
+    data: {},
+    label: fixtureLib.snapshotRowLabel("rendered document text", true),
+  }]);
+  assert.deepEqual(root, { tag: "div", classes: ["bob-property-card-owns-title", "cm-editor"], data: {}, label: "" });
+});
