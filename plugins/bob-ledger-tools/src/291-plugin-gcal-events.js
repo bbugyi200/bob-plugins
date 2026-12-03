@@ -607,41 +607,8 @@ class BobLedgerToolsGcalEventsMixin {
     }
   }
 
-  calendarEventScanForView(view, lines, isToday, nowMinutes, path) {
-    const sourcePath = typeof path === "string" ? path : "";
-    try {
-      const doc = view && view.state && view.state.doc ? view.state.doc : null;
-      const cached = typeof dailyContextScanCached === "function"
-        ? dailyContextScanCached(doc, lines, sourcePath, isToday, nowMinutes, this.calendarEventScanCache)
-        : this.calendarEventScanCache;
-      if (cached) {
-        this.calendarEventScanCache = cached;
-        return cached;
-      }
-    } catch (error) {
-      // A cache miss rescans below.
-    }
-    const scanned = gcalEventsScanMarkdown(lines, { isToday, nowMinutes });
-    gcalEventsEnrichScannedClocks(scanned, lines, {
-      path: sourcePath,
-      metadataCache: this.app && this.app.metadataCache,
-      vault: this.app && this.app.vault,
-    });
-    const starts = [];
-    let offset = 0;
-    for (const line of lines) { starts.push(offset); offset += line.length + 1; }
-    const entry = {
-      doc: view && view.state && view.state.doc ? view.state.doc : null,
-      path: sourcePath,
-      isToday,
-      nowMinutes,
-      scanned,
-      starts,
-      lines,
-    };
-    if (typeof dailyContextScanStore === "function") dailyContextScanStore(entry.doc, entry);
-    this.calendarEventScanCache = entry;
-    return entry;
+  calendarEventScanForView(view, lines, isToday, nowMinutes, path, update) {
+    return gcalEventsScanForView(this, view, lines, isToday, nowMinutes, path, update);
   }
 
   gcalEventsNoticeDeprecations(report, now) {
@@ -657,8 +624,8 @@ class BobLedgerToolsGcalEventsMixin {
       try { if (!view.state.field(editorLivePreviewField)) return Decoration.none; } catch (error) { return Decoration.none; }
       const doc = view.state.doc;
       const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
-      const lines = docState && typeof docState.fullLines === "function"
-        ? docState.fullLines()
+      const lines = docState && Array.isArray(docState.lines)
+        ? docState.lines
         : String(doc.toString()).split("\n");
       const wanted = typeof dailyContextWantedIndexes === "function"
         ? dailyContextWantedIndexes(view, doc, options)
@@ -666,7 +633,14 @@ class BobLedgerToolsGcalEventsMixin {
       const today = isTodayDailyFile(this.app, info.file);
       const now = new Date();
       const nowMinutes = now.getHours() * 60 + now.getMinutes();
-      const cached = this.calendarEventScanForView(view, lines, today, nowMinutes, info.file.path);
+      const cached = this.calendarEventScanForView(
+        view,
+        lines,
+        today,
+        nowMinutes,
+        info.file.path,
+        options && options.updateToken,
+      );
       const scanned = cached.scanned;
       const starts = cached.starts;
       if (!scanned.rows.length && !scanned.stamp) return Decoration.none;

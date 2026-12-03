@@ -445,6 +445,7 @@
   "291g-snooze-woken-pills.js",
   "291h-plugin-snooze-woken-pills.js",
   "291i-plugin-snooze-woken-pills-reading.js",
+  "291j-plugin-gcal-event-incremental-scan.js",
   "292-keep-inbox-model.js",
   "292a-keep-inbox-tree.js",
   "292b-plugin-period-notes.js",

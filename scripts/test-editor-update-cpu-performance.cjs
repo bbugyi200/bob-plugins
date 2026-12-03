@@ -955,6 +955,81 @@ test("expanded editor workload registers and paints migrated renderer families",
   console.log(`[expanded-budgets] min/best/median/p95 ms per op; typing ${format(typing)}; cursor+scroll ${format(cursor)}; selection ${format(selection)}; viewport ${format(viewport)}; ceilings ms/op ${JSON.stringify(EXPANDED_BUDGETS_MS)}; first-use ms ${JSON.stringify(Object.fromEntries(Object.entries(firstUse).map(([name, value]) => [name, Number(value.toFixed(2))])))}; fixture ${dailyLines.length} daily + ${bankLines.length} bank lines; clock ${cpuClockSource()}; load ${os.loadavg().map((value) => value.toFixed(1)).join("/")} on ${os.cpus().length} CPUs; node ${process.version} host ${os.hostname()} sha ${sha}`);
 });
 
+test("calendar event scans carry unaffected rows across a same-line event edit", async () => {
+  const lines = [
+    "# 2026-11-30",
+    "",
+    "## Events",
+    "- [ ] #task **0945-1015** Standup [root:: bob] [type:: MEET] ^event-standup",
+    "- [ ] #task **1030-1100** Review [root:: bob] [type:: MEET] ^event-review",
+    "",
+    "## Tasks",
+    "- [ ] #task Follow up [type:: BUILD] ^follow-up",
+  ];
+  const workload = buildWorkload(lines, buildBankLines());
+  await workload.settleChips();
+  const entry = workload.viewPlugins.find((item) => item.label === "ledger:createCalendarEventExtension");
+  assert.ok(entry, "calendar event ViewPlugin is registered through production setup");
+  const view = makeView(lines, { toLine: lines.length - 1 });
+  const instance = new entry.cls(view);
+  const previous = workload.ledger.calendarEventScanCache;
+  const changedLineNumber = 4;
+  const oldLine = view.state.doc.line(changedLineNumber + 1);
+  const tokenStart = oldLine.text.indexOf("1030");
+  const changes = ChangeSet.of([{
+    from: oldLine.from + tokenStart,
+    to: oldLine.from + tokenStart + 4,
+    insert: "1040",
+  }], view.state.doc.length);
+  const startState = view.state;
+  const doc = changes.apply(startState.doc);
+  const state = stateFor(doc, {
+    path: startState.field(editorInfoField).file.path,
+    cursor: oldLine.from + tokenStart,
+  });
+  view.state = state;
+  const update = {
+    docChanged: true,
+    viewportChanged: false,
+    selectionSet: false,
+    view,
+    state,
+    startState,
+    changes,
+    transactions: [{ startState, state, docChanged: true, selectionSet: false, effects: [], changes }],
+  };
+  instance.update(update);
+
+  const current = workload.ledger.calendarEventScanCache;
+  const helpers = LedgerToolsPlugin.helpers;
+  const expected = helpers.gcalEventsScanMarkdown(doc.toString().split("\n"), {
+    isToday: previous.isToday,
+    nowMinutes: previous.nowMinutes,
+  });
+  const projectRows = (rows) => rows.map((row) => [
+    row.line,
+    row.kind,
+    row.time,
+    row.timeStart,
+    row.timeEnd,
+    row.tags,
+    row.badges,
+  ]);
+  assert.deepEqual(projectRows(current.scanned.rows), projectRows(expected.rows), "carried scan matches a fresh full event scan");
+  assert.equal(current.scanned.rows.find((row) => row.line === changedLineNumber).time, "1040-1100");
+  assert.strictEqual(
+    current.scanned.rows.find((row) => row.line === 5),
+    previous.scanned.rows.find((row) => row.line === 5),
+    "unmodified event rows retain their parsed scan objects",
+  );
+  assert.notStrictEqual(
+    current.scanned.rows.find((row) => row.line === changedLineNumber),
+    previous.scanned.rows.find((row) => row.line === changedLineNumber),
+    "the changed event row is parsed again",
+  );
+  assert.equal(current.starts[5], doc.line(6).from, "lazy starts reflect the current document offsets");
+});
+
 test("priority marks reuse shared facts and update only changed visible lines", () => {
   const lines = [
     "# Facts",
