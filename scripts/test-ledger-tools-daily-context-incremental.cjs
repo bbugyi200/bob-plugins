@@ -255,13 +255,13 @@ function lineOffset(lines, lineIndex) {
   return offset;
 }
 
-function stateFor(doc, { cursor = 0, selectionRanges = null, path = DAILY_PATH } = {}) {
+function stateFor(doc, { cursor = 0, selectionRanges = null, path = DAILY_PATH, live = true } = {}) {
   const range = { from: cursor, to: cursor, head: cursor, anchor: cursor };
   const ranges = Array.isArray(selectionRanges) ? selectionRanges : [range];
   return {
     doc,
     field(field) {
-      if (field === editorLivePreviewField) return true;
+      if (field === editorLivePreviewField) return live;
       if (field === editorInfoField) return { file: { path } };
       throw new Error("Unknown state field");
     },
@@ -269,12 +269,12 @@ function stateFor(doc, { cursor = 0, selectionRanges = null, path = DAILY_PATH }
   };
 }
 
-function makeView(lines, doc, { fromLine = 0, toLine = lines.length - 1, cursor = null, selectionRanges = null } = {}) {
+function makeView(lines, doc, { fromLine = 0, toLine = lines.length - 1, cursor = null, selectionRanges = null, live = true } = {}) {
   const from = lineOffset(lines, fromLine);
   const to = lineOffset(lines, toLine) + lines[toLine].length;
   const head = cursor === null ? from : cursor;
   return {
-    state: stateFor(doc, { cursor: head, selectionRanges }),
+    state: stateFor(doc, { cursor: head, selectionRanges, live }),
     visibleRanges: [{ from, to }],
   };
 }
@@ -339,6 +339,54 @@ test("every migrated renderer paints the fixture", () => {
       `${entry.factory} must render fixture output`,
     );
   }
+});
+
+test("calendar event decorations rebuild when Live Preview mode changes without other updates", () => {
+  const ledger = makePlugin();
+  const lines = fixtureLines();
+  const doc = Text.of(lines);
+  const cursor = mailCursor(lines, doc);
+  const entry = instantiate(ledger, lines, doc, { cursor })
+    .find((candidate) => candidate.factory === "createCalendarEventExtension");
+  const liveState = entry.view.state;
+  assert.ok(normalize(entry.instance.decorations).some((value) => value.includes("bob-calendar-event-time")));
+
+  const sourceState = stateFor(doc, { cursor, live: false });
+  entry.view.state = sourceState;
+  entry.instance.update({
+    docChanged: false,
+    viewportChanged: false,
+    selectionSet: false,
+    view: entry.view,
+    state: sourceState,
+    startState: liveState,
+    changes: ChangeSet.of([], doc.length),
+    transactions: [],
+  });
+  assert.deepEqual(normalize(entry.instance.decorations), []);
+  assert.deepEqual(
+    normalize(entry.instance.decorations),
+    freshBuild(ledger, entry, lines, doc, { cursor, live: false }),
+    "source mode must match a fresh calendar event build",
+  );
+
+  const returnedToLiveState = stateFor(doc, { cursor, live: true });
+  entry.view.state = returnedToLiveState;
+  entry.instance.update({
+    docChanged: false,
+    viewportChanged: false,
+    selectionSet: false,
+    view: entry.view,
+    state: returnedToLiveState,
+    startState: sourceState,
+    changes: ChangeSet.of([], doc.length),
+    transactions: [],
+  });
+  assert.deepEqual(
+    normalize(entry.instance.decorations),
+    freshBuild(ledger, entry, lines, doc, { cursor, live: true }),
+    "returning to Live Preview must restore calendar event decorations",
+  );
 });
 
 test("typing in the viewport equals a fresh full build without full-text reads", () => {

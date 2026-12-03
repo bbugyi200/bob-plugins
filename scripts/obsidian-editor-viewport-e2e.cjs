@@ -337,9 +337,20 @@ async function editorState(client) {
     const leaf=app.workspace.activeLeaf,view=leaf?.view,editor=view?.editor,cm=editor?.cm;
     const rawFolds=editor?.getFoldOffsets?.();
     const folds=Array.isArray(rawFolds)?rawFolds:(rawFolds&&typeof rawFolds[Symbol.iterator]==="function"?Array.from(rawFolds):Object.keys(rawFolds||{}));
+    const scrollTop=cm?.scrollDOM?.scrollTop??null;
+    let scrollAnchor=null;
+    try {
+      const doc=cm?.state?.doc,scroller=cm?.scrollDOM,paddingTop=Number(cm?.documentPadding?.top)||0;
+      if(doc&&scroller&&typeof cm.lineBlockAtHeight==="function"){
+        const block=cm.lineBlockAtHeight(Number(scroller.scrollTop)+paddingTop);
+        const line=doc.lineAt(block.from).number;
+        scrollAnchor={line,offset:Math.round((block.top-(Number(scroller.scrollTop)+paddingTop))*100)/100};
+      }
+    } catch (_) {}
     return {path:view?.file?.path||null,mode:view?.getMode?.()||null,source:Boolean(view?.getState?.()?.source),
-      lineCount:editor?.lineCount?.()||0,scrollTop:cm?.scrollDOM?.scrollTop??null,
-      scrollHeight:cm?.scrollDOM?.scrollHeight??null,folds,
+      lineCount:editor?.lineCount?.()||0,scrollTop,
+      scrollHeight:cm?.scrollDOM?.scrollHeight??null,clientHeight:cm?.scrollDOM?.clientHeight??null,
+      scrollAnchor,folds,
       selections:editor?.listSelections?.()||[]};
   })()`);
 }
@@ -357,7 +368,16 @@ async function restoreEditorViewport(client, state) {
     // Selection restoration may scroll the cursor into view. Let that settle before
     // restoring the independently captured viewport position.
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    activeScroller.scrollTop=${JSON.stringify(state.scrollTop)};
+    let targetScrollTop=${JSON.stringify(state.scrollTop)};
+    try {
+      const cm=activeEditor.cm,doc=cm?.state?.doc,anchor=${JSON.stringify(state.scrollAnchor || null)};
+      const paddingTop=Number(cm?.documentPadding?.top)||0;
+      if(anchor&&Number.isInteger(anchor.line)&&doc&&anchor.line>=1&&anchor.line<=doc.lines&&typeof cm.lineBlockAt==="function"){
+        const block=cm.lineBlockAt(doc.line(anchor.line).from);
+        targetScrollTop=block.top-anchor.offset-paddingTop;
+      }
+    } catch (_) {}
+    activeScroller.scrollTop=Math.max(0,targetScrollTop);
     activeScroller.dispatchEvent(new Event("scroll"));
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     return {ok:true,scrollTop:activeScroller.scrollTop,scrollHeight:activeScroller.scrollHeight,clientHeight:activeScroller.clientHeight};
@@ -367,8 +387,12 @@ async function restoreEditorViewport(client, state) {
 
 function sameEditorViewport(left, right) {
   try {
+    const scrollMatches = left?.scrollAnchor && right?.scrollAnchor
+      ? left.scrollAnchor.line === right.scrollAnchor.line &&
+        Math.abs(Number(left.scrollAnchor.offset) - Number(right.scrollAnchor.offset)) <= 1
+      : Math.abs(Number(left?.scrollTop) - Number(right?.scrollTop)) <= 1;
     return Boolean(left && right && left.path === right.path && left.mode === right.mode &&
-      left.source === right.source && Math.abs(Number(left.scrollTop) - Number(right.scrollTop)) <= 1 &&
+      left.source === right.source && scrollMatches &&
       JSON.stringify(left.selections || []) === JSON.stringify(right.selections || []));
   } catch (_) { return false; }
 }
@@ -485,6 +509,9 @@ async function captureStep({ client, vault, expected, steps, label, rebuild = tr
       mode: viewportBefore.mode,
       source: viewportBefore.source,
       scrollTop: Math.round(Number(viewportBefore.scrollTop) || 0),
+      scrollHeight: Math.round(Number(viewportBefore.scrollHeight) || 0),
+      clientHeight: Math.round(Number(viewportBefore.clientHeight) || 0),
+      scrollAnchor: viewportBefore.scrollAnchor,
       selectionCount: Array.isArray(viewportBefore.selections) ? viewportBefore.selections.length : 0,
     },
     viewportAfter: {
@@ -494,11 +521,13 @@ async function captureStep({ client, vault, expected, steps, label, rebuild = tr
       selectionCount: Array.isArray(viewportAfter.selections) ? viewportAfter.selections.length : 0,
       scrollHeight: Math.round(Number(viewportAfter.scrollHeight) || 0),
       clientHeight: Math.round(Number(viewportAfter.clientHeight) || 0),
+      scrollAnchor: viewportAfter.scrollAnchor,
     },
     viewportRestoreAttempts,
     viewport: {
       path: viewportBefore.path,
       scrollTop: Math.round(Number(viewportBefore.scrollTop) || 0),
+      scrollAnchor: viewportBefore.scrollAnchor,
       selectionCount: Array.isArray(viewportBefore.selections) ? viewportBefore.selections.length : 0,
     },
     incremental: fixtureLib.snapshotSummary(incremental),

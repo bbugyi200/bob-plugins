@@ -187,11 +187,41 @@ function safeSnapshotMismatch(left, right) {
   const first = Array.isArray(left) ? left : [];
   const second = Array.isArray(right) ? right : [];
   let firstDifferent = -1;
-  const limit = Math.min(first.length, second.length);
-  for (let index = 0; index < limit; index += 1) {
-    if (!snapshotEqual([first[index]], [second[index]])) { firstDifferent = index; break; }
+  const rowLimit = Math.max(first.length, second.length);
+  const cap = 12;
+  const differences = [];
+  let differenceCount = 0;
+  const digest = (value) => crypto.createHash("sha256").update(String(value)).digest("hex");
+  for (let index = 0; index < rowLimit; index += 1) {
+    const leftRow = first[index] || null;
+    const rightRow = second[index] || null;
+    if (snapshotEqual([leftRow], [rightRow])) continue;
+    differenceCount += 1;
+    if (firstDifferent < 0) firstDifferent = index;
+    if (differences.length >= cap) continue;
+
+    const leftClasses = new Set(leftRow?.classes || []);
+    const rightClasses = new Set(rightRow?.classes || []);
+    const leftData = leftRow?.data || {};
+    const rightData = rightRow?.data || {};
+    const dataChanges = [...new Set([...Object.keys(leftData), ...Object.keys(rightData)])]
+      .filter((key) => leftData[key] !== rightData[key])
+      .sort()
+      .map((key) => ({
+        key,
+        leftSha256: Object.prototype.hasOwnProperty.call(leftData, key) ? digest(leftData[key]) : null,
+        rightSha256: Object.prototype.hasOwnProperty.call(rightData, key) ? digest(rightData[key]) : null,
+      }));
+    differences.push({
+      index,
+      leftTag: leftRow?.tag || null,
+      rightTag: rightRow?.tag || null,
+      addedClasses: [...rightClasses].filter((name) => !leftClasses.has(name)).sort(),
+      removedClasses: [...leftClasses].filter((name) => !rightClasses.has(name)).sort(),
+      changedData: dataChanges,
+      labelDigestChanged: (leftRow?.label || "") !== (rightRow?.label || ""),
+    });
   }
-  if (firstDifferent < 0 && first.length !== second.length) firstDifferent = limit;
   const classesAt = (rows, index) => rows[index] ? rows[index].classes : [];
   return {
     leftEntries: first.length,
@@ -199,6 +229,9 @@ function safeSnapshotMismatch(left, right) {
     firstDifferentIndex: firstDifferent,
     leftClasses: classesAt(first, firstDifferent),
     rightClasses: classesAt(second, firstDifferent),
+    differenceCount,
+    differences,
+    truncated: differenceCount > cap,
   };
 }
 

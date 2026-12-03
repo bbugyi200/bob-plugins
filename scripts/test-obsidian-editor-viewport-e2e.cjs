@@ -85,3 +85,37 @@ test("fixture dates reject impossible dates and report mismatch details stay str
   assert.deepEqual(mismatch.rightClasses, ["bob-b"]);
   assert.ok(!JSON.stringify(mismatch).includes("private text"));
 });
+
+test("snapshot mismatch reports capped row, class, data-hash, and label changes without values", () => {
+  const left = fixtureLib.canonicalSnapshot([
+    { tag: "span", classes: ["bob-before"], data: { "data-private": "private-left" }, label: "private label left" },
+    ...Array.from({ length: 14 }, (_, index) => ({ tag: "i", classes: ["before-" + index], data: {}, label: "left" })),
+  ]);
+  const right = fixtureLib.canonicalSnapshot([
+    { tag: "a", classes: ["bob-after"], data: { "data-private": "private-right" }, label: "private label right" },
+    ...Array.from({ length: 14 }, (_, index) => ({ tag: "b", classes: ["after-" + index], data: {}, label: "right" })),
+  ]);
+  const mismatch = fixtureLib.safeSnapshotMismatch(left, right);
+  const report = JSON.stringify(mismatch);
+
+  assert.equal(mismatch.firstDifferentIndex, 0);
+  assert.equal(mismatch.differenceCount, 15);
+  assert.equal(mismatch.differences.length, 12);
+  assert.equal(mismatch.truncated, true);
+  assert.deepEqual(mismatch.differences[0], {
+    index: 0,
+    leftTag: "span",
+    rightTag: "a",
+    addedClasses: ["bob-after"],
+    removedClasses: ["bob-before"],
+    changedData: [{
+      key: "data-private",
+      leftSha256: require("node:crypto").createHash("sha256").update("private-left").digest("hex"),
+      rightSha256: require("node:crypto").createHash("sha256").update("private-right").digest("hex"),
+    }],
+    labelDigestChanged: true,
+  });
+  assert.ok(!report.includes("private-left"));
+  assert.ok(!report.includes("private-right"));
+  assert.ok(!report.includes("private label"));
+});
