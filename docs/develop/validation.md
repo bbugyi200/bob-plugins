@@ -53,6 +53,13 @@ note text. Use `--fixture-date YYYY-MM-DD`, `--report PATH`, and `--keep` as nee
 The offline fixture checks run with
 `node scripts/obsidian-editor-viewport-e2e.cjs --self-test`.
 
+Final parity acceptance (2026-12-03): two consecutive real-Obsidian runs on the
+clean tree `e1031d4c` matched all 27 rebuild comparisons with no coverage
+failures (bob-cli `e8c5aa74`, bob 0.6.0, fixture 2026-12-02, schema v1, 473
+shim calls, 0 unsupported). Mode flips use `editor:toggle-source` with a
+layout-change gate, copy-chip feedback settles before comparison, and editor
+containers carry no text label.
+
 Only directories with that runner's prefix, created by the shared helper, and
 owned by the current user are eligible for pruning. Older scratch directories
 that predate the helper are left alone. Default reports and screenshots follow
@@ -385,6 +392,18 @@ with deltas, Long Tasks, top attributed CPU buckets, the unknown fraction,
 speedup from the ablation scenarios. A pair can take several hours; run it
 under `/sase_monitor`.
 
+Published 2026-12-03 final-versus-`52934af1` matched matrix (final
+`e1031d4c`, bob-cli `1b566fd65`, bob 0.6.0, Obsidian 1.15.1, fixture
+2026-12-02, 10 samples plus 3 warmups): baseline
+`file:explicit:f022c6fe165afd5855fd18aa` /
+`file:explicit:72d89d5eab182356c28cae43`, final
+`file:explicit:e0b1e873f69dde4870e503ac` /
+`file:explicit:f73495d8c35391c98157211e`, comparison
+`file:explicit:a67efad7874ba845791c6e7b` /
+`file:explicit:6c106aba902736edac7d6d81`. The largest median swing is
+all-enabled walk at +350.94%; the comparison discloses post-start drift and
+claims no speedup.
+
 ## Plugin bundle and editor CPU budgets
 
 `scripts/plugin-bundle-budgets.json` is the reviewable ceiling file for
@@ -542,29 +561,15 @@ from athena and inspect every PNG; `--self-test` is not real-Obsidian acceptance
 
 The default `--scope full` requires every sheet and interaction assertion. It loads
 ledger-tools, navigation-hotkeys and Command Mode, exercises real controls and keyboard
-input, and records writer stdin/results separately from previews. It verifies seven
-typed stages, Undo, refusal drafts, YAML return, Schema Card navigation and Markdown
-byte boundaries. Failed workflows retain keyboard focus and subprocess evidence,
-including each focus target's layout boxes and computed display. The row keyboard
-check captures the focused row before Enter opens its card.
-Within the card, field selection clicks the label, then requires native focus on
-that row and an unchanged active note before typing. A populated value may be a
-navigable link, so clicking the row's centre is not a field-selection gesture.
-The YAML check waits for raw Source mode and the selected field's line, captures
-that view, then verifies Done restores Live Preview and the same Record Card field.
-The Schema Card handoff checks both the selected field and keyboard focus, and
-captures the Claim row before exercising its unchanged Ctrl+J/K navigation.
-The invalid-number check presses Enter, Tab, and Shift+Tab after bob refuses the
-preview, requiring the refusal, draft, field, and native focus to remain intact
-with no writer call before capturing the settled refusal.
-The stale-edit check waits for a current draft preview, changes the record in a
-second real Source pane, and requires a persistent stale warning with no writer
-call and unchanged Markdown after that external edit. It then uses Enter to
-preview the retained draft and a second Enter to save it. The report retains
-both fingerprints, draft operations and the refusal/retry states; screenshots
-capture the refusal and completed retry separately.
-Missing workflows fail the run. `--scope sheet` explicitly skips
-interactions and proves rendering only; its result cannot stand for full acceptance.
+input, and records writer stdin/results separately from previews across seven
+typed stages, Undo, refusal drafts, YAML return, Schema Card navigation, and Markdown
+byte boundaries. Failed workflows retain keyboard focus and subprocess evidence.
+Field selection clicks the label and requires native focus with an unchanged active
+note; a populated value may be a navigable link, so the row centre is never the
+gesture. The YAML, invalid-number, and stale-edit checks keep the refusal, draft,
+field, focus, and bytes intact with no writer call, and Done restores Live Preview
+on the same field. Missing workflows fail the run. `--scope sheet` proves rendering
+only and cannot stand for full acceptance.
 
 The intention card wrapper in `npm test` checks fixtures, clocks, byte
 boundaries, keys, and probe syntax only. For real acceptance, build Bob from the
@@ -584,12 +589,17 @@ hashes, every writer call with stdin, and screenshots. The run proves Reading
 and Live Preview placement and seven-key ownership, fail-open cases, `=`,
 `[n=r`, `=[r`, guarded edits with Undo, navigation, entry points, the YAML
 excursion, a two-pane stale draft, body-edit survival, and an emulated old bob.
-Its landing checks hold metadataCache back to prove the applied-write overlay
-(first add, Reading, settlement, last remove), retry a stale remove by its
-target, slow the writer to race keys and clicks against Undo, and capture the
-Reflection summary context, auto-growth, and Alt+J animation in light, dark,
-and narrow views. Any unrun check fails the run. Inspect every PNG before
-claiming acceptance.
+Its landing checks hold metadataCache back to prove the applied-write overlay,
+retry a stale remove by target, race keys and clicks against Undo, and capture
+the Reflection summary context, auto-growth, and Alt+J animation in light,
+dark, and narrow views. Any unrun check fails the run. Inspect every PNG
+before claiming acceptance.
+
+2026-12-03 verdicts on bob-plugins `751dc496` (bob-cli `e8c5aa74`, bob 0.6.0):
+record-card full passes 82 with 46 failing on the demoted-embed entry timeout;
+intention-card full passes 81 with 4 failing on the native fail-open recovery.
+Both failure sets are byte-identical on the pre-epic `52934af1` baseline, so
+both are pre-existing and no editor-epic regression.
 
 The live-vault coverage audit requires Python 3 with PyYAML (also used by the docs
 tooling). It is independent of the scratch UI walkthrough and never repairs the vault:
@@ -683,7 +693,7 @@ at rest and under a trusted CDP hover, the tooltip shows about 0.4 s after
 the hover, a trusted click turns the well green, and a `ref/` chip wears
 the copy well. Hover captures force `:hover` through DevTools.
 `scripts/test-command-chips-look.cjs` statically checks the run styles.
-`scripts/obsidian-command-mode-status-chip-e2e.cjs` is the matching Command Mode status-chip acceptance (reveal, ticking clock, settle fade).
+`scripts/obsidian-command-mode-status-chip-e2e.cjs` is the matching Command Mode status-chip acceptance (reveal, ticking clock, settle fade). The 2026-12-03 reruns on the stale-DOM guard build pass: base, look, author, and keymap suites.
 
 ## Copy chip preview and e2e
 
@@ -729,6 +739,9 @@ fresh `/tmp` copy of the working tree, never from `~/bob`:
 xvfb-run -a node --experimental-websocket scripts/obsidian-copy-chips-e2e.cjs \
   --out /tmp/copy-chips-e2e
 ```
+
+The 2026-12-03 rerun on the stale-DOM guard build passes end to end
+(Alt+Click, Mod+Shift+Y save, reversed visual wrap, palette, byte-exact note).
 
 ## Section Map preview
 
@@ -963,6 +976,8 @@ matrix, and the no-write/no-spawn gates; `--scope foot` proves rendering only
 and its result cannot stand for full acceptance. Review every PNG and the
 report's checks, note-byte hashes, and logged bob invocations. Copy the report
 and screenshots back from athena and retain them through `/sase_artifact`.
+The 2026-12-03 real run on bob-plugins `751dc496` (bob-cli `e8c5aa74`, bob
+0.6.0) passes 117/117.
 
 ## Property Editor walkthrough
 
@@ -1107,34 +1122,27 @@ per-image hashes. Its offline wrapper,
 an offline pass is not real-app acceptance.
 
 The required matrix covers automatic ownership in Live Preview and Reading
-for day, week, record, and album, plus quarter/year and identity-only days.
-The full profile also runs `foreign-refresh-keeps-ownership`: after one write
-to an unrelated scratch note, day Live Preview and Reading, album Live Preview,
-and record Live Preview must stay owned through 1.5 seconds without pane input.
-It checks Source, navigation, malformed/unclosed YAML, cache skew, denied
-contexts (embeds, hover, canvas, print, mobile), failed mounts, container
-replacement, and disable/unload. Capability cases cover pending, absent,
-failed probes, configured bob-path switches, and late replies after unload.
-Focus checks exercise Vim `k`/`gg`, Up at line zero, Tab/Shift+Tab, and body
-typing after navigation. Live Preview body typing across autosave and a
-150 ms simulated re-parse must keep ownership on a record and a day note
-(`live-autosave-keeps-ownership`, `live-slow-reparse-keeps-card`). Mod+`;`, a custom shortcut, and command dispatch
-must open Add mode on an owned document; ordinary/bank notes and the File
-Properties sidebar stay native. Helper focus and failed-opener fallback are
-also required. Container/attribute restoration is probed at the transaction
-or frame boundary so settling waits cannot hide stale ownership.
+for day, week, record, and album, plus quarter/year and identity-only days,
+`foreign-refresh-keeps-ownership` (one unrelated write, ownership held 1.5 s),
+Source, navigation, malformed/unclosed YAML, cache skew, denied contexts
+(embeds, hover, canvas, print, mobile), failed mounts, container replacement,
+disable/unload, capability cases (pending/absent/failed probes, bob-path
+switches, late replies), focus checks (Vim `k`/`gg`, Up at line zero,
+Tab/Shift+Tab, body typing), autosave and slow-reparse ownership
+(`live-autosave-keeps-ownership`, `live-slow-reparse-keeps-card`), Add mode
+via Mod+`;`, shortcut, and command dispatch, and helper focus with
+failed-opener fallback. Ordinary/bank notes and the File Properties sidebar
+stay native. Container/attribute restoration is probed at the transaction or
+frame boundary so settling waits cannot hide stale ownership.
 
-Protected fixture hashes must remain unchanged during passive rendering;
+Protected fixture hashes must stay unchanged during passive rendering;
 invocation logs check for unexpected paint subprocesses. Native fallback
-actions that may write use a separate disposable note. Screenshot capture
-first dismisses every editor layer and resets scroll/drawer state, then
-checks actual ownership, native visibility, and a single metadata container.
-DOM-injection probes run in their own disposable leaf and detach it afterward.
-Capture light/dark × narrow/wide card views in both modes, bank's native
-controls, the ordinary-note Add editor, Source, and malformed fallback.
-Open every PNG, verify its digest/size, and record an individual visual
-verdict. Retain the raw and inspected reports, all images, logs, and exact
-source/bundle/runner provenance through `/sase_artifact`.
+actions that may write use a separate disposable note. Screenshots dismiss
+every editor layer, reset scroll/drawer state, and cover light/dark by
+narrow/wide card views in both modes, bank's native controls, the Add editor,
+Source, and malformed fallback. Open every PNG, verify its digest/size, and
+record an individual visual verdict. Retain the raw and inspected reports, all
+images, logs, and exact provenance through `/sase_artifact`.
 
 The 2026-11-24 acceptance on Obsidian 1.15.1 passed 51/51 checks
 (22 Live Preview, 8 Reading, 21 shared) and all 46 individually reviewed
@@ -1147,6 +1155,10 @@ archive is `file:explicit:85b3b710894edb85fafa6063`; phase `bob-cli-pf.6.1.4`
 records exact binary/bundle hashes and the separate, reproduced baseline
 aggregate-suite exceptions (`bob-cli-n0` and `bob-cli-km`). Those exceptions
 do not represent failures in the real-app takeover matrix.
+
+The 2026-12-03 real run on bob-plugins `751dc496` (bob-cli `e8c5aa74`, bob
+0.6.0) passes 79/80; the sole failure is an Area-drawer timeout that is
+byte-identical on the pre-epic `52934af1` baseline, so it is pre-existing.
 
 ## Real-Obsidian Cabinets acceptance
 
