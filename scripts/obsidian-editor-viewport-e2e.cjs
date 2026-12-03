@@ -354,11 +354,13 @@ async function restoreEditorViewport(client, state) {
     if(typeof activeEditor.setSelections==="function")activeEditor.setSelections(${JSON.stringify(state.selections || [])},0);
     else if(Array.isArray(${JSON.stringify(state.selections || [])})&&${JSON.stringify((state.selections || []).length)}===1)
       activeEditor.setCursor(${JSON.stringify((state.selections || [])[0]?.head || null)});
-    activeEditor.focus?.();
+    // Selection restoration may scroll the cursor into view. Let that settle before
+    // restoring the independently captured viewport position.
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     activeScroller.scrollTop=${JSON.stringify(state.scrollTop)};
     activeScroller.dispatchEvent(new Event("scroll"));
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    return {ok:true};
+    return {ok:true,scrollTop:activeScroller.scrollTop,scrollHeight:activeScroller.scrollHeight,clientHeight:activeScroller.clientHeight};
   })()`);
   return Boolean(restored?.ok);
 }
@@ -490,6 +492,8 @@ async function captureStep({ client, vault, expected, steps, label, rebuild = tr
       source: viewportAfter.source,
       scrollTop: Math.round(Number(viewportAfter.scrollTop) || 0),
       selectionCount: Array.isArray(viewportAfter.selections) ? viewportAfter.selections.length : 0,
+      scrollHeight: Math.round(Number(viewportAfter.scrollHeight) || 0),
+      clientHeight: Math.round(Number(viewportAfter.clientHeight) || 0),
     },
     viewportRestoreAttempts,
     viewport: {
