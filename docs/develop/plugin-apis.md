@@ -105,7 +105,7 @@ now Notice, with the destination-name segment omitted.
 | `dateMarks` | 1 | Model and render canonical date marks. |
 | `progressMarks` | 1 | Refresh the display-only In Progress Task Link mark. |
 | `unblockedGlyph` | 1 | Refresh the display-only unblocked hand-off glyph. |
-| `gapNotes` | 2 | Open the Gap Note card for an offer or date+pin; fetch `bob gaps offer` for a line. |
+| `gapNotes` | 2 | Open the Gap Note card; fetch a line's `bob gaps offer`. |
 | `relationIndex` | 1 | Read the live, source-authoritative task relation index and label suggestions. |
 | `relationLabels` | 1 | Read the relation-label catalog and delegate hide, unhide, and previewed rename writes to bob. |
 | `attachments` | 1 | Look up recorded image origins and delegate image imports to bob. |
@@ -114,18 +114,14 @@ now Notice, with the destination-name segment omitted.
 | `periodNotes` | 2 | Open or create a canonical period note through `bob periods ensure`; v2 refuses pre-adoption past targets unless `allowPreAdoption`. |
 | `navGroups` | 1 | Resolve derived group and step stops for `[N` / `]N` and `[n` / `]n`. Dispatch is record, then tree, then calendar. `lane` and `stepNone` are additive and null on existing routes. |
 
-`api.gapNotes` is namespace version 2 and never throws. `open({ offer } |
-{ date, pin })` resolves `{ ok: true }` or `{ ok: false, reason }`
-(`invalid-request`, `unavailable` on mobile, `unsupported` on older bob,
-`open-failed`). `supported()` probes `bob gaps` once per session.
-`offerForLine(line)` resolves `{ ok, offer, thresholdMinutes }` with
-`offer: null` when bob offers nothing or dismissed it (`invalid-line`,
-`unavailable`, `unsupported`, `fetch-failed`, `dismissed`). Skipped keys
-remember `{ key: minutes }`; re-prompt after a full threshold of growth.
-Post-gesture prompts (Ctrl+Enter close, start-snippet expansion) share this
-path on desktop in today's note. Saves validate with `bob gaps note -d`,
-then apply twin-guarded; refusals keep the draft, writes call
-`api.logs.noteUsed("gap", text)` (`◦ Gap Notes`).
+`api.gapNotes` (namespace version 2) never throws. `open({ offer } |
+{ date, pin })` resolves `{ ok }`; `offerForLine(line)` resolves
+`{ ok, offer, thresholdMinutes }`, `offer: null` when nothing is offered.
+A `reason` names failures and skips: `invalid-request`, `invalid-line`,
+`unavailable`, `unsupported`, `open-failed`, `fetch-failed`, `dismissed`.
+`supported()` probes `bob gaps` once per session; dismissed keys re-prompt
+after a full threshold of growth. Saves validate with `bob gaps note -d`,
+write twin-guarded, and call `api.logs.noteUsed("gap", text)`.
 
 ### `taskSettle` v1
 
