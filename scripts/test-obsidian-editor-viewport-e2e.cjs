@@ -41,13 +41,13 @@ test("viewport fixture uses canonical daily and bank notes and carries each prob
 });
 
 test("visible provider assertions require an active-editor element intersecting the viewport", () => {
-  const expression = viewportProbe.visibleInEditorExpression('.dataview.inline-field-value[data-dv-key="scheduled"]');
+  const expression = viewportProbe.visibleInEditorExpression('.dataview.inline-field-key[data-dv-key="dependsOn"]');
   assert.match(expression, /activeLeaf\?\.view\?\.containerEl/);
   assert.match(expression, /getClientRects\(\)/);
   assert.match(expression, /getBoundingClientRect\(\)/);
   assert.match(expression, /rect\.left<innerWidth/);
   assert.match(expression, /rect\.top<innerHeight/);
-  assert.match(expression, /dataview\.inline-field-value/);
+  assert.match(expression, /dataview\.inline-field-key/);
 });
 
 test("canonical snapshots preserve order and compare data and widget labels without exposing them", () => {

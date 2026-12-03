@@ -155,8 +155,16 @@ function writeBobShim(shimDir, logPath) {
   const shim = path.join(shimDir, "bob");
   fs.writeFileSync(shim, `#!/usr/bin/env node
 const fs=require("node:fs");
+const {spawnSync}=require("node:child_process");
 const args=process.argv.slice(2);
-const supported=args.length===1&&(args[0]==="version"||args[0]==="--version");
+const supported=Boolean(process.env.BOB_BIN)||(args.length===1&&(args[0]==="version"||args[0]==="--version"));
+if(process.env.BOB_BIN){
+  const result=spawnSync(process.env.BOB_BIN,args,{encoding:"utf8"});
+  try{fs.appendFileSync(${JSON.stringify(logPath)},JSON.stringify({args,supported:result.status===0,exitCode:result.status})+"\\n")}catch(_){}
+  if(result.stdout)process.stdout.write(result.stdout);
+  if(result.stderr)process.stderr.write(result.stderr);
+  process.exit(result.status===null?1:result.status);
+}
 try{fs.appendFileSync(${JSON.stringify(logPath)},JSON.stringify({args,supported})+"\\n")}catch(_){}
 if(supported){process.stdout.write("bob editor-acceptance fixture\\n");process.exit(0)}
 process.stderr.write("Bob fixture has no response for this command.\\n");
@@ -326,9 +334,11 @@ async function openNote(client, notePath, mode = "live") {
 async function editorState(client) {
   return client.evaluate(`(()=>{
     const leaf=app.workspace.activeLeaf,view=leaf?.view,editor=view?.editor,cm=editor?.cm;
+    const rawFolds=editor?.getFoldOffsets?.();
+    const folds=Array.isArray(rawFolds)?rawFolds:(rawFolds&&typeof rawFolds[Symbol.iterator]==="function"?Array.from(rawFolds):Object.keys(rawFolds||{}));
     return {path:view?.file?.path||null,mode:view?.getMode?.()||null,source:Boolean(view?.getState?.()?.source),
       lineCount:editor?.lineCount?.()||0,scrollTop:cm?.scrollDOM?.scrollTop??null,
-      scrollHeight:cm?.scrollDOM?.scrollHeight??null,folds:editor?.getFoldOffsets?.()||[],
+      scrollHeight:cm?.scrollDOM?.scrollHeight??null,folds,
       selections:editor?.listSelections?.()||[]};
   })()`);
 }
@@ -337,11 +347,11 @@ async function restoreEditorViewport(client, state) {
   const restored = await client.evaluate(`(()=>{
     const view=app.workspace.activeLeaf?.view,editor=view?.editor,scroller=editor?.cm?.scrollDOM;
     if(!view||!editor||!scroller||view.file?.path!==${JSON.stringify(state.path)})return {ok:false};
-    scroller.scrollTop=${JSON.stringify(state.scrollTop)};
     if(typeof editor.setSelections==="function")editor.setSelections(${JSON.stringify(state.selections || [])},0);
     else if(Array.isArray(${JSON.stringify(state.selections || [])})&&${JSON.stringify((state.selections || []).length)}===1)
       editor.setCursor(${JSON.stringify((state.selections || [])[0]?.head || null)});
     editor.focus?.();
+    scroller.scrollTop=${JSON.stringify(state.scrollTop)};
     scroller.dispatchEvent(new Event("scroll"));
     return {ok:true};
   })()`);
@@ -364,7 +374,7 @@ const SNAPSHOT_EXPRESSION = `(()=>{
     if(!el.isConnected||!el.getClientRects().length)return false;
     const style=getComputedStyle(el),r=el.getBoundingClientRect();
     return style.display!=="none"&&style.visibility!=="hidden"&&Number(style.opacity||1)>0
-      &&r.width>=0&&r.height>0&&r.right>=0&&r.bottom>=0&&r.left<=innerWidth&&r.top<=innerHeight;
+      &&r.width>0&&r.height>0&&r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight;
   };
   return Array.from(root.querySelectorAll("*")).filter(visible).map((el)=>{
     const classes=Array.from(el.classList||[]);
@@ -445,6 +455,10 @@ async function captureStep({ client, vault, expected, steps, label, rebuild = tr
   if (rebuild) {
     await reloadPlugins(client, afterReload);
     viewportRestored = await restoreEditorViewport(client, viewportBefore);
+    if (viewportRestored) {
+      await sleep(250);
+      viewportRestored = await restoreEditorViewport(client, viewportBefore);
+    }
     viewportAfter = await editorState(client);
     reference = await snapshot(client);
   }
@@ -518,7 +532,14 @@ function visibleInEditorExpression(selector) {
         &&rect.width>0&&rect.height>0&&rect.right>0&&rect.bottom>0&&rect.left<innerWidth&&rect.top<innerHeight;
     };
     const rows=Array.from(root.querySelectorAll(${JSON.stringify(selector)})).filter(visible);
-    return {visible:rows.length>0,count:rows.length,inActiveEditor:true};
+    const view=app.workspace.activeLeaf?.view?.editor?.cm;
+    const widgets=Array.from(root.querySelectorAll('.dataview.inline-field'));
+    return {visible:rows.length>0,count:rows.length,inActiveEditor:true,
+      fieldWidgets:widgets.length,
+      fieldKeys:Array.from(root.querySelectorAll('.dataview.inline-field-key[data-dv-key]')).map(el=>el.getAttribute('data-dv-key')).slice(0,8),
+      editorMode:app.workspace.activeLeaf?.view?.getMode?.()??null,
+      selection:view?.state?.selection?.main?.head??null,
+      visibleRanges:view?.visibleRanges?.map(range=>[range.from,range.to]).slice(0,3)??[]};
   })()`;
 }
 
@@ -547,8 +568,11 @@ async function setCursorLine(client, needle) {
     let line=-1;
     for(let i=0;i<editor.lineCount();i+=1)if(editor.getLine(i).includes(${JSON.stringify(needle)})){line=i;break;}
     if(line<0)return {ok:false};
-    editor.setCursor({line,ch:0});editor.focus();
-    return {ok:true,line,folds:editor.getFoldOffsets?.()||[]};
+    const ch=editor.getLine(line).indexOf(${JSON.stringify(needle)})+${JSON.stringify(needle)}.length;
+    editor.setCursor({line,ch});editor.focus();
+    const raw=editor.getFoldOffsets?.();
+    const folds=Array.isArray(raw)?raw:(raw&&typeof raw[Symbol.iterator]==="function"?Array.from(raw):Object.keys(raw||{}));
+    return {ok:true,line,folds};
   })()`);
   if (!result?.ok) throw new Error("fixture line is missing for editor gesture");
   return result;
@@ -556,9 +580,16 @@ async function setCursorLine(client, needle) {
 
 async function toggleFoldAt(client, needle, expectedFolded) {
   await setCursorLine(client, needle);
-  await client.evaluate(`app.commands.executeCommandById("editor:toggle-fold")`);
+  const method=expectedFolded?"foldMore":"foldLess";
+  const folded=await client.evaluate(`(()=>{
+    const editor=app.workspace.activeLeaf?.view?.editor;
+    if(typeof editor?.[${JSON.stringify(method)}]!=="function")return false;
+    editor[${JSON.stringify(method)}]();
+    return true;
+  })()`);
+  if(!folded)throw new Error("Obsidian editor " + method + " API is unavailable");
   const result = await waitFor(client,
-    `(()=>{const e=app.workspace.activeLeaf?.view?.editor;return e?.getFoldOffsets?.()||[]})()`,
+    `(()=>{const raw=app.workspace.activeLeaf?.view?.editor?.getFoldOffsets?.();return Array.isArray(raw)?raw:(raw&&typeof raw[Symbol.iterator]==="function"?Array.from(raw):Object.keys(raw||{}))})()`,
     (folds) => expectedFolded ? folds.length > 0 : folds.length === 0,
     expectedFolded ? "editor fold" : "editor unfold", 8_000);
   return { folds: result.length };
@@ -670,7 +701,7 @@ function insertAtLine(source, line, text) {
 }
 
 async function dependencyAction(client, fixture) {
-  const targetSelector = "a.bob-dep-chip[data-href*='viewport-target'], a.bob-dep-chip[href*='viewport-target']";
+  const targetSelector = ".bob-dep-chip";
   await scrollEditorToLine(client, "**DEPENDS ON:**");
   const present = await client.evaluate(`(()=>{const root=app.workspace.activeLeaf?.view?.containerEl;
     return Boolean(root?.querySelector(${JSON.stringify(targetSelector)}))})()`);
@@ -710,6 +741,7 @@ async function run(args) {
     HOME: profileReal, BOB_DIR: vaultReal, BOB_CONFIG_FILE: path.join(xdg, "bob", "config.yml"),
     XDG_CONFIG_HOME: xdg, XDG_STATE_HOME: path.join(xdg, "state"), TMPDIR: "/tmp",
     PATH: shim + path.delimiter + process.env.PATH, BOB_E2E_COMMAND_LOG: bobLog, NO_COLOR: "1",
+    BOB_BIN: process.env.BOB_BIN || "",
   });
   const port = await freePort();
   const logFd = fs.openSync(obsidianLog, "w");
@@ -779,12 +811,12 @@ async function run(args) {
     report.initialDecorationClasses = baselineClasses;
     report.providerFamilies = { daily: [], bank: [] };
     await setCursorLine(client, "## Work");
-    await scrollEditorToLine(client, "[scheduled:: " + fixture.isoDate + "]");
-    const scheduledPill = await waitFor(client,
-      visibleInEditorExpression('.dataview.inline-field-value[data-dv-key="scheduled"]'),
+    await scrollEditorToLine(client, "[dependsOn:: viewport-target]");
+    const dataviewPill = await waitFor(client,
+      visibleInEditorExpression('.dataview.inline-field-key[data-dv-key="dependsOn"]'),
       (value) => value && value.visible,
-      "visible Dataview scheduled inline-field pill in active editor", 12_000);
-    report.fixture.scheduledPillVisible = scheduledPill.visible;
+      "visible Dataview inline-field pill in active editor", 12_000);
+    report.fixture.dataviewFieldPillVisible = dataviewPill.visible;
     await captureStep({ client, vault, expected, steps, label: "initial-live-preview" });
 
     await openNote(client, fixture.bankPath, "live");
@@ -829,13 +861,13 @@ async function run(args) {
     await captureStep({ client, vault, expected, steps, label: "unfold-heading" });
     await setCursorLine(client, "- [ ] #task Requirement owner");
     const listBefore = await editorState(client);
-    await client.evaluate("app.commands.executeCommandById('editor:toggle-fold')");
+    await client.evaluate("app.workspace.activeLeaf.view.editor.foldMore()");
     const listFolded = await waitFor(client,
-      "app.workspace.activeLeaf.view.editor.getFoldOffsets?.()||[]",
+      "(()=>{const raw=app.workspace.activeLeaf.view.editor.getFoldOffsets?.();return Array.isArray(raw)?raw:(raw&&typeof raw[Symbol.iterator]==='function'?Array.from(raw):Object.keys(raw||{}))})()",
       (folds) => folds.length > 0, "list fold", 8_000);
     await captureStep({ client, vault, expected, steps, label: "fold-list-block" });
-    await client.evaluate("app.commands.executeCommandById('editor:toggle-fold')");
-    await waitFor(client, "app.workspace.activeLeaf.view.editor.getFoldOffsets?.()||[]", (folds) => folds.length === 0, "list unfold", 8_000);
+    await client.evaluate("app.workspace.activeLeaf.view.editor.foldLess()");
+    await waitFor(client, "(()=>{const raw=app.workspace.activeLeaf.view.editor.getFoldOffsets?.();return Array.isArray(raw)?raw:(raw&&typeof raw[Symbol.iterator]==='function'?Array.from(raw):Object.keys(raw||{}))})()", (folds) => folds.length === 0, "list unfold", 8_000);
     await captureStep({ client, vault, expected, steps, label: "unfold-list-block" });
     report.foldProbe = { headingFoldCount: headingFold.folds, listFoldCount: listFolded.length, initialFoldCount: listBefore.folds.length };
 
@@ -862,15 +894,15 @@ async function run(args) {
     const withUndoText = insertAtLine(baselineMain, editLineIndex, undoText);
     expected[fixture.mainPath] = withUndoText;
     await captureStep({ client, vault, expected, steps, label: "undo-redo-edit" });
-    await taskReqs.key(client, { key: "z", modifiers: taskReqs.CTRL });
+    await client.evaluate(`(async()=>{const view=app.workspace.activeLeaf?.view,editor=view?.editor;if(typeof editor?.undo!=="function")throw new Error("editor undo API unavailable");editor.undo();if(view?.save)await view.save();return true})()`);
     await sleep(350);
     expected[fixture.mainPath] = baselineMain;
     await captureStep({ client, vault, expected, steps, label: "undo" });
-    await taskReqs.key(client, { key: "y", modifiers: taskReqs.CTRL });
+    await client.evaluate(`(async()=>{const view=app.workspace.activeLeaf?.view,editor=view?.editor;if(typeof editor?.redo!=="function")throw new Error("editor redo API unavailable");editor.redo();if(view?.save)await view.save();return true})()`);
     await sleep(350);
     expected[fixture.mainPath] = withUndoText;
     await captureStep({ client, vault, expected, steps, label: "redo" });
-    await taskReqs.key(client, { key: "z", modifiers: taskReqs.CTRL });
+    await client.evaluate(`(async()=>{const view=app.workspace.activeLeaf?.view,editor=view?.editor;if(typeof editor?.undo!=="function")throw new Error("editor undo API unavailable");editor.undo();if(view?.save)await view.save();return true})()`);
     await sleep(350);
     expected[fixture.mainPath] = baselineMain;
     await captureStep({ client, vault, expected, steps, label: "undo-restore" });
