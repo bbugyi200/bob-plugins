@@ -134740,8 +134740,13 @@ class BobLedgerToolsRootCardMixin {
     } catch (_) { return vaultRootIsPath(key); }
   }
 
+  rootCardLivePreview(view) {
+    try { return Boolean(editorLivePreviewField && view?.state?.field?.(editorLivePreviewField) === true); }
+    catch (_) { return false; }
+  }
+
   rootCardLivePath(view) {
-    if (this.rootCardActive !== true || !this.rootCardDesktop()) return null;
+    if (this.rootCardActive !== true || !this.rootCardDesktop() || !this.rootCardLivePreview(view)) return null;
     try {
       if (view?.dom?.closest?.(".markdown-embed, .internal-embed, .hover-popover, .canvas-node")) return null;
     } catch (_) {}

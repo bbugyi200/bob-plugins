@@ -118,6 +118,8 @@ const PROBE_SOURCE = `(() => {
     reducedMotion: Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches),
     mainWindow: window.activeWindow === window && window.activeDocument === document,
     cardText: card && String(card.textContent || "").replace(/\\s+/g, " ").trim() || "",
+    rootCardPresent: Boolean(searchRoot && searchRoot.querySelector && searchRoot.querySelector(".bob-root-card") && visible(searchRoot.querySelector(".bob-root-card"))),
+    cardKind: card && card.getAttribute("data-card-kind") || null,
   };
 })()`;
 
@@ -518,6 +520,12 @@ async function run(args) {
     await openCardNote(client, lib.PATHS.untyped, "live");
     const untyped = await shared.waitFor(client, PROBE_SOURCE, (probe) => probe?.path === lib.PATHS.untyped, "untyped note", 15_000);
     check("untyped-has-no-home-card", untyped.cardPresent !== true && untyped.nativePropertiesVisible === true, untyped);
+    await openCardNote(client, lib.PATHS.vaultRoot, "live");
+    const vaultRoot = await shared.waitFor(client, PROBE_SOURCE, (probe) => probe?.path === lib.PATHS.vaultRoot, "vault root", 15_000);
+    check("vault-root-is-root-card", vaultRoot.rootCardPresent === true && vaultRoot.cardKind === "root" && vaultRoot.kind !== "area", vaultRoot);
+    await openCardNote(client, lib.PATHS.namesake, "live");
+    const namesake = await shared.waitFor(client, PROBE_SOURCE, (probe) => probe?.path === lib.PATHS.namesake, "namesake root.md", 15_000);
+    check("namesake-has-no-root-card", namesake.rootCardPresent !== true && namesake.cardKind !== "root", namesake);
     const bobAfterMatrix = readBobInvocations(bobLog);
     const matrixBob = bobAfterMatrix.slice(bobBeforeMatrix);
     const matrixHomeCardBob = lib.homeCardTriggeredBob(matrixBob);
@@ -964,6 +972,23 @@ async function run(args) {
     report.screenshots.push(darkNarrowShot);
     await shared.setTheme(client, "light");
     await shared.setViewport(client, lib.WIDE_VIEWPORT, 1000);
+    await openCardNote(client, lib.PATHS.vaultRoot, "live");
+    let rootShotProbe = null;
+    try {
+      rootShotProbe = await shared.waitFor(client, PROBE_SOURCE, (probe) => probe?.path === lib.PATHS.vaultRoot && probe?.rootCardPresent === true, "root card extra shot", 15_000);
+    } catch (error) {
+      rootShotProbe = { path: lib.PATHS.vaultRoot, rootCardPresent: false, cardKind: null, error: String(error && error.message || error) };
+    }
+    const rootShot = await shared.capture(client, outDir, "root-live-light-wide-extra", lib.WIDE_VIEWPORT, "light", "live");
+    const geometry = lib.inspectGeometry(rootShotProbe, { wide: true, nativePropertiesVisible: false });
+    rootShot.container = geometry.container;
+    const extraFailures = [];
+    if (!(rootShotProbe && rootShotProbe.rootCardPresent && rootShotProbe.cardKind === "root")) extraFailures.push("root card missing");
+    if (!(geometry.container && geometry.container.width > 0)) extraFailures.push("card has no layout box");
+    rootShot.visualVerdict = extraFailures.length ? "fail: " + extraFailures.join("; ") : "pass";
+    rootShot.inspectFailures = extraFailures;
+    rootShot.captureFailures = extraFailures;
+    report.screenshots.push(rootShot);
 
     check("screenshot-ops-write-no-markdown", shared.markdownFilesHash(vaultDir) === hashBeforeShots, {
       before: hashBeforeShots, after: shared.markdownFilesHash(vaultDir),

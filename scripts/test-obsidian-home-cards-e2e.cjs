@@ -26,7 +26,7 @@ test("fixtures cover home species, ancestry, inbox, every local project state, a
     "canceled", "legacy", "missing", "archived", "lateTitle", "deep", "long",
     "shadowed", "invalidClock", "mixedClock", "capOff", "createdMissing",
     "createdInvalid", "complete", "nestedPrj", "depBlocked", "subBlocked",
-    "doneUndated", "untyped",
+    "doneUndated", "untyped", "vaultRoot", "namesake",
   ]) {
     assert.ok(fixtures[lib.PATHS[key]], key);
   }

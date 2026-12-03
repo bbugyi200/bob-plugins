@@ -52,6 +52,8 @@ const PATHS = Object.freeze({
   subBlocked: "sub_blocked_plan.md",
   doneUndated: "done_undated_plan.md",
   untyped: "plain_note.md",
+  vaultRoot: "root.md",
+  namesake: "_generated/tag_pages/topic/root.md",
 });
 
 function yaml(rows, body) {
@@ -135,6 +137,20 @@ function fixtureNotes() {
     [PATHS.doneUndated]: project({},
       "- [x] #task #prj Finish without a date ^prj\n"),
     [PATHS.untyped]: yaml({ aliases: ["Plain"] }, "# Plain note\n\nThis note is not an Area or Project.\n"),
+    [PATHS.vaultRoot]: [
+      "---",
+      "summary:",
+      "  Every note's parent chain ends here — life in areas, time in periods, kinds in",
+      "  types.",
+      "aliases:",
+      "  - org",
+      "---",
+      "",
+      "# Bugyi’s Obsidian",
+      "",
+      "The root of the Bob vault.\n",
+    ].join("\n"),
+    [PATHS.namesake]: yaml({ aliases: ["Tag root"] }, "# Tag page named root\n\nA namesake that must never mount the Root Card.\n"),
   };
 }
 
@@ -330,6 +346,9 @@ function selfTest() {
   assert.match(notes[PATHS.doneUndated], /^- \[x\] #task #prj Finish without a date \^prj$/m);
   assert.doesNotMatch(notes[PATHS.doneUndated], /completion::/);
   assert.doesNotMatch(notes[PATHS.untyped], /^type:/m);
+  assert.match(notes[PATHS.vaultRoot], /Every note's parent chain ends here/);
+  assert.doesNotMatch(notes[PATHS.vaultRoot], /^type:/m);
+  assert.doesNotMatch(notes[PATHS.namesake], /^type:/m);
   const needs = screenshotNeeds();
   assert.equal(needs.length, 28);
   assert.ok(needs.includes("dev-live-light-wide"));

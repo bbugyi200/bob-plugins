@@ -63,6 +63,7 @@ test("required takeover checks cover both surfaces, denials, and command routing
     "bank-cache-parity", "own-bank-live", "own-bank-reading", "bank-add-file-property", "bank-sidebar-native",
     "bank-props-v1-only-owned", "bank-pane-path-lifecycle", "bank-generic-editor-gestures",
     "own-quarter-live", "own-year-live", "own-identity-day-live",
+    "own-root-live", "own-root-reading", "namesake-native", "typed-root-still-root",
     "foreign-refresh-keeps-ownership",
     "source-toggle-releases", "deny-embed", "deny-hover", "deny-canvas", "deny-print", "deny-mobile",
     "deny-malformed", "deny-unclosed", "stale-cache-releases", "bank-cache-skew-releases",
@@ -142,12 +143,12 @@ test("screenshot inventory covers the required light/dark × narrow/wide matrix"
   const needed = lib.screenshotNeeds();
   assert.ok(needed.includes("day-live-light-wide"));
   assert.ok(needed.includes("bank-reading-dark-narrow"));
-  for (const card of ["area", "inbox", "project", "project-terminal"]) {
+  for (const card of ["area", "inbox", "project", "project-terminal", "root"]) {
     assert.ok(needed.includes(`${card}-live-dark-narrow`));
     assert.ok(needed.includes(`${card}-reading-light-wide`));
   }
   assert.ok(needed.includes("ordinary-add-light-wide"));
-  assert.equal(needed.length, 76);
+  assert.equal(needed.length, 84);
   assert.equal(lib.screenshotNeeds("bank").length, 8);
   assert.ok(lib.screenshotNeeds("bank").every((name) => name.startsWith("bank-")));
 });

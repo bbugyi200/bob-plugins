@@ -54,6 +54,9 @@ test("fixtures cover every property-card species and high-content catalogs", () 
   assert.match(notes[lib.PATHS.area], /\[!notebooks\]/);
   assert.match(notes[lib.PATHS.area], /\[!albums\]/);
   assert.doesNotMatch(notes[lib.PATHS.untyped], /^type:/m);
+  assert.match(notes[lib.PATHS.root], /Every note's parent chain ends here/);
+  assert.match(notes[lib.PATHS.legacyOrg], /parent: "\[\[root\]\]"/);
+  assert.match(notes[lib.PATHS.stray], /# Stray/);
 });
 
 test("screenshot inventory covers the full theme, width, mode, and state matrix", () => {

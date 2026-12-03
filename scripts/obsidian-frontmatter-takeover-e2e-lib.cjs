@@ -77,6 +77,10 @@ const REQUIRED_CHECKS = Object.freeze([
   { name: "own-project-reading", surface: "reading" },
   { name: "own-project-terminal-live", surface: "live" },
   { name: "own-project-terminal-reading", surface: "reading" },
+  { name: "own-root-live", surface: "live" },
+  { name: "own-root-reading", surface: "reading" },
+  { name: "namesake-native", surface: "both" },
+  { name: "typed-root-still-root", surface: "both" },
   { name: "excluded-home-cards-native", surface: "both" },
   { name: "home-card-gestures-live", surface: "live" },
   { name: "project-prj-line-integrity-live", surface: "live" },
@@ -190,6 +194,8 @@ const PATHS = Object.freeze({
   embedder: "embedder.md",
   hover: "hover.md",
   malformedDay: "2026/20261122.md",
+  root: "root.md",
+  namesake: "_generated/tag_pages/topic/root.md",
 });
 
 function fixtureNotes() {
@@ -300,6 +306,21 @@ function fixtureNotes() {
     "Peek [[bank|the bank]] without opening it.",
     "",
   ].join("\n");
+  notes[PATHS.root] = [
+    "---",
+    "summary:",
+    "  Every note's parent chain ends here — life in areas, time in periods, kinds in",
+    "  types.",
+    "aliases:",
+    "  - org",
+    "---",
+    "",
+    "# Bugyi’s Obsidian",
+    "",
+    "The root of the Bob vault.",
+    "",
+  ].join("\n");
+  notes[PATHS.namesake] = ["---", 'aliases: ["Tag root"]', "---", "", "# Tag page named root", "", "A namesake.", ""].join("\n");
   notes[PATHS.malformedDay] = [
     "---",
     'parent: "[[2026/2026-W47]]"',
@@ -669,7 +690,7 @@ const PROBE_SOURCE = "(() => {" + PAGE_COMMON + String.raw`
     const bankCard = file?.path === "bank.md" && scope?.querySelector
       ? scope.querySelector('.bob-bank-setup[data-bank-setup-source="bank.md"]') : null;
     const card = scope && scope.querySelector
-      ? (scope.querySelector(".bob-home-card, .bob-album-header, .bob-record-sheet, .bob-intention-card, .bob-bank-setup") || null)
+      ? (scope.querySelector(".bob-root-card, .bob-home-card, .bob-album-header, .bob-record-sheet, .bob-intention-card, .bob-bank-setup") || null)
       : null;
     const foot = card && card.querySelector ? card.querySelector(".bob-property-card-foot") : null;
     const adopted = (() => {
@@ -748,6 +769,9 @@ const PROBE_SOURCE = "(() => {" + PAGE_COMMON + String.raw`
       homeCardInboxPill: Boolean(card?.querySelector?.('[data-home-pill="inbox"]')),
       homeCardTitleCount: card?.querySelectorAll?.(".bob-property-card-title[role='heading'][aria-level='1']")?.length || 0,
       homeCardFootCount: card?.querySelectorAll?.(".bob-property-card-foot")?.length || 0,
+      rootCardPresent: Boolean(scope?.querySelector?.(".bob-root-card")?.isConnected),
+      rootCardKind: scope?.querySelector?.(".bob-root-card")?.getAttribute?.("data-card-kind") || null,
+      rootLint: Array.from(scope?.querySelectorAll?.(".bob-root-card-lint") || []).map((node) => String(node.textContent || "").trim()),
       homeCardTitle: String(card?.querySelector?.(".bob-property-card-title[role='heading']")?.textContent || "").trim(),
       homeCardCollapsed: Boolean(card?.classList?.contains("is-collapsed")),
       cardCount: scope?.querySelectorAll?.(".bob-home-card, .bob-album-header, .bob-record-sheet, .bob-intention-card, .bob-bank-setup")?.length || 0,
@@ -1058,7 +1082,7 @@ const PROBE_SOURCE = "(() => {" + PAGE_COMMON + String.raw`
 })()`;
 
 function screenshotNeeds(profile = "full") {
-  const cards = profile === "bank" ? ["bank"] : ["day", "week", "record", "album", "bank", "area", "inbox", "project", "project-terminal"];
+  const cards = profile === "bank" ? ["bank"] : ["day", "week", "record", "album", "bank", "area", "inbox", "project", "project-terminal", "root"];
   const modes = ["live", "reading"];
   const themes = ["light", "dark"];
   const widths = ["narrow", "wide"];
@@ -1160,7 +1184,10 @@ function selfTest() {
   const needed = screenshotNeeds();
   assert.ok(needed.includes("day-live-light-wide"));
   assert.ok(needed.includes("ordinary-add-dark-narrow"));
-  assert.equal(needed.length, 9 * 2 * 2 * 2 + 2 * 2);
+  assert.equal(needed.length, 10 * 2 * 2 * 2 + 2 * 2);
+  assert.ok(needed.includes("root-live-light-wide"));
+  assert.match(notes[PATHS.root], /Every note's parent chain ends here/);
+  assert.doesNotMatch(notes[PATHS.namesake], /^type:/m);
   assert.equal(screenshotNeeds("bank").length, 2 * 2 * 2);
   assert.ok(screenshotNeeds("bank").every((name) => name.startsWith("bank-")));
   assert.deepEqual(modalLifecycleFailures({ present: true, closed: false, connected: true,

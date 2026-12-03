@@ -853,6 +853,61 @@ async function run(args) {
     await ownCase("own-project-reading", P.project, "reading", { kind: "project", terminal: false });
     await ownCase("own-project-terminal-live", P.projectTerminal, "live", { kind: "project", terminal: true });
     await ownCase("own-project-terminal-reading", P.projectTerminal, "reading", { kind: "project", terminal: true });
+    const ownRoot = (name, mode) => attempt(name, async () => {
+      await ctx.page.open(ctx.main, P.root, mode);
+      await ctx.page.settle(250);
+      const probe = await ctx.page.waitOwned(ctx.main, mode, name);
+      const failures = [];
+      if (!probe.rootCardPresent || probe.rootCardKind !== "root") failures.push("root card missing: " + probe.rootCardKind);
+      if (probe.homeCardKind === "area") failures.push("area card mounted");
+      return { ok: failures.length === 0, probe, failures };
+    });
+    await ownRoot("own-root-live", "live");
+    await ownRoot("own-root-reading", "reading");
+    await attempt("namesake-native", async () => {
+      const rows = [];
+      const failures = [];
+      for (const mode of ["live", "reading"]) {
+        await ctx.page.open(ctx.main, P.namesake, mode);
+        const probe = await ctx.page.waitNative(ctx.main, "namesake " + mode);
+        const rowFailures = lib.nativeFailures(probe, "namesake " + mode);
+        if (probe.rootCardPresent) rowFailures.push("namesake mounted a Root Card");
+        if (probe.path !== P.namesake) rowFailures.push("wrong note remained open");
+        failures.push(...rowFailures);
+        rows.push({ mode, probe, failures: rowFailures });
+      }
+      return { ok: failures.length === 0, rows, failures };
+    });
+    await attempt("typed-root-still-root", async () => {
+      await ctx.page.open(ctx.main, P.root, "live");
+      await ctx.page.waitOwned(ctx.main, "live", "typed-root setup");
+      await ctx.page.ev(`(async () => {
+        const file = app.vault.getAbstractFileByPath(${JSON.stringify(P.root)});
+        await app.fileManager.processFrontMatter(file, (fm) => { fm.type = "[[area]]"; });
+        return true;
+      })()`);
+      await ctx.page.settle(600);
+      const live = await ctx.page.waitOwned(ctx.main, "live", "typed-root live");
+      await ctx.page.open(ctx.main, P.root, "reading");
+      const reading = await ctx.page.waitOwned(ctx.main, "reading", "typed-root reading");
+      const failures = [];
+      for (const [label, probe] of [["live", live], ["reading", reading]]) {
+        if (probe.rootCardKind !== "root" && probe.card?.getAttribute?.("data-card-kind") !== "root") {
+          if (probe.rootCardKind !== "root") failures.push(label + " is not a Root Card: " + probe.rootCardKind);
+        }
+        if ((probe.rootLint || []).length === 0 && !String(probe.homeCardKind || "").includes("root")) {
+          if (!probe.rootCardPresent) failures.push(label + " lost the Root Card");
+        }
+        if (probe.homeCardKind === "area") failures.push(label + " mounted an Area Card");
+      }
+      await ctx.page.ev(`(async () => {
+        const file = app.vault.getAbstractFileByPath(${JSON.stringify(P.root)});
+        await app.fileManager.processFrontMatter(file, (fm) => { delete fm.type; });
+        return true;
+      })()`);
+      await ctx.page.settle(300);
+      return { ok: failures.length === 0 && live.rootCardPresent !== false, live, reading, failures };
+    });
     await attempt("excluded-home-cards-native", async () => {
       const paths = [P.untypedArea, P.untypedProject, P.excludedTemplate, P.excludedDone, P.excludedConflict];
       const rows = [];
@@ -2486,7 +2541,8 @@ async function run(args) {
     const screenshotCards = report.profile === "bank"
       ? [["bank", P.bank]]
       : [["day", P.day], ["week", P.week], ["record", P.record], ["album", P.album], ["bank", P.bank],
-        ["area", P.area], ["inbox", P.inbox], ["project", P.project], ["project-terminal", P.projectTerminal]];
+        ["area", P.area], ["inbox", P.inbox], ["project", P.project], ["project-terminal", P.projectTerminal],
+        ["root", P.root]];
     for (const [label, notePath] of screenshotCards) await shotCard(label, notePath);
     if (report.profile !== "bank") for (const theme of ["light", "dark"]) {
       observeFixtureWatch("ordinary-add-screenshots:" + theme);

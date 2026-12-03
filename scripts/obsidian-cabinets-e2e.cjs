@@ -1969,6 +1969,20 @@ async function run(args) {
     check("areas-cabinet-single-title-row", areasTitleRows.length === 2 && areasTitleRows.every((row) => row.cabinetHeader && !row.duplicateVisible), areasTitleRows);
     const untyped = await openAndProbe(client, lib.PATHS.untyped, "reading");
     check("untyped-area-fails-open", !untyped.cardPresent && !untyped.stackPresent, untyped);
+    const rootCard = await openAndProbe(client, lib.PATHS.root, "live");
+    const rootText = String(rootCard.branchesText || rootCard.cardText || "") + " " + String(rootCard.panels?.find((row) => row.kind === "branches")?.text || "")
+      + " " + String(rootCard.panels?.find((row) => row.kind === "branches")?.summary || "");
+    const branches = rootCard.panels?.find((row) => row.kind === "branches");
+    check("root-card-branches", rootCard.cardKind === "root" && rootCard.cabinetKinds.includes("branches")
+      && /type/i.test(rootText) && /legacy_org/i.test(rootText) && /stray/i.test(rootText)
+      && /no summary/i.test(String(branches?.attention || rootText)) && rootCard.propertiesLast,
+      { cardKind: rootCard.cardKind, cabinetKinds: rootCard.cabinetKinds, branches, propertiesLast: rootCard.propertiesLast, rootText: rootText.slice(0, 800) });
+    await sendKey(client, "-");
+    await sleep(120);
+    await sendKey(client, "1");
+    await sleep(200);
+    const rooted = await openAndProbe(client, lib.PATHS.root, "live");
+    check("root-card-branch-keys", rooted.cardKind === "root" && rooted.cabinetKinds.includes("branches"), rooted.cabinetKinds);
 
     // Defaults and provider summaries on the representative high-content cards.
     let probe = await openAndProbe(client, lib.PATHS.album, "live");

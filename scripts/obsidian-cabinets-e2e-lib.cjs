@@ -43,6 +43,10 @@ const PATHS = Object.freeze({
   duplicate: "duplicate.md",
   ordinary: "ordinary.md",
   embed: "embed-host.md",
+  root: "root.md",
+  legacyOrg: "legacy_org.md",
+  typeNote: "type.md",
+  stray: "stray.md",
 });
 
 const THRESHOLD_PATHS = Object.freeze({
@@ -214,6 +218,22 @@ function fixtureNotes() {
     [PATHS.notebook]: '---\ntype: "[[notebook]]"\nparent: "[[cash]]"\nsummary: Tools and workflow.\n---\n\n# Tools\n\nNotebook body sentinel.\n',
     [PATHS.ref]: '---\ntype: "[[ref]]"\nparent: "[[cash]]"\ntitle: "A Reference"\nsummary: "A reference card fixture."\nsource_url: "https://example.test/reference"\n---\n\n# A Reference\n\nReference body sentinel.\n',
     [PATHS.untyped]: '---\naliases: ["Plain area"]\n---\n\n# Plain area\n\nThis root note remains untyped.\n',
+    [PATHS.root]: [
+      "---",
+      "summary:",
+      "  Every note's parent chain ends here — life in areas, time in periods, kinds in",
+      "  types.",
+      "aliases:",
+      "  - org",
+      "---",
+      "",
+      "# Bugyi’s Obsidian",
+      "",
+      "The root of the Bob vault.\n",
+    ].join("\n"),
+    [PATHS.legacyOrg]: '---\nparent: "[[root]]"\nsummary: Zorg-era hub notes from the old org.zo root, kept for history.\n---\n\n# Legacy org\n',
+    [PATHS.typeNote]: '---\nparent: "[[root]]"\nsummary: The kinds of Bob notes; each child is a type: value other notes point at.\n---\n\n# Type\n',
+    [PATHS.stray]: '---\nparent: "[[root]]"\n---\n\n# Stray\n\nA direct child with no summary.\n',
     [PATHS.malformed]: '---\ntype: "[[area]]"\n---\n\n# Malformed\n\n## Projects\n\n> [!projects]\n> - **[[lost|Stored malformed row]]**\n> - not-a-managed-row\n\n',
     [PATHS.duplicate]: '---\ntype: "[[area]]"\n---\n\n# Duplicate\n\n## Projects\n\n' + callout("projects", ["[[one]]"]) + "\n## Projects\n\n" + callout("projects", ["[[two]]"]),
     [PATHS.ordinary]: '---\ntype: "[[note]]"\n---\n\n# Ordinary\n\n![[cash]]\n\n[[cash]]\n',
@@ -366,6 +386,10 @@ function selfTest() {
   assert.equal(countCatalogRows(notes[THRESHOLD_PATHS.developmentAlbum], "Records"), 1);
   assert.equal(countCatalogRows(notes[THRESHOLD_PATHS.thresholdEdit], "Notebooks"), 6);
   assert.doesNotMatch(notes[PATHS.untyped], /^type:/m);
+  assert.match(notes[PATHS.root], /Every note's parent chain ends here/);
+  assert.match(notes[PATHS.legacyOrg], /parent: "\[\[root\]\]"/);
+  assert.match(notes[PATHS.typeNote], /parent: "\[\[root\]\]"/);
+  assert.doesNotMatch(notes[PATHS.stray], /^summary:/m);
   assert.match(notes[PATHS.duplicate], /## Projects[\s\S]*## Projects/);
   assert.ok(notes["cabinet-context.canvas"]);
   assert.equal(SPECS.length, 16);
