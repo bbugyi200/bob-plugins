@@ -17,6 +17,7 @@ class BobLedgerToolsTrackCardEditorMixin {
   trackCardCleanEditor(view) {
     const scope = view?.dom || null;
     const path = trackCardPath(this.trackCardLivePath(view) || "");
+    try { this.trackCardReleaseLiveRegionsForScope?.(scope, path); } catch (_) {}
     try { trackCardReleaseHeaderClaim(scope); } catch (_) {}
     try { this.trackCardTrackFoot?.(scope, path, null); } catch (_) {}
     try { propertyCardAdoptRelease?.(scope, path || undefined, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
@@ -35,7 +36,7 @@ class BobLedgerToolsTrackCardEditorMixin {
     return { line: 0, after: false };
   }
 
-  trackCardBodyLineDecorations(view, sourceText, path) {
+  trackCardBodyLineDecorations(view, sourceText, path, headerOwned = false) {
     try {
       if (!view?.state?.doc?.line || typeof trackHeaderBodyStyleLines !== "function"
         || typeof Decoration === "undefined" || typeof RangeSetBuilder === "undefined") return null;
@@ -60,7 +61,7 @@ class BobLedgerToolsTrackCardEditorMixin {
         : null;
       // Empty tracks already fold this exact trailer into the owned callout
       // replacement. Leave that line to the existing header owner.
-      if (styles.trailerLine != null && headerPlan?.trailerLine !== styles.trailerLine) {
+      if (headerOwned && styles.trailerLine != null && headerPlan?.trailerLine !== styles.trailerLine + 1) {
         add(styles.trailerLine, "bob-track-card-writer-trailer");
       }
       return Array.from(classes, ([number, names]) => {
@@ -113,6 +114,7 @@ class BobLedgerToolsTrackCardEditorMixin {
       }
     } catch (_) {}
     if (!model) {
+      try { this.trackCardReleaseLiveRegionsForScope?.(view.dom, path); } catch (_) {}
       try { propertyCardAdoptRelease?.(view.dom, path, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
       try { propertyCardFrontmatterReleaseMounted?.(view.dom, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
       try { this.trackCardTrackFoot?.(view.dom, path, null); } catch (_) {}
@@ -120,9 +122,9 @@ class BobLedgerToolsTrackCardEditorMixin {
       return (typeof Decoration !== "undefined" ? Decoration?.none : null) || null;
     }
     if (typeof Decoration === "undefined" || !Decoration || typeof WidgetType === "undefined" || typeof RangeSetBuilder === "undefined") {
+      try { this.trackCardReleaseLiveRegionsForScope?.(view.dom, path); } catch (_) {}
       return (typeof Decoration !== "undefined" ? Decoration?.none : null) || null;
     }
-    const bodyMarks = this.trackCardBodyLineDecorations(view, sourceText, path) || [];
     const doc = view.dom?.ownerDocument || (typeof document !== "undefined" ? document : null);
     const extra = this.trackCardFootExtra(path, model);
     const options = this.trackCardReadOptions(path, model, true);
@@ -162,6 +164,8 @@ class BobLedgerToolsTrackCardEditorMixin {
         onMount: () => plugin.trackCardOwnMounted(view.dom, view, path, card, view?.state?.doc?.toString?.() || sourceText, currentPath),
       })
       : { mode: "fallback" };
+    try { this.trackCardEnsureLiveRegion?.(card, path, doc, view.dom); } catch (_) {}
+    const bodyMarks = this.trackCardBodyLineDecorations(view, sourceText, path, adoption?.mode === "slot") || [];
     this.trackCardTrackFoot?.(view.dom, path, card);
     if (adoption?.mode === "slot") {
       void this.trackCardOwnMounted(view.dom, view, path, card, sourceText, currentPath);

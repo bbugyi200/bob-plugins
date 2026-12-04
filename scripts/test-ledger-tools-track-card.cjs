@@ -8,6 +8,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 class TestPlugin {}
+const CODEMIRROR_DECORATION = {};
 const originalLoad = Module._load;
 Module._load = function loadWithStubs(request, parent, isMain) {
   if (request === "obsidian") return {
@@ -17,11 +18,12 @@ Module._load = function loadWithStubs(request, parent, isMain) {
     parseYaml: () => ({}),
   };
   if (request === "@codemirror/state") return { Prec: { highest: (value) => value }, StateEffect: { define: () => ({}) }, StateField: { define: () => ({}) }, RangeSetBuilder: class {} };
-  if (request === "@codemirror/view") return { EditorView: {}, keymap: { of: (value) => value }, ViewPlugin: { fromClass: (value) => value }, Decoration: {}, WidgetType: class {} };
+  if (request === "@codemirror/view") return { EditorView: {}, keymap: { of: (value) => value }, ViewPlugin: { fromClass: (value) => value }, Decoration: CODEMIRROR_DECORATION, WidgetType: class {} };
   return originalLoad.call(this, request, parent, isMain);
 };
 const LedgerToolsPlugin = require("../plugins/bob-ledger-tools/main.js");
 const { helpers: H } = LedgerToolsPlugin;
+CODEMIRROR_DECORATION.line = (spec) => ({ spec });
 Module._load = originalLoad;
 
 function trackReport(state = "current") {
@@ -234,6 +236,43 @@ test("the title model falls back without a report item", () => {
   assert.deepEqual(model.heads, []);
 });
 
+test("the new tally keeps group labels containing Every while the legacy header is parsed", () => {
+  const newShape = [
+    "> [!track] 3 subs · 🔁 2 Every day · 🌱 1 seed",
+    "> whose Status is liked.",
+  ].join("\n");
+  const lowerCase = "> [!track] 3 subs · 🔁 2 every day · 🌱 1 seed";
+  const legacy = "> [!track] 3 restaurants Every restaurant in [[eat|Eat]]";
+  assert.equal(H.trackCardDekFromSource(newShape), "3 subs · 🔁 2 Every day · 🌱 1 seed");
+  assert.equal(H.trackCardDekFromSource(lowerCase), "3 subs · 🔁 2 every day · 🌱 1 seed");
+  assert.equal(H.trackCardDekFromSource(legacy), "3 restaurants");
+  assert.equal(H.trackCardDekFromSource("> [!track] No zettels in this section yet."), "No zettels in this section yet");
+  assert.equal(H.trackCardDekFromSource("> [!track] No restaurants Every restaurant in [[eat|Eat]]"), "No restaurants");
+});
+
+test("singular falls back to the album's local noun and the report wins when warm", () => {
+  const frontmatter = { type: "[[track]]", album: "[[eat]]", track_field: "category", track_value: "coffee", title: "☕ Coffee" };
+  const albumFrontmatter = {
+    record: { noun: "glass", plural: "glasses", fields: { category: { label: "Category" } } },
+  };
+  const cold = H.trackCardModel({
+    path: "eat/tracks/category/coffee.md", frontmatter, report: null, sourceText: TRACK_SOURCE, albumFrontmatter,
+  });
+  assert.equal(cold.singular, "glass");
+  assert.equal(cold.noun, "Glass");
+  const doc = stubDoc();
+  const plugin = stubPlugin();
+  plugin.trackCardModelFor = () => cold;
+  const card = plugin.trackCardBuildEl(doc, cold);
+  assert.equal(findNodes(card, (node) => node.tagName === "button" && nodeText(node) === "＋ Glass").length, 1);
+  assert.match(plugin.trackCardEditNoticeText(cold.path), /Edit the glass instead/);
+
+  const warm = H.trackCardModel({
+    path: "eat/tracks/category/coffee.md", frontmatter, report: trackReport(), sourceText: TRACK_SOURCE, albumFrontmatter,
+  });
+  assert.equal(warm.singular, "restaurant");
+});
+
 test("local identity mounts without a report and invalid patches cannot redirect it", () => {
   assert.equal(H.trackCardModel({
     path: "eat/tracks/status/liked.md",
@@ -337,9 +376,9 @@ test("the Properties foot stamp is truthful and every generated key is managed",
 });
 
 test("the noun uses entry.singular and the newest date never shifts", () => {
-  assert.equal(H.trackCardEntrySingular({ singular: "Zettel" }, "Zettel"), "zettel");
-  assert.equal(H.trackCardEntrySingular({ noun: "Zettel" }, "Zettels"), "zettel");
-  assert.equal(H.trackCardEntrySingular({}, "glass"), "glas");
+  assert.equal(H.trackCardEntrySingular({ singular: "Zettel" }), "zettel");
+  assert.equal(H.trackCardEntrySingular({ noun: "Zettel" }), "zettel");
+  assert.equal(H.trackCardEntrySingular({}, { noun: "glass", plural: "glasses" }), "glass");
   assert.equal(H.trackCardNewestText("2026-12-03"), "newest Dec 3");
   assert.equal(H.trackCardNewestText("2026-01-09"), "newest Jan 9");
   assert.equal(H.trackCardNewestText(null), "");
@@ -385,7 +424,7 @@ test("the capture draft seeds the track choice with canonical keys", () => {
 });
 
 test("the tally text stays grammatical at the edges", () => {
-  assert.equal(H.trackCardTallyText(1, "restaurants"), "1 restaurant");
+  assert.equal(H.trackCardTallyText(1, "restaurants", "restaurant"), "1 restaurant");
   assert.equal(H.trackCardTallyText(0, "restaurants"), "0 restaurants");
   assert.equal(H.trackCardTallyText(88, "restaurants"), "88 restaurants");
 });
@@ -449,6 +488,24 @@ test("a missing sibling reads as a ghost with a sync hint", () => {
   assert.match(answer.nextGroup.ghostReason, /Sync albums/);
 });
 
+test("the two-field arm has no wrap glyph and step links keep full accessible names", () => {
+  const report = trackReport();
+  const plugin = Object.assign(Object.create(H.BobLedgerToolsTrackCardBuildMixin.prototype), navPlugin(report));
+  plugin.trackCardVaultHas = () => true;
+  plugin.trackCardOpenPath = async () => true;
+  const model = H.trackCardModel({
+    path: "eat/tracks/status/liked.md", frontmatter: TRACK_FRONTMATTER, report, ...trackLocalContext(),
+  });
+  const spec = plugin.trackCardRailSpec(model, stubDoc());
+  assert.equal(spec.group.single.wraps, false);
+  assert.equal(spec.prev.ariaLabel, "Previous track: 🌱 Seed");
+  assert.equal(spec.next.ariaLabel, "Next track: 🌱 Seed");
+  const rail = H.propertyCardBuildRail(stubDoc(), spec);
+  assert.ok(!nodeText(rail.element).includes("↺"));
+  assert.equal(findNodes(rail.element, (node) => node.getAttribute?.("data-rail") === "prev")[0].getAttribute("aria-label"), "Previous track: 🌱 Seed");
+  assert.equal(findNodes(rail.element, (node) => node.getAttribute?.("data-rail") === "next")[0].getAttribute("aria-label"), "Next track: 🌱 Seed");
+});
+
 test("the Records cabinet applies to track species with the tally", () => {
   const plugin = navPlugin(trackReport());
   const applied = H.trackRecordsAppliesFor(plugin, {
@@ -459,6 +516,26 @@ test("the Records cabinet applies to track species with the tally", () => {
   assert.equal(applied.summary, "2 restaurants");
   assert.equal(applied.count, 2);
   assert.ok(H.trackRecordsPaintKeyFor(plugin, "eat/tracks/status/liked.md").includes("2 restaurants"));
+});
+
+test("the Track Records cabinet leaves sync messaging to the provenance slot and omits empty rows", () => {
+  const staleReport = trackReport("stale");
+  staleReport.albumsByStem.get("eat").tracks.items.find((item) => item.value === "liked").state = "stale";
+  const stale = H.trackRecordsAppliesFor(navPlugin(staleReport), {
+    path: "eat/tracks/status/liked.md", species: "track", frontmatter: TRACK_FRONTMATTER,
+  });
+  assert.equal(stale.attention, undefined);
+  assert.equal(stale.actions, undefined);
+
+  const coldReport = trackReport();
+  coldReport.albumsByStem.get("eat").tracks.items = [];
+  const coldPlugin = {
+    ...navPlugin(coldReport),
+    trackCardSourceCache: new Map([["eat/tracks/status/liked.md", TRACK_SOURCE]]),
+  };
+  assert.equal(H.trackRecordsAppliesFor(coldPlugin, {
+    path: "eat/tracks/status/liked.md", species: "track", frontmatter: TRACK_FRONTMATTER,
+  }), null);
 });
 
 test("the Records cabinet loads cached track frontmatter when the cabinet stack supplies an empty placeholder", () => {
@@ -587,6 +664,37 @@ test("body style ranges mark the generated Review callout but leave later author
     quotes: [{ from: 4, to: 5 }],
     trailerLine: null,
   });
+});
+
+test("writer trailer styling stays with an owned populated header and never duplicates the empty header", () => {
+  const trailer = `<!-- bob:track v1 sha256:${"0".repeat(64)} -->`;
+  const empty = [
+    "---", 'parent: "[[eat]]"', 'type: "[[track]]"', 'album: "[[eat]]"',
+    "track_field: status", "track_value: archived", "title: Archived", "---",
+    "[[eat/tracks/status/to_try|‹ To try]] · [[eat|↑ Eat]] · [[eat/tracks/status/liked|Liked ›]]",
+    "", "> [!track] No restaurants yet",
+    "> Every restaurant in [[eat|Eat]] whose Status is Archived lands here. Set `status: archived` on a restaurant, or capture `Title @eat/` with `- status:: archived`.",
+    "> Generated by `bob albums sync` — edit the restaurants, not this page.", trailer, "",
+  ].join("\n");
+  const populated = [
+    "---", 'parent: "[[eat]]"', 'type: "[[track]]"', 'album: "[[eat]]"',
+    "track_field: status", "track_value: liked", "title: Liked", "---",
+    "[[eat/tracks/status/to_try|‹ To try]] · [[eat|↑ Eat]] · [[eat/tracks/status/archived|Archived ›]]",
+    "", "> [!track] 2 restaurants",
+    "> Every restaurant in [[eat|Eat]] whose Status is Liked.",
+    "> Generated by `bob albums sync` — edit the restaurants, not this page.",
+    "", "## A One", "", "[[eat/a-one|↗ Restaurant]] · Added 2026-12-04", "", "record prose", trailer, "",
+  ].join("\n");
+  const editor = Object.create(H.BobLedgerToolsTrackCardEditorMixin.prototype);
+  const view = { state: { doc: { line: (number) => ({ from: number, to: number }) } } };
+  const classes = (source, path, headerOwned) => editor
+    .trackCardBodyLineDecorations(view, source, path, headerOwned)
+    .flatMap((entry) => entry.decoration.spec.attributes.class.split(/\s+/));
+  assert.equal(H.trackCardRegionPlanFor(empty, "eat/tracks/status/archived.md").trailerLine,
+    H.trackHeaderBodyStyleLines(empty).trailerLine + 1);
+  assert.ok(!classes(empty, "eat/tracks/status/archived.md", true).includes("bob-track-card-writer-trailer"));
+  assert.ok(classes(populated, "eat/tracks/status/liked.md", true).includes("bob-track-card-writer-trailer"));
+  assert.ok(!classes(populated, "eat/tracks/status/liked.md", false).includes("bob-track-card-writer-trailer"));
 });
 
 test("the [!track] callout absorbs through the track region", () => {
@@ -719,7 +827,7 @@ test("an empty track is a valid page with a teaching strip and no cabinet", () =
     },
   });
   assert.equal(cold.isEmpty, true);
-  assert.equal(cold.emptyStrip, "No restaurants in this Status yet. Set Status to Archived on a restaurant, or press ＋ Restaurant.");
+  assert.equal(cold.emptyStrip, "No restaurants in this status yet. Set Status to Archived on a restaurant, or press ＋ Restaurant.");
   const plugin = { albumReportState: () => ({ report: null, stale: false }) };
   assert.equal(H.trackRecordsAppliesFor(plugin, {
     path: "eat/tracks/status/archived.md",
@@ -744,13 +852,23 @@ function stubDoc() {
       parentNode: null,
       attributes: new Map(),
       getAttribute(name) { return this.attributes.get(name); },
+      getAttributeNames() { return Array.from(this.attributes.keys()); },
       setAttribute(name, value) { this.attributes.set(name, value); },
+      removeAttribute(name) { this.attributes.delete(name); },
       addEventListener() {},
       appendChild(child) {
         (this.children = this.children || []).push(child);
         try { if (child && typeof child === "object") child.parentNode = this; } catch (_) {}
         return child;
       },
+      removeChild(child) {
+        const children = this.children || [];
+        const index = children.indexOf(child);
+        if (index >= 0) children.splice(index, 1);
+        try { if (child && child.parentNode === this) child.parentNode = null; } catch (_) {}
+        return child;
+      },
+      remove() { this.parentNode?.removeChild?.(this); },
     }),
     createTextNode: (text) => ({ textContent: text }),
   };
@@ -815,7 +933,53 @@ test("the Track Card title block carries capture and schema actions", () => {
     && String(node.attributes.get("class") || "").includes("bob-track-card-provenance"))[0];
   assert.ok(provenance, "the provenance slot renders");
   assert.equal(provenance.attributes.get("data-provenance"), "generated");
-  assert.equal(provenance.attributes.get("aria-live"), "polite");
+  assert.equal(provenance.attributes.get("aria-live"), undefined);
+});
+
+test("the mounted live region survives card patches and announces settled syncs once", async () => {
+  const doc = stubDoc();
+  const scope = doc.createElement("div");
+  const report = trackReport("stale");
+  const model = H.trackCardModel({
+    path: "eat/tracks/status/liked.md",
+    frontmatter: TRACK_FRONTMATTER,
+    report,
+    ...trackLocalContext(),
+  });
+  const plugin = stubPlugin();
+  const card = plugin.trackCardBuildEl(doc, model);
+  const region = plugin.trackCardEnsureLiveRegion(card, model.path, doc, scope);
+  assert.equal(region.getAttribute("aria-live"), "polite");
+  assert.equal(region.parentNode, scope, "the region sits outside the patched card subtree");
+
+  const fresh = plugin.trackCardBuildEl(doc, { ...model, dek: "3 restaurants" });
+  assert.equal(H.propertyCardAdoptPatch(card, fresh), card);
+  assert.equal(plugin.trackCardEnsureLiveRegion(card, model.path, doc, scope), region);
+  assert.equal(region.parentNode, scope);
+  assert.equal(region.textContent, "", "an ordinary repaint does not write an outcome");
+
+  plugin.trackCardModelFor = () => model;
+  plugin.albumReportState = () => ({ report, stale: false, syncError: null });
+  const announced = [];
+  const announce = plugin.trackCardAnnounceSyncOutcome.bind(plugin);
+  plugin.trackCardAnnounceSyncOutcome = (...args) => {
+    const message = announce(...args);
+    announced.push(message);
+    return message;
+  };
+  plugin.apiAlbumSync = async () => ({ ok: true });
+  await plugin.trackCardRunSync("refresh", model.path);
+  assert.equal(region.textContent, "Liked refreshed");
+  assert.deepEqual(announced, ["Liked refreshed"]);
+  plugin.trackCardEnsureLiveRegion(card, model.path, doc, scope);
+  assert.equal(announced.length, 1, "an ordinary repaint does not repeat the announcement");
+
+  plugin.apiAlbumSync = async () => { throw new Error("offline"); };
+  await plugin.trackCardRunSync("retry", model.path);
+  assert.equal(region.textContent, "Couldn't refresh Liked");
+  assert.deepEqual(announced, ["Liked refreshed", "Couldn't refresh Liked"]);
+  plugin.trackCardReleaseAllLiveRegions();
+  assert.equal(region.parentNode, null, "unload cleanup removes the region");
 });
 
 test("a stale card offers Refresh and a failed sync offers Retry", () => {

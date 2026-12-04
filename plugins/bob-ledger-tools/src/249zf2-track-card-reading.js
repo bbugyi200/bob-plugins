@@ -127,14 +127,19 @@ class BobLedgerToolsTrackCardReadingMixin {
       onLost: () => this.scheduleTrackCardRefresh(),
       onMount: () => plugin.trackCardOwnMounted(scope, reading?.view || null, path, card, sourceText, current),
     }) : { mode: "insert" };
+    try { this.trackCardEnsureLiveRegion?.(card, path, doc, scope); } catch (_) {}
     if (!adoption || adoption.mode === "slot") {
       void this.trackCardOwnMounted(scope, reading?.view || null, path, card, sourceText, current);
+      try { scope.classList?.add?.(TRACK_CARD_HOST_SURFACE_CLASS); } catch (_) {}
+      try { this.trackCardSurfaceScopes?.add?.(scope); } catch (_) {}
     } else {
       // A body-inserted fallback card never owns the page: native Properties
       // and the stored header stay visible.
       try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
       try { trackCardReleaseHeaderClaim(scope); } catch (_) {}
       try { propertyCardDemoteTitleHeading?.(card); } catch (_) {}
+      try { scope.classList?.remove?.(TRACK_CARD_HOST_SURFACE_CLASS); } catch (_) {}
+      try { this.trackCardSurfaceScopes?.delete?.(scope); } catch (_) {}
       const anchor = this.trackCardReadingAnchor(root);
       try {
         if (anchor?.parentNode?.insertBefore) anchor.parentNode.insertBefore(card, anchor);
@@ -145,12 +150,10 @@ class BobLedgerToolsTrackCardReadingMixin {
         return null;
       }
     }
-    try { scope.classList?.add?.(TRACK_CARD_HOST_SURFACE_CLASS); } catch (_) {}
     try {
       const hue = typeof trackCardAlbumHue === "function" ? trackCardAlbumHue(this, model) : "";
       trackCardApplyHue(card, scope, hue);
     } catch (_) {}
-    try { this.trackCardSurfaceScopes?.add?.(scope); } catch (_) {}
     try { this.trackCardTrackFoot?.(scope, path, card); } catch (_) {}
     this.trackCardRestoreFocus(card, focus);
     return card;
@@ -177,6 +180,7 @@ class BobLedgerToolsTrackCardReadingMixin {
     try { this.trackCardTrackFoot?.(scope, path, null); } catch (_) {}
     try { propertyCardAdoptRelease?.(scope, path || undefined, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
     try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
+    try { this.trackCardReleaseLiveRegionsForScope?.(scope, path); } catch (_) {}
     try { trackCardReleaseHeaderClaim(scope); } catch (_) {}
     try {
       for (const node of this.trackCardReadingCards(root, path)) {

@@ -34,9 +34,10 @@ grayscale and forced-colors.
 The **TRACK · Album · Field** kicker uses the album page and schema from
 Obsidian's cached metadata, with path-derived labels as the local fallback.
 The album crumb is a real link to the album note. Only the album crumb
-truncates, with an ellipsis; the kicker never wraps. The title is the choice
-label with its leading emoji moved into the tile; it wraps naturally, and the
-file stem never leads the page.
+truncates, with an ellipsis; the species word, separators, and complete field
+label stay on one line. The title is the choice label with its leading emoji
+moved into the tile; it wraps naturally, and the file stem never leads the
+page.
 
 The dek is data-driven chips, never scraped prose. The primary tally comes
 from the stored `[!track]` title line — the same snapshot the reader sees —
@@ -45,12 +46,13 @@ state is `current`, so two snapshots never mix: then `of N` (the album's
 record total, the number the Album Card shows), `newest <Mon D>` (from the
 report item's `latest`), and group chips that link to the sibling track for
 each group value when that field is tracked (from the item's `breakdown`).
-Otherwise the chips are static stored text. The noun is the album entry's
-`singular`, never a plural with its trailing `s` trimmed. A matching report
-item may also patch the local label, tally, and album details. Missing or
-mismatched report data leaves the local card intact with `unknown` state and
-no invented member count or `1 of 1` ring. The card adds no bob process or
-vault mutation.
+Otherwise the chips are static stored text. The noun comes from the report
+entry's `singular` or `noun`, then the album's local `record.singular` or
+`record.noun`, and finally `record`; a plural is never trimmed to guess a
+singular. A matching report item may also patch the local label, tally, and
+album details. Missing or mismatched report data leaves the local card intact
+with `unknown` state and no invented member count or `1 of 1` ring. The card
+adds no bob process or vault mutation.
 
 One provenance slot sits at the right of the dek row, with exactly one
 message at a time:
@@ -66,10 +68,13 @@ message at a time:
 
 `Generated` is a button-less caption with an accessible description:
 "Assembled by bob from the zettels whose Section is …; edit the zettels, not
-this page." A small polite live region announces refresh outcomes. Only a
-matching report can show the red **Edited by hand** pill and enable
-**Restore**. Restore asks for confirmation, moves the edited file to system
-trash, syncs the album, and reopens the generated track when it returns.
+this page." One persistent polite live region per mounted card announces a
+settled sync for an item that was stale or missing when the flight started:
+`<Label> refreshed` on success or `Couldn't refresh <Label>` on failure.
+Ordinary repaints are silent. Only a matching report can show the red
+**Edited by hand** pill and enable **Restore**. Restore asks for confirmation,
+moves the edited file to system trash, syncs the album, and reopens the
+generated track when it returns.
 
 The header carries two actions. **＋ \<Noun\>** copies a capture draft seeded
 with this choice (`Name @<album>/`, then `- <field>:: <choice key>` with the
@@ -136,7 +141,10 @@ check only: it does not prove that every grammar-preserving edit was
 machine-generated, nor does it compare a field's display label or member count
 against an authoritative schema or report. When an empty track's writer trailer directly
 follows the callout, the claim also covers that trailer line, because Live
-Preview folds it into the callout widget.
+Preview folds it into the callout widget. A populated track's writer trailer
+is hidden only while its header is owned in Live Preview; a fallback shows the
+stored trailer with the rest of the header. Source mode always shows the stored
+document.
 
 Only the header is checked. The whole-page digest is not consulted, so a page
 edited below an intact header still absorbs, and a page edited by hand still
@@ -174,8 +182,9 @@ tally summary. It appears only when the track has at least one record and is
 closed by default. Clicking a row scrolls to that exact H2 occurrence; in Live
 Preview the cursor moves to its source line. The `↗` beside a row opens the
 matching source record, including when two records have the same title. The
-cabinet header carries the same sync attention as other generated cabinets
-when the album report is stale.
+cabinet has no stale or missing sync badge and no Sync action; refresh and
+retry belong to the provenance slot. A report-confirmed hand edit keeps its
+`✎ edited` attention.
 
 ## Tracks cabinet
 
@@ -190,18 +199,19 @@ shows on Album Cards.
 
 ## The rail
 
-When a matching report is available, the walk rail docks as the card floor:
-`‹ prev · ↑ album · next ›` from the stored walk line. Its center reads
-`<album> · k of n` and keeps the complete album, position, and field in its
-accessible name. With at least three tracked fields, the group row has a
-previous and next arm around the field position. With two fields it has one
-centered `⇄ <Field>` arm because both directions lead to the same other field;
-with one field the group row is hidden. In a narrow card, the step row reduces
-to `‹ k/n ›` while retaining the full accessible name. `]n` / `[n` step to the neighbouring track in the
-field's ring (declared choice order, wrapping); `]N` / `[N` jump to the first
-track of the neighbouring tracked field, wrapping across the album's fields
-in schema order. Without the report patch, the card has no report-derived
-rail. See
+When a matching report is available, the walk rail docks as the card floor
+from the album report's field ring; without the report patch, the card has no
+report-derived rail. Its center reads `<album> · k of n` and keeps the complete
+album, position, and field in its accessible name. With at least three tracked
+fields, the group row has a previous and next arm around the field position.
+With two fields it has one centered `⇄ <Field>` arm because both directions
+lead to the same other field, with no wrap glyph; with one field the group row
+is hidden. In a narrow card (the shared 28rem breakpoint), the step row reads
+`‹ k/n ›` with working previous and next links. Their visible labels collapse
+to arrows while their accessible names retain the full track labels. `]n` /
+`[n` step to the neighbouring track in the field's ring (declared choice
+order, wrapping); `]N` / `[N` jump to the first track of the neighbouring
+tracked field, wrapping across the album's fields in schema order. See
 [Link walk](bob-navigation-hotkeys.md#link-walk). Missing siblings read as
 ghosts with a sync hint; opening a missing canonical track syncs the album
 instead of creating a note.
@@ -215,9 +225,10 @@ paragraph under each H2 is small and muted. Only a plain featured-value quote
 immediately below that metadata gets the 2px album-hue bar; authored quotes
 elsewhere stay unchanged. The `[!track]` callout color uses an RGB triple so
 Obsidian's callout styles remain valid in both themes. The writer's exact
-`<!-- bob:track … -->` trailer remains in the file and digest, but Live Preview
-hides its rendered line while the Track Card is active; Source mode continues
-to show the stored document.
+`<!-- bob:track … -->` trailer remains in the file and digest. Live Preview
+hides the rendered line only while the header is owned; a fallback shows the
+stored trailer with the rest of the header. Source mode always shows the stored
+document.
 
 The meta line's `↗ <Noun>` link opens that section's source record; there is no
 click-to-open on the heading itself, so cursor placement in Live Preview Vim

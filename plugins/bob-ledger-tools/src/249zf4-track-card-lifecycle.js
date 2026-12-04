@@ -93,6 +93,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
     try { this.trackCardSourceFlights?.clear?.(); } catch (_) {}
     try { this.trackCardSurfaceScopes?.clear?.(); } catch (_) {}
     try { this.trackCardFootTracked?.clear?.(); } catch (_) {}
+    try { this.trackCardReleaseAllLiveRegions?.(); } catch (_) {}
     try { trackCardReleaseHeaderClaims(); } catch (_) {}
   }
 

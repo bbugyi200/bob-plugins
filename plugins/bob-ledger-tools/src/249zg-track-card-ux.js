@@ -370,7 +370,9 @@ class BobLedgerToolsTrackCardUxMixin {
       const plural = model && typeof model.plural === "string" && model.plural.trim()
         ? model.plural.trim()
         : "records";
-      const singular = plural.replace(/s$/, "").toLowerCase() || "record";
+      const singular = model && typeof model.singular === "string" && model.singular.trim()
+        ? model.singular.trim().toLowerCase()
+        : "record";
       if (choice) {
         return `Tracks are generated — this edit stops bob from refreshing ${choice}. Edit the ${singular} instead.`;
       }

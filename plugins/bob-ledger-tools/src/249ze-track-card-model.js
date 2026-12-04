@@ -186,7 +186,7 @@ function trackCardEntryPlural(entry) {
 
 // The noun uses entry.singular, never a plural with its trailing s removed:
 // some plurals ("glass", "zines") do not round-trip through that rule.
-function trackCardEntrySingular(entry, plural) {
+function trackCardEntrySingular(entry, localRecord = {}) {
   try {
     const singular = entry && typeof entry.singular === "string" ? entry.singular.trim() : "";
     if (singular) return singular.toLowerCase();
@@ -194,8 +194,10 @@ function trackCardEntrySingular(entry, plural) {
     if (noun) return noun.toLowerCase();
   } catch (_) {}
   try {
-    const word = String(plural || "").trim().toLowerCase();
-    if (word) return word.replace(/s$/, "") || "record";
+    const singular = typeof localRecord?.singular === "string" ? localRecord.singular.trim() : "";
+    if (singular) return singular.toLowerCase();
+    const noun = typeof localRecord?.noun === "string" ? localRecord.noun.trim() : "";
+    if (noun) return noun.toLowerCase();
   } catch (_) {}
   return "record";
 }
@@ -266,10 +268,17 @@ function trackCardDekFromSource(sourceText) {
       if (!match) continue;
       let head = String(match[1] || "").trim();
       if (!head) continue;
-      const every = head.search(/\sEvery\s/i);
-      if (every >= 0) head = head.slice(0, every).trim();
-      // Strip a trailing period left by empty-track instructions.
-      head = head.replace(/\.\s*$/, "").trim();
+      const firstLink = head.indexOf("[[");
+      if (firstLink >= 0) {
+        let every = -1;
+        const matcher = /\sEvery\s/ig;
+        let matchEvery;
+        while ((matchEvery = matcher.exec(head)) && matchEvery.index < firstLink) every = matchEvery.index;
+        if (every >= 0) head = head.slice(0, every).trim();
+      }
+      // Empty-track instructions end with a period; generated tallies do not
+      // use punctuation as a delimiter.
+      if (/^No\s/i.test(head)) head = head.replace(/\.\s*$/, "").trim();
       if (head) return head;
     }
     return "";
@@ -278,12 +287,12 @@ function trackCardDekFromSource(sourceText) {
   }
 }
 
-function trackCardTallyText(count, plural) {
+function trackCardTallyText(count, plural, singular = "record") {
   try {
     const size = Number(count);
     const noun = String(plural || "records").trim() || "records";
     if (!Number.isInteger(size) || size < 0) return `· ${noun}`;
-    const word = size === 1 ? noun.replace(/s$/, "") : noun;
+    const word = size === 1 ? String(singular || "record").trim() || "record" : noun;
     return `${size} ${word}`;
   } catch (_) {
     return "";
@@ -568,7 +577,7 @@ function trackCardModel(input = {}) {
       ? record.plural.trim()
       : typeof record.noun === "string" && record.noun.trim() ? `${record.noun.trim()}s` : "records";
     const plural = validPatch ? trackCardEntryPlural(entry) : pluralLocal;
-    const singular = trackCardEntrySingular(validPatch ? entry : null, plural);
+    const singular = trackCardEntrySingular(validPatch ? entry : null, record);
     const storedHead = (() => {
       try {
         return typeof trackCardDekFromSource === "function" ? trackCardDekFromSource(input.sourceText) : "";
@@ -577,7 +586,7 @@ function trackCardModel(input = {}) {
       }
     })();
     let dek = storedHead;
-    if (!dek && validPatch) dek = trackCardTallyText(count, plural);
+    if (!dek && validPatch) dek = trackCardTallyText(count, plural, singular);
     const state = validPatch ? trackCardReportState(entry, item) : "unknown";
     const isCurrent = validPatch && state === "current";
     // Dek chips are data, never scraped prose beyond the stored head: the
@@ -602,7 +611,7 @@ function trackCardModel(input = {}) {
     const isEmpty = validPatch ? count === 0 : /^No\s/i.test(dek);
     const noun = singular.charAt(0).toUpperCase() + singular.slice(1);
     const emptyStrip = isEmpty
-      ? `No ${plural} in this ${fieldLabel} yet. Set ${fieldLabel} to ${rawLabel} on a ${singular}, or press ＋ ${noun}.`
+      ? `No ${plural} in this ${String(fieldLabel || "field").toLowerCase()} yet. Set ${fieldLabel} to ${rawLabel} on a ${singular}, or press ＋ ${noun}.`
       : "";
     const ringItems = validPatch ? trackCardFieldItems(entry, field) : [];
     const ring = validPatch ? trackCardRing(ringItems, path) : null;

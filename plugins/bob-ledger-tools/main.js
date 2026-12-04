@@ -136541,7 +136541,7 @@ function trackCardEntryPlural(entry) {
 
 // The noun uses entry.singular, never a plural with its trailing s removed:
 // some plurals ("glass", "zines") do not round-trip through that rule.
-function trackCardEntrySingular(entry, plural) {
+function trackCardEntrySingular(entry, localRecord = {}) {
   try {
     const singular = entry && typeof entry.singular === "string" ? entry.singular.trim() : "";
     if (singular) return singular.toLowerCase();
@@ -136549,8 +136549,10 @@ function trackCardEntrySingular(entry, plural) {
     if (noun) return noun.toLowerCase();
   } catch (_) {}
   try {
-    const word = String(plural || "").trim().toLowerCase();
-    if (word) return word.replace(/s$/, "") || "record";
+    const singular = typeof localRecord?.singular === "string" ? localRecord.singular.trim() : "";
+    if (singular) return singular.toLowerCase();
+    const noun = typeof localRecord?.noun === "string" ? localRecord.noun.trim() : "";
+    if (noun) return noun.toLowerCase();
   } catch (_) {}
   return "record";
 }
@@ -136621,10 +136623,17 @@ function trackCardDekFromSource(sourceText) {
       if (!match) continue;
       let head = String(match[1] || "").trim();
       if (!head) continue;
-      const every = head.search(/\sEvery\s/i);
-      if (every >= 0) head = head.slice(0, every).trim();
-      // Strip a trailing period left by empty-track instructions.
-      head = head.replace(/\.\s*$/, "").trim();
+      const firstLink = head.indexOf("[[");
+      if (firstLink >= 0) {
+        let every = -1;
+        const matcher = /\sEvery\s/ig;
+        let matchEvery;
+        while ((matchEvery = matcher.exec(head)) && matchEvery.index < firstLink) every = matchEvery.index;
+        if (every >= 0) head = head.slice(0, every).trim();
+      }
+      // Empty-track instructions end with a period; generated tallies do not
+      // use punctuation as a delimiter.
+      if (/^No\s/i.test(head)) head = head.replace(/\.\s*$/, "").trim();
       if (head) return head;
     }
     return "";
@@ -136633,12 +136642,12 @@ function trackCardDekFromSource(sourceText) {
   }
 }
 
-function trackCardTallyText(count, plural) {
+function trackCardTallyText(count, plural, singular = "record") {
   try {
     const size = Number(count);
     const noun = String(plural || "records").trim() || "records";
     if (!Number.isInteger(size) || size < 0) return `· ${noun}`;
-    const word = size === 1 ? noun.replace(/s$/, "") : noun;
+    const word = size === 1 ? String(singular || "record").trim() || "record" : noun;
     return `${size} ${word}`;
   } catch (_) {
     return "";
@@ -136923,7 +136932,7 @@ function trackCardModel(input = {}) {
       ? record.plural.trim()
       : typeof record.noun === "string" && record.noun.trim() ? `${record.noun.trim()}s` : "records";
     const plural = validPatch ? trackCardEntryPlural(entry) : pluralLocal;
-    const singular = trackCardEntrySingular(validPatch ? entry : null, plural);
+    const singular = trackCardEntrySingular(validPatch ? entry : null, record);
     const storedHead = (() => {
       try {
         return typeof trackCardDekFromSource === "function" ? trackCardDekFromSource(input.sourceText) : "";
@@ -136932,7 +136941,7 @@ function trackCardModel(input = {}) {
       }
     })();
     let dek = storedHead;
-    if (!dek && validPatch) dek = trackCardTallyText(count, plural);
+    if (!dek && validPatch) dek = trackCardTallyText(count, plural, singular);
     const state = validPatch ? trackCardReportState(entry, item) : "unknown";
     const isCurrent = validPatch && state === "current";
     // Dek chips are data, never scraped prose beyond the stored head: the
@@ -136957,7 +136966,7 @@ function trackCardModel(input = {}) {
     const isEmpty = validPatch ? count === 0 : /^No\s/i.test(dek);
     const noun = singular.charAt(0).toUpperCase() + singular.slice(1);
     const emptyStrip = isEmpty
-      ? `No ${plural} in this ${fieldLabel} yet. Set ${fieldLabel} to ${rawLabel} on a ${singular}, or press ＋ ${noun}.`
+      ? `No ${plural} in this ${String(fieldLabel || "field").toLowerCase()} yet. Set ${fieldLabel} to ${rawLabel} on a ${singular}, or press ＋ ${noun}.`
       : "";
     const ringItems = validPatch ? trackCardFieldItems(entry, field) : [];
     const ring = validPatch ? trackCardRing(ringItems, path) : null;
@@ -137868,11 +137877,85 @@ class BobLedgerToolsTrackCardMixin {
 // foot adapter, stored-header claims, and mount/signature helpers. Same script
 // scope as the host core; installed as BobLedgerToolsTrackCardBuildMixin.
 class BobLedgerToolsTrackCardBuildMixin {
-  trackCardRailStepItem(stop) {
+  trackCardLiveRegionHost(scope) {
+    try { return scope?.closest?.(".markdown-source-view") || scope || null; } catch (_) { return scope || null; }
+  }
+
+  trackCardEnsureLiveRegion(card, sourcePath, doc, scope) {
+    try {
+      const path = trackCardPath(sourcePath);
+      const host = this.trackCardLiveRegionHost(scope) || card;
+      if (!card || !path || !host || typeof doc?.createElement !== "function") return null;
+      if (!(this.trackCardMountedLiveRegions instanceof Map)) this.trackCardMountedLiveRegions = new Map();
+      let mounted = this.trackCardMountedLiveRegions.get(host);
+      if (mounted && mounted.path !== path) {
+        try { mounted.region?.remove?.(); } catch (_) {}
+        this.trackCardMountedLiveRegions.delete(host);
+        mounted = null;
+      }
+      if (!mounted) {
+        const region = doc.createElement("span");
+        region.setAttribute("class", "bob-track-card-live-region bob-track-card-visually-hidden");
+        region.setAttribute("aria-live", "polite");
+        region.setAttribute("aria-atomic", "true");
+        mounted = { path, card, host, region };
+        this.trackCardMountedLiveRegions.set(host, mounted);
+      }
+      mounted.card = card;
+      if (mounted.region?.parentNode !== host) host.appendChild?.(mounted.region);
+      return mounted.region || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardReleaseLiveRegionsForScope(scope, sourcePath = "") {
+    try {
+      const regions = this.trackCardMountedLiveRegions;
+      if (!(regions instanceof Map)) return 0;
+      const host = this.trackCardLiveRegionHost(scope);
+      const path = trackCardPath(sourcePath);
+      let removed = 0;
+      for (const [mountedHost, mounted] of regions) {
+        if (host && mountedHost !== host) continue;
+        if (path && mounted.path !== path) continue;
+        try { mounted.region?.remove?.(); } catch (_) {
+          try { mounted.region?.parentNode?.removeChild?.(mounted.region); } catch (_) {}
+        }
+        regions.delete(mountedHost);
+        removed += 1;
+      }
+      return removed;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  trackCardReleaseAllLiveRegions() {
+    return this.trackCardReleaseLiveRegionsForScope(null);
+  }
+
+  trackCardAnnounceSyncOutcome(sourcePath, label, succeeded) {
+    try {
+      const path = trackCardPath(sourcePath);
+      const noun = String(label || "track").trim() || "track";
+      const message = succeeded ? `${noun} refreshed` : `Couldn't refresh ${noun}`;
+      for (const mounted of this.trackCardMountedLiveRegions?.values?.() || []) {
+        if (mounted.path === path && mounted.region) mounted.region.textContent = message;
+      }
+      return message;
+    } catch (_) {
+      return "";
+    }
+  }
+
+  trackCardRailStepItem(stop, direction) {
     if (!stop || typeof stop.path !== "string" || !stop.path) return null;
+    const label = stop.label || stop.path;
     return {
-      label: stop.label || stop.path,
-      shortLabel: stop.label || stop.path,
+      label,
+      shortLabel: label,
+      ariaLabel: `${direction === "prev" ? "Previous" : "Next"} track: ${label}`,
       target: stop.path.replace(/\.md$/i, ""),
       state: this.trackCardVaultHas(stop.path) ? "exists" : "ghost",
       ghostReason: this.trackCardVaultHas(stop.path)
@@ -137889,8 +137972,8 @@ class BobLedgerToolsTrackCardBuildMixin {
         try { event?.preventDefault?.(); } catch (_) {}
         void this.trackCardOpenPath(item?.target ? `${item.target}.md` : "", model.path, event);
       };
-      const prev = ring.prev ? this.trackCardRailStepItem(ring.prev) : null;
-      const next = ring.next ? this.trackCardRailStepItem(ring.next) : null;
+      const prev = ring.prev ? this.trackCardRailStepItem(ring.prev, "prev") : null;
+      const next = ring.next ? this.trackCardRailStepItem(ring.next, "next") : null;
       const parent = {
         label: model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
           ? `${model.albumTitle || "Album"} · ${model.ring.position} of ${model.ring.size}`
@@ -137942,7 +138025,7 @@ class BobLedgerToolsTrackCardBuildMixin {
                 ...next,
                 tooltip: `Jump to the ${next.groupLabel} tracklist`,
                 ariaLabel: `Open the ${next.groupLabel} tracklist`,
-                wraps: prev.wraps === true || next.wraps === true,
+                wraps: false,
               },
               onActivate: (direction, item, event) => {
                 try { event?.stopPropagation?.(); } catch (_) {}
@@ -138093,7 +138176,6 @@ class BobLedgerToolsTrackCardBuildMixin {
       const slot = doc.createElement("span");
       slot.setAttribute("class", "bob-track-card-provenance");
       slot.setAttribute("data-provenance", provenance.kind);
-      slot.setAttribute("aria-live", "polite");
       if (provenance.description) slot.setAttribute("title", provenance.description);
       const cue = doc.createElement("span");
       cue.setAttribute("class", "bob-track-card-provenance-text");
@@ -138181,7 +138263,17 @@ class BobLedgerToolsTrackCardBuildMixin {
     return { ok: false, reason: "open failed" };
   }
 
-  async trackCardRunSync(action) {
+  async trackCardRunSync(action, sourcePath = "") {
+    const path = trackCardPath(sourcePath);
+    const modelAtStart = path ? this.trackCardModelFor?.(path) : null;
+    const syncWasRunning = this.trackCardSyncSnapshot?.() === "running";
+    const announceToken = modelAtStart && (modelAtStart.state === "stale" || modelAtStart.state === "missing")
+      && typeof this.apiAlbumSync === "function" && !syncWasRunning && !this.trackCardOutcomeFlight
+      ? {}
+      : null;
+    if (announceToken) this.trackCardOutcomeFlight = announceToken;
+    const label = modelAtStart?.title || modelAtStart?.label || "track";
+    let succeeded = false;
     try {
       if (typeof this.apiAlbumSync !== "function") {
         try { new Notice("Sync is unavailable."); } catch (_) {}
@@ -138189,12 +138281,18 @@ class BobLedgerToolsTrackCardBuildMixin {
       }
       // apiAlbumSync is single-flight: a running sync returns its flight.
       const result = await this.apiAlbumSync({ automatic: action !== "manual" });
+      succeeded = Boolean(result && result.ok !== false);
       try { this.scheduleTrackCardRefresh?.(); } catch (_) {}
-      return { ok: Boolean(result && result.ok !== false), result };
+      return { ok: succeeded, result };
     } catch (error) {
       try { new Notice("The albums sync failed."); } catch (_) {}
       try { this.scheduleTrackCardRefresh?.(); } catch (_) {}
       return { ok: false, reason: error?.message || "sync failed" };
+    } finally {
+      if (announceToken) {
+        try { this.trackCardAnnounceSyncOutcome?.(path, label, succeeded); } catch (_) {}
+        if (this.trackCardOutcomeFlight === announceToken) this.trackCardOutcomeFlight = null;
+      }
     }
   }
 
@@ -138528,7 +138626,7 @@ class BobLedgerToolsTrackCardBuildMixin {
       keyLive: keyLive === true,
       onLink: (target, event) => { void this.trackCardOpenPath?.(target, path, event); },
       onRestore: () => this.trackCardConfirmRestore?.(path),
-      onSync: (action) => this.trackCardRunSync?.(action),
+      onSync: (action) => this.trackCardRunSync?.(action, path),
       syncPhase: this.trackCardSyncSnapshot?.(),
     };
   }
@@ -138695,14 +138793,19 @@ class BobLedgerToolsTrackCardReadingMixin {
       onLost: () => this.scheduleTrackCardRefresh(),
       onMount: () => plugin.trackCardOwnMounted(scope, reading?.view || null, path, card, sourceText, current),
     }) : { mode: "insert" };
+    try { this.trackCardEnsureLiveRegion?.(card, path, doc, scope); } catch (_) {}
     if (!adoption || adoption.mode === "slot") {
       void this.trackCardOwnMounted(scope, reading?.view || null, path, card, sourceText, current);
+      try { scope.classList?.add?.(TRACK_CARD_HOST_SURFACE_CLASS); } catch (_) {}
+      try { this.trackCardSurfaceScopes?.add?.(scope); } catch (_) {}
     } else {
       // A body-inserted fallback card never owns the page: native Properties
       // and the stored header stay visible.
       try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
       try { trackCardReleaseHeaderClaim(scope); } catch (_) {}
       try { propertyCardDemoteTitleHeading?.(card); } catch (_) {}
+      try { scope.classList?.remove?.(TRACK_CARD_HOST_SURFACE_CLASS); } catch (_) {}
+      try { this.trackCardSurfaceScopes?.delete?.(scope); } catch (_) {}
       const anchor = this.trackCardReadingAnchor(root);
       try {
         if (anchor?.parentNode?.insertBefore) anchor.parentNode.insertBefore(card, anchor);
@@ -138713,12 +138816,10 @@ class BobLedgerToolsTrackCardReadingMixin {
         return null;
       }
     }
-    try { scope.classList?.add?.(TRACK_CARD_HOST_SURFACE_CLASS); } catch (_) {}
     try {
       const hue = typeof trackCardAlbumHue === "function" ? trackCardAlbumHue(this, model) : "";
       trackCardApplyHue(card, scope, hue);
     } catch (_) {}
-    try { this.trackCardSurfaceScopes?.add?.(scope); } catch (_) {}
     try { this.trackCardTrackFoot?.(scope, path, card); } catch (_) {}
     this.trackCardRestoreFocus(card, focus);
     return card;
@@ -138745,6 +138846,7 @@ class BobLedgerToolsTrackCardReadingMixin {
     try { this.trackCardTrackFoot?.(scope, path, null); } catch (_) {}
     try { propertyCardAdoptRelease?.(scope, path || undefined, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
     try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
+    try { this.trackCardReleaseLiveRegionsForScope?.(scope, path); } catch (_) {}
     try { trackCardReleaseHeaderClaim(scope); } catch (_) {}
     try {
       for (const node of this.trackCardReadingCards(root, path)) {
@@ -138792,6 +138894,7 @@ class BobLedgerToolsTrackCardEditorMixin {
   trackCardCleanEditor(view) {
     const scope = view?.dom || null;
     const path = trackCardPath(this.trackCardLivePath(view) || "");
+    try { this.trackCardReleaseLiveRegionsForScope?.(scope, path); } catch (_) {}
     try { trackCardReleaseHeaderClaim(scope); } catch (_) {}
     try { this.trackCardTrackFoot?.(scope, path, null); } catch (_) {}
     try { propertyCardAdoptRelease?.(scope, path || undefined, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
@@ -138810,7 +138913,7 @@ class BobLedgerToolsTrackCardEditorMixin {
     return { line: 0, after: false };
   }
 
-  trackCardBodyLineDecorations(view, sourceText, path) {
+  trackCardBodyLineDecorations(view, sourceText, path, headerOwned = false) {
     try {
       if (!view?.state?.doc?.line || typeof trackHeaderBodyStyleLines !== "function"
         || typeof Decoration === "undefined" || typeof RangeSetBuilder === "undefined") return null;
@@ -138835,7 +138938,7 @@ class BobLedgerToolsTrackCardEditorMixin {
         : null;
       // Empty tracks already fold this exact trailer into the owned callout
       // replacement. Leave that line to the existing header owner.
-      if (styles.trailerLine != null && headerPlan?.trailerLine !== styles.trailerLine) {
+      if (headerOwned && styles.trailerLine != null && headerPlan?.trailerLine !== styles.trailerLine + 1) {
         add(styles.trailerLine, "bob-track-card-writer-trailer");
       }
       return Array.from(classes, ([number, names]) => {
@@ -138888,6 +138991,7 @@ class BobLedgerToolsTrackCardEditorMixin {
       }
     } catch (_) {}
     if (!model) {
+      try { this.trackCardReleaseLiveRegionsForScope?.(view.dom, path); } catch (_) {}
       try { propertyCardAdoptRelease?.(view.dom, path, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
       try { propertyCardFrontmatterReleaseMounted?.(view.dom, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
       try { this.trackCardTrackFoot?.(view.dom, path, null); } catch (_) {}
@@ -138895,9 +138999,9 @@ class BobLedgerToolsTrackCardEditorMixin {
       return (typeof Decoration !== "undefined" ? Decoration?.none : null) || null;
     }
     if (typeof Decoration === "undefined" || !Decoration || typeof WidgetType === "undefined" || typeof RangeSetBuilder === "undefined") {
+      try { this.trackCardReleaseLiveRegionsForScope?.(view.dom, path); } catch (_) {}
       return (typeof Decoration !== "undefined" ? Decoration?.none : null) || null;
     }
-    const bodyMarks = this.trackCardBodyLineDecorations(view, sourceText, path) || [];
     const doc = view.dom?.ownerDocument || (typeof document !== "undefined" ? document : null);
     const extra = this.trackCardFootExtra(path, model);
     const options = this.trackCardReadOptions(path, model, true);
@@ -138937,6 +139041,8 @@ class BobLedgerToolsTrackCardEditorMixin {
         onMount: () => plugin.trackCardOwnMounted(view.dom, view, path, card, view?.state?.doc?.toString?.() || sourceText, currentPath),
       })
       : { mode: "fallback" };
+    try { this.trackCardEnsureLiveRegion?.(card, path, doc, view.dom); } catch (_) {}
+    const bodyMarks = this.trackCardBodyLineDecorations(view, sourceText, path, adoption?.mode === "slot") || [];
     this.trackCardTrackFoot?.(view.dom, path, card);
     if (adoption?.mode === "slot") {
       void this.trackCardOwnMounted(view.dom, view, path, card, sourceText, currentPath);
@@ -139071,6 +139177,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
     try { this.trackCardSourceFlights?.clear?.(); } catch (_) {}
     try { this.trackCardSurfaceScopes?.clear?.(); } catch (_) {}
     try { this.trackCardFootTracked?.clear?.(); } catch (_) {}
+    try { this.trackCardReleaseAllLiveRegions?.(); } catch (_) {}
     try { trackCardReleaseHeaderClaims(); } catch (_) {}
   }
 
@@ -139500,7 +139607,9 @@ class BobLedgerToolsTrackCardUxMixin {
       const plural = model && typeof model.plural === "string" && model.plural.trim()
         ? model.plural.trim()
         : "records";
-      const singular = plural.replace(/s$/, "").toLowerCase() || "record";
+      const singular = model && typeof model.singular === "string" && model.singular.trim()
+        ? model.singular.trim().toLowerCase()
+        : "record";
       if (choice) {
         return `Tracks are generated — this edit stops bob from refreshing ${choice}. Edit the ${singular} instead.`;
       }
@@ -145196,9 +145305,11 @@ function trackRecordsAppliesFor(plugin, context = {}) {
     // empty catalog gets no cabinet.
     if (model.isEmpty === true) return null;
     const rows = trackRecordsHeadings(plugin, path);
+    const reportCount = Number.isInteger(model.count) && model.count > 0 ? model.count : 0;
+    if (rows.length === 0 && reportCount === 0) return null;
     const record = {
       summary: model.dek || "Records",
-      count: Number.isInteger(model.count) ? model.count : rows.length,
+      count: reportCount || rows.length,
       rows,
       state: model.state || "unknown",
       generation: state && state.reportGeneration != null ? String(state.reportGeneration) : "",
@@ -145212,16 +145323,6 @@ function trackRecordsAppliesFor(plugin, context = {}) {
         word: "edited",
         title: "Edited by hand — bob will not overwrite this page; delete it to regenerate",
       };
-    } else if (record.stale || record.state === "stale" || record.state === "missing") {
-      result.attention = { icon: "↻", word: "syncing", title: "Albums report is stale; sync to refresh" };
-      result.actions = [{
-        label: "↻ Sync",
-        title: "Sync albums now",
-        ariaLabel: "Sync albums now",
-        onClick: () => {
-          try { plugin?.apiAlbumSync?.({ automatic: false }); } catch (_) {}
-        },
-      }];
     }
     return result;
   } catch (_) {

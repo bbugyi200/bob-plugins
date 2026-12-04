@@ -87,9 +87,11 @@ function trackRecordsAppliesFor(plugin, context = {}) {
     // empty catalog gets no cabinet.
     if (model.isEmpty === true) return null;
     const rows = trackRecordsHeadings(plugin, path);
+    const reportCount = Number.isInteger(model.count) && model.count > 0 ? model.count : 0;
+    if (rows.length === 0 && reportCount === 0) return null;
     const record = {
       summary: model.dek || "Records",
-      count: Number.isInteger(model.count) ? model.count : rows.length,
+      count: reportCount || rows.length,
       rows,
       state: model.state || "unknown",
       generation: state && state.reportGeneration != null ? String(state.reportGeneration) : "",
@@ -103,16 +105,6 @@ function trackRecordsAppliesFor(plugin, context = {}) {
         word: "edited",
         title: "Edited by hand — bob will not overwrite this page; delete it to regenerate",
       };
-    } else if (record.stale || record.state === "stale" || record.state === "missing") {
-      result.attention = { icon: "↻", word: "syncing", title: "Albums report is stale; sync to refresh" };
-      result.actions = [{
-        label: "↻ Sync",
-        title: "Sync albums now",
-        ariaLabel: "Sync albums now",
-        onClick: () => {
-          try { plugin?.apiAlbumSync?.({ automatic: false }); } catch (_) {}
-        },
-      }];
     }
     return result;
   } catch (_) {

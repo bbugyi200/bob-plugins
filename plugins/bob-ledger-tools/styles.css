@@ -16752,6 +16752,10 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   overflow: hidden;
   max-inline-size: 100%;
 }
+.bob-track-card .bob-property-card-kicker > :not(.bob-track-card-kicker-crumb) {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .bob-track-card .bob-track-card-kicker-crumb {
   overflow: hidden;
   min-inline-size: 2.5em;
@@ -16972,21 +16976,45 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
     margin-inline-start: 0;
   }
 }
-@container bob-property-card (max-width: 375px) {
-  .bob-track-card-rail .bob-property-card-rail-row { grid-template-columns: minmax(0, 1fr); }
+@container bob-property-card (max-width: 28rem) {
+  /* Keep the step row's real arms in the same narrow layout as its group row. */
+  .bob-track-card-rail .bob-property-card-rail-row {
+    grid-template-columns: minmax(24px, 1fr) auto minmax(24px, 1fr);
+    gap: 0.15em;
+  }
   .bob-track-card-rail .bob-property-card-rail-row > [data-rail="prev"],
-  .bob-track-card-rail .bob-property-card-rail-row > [data-rail="next"] { display: none; }
+  .bob-track-card-rail .bob-property-card-rail-row > [data-rail="next"] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    inline-size: 24px;
+    min-inline-size: 24px;
+    min-block-size: 24px;
+    padding: 0;
+  }
+  .bob-track-card-rail .bob-property-card-rail-row > [data-rail="prev"] > *,
+  .bob-track-card-rail .bob-property-card-rail-row > [data-rail="next"] > * { display: none; }
+  .bob-track-card-rail .bob-property-card-rail-row > [data-rail="prev"]::before {
+    content: "‹";
+    color: var(--text-faint);
+    font-size: var(--font-ui-small);
+  }
+  .bob-track-card-rail .bob-property-card-rail-row > [data-rail="next"]::before {
+    content: "›";
+    color: var(--text-faint);
+    font-size: var(--font-ui-small);
+  }
   .bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"] {
-    grid-column: 1;
+    grid-column: 2;
     justify-self: center;
     gap: 0.25em;
   }
   .bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"] .bob-property-card-rail-glyph,
-  .bob-track-card-rail .bob-property-card-rail-label-wide { display: none; }
-  .bob-track-card-rail .bob-property-card-rail-label-narrow { display: inline; }
-  .bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"]::before { content: "‹"; color: var(--text-faint); }
-  .bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"]::after { content: "›"; color: var(--text-faint); }
-  .bob-track-card-rail .bob-property-card-group-row.is-single { justify-items: center; }
+  .bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"] .bob-property-card-rail-label-wide { display: none; }
+  .bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"] .bob-property-card-rail-label-narrow { display: inline; }
+  .bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"]::before,
+  .bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"]::after { content: none; }
 }
 /* Track Card (bob-cli-tz track-card): end. */
 
@@ -17033,6 +17061,10 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   font-weight: 650;
 }
 .bob-cabinet-tracks-chip.is-current.is-empty { border-style: dashed; }
+@media (forced-colors: active) {
+  .bob-cabinet-tracks-chip.is-current { border: 2px solid Highlight; }
+  .bob-cabinet-tracks-chip.is-current.is-empty { border-style: dashed; }
+}
 .bob-cabinet-tracks-count {
   color: var(--text-faint);
   font-size: 0.8em;

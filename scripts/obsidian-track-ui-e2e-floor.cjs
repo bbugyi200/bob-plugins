@@ -30,7 +30,7 @@ const FLOOR_PROBE = `(() => {
   const card = root.querySelector(".bob-track-card-surface");
   const stack = card?.querySelector(".bob-property-card-cabinets") || null;
   const panels = Array.from(stack?.children || []).filter((node) => node.hasAttribute?.("data-cabinet-kind"));
-  const css = (node) => node ? getComputedStyle(node) : null;
+  const css = (node, pseudo = null) => node ? getComputedStyle(node, pseudo) : null;
   const headings = reading ? Array.from(reading.querySelectorAll(".markdown-preview-sizer h2")).filter((node) => !card?.contains(node)) : [];
   const featured = reading ? Array.from(reading.querySelectorAll(".markdown-preview-sizer .bob-track-card-featured-quote")) : [];
   const authored = reading ? Array.from(reading.querySelectorAll('.markdown-preview-sizer .callout[data-callout="quote"]')) : [];
@@ -48,6 +48,26 @@ const FLOOR_PROBE = `(() => {
   const current = card?.querySelector(".bob-cabinet-tracks-chip.is-current") || null;
   const empty = card?.querySelector(".bob-cabinet-tracks-chip.is-empty") || null;
   const group = card?.querySelector(".bob-property-card-group-row") || null;
+  const kicker = card?.querySelector(".bob-property-card-kicker") || null;
+  const fieldPart = Array.from(kicker?.querySelectorAll(".bob-property-card-kicker-part") || []).at(-1) || null;
+  const fieldTextRange = fieldPart ? document.createRange() : null;
+  if (fieldTextRange && fieldPart) fieldTextRange.selectNodeContents(fieldPart);
+  const fieldTextWidth = fieldTextRange?.getBoundingClientRect?.().width || 0;
+  const kickerStyle = css(kicker);
+  const kickerLineHeight = Number.parseFloat(kickerStyle?.lineHeight || "0") || 0;
+  const kickerHeight = kicker?.getBoundingClientRect?.().height || 0;
+  const step = (direction) => {
+    const node = card?.querySelector(`.bob-track-card-rail .bob-property-card-rail-item[data-rail="${direction}"]`) || null;
+    const rect = node?.getBoundingClientRect?.();
+    return node ? {
+      aria: node.getAttribute("aria-label") || "",
+      display: css(node)?.display || "",
+      width: rect?.width || 0,
+      height: rect?.height || 0,
+      before: css(node, "::before")?.content || "",
+      target: node.getAttribute("data-href") || node.getAttribute("href") || "",
+    } : null;
+  };
   const stepText = parent ? {
     aria: parent.getAttribute("aria-label") || "",
     wideDisplay: css(parent.querySelector(".bob-property-card-rail-label-wide"))?.display || "",
@@ -86,6 +106,14 @@ const FLOOR_PROBE = `(() => {
     })),
     currentTrack: current ? { text: current.textContent.trim(), background: css(current)?.backgroundColor || "", ariaCurrent: current.getAttribute("aria-current") } : null,
     emptyTrack: empty ? { text: empty.textContent.trim(), borderStyle: css(empty)?.borderTopStyle || "" } : null,
+    kicker: {
+      height: kickerHeight,
+      lineHeight: kickerLineHeight,
+      fieldText: fieldPart?.textContent?.trim() || "",
+      fieldWidth: fieldPart?.getBoundingClientRect?.().width || 0,
+      fieldTextWidth,
+    },
+    steps: { prev: step("prev"), next: step("next") },
     stamp: stamp?.textContent?.trim() || "",
     headings: headings.map((node) => ({
       text: node.textContent.trim(),
@@ -240,13 +268,34 @@ async function runFloorScenario({ client, record, report, vaultDir, configPath, 
   assertCheck("floor-narrow-viewport-collapses-sidebars", sidebarState?.ok === true, brief(sidebarState));
   await h.setViewport(client, 360, 800);
   await h.sleep(400);
-  probe = await waitProbe(LIKED, "floor-narrow-rail");
+  probe = await open(ONE_FIELD, "preview", "floor-narrow-kicker");
+  assertCheck("floor-narrow-kicker-stays-one-line-and-keeps-field-label",
+    probe.kicker?.height > 0
+      && probe.kicker.height <= probe.kicker.lineHeight * 1.2
+      && probe.kicker.fieldText === "Long multi-word field label"
+      && probe.kicker.fieldWidth + 1 >= probe.kicker.fieldTextWidth,
+    brief(probe.kicker));
+  probe = await open(LIKED, "preview", "floor-narrow-rail");
+  const steps = probe.steps || {};
+  const visibleStep = (item, name) => item && item.display !== "none"
+    && item.width >= 24 && item.height >= 24 && item.aria.includes(name);
   assertCheck("floor-narrow-rail-collapses-accessibly",
     probe.stepText?.narrow === "2/3" && probe.stepText.narrowDisplay !== "none"
       && probe.stepText.wideDisplay === "none" && /2 of 3/.test(probe.stepText.aria)
+      && visibleStep(steps.prev, "Previous track") && visibleStep(steps.next, "Next track")
+      && steps.prev.before.includes("‹") && steps.next.before.includes("›")
       && probe.cardScrollWidth <= probe.cardWidth,
-    "rail=" + brief(probe.stepText) + " width=" + JSON.stringify([probe.cardWidth, probe.cardScrollWidth]));
+    "rail=" + brief({ parent: probe.stepText, steps }) + " width=" + JSON.stringify([probe.cardWidth, probe.cardScrollWidth]));
   await shot("narrow-rail");
+  const nextClick = await client.evaluate(`(() => {
+    const item = document.querySelector('.bob-track-card-rail .bob-property-card-rail-item[data-rail="next"]');
+    const label = item?.getAttribute("aria-label") || "";
+    item?.click();
+    return label;
+  })()`);
+  assertCheck("floor-narrow-next-arm-has-full-accessible-name", nextClick === "Next track: Archived", String(nextClick));
+  probe = await waitProbe(ARCHIVED, "floor-narrow-next-opens-ring-successor");
+  assertCheck("floor-narrow-next-arm-opens-ring-successor", probe.path === ARCHIVED, probe.path || "no next path");
   await h.setViewport(client, 1280, 800);
   await client.evaluate(`(() => {
     const workspace = window.app?.workspace;

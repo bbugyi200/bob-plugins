@@ -139,6 +139,9 @@ they remain closed even under a broad `open_up_to` rule. Opt in with an
 explicit `cabinets.track.records` or `cabinets.track.tracks` rule. Records is
 only present when the track contains at least one member section. The Tracks
 cabinet lists the album's tracked fields and marks the current choice.
+Track Card Records carries no stale or missing sync badge and no Sync action;
+the provenance slot owns refresh and retry, while a report-confirmed hand edit
+keeps its `✎ edited` attention.
 
 If `cabinets` is not a mapping, the whole block is ignored; a bad key or value
 ignores only that entry and keeps the rest, logging one warning per config.

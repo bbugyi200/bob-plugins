@@ -2,11 +2,85 @@
 // foot adapter, stored-header claims, and mount/signature helpers. Same script
 // scope as the host core; installed as BobLedgerToolsTrackCardBuildMixin.
 class BobLedgerToolsTrackCardBuildMixin {
-  trackCardRailStepItem(stop) {
+  trackCardLiveRegionHost(scope) {
+    try { return scope?.closest?.(".markdown-source-view") || scope || null; } catch (_) { return scope || null; }
+  }
+
+  trackCardEnsureLiveRegion(card, sourcePath, doc, scope) {
+    try {
+      const path = trackCardPath(sourcePath);
+      const host = this.trackCardLiveRegionHost(scope) || card;
+      if (!card || !path || !host || typeof doc?.createElement !== "function") return null;
+      if (!(this.trackCardMountedLiveRegions instanceof Map)) this.trackCardMountedLiveRegions = new Map();
+      let mounted = this.trackCardMountedLiveRegions.get(host);
+      if (mounted && mounted.path !== path) {
+        try { mounted.region?.remove?.(); } catch (_) {}
+        this.trackCardMountedLiveRegions.delete(host);
+        mounted = null;
+      }
+      if (!mounted) {
+        const region = doc.createElement("span");
+        region.setAttribute("class", "bob-track-card-live-region bob-track-card-visually-hidden");
+        region.setAttribute("aria-live", "polite");
+        region.setAttribute("aria-atomic", "true");
+        mounted = { path, card, host, region };
+        this.trackCardMountedLiveRegions.set(host, mounted);
+      }
+      mounted.card = card;
+      if (mounted.region?.parentNode !== host) host.appendChild?.(mounted.region);
+      return mounted.region || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardReleaseLiveRegionsForScope(scope, sourcePath = "") {
+    try {
+      const regions = this.trackCardMountedLiveRegions;
+      if (!(regions instanceof Map)) return 0;
+      const host = this.trackCardLiveRegionHost(scope);
+      const path = trackCardPath(sourcePath);
+      let removed = 0;
+      for (const [mountedHost, mounted] of regions) {
+        if (host && mountedHost !== host) continue;
+        if (path && mounted.path !== path) continue;
+        try { mounted.region?.remove?.(); } catch (_) {
+          try { mounted.region?.parentNode?.removeChild?.(mounted.region); } catch (_) {}
+        }
+        regions.delete(mountedHost);
+        removed += 1;
+      }
+      return removed;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  trackCardReleaseAllLiveRegions() {
+    return this.trackCardReleaseLiveRegionsForScope(null);
+  }
+
+  trackCardAnnounceSyncOutcome(sourcePath, label, succeeded) {
+    try {
+      const path = trackCardPath(sourcePath);
+      const noun = String(label || "track").trim() || "track";
+      const message = succeeded ? `${noun} refreshed` : `Couldn't refresh ${noun}`;
+      for (const mounted of this.trackCardMountedLiveRegions?.values?.() || []) {
+        if (mounted.path === path && mounted.region) mounted.region.textContent = message;
+      }
+      return message;
+    } catch (_) {
+      return "";
+    }
+  }
+
+  trackCardRailStepItem(stop, direction) {
     if (!stop || typeof stop.path !== "string" || !stop.path) return null;
+    const label = stop.label || stop.path;
     return {
-      label: stop.label || stop.path,
-      shortLabel: stop.label || stop.path,
+      label,
+      shortLabel: label,
+      ariaLabel: `${direction === "prev" ? "Previous" : "Next"} track: ${label}`,
       target: stop.path.replace(/\.md$/i, ""),
       state: this.trackCardVaultHas(stop.path) ? "exists" : "ghost",
       ghostReason: this.trackCardVaultHas(stop.path)
@@ -23,8 +97,8 @@ class BobLedgerToolsTrackCardBuildMixin {
         try { event?.preventDefault?.(); } catch (_) {}
         void this.trackCardOpenPath(item?.target ? `${item.target}.md` : "", model.path, event);
       };
-      const prev = ring.prev ? this.trackCardRailStepItem(ring.prev) : null;
-      const next = ring.next ? this.trackCardRailStepItem(ring.next) : null;
+      const prev = ring.prev ? this.trackCardRailStepItem(ring.prev, "prev") : null;
+      const next = ring.next ? this.trackCardRailStepItem(ring.next, "next") : null;
       const parent = {
         label: model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
           ? `${model.albumTitle || "Album"} · ${model.ring.position} of ${model.ring.size}`
@@ -76,7 +150,7 @@ class BobLedgerToolsTrackCardBuildMixin {
                 ...next,
                 tooltip: `Jump to the ${next.groupLabel} tracklist`,
                 ariaLabel: `Open the ${next.groupLabel} tracklist`,
-                wraps: prev.wraps === true || next.wraps === true,
+                wraps: false,
               },
               onActivate: (direction, item, event) => {
                 try { event?.stopPropagation?.(); } catch (_) {}
@@ -227,7 +301,6 @@ class BobLedgerToolsTrackCardBuildMixin {
       const slot = doc.createElement("span");
       slot.setAttribute("class", "bob-track-card-provenance");
       slot.setAttribute("data-provenance", provenance.kind);
-      slot.setAttribute("aria-live", "polite");
       if (provenance.description) slot.setAttribute("title", provenance.description);
       const cue = doc.createElement("span");
       cue.setAttribute("class", "bob-track-card-provenance-text");
@@ -315,7 +388,17 @@ class BobLedgerToolsTrackCardBuildMixin {
     return { ok: false, reason: "open failed" };
   }
 
-  async trackCardRunSync(action) {
+  async trackCardRunSync(action, sourcePath = "") {
+    const path = trackCardPath(sourcePath);
+    const modelAtStart = path ? this.trackCardModelFor?.(path) : null;
+    const syncWasRunning = this.trackCardSyncSnapshot?.() === "running";
+    const announceToken = modelAtStart && (modelAtStart.state === "stale" || modelAtStart.state === "missing")
+      && typeof this.apiAlbumSync === "function" && !syncWasRunning && !this.trackCardOutcomeFlight
+      ? {}
+      : null;
+    if (announceToken) this.trackCardOutcomeFlight = announceToken;
+    const label = modelAtStart?.title || modelAtStart?.label || "track";
+    let succeeded = false;
     try {
       if (typeof this.apiAlbumSync !== "function") {
         try { new Notice("Sync is unavailable."); } catch (_) {}
@@ -323,12 +406,18 @@ class BobLedgerToolsTrackCardBuildMixin {
       }
       // apiAlbumSync is single-flight: a running sync returns its flight.
       const result = await this.apiAlbumSync({ automatic: action !== "manual" });
+      succeeded = Boolean(result && result.ok !== false);
       try { this.scheduleTrackCardRefresh?.(); } catch (_) {}
-      return { ok: Boolean(result && result.ok !== false), result };
+      return { ok: succeeded, result };
     } catch (error) {
       try { new Notice("The albums sync failed."); } catch (_) {}
       try { this.scheduleTrackCardRefresh?.(); } catch (_) {}
       return { ok: false, reason: error?.message || "sync failed" };
+    } finally {
+      if (announceToken) {
+        try { this.trackCardAnnounceSyncOutcome?.(path, label, succeeded); } catch (_) {}
+        if (this.trackCardOutcomeFlight === announceToken) this.trackCardOutcomeFlight = null;
+      }
     }
   }
 
@@ -662,7 +751,7 @@ class BobLedgerToolsTrackCardBuildMixin {
       keyLive: keyLive === true,
       onLink: (target, event) => { void this.trackCardOpenPath?.(target, path, event); },
       onRestore: () => this.trackCardConfirmRestore?.(path),
-      onSync: (action) => this.trackCardRunSync?.(action),
+      onSync: (action) => this.trackCardRunSync?.(action, path),
       syncPhase: this.trackCardSyncSnapshot?.(),
     };
   }
