@@ -134859,9 +134859,17 @@ Object.assign(BobNavigationHotkeysNotesMoveMixin.prototype, {
     try {
       const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
       const ledger = plugins && plugins["bob-ledger-tools"];
-      if (ledger && typeof ledger.apiAlbumSync === "function") {
+      if (ledger && typeof ledger.trackCardSyncMissingPath === "function") {
+        const outcome = await ledger.trackCardSyncMissingPath(path);
+        if (outcome?.handled !== true && typeof ledger.apiAlbumSync === "function") {
+          await ledger.apiAlbumSync({ automatic: true });
+        } else if (outcome?.handled !== true && typeof ledger.albumScheduleSync === "function") {
+          ledger.albumScheduleSync("missing-track-link");
+        }
+      } else if (ledger && typeof ledger.apiAlbumSync === "function") {
         // `apiAlbumSync` coalesces with a running flight: one sync no
-        // matter how many missing-track links are opened at once.
+        // matter how many missing-track links are opened at once. Track pages
+        // use the ledger's path/report-generation episode when that API exists.
         await ledger.apiAlbumSync({ automatic: true });
       } else if (ledger && typeof ledger.albumScheduleSync === "function") {
         ledger.albumScheduleSync("missing-track-link");

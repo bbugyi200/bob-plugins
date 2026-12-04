@@ -20,9 +20,13 @@ choice label without its emoji. The dek is the tally (`3 zettels`).
 
 The state pill shows only when the page is not current: **Refreshing…**
 while a sync runs, **Missing — syncing…** for a planned-but-absent page,
-and a red **Edited by hand** for a hand edit (bob never overwrites it;
-delete the file to regenerate it). The `=` key opens the album Schema Card
-at this track's field.
+and a red **Edited by hand** for a hand edit (bob never overwrites it).
+**Restore** asks for confirmation, moves the edited file to system trash,
+syncs the album, and reopens the generated track when it returns. Opening a
+stale or missing track requests one sync for that report generation; repeated
+opens while it is waiting do not queue duplicate refreshes.
+
+The `=` key opens the album Schema Card at this track's field.
 
 Every stored frontmatter key (`type`, `album`, `track_field`,
 `track_value`, `title`, `aliases`) is bob-owned and read-only, so the
@@ -65,3 +69,15 @@ in Live Preview Vim stays clean.
 
 The card is absent in Source mode, where the stored page already reads as a
 clean document.
+
+## Edit guard and source record
+
+The first edit in a typing burst shows a notice explaining that tracks are
+generated. **Open <record>** opens the source record at the matching heading;
+hold Mod while clicking to open it in a new tab. **Undo** uses Obsidian's
+editor undo. The notice skips IME input, Bob's annotated machine writes, and
+edits made while a modal is open.
+
+The command **Open track record at this section** does the same navigation
+from the cursor's current record section in the current pane. It has no
+default hotkey.

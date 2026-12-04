@@ -50,6 +50,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Open Stats | `open-stats` | — |
 | Open this week's note | `open-this-weeks-note` | — |
 | Open today's daily note | `open-today-daily-note` | — |
+| Open track record at this section | `open-track-record` | — |
 | Pick card cabinet | `toggle-card-details` | — |
 | Reflect on yesterday | `reflect-on-yesterday` | — |
 | Step card cabinets | `step-card-cabinets` | — |

@@ -16708,6 +16708,20 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   border-color: var(--text-error);
   color: var(--text-error);
 }
+.bob-track-card-restore {
+  margin-inline-start: 0.45em;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.bob-track-card-restore:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
 @keyframes bob-track-card-shimmer {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.55; }
@@ -16751,6 +16765,7 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   .bob-track-card { border-color: CanvasText; border-inline-start-color: CanvasText; }
   .bob-track-card-surface h2 { border-block-start-color: CanvasText; }
   .bob-track-card .bob-property-card-pill[data-pill-tone="solid"] { border-color: CanvasText; color: CanvasText; }
+  .bob-track-card-restore { color: LinkText; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bob-track-card .bob-property-card-pill[data-pill-tone="outline"] { animation: none; }

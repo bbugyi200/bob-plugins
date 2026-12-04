@@ -82,6 +82,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsRefNoteCardFootMixin,
   BobLedgerToolsRefNoteCardReadoutsMixin,
   BobLedgerToolsTrackCardMixin,
+  BobLedgerToolsTrackCardUxMixin,
   BobLedgerToolsRecordSheetMixin,
   BobLedgerToolsRecordSheetTitleMixin,
   BobLedgerToolsRecordSheetFootMixin,
