@@ -1190,3 +1190,130 @@ test("synthetic vault seeds Tasks and PRE probe rows for the review walk", (t) =
   assert.equal(missing.tasksPlugin, false);
   assert.equal(missing.vimrcPlugin, false);
 });
+
+test("--lane-trace parses with and without background-only and is documented in help", () => {
+  assert.equal(perf.parseArgs(["-v", "/vault"]).laneTrace, false);
+  assert.equal(perf.parseArgs(["-v", "/vault", "-l"]).laneTrace, true);
+  const focused = perf.parseArgs(["-v", "/vault", "--background-only", "--lane-trace", "-i", "70000"]);
+  assert.equal(focused.laneTrace, true);
+  assert.equal(focused.backgroundOnly, true);
+  assert.equal(perf.parseArgs(["-v", "/vault", "-s", "all-enabled", "--lane-trace"]).laneTrace, true);
+  assert.match(perf.HELP_TEXT, /^  -l, --lane-trace {12}Time every bob-ledger-tools burst lane run/mu);
+  assert.match(perf.HELP_TEXT, /at least 50 ms overlaps it/u);
+  assert.match(perf.HELP_TEXT, /reports the trace unavailable/u);
+});
+
+function laneTask(startMs, durationMs, window = "all-enabled:idle:idle:0") {
+  return { window, startMs, durationMs };
+}
+
+test("lane attribution needs an overlapping run of at least 50 ms; touching edges do not overlap", () => {
+  const task = laneTask(100, 80); // 100..180
+  const attribute = (runs) => support.attributeLaneLongTasks([task], runs)[0];
+  assert.equal(attribute([{ lane: "a", startMs: 40, durationMs: 60 }]).lane, null, "a run ending exactly at the task start does not overlap");
+  assert.equal(attribute([{ lane: "a", startMs: 180, durationMs: 60 }]).lane, null, "a run starting exactly at the task end does not overlap");
+  assert.equal(attribute([{ lane: "a", startMs: 40, durationMs: 60.001 }]).lane, "a", "a sliver of overlap is enough");
+  assert.equal(attribute([{ lane: "a", startMs: 179.999, durationMs: 50 }]).lane, "a");
+  assert.equal(attribute([{ lane: "a", startMs: 110, durationMs: 50 }]).lane, "a", "exactly 50 ms qualifies");
+  const short = attribute([{ lane: "a", startMs: 110, durationMs: 49.999 }]);
+  assert.equal(short.lane, null, "runs under 50 ms never own a Long Task");
+  assert.equal(short.shortLaneOverlap, true);
+  assert.equal(attribute([]).shortLaneOverlap, false);
+  const nested = attribute([
+    { lane: "outer", startMs: 101, durationMs: 70 },
+    { lane: "inner", startMs: 110, durationMs: 55 },
+    { lane: "tiny", startMs: 120, durationMs: 2 },
+  ]);
+  assert.equal(nested.lane, "outer", "the qualifying run with the largest overlap owns the task");
+  assert.equal(nested.shortLaneOverlap, false, "a short overlap is reported only for unattributed tasks");
+  assert.equal(attribute([{ lane: "b", startMs: 120, durationMs: 50 }, { lane: "a", startMs: 110, durationMs: 50 }]).lane, "a", "the earliest run wins a tie");
+});
+
+test("lane trace summary reports idle, lane-attributed, and per-lane values for the idle window only", () => {
+  const idle = "all-enabled:idle:idle:0";
+  const trace = {
+    status: "active",
+    droppedRuns: 0,
+    coordinatorReplaced: false,
+    windows: [{ id: "startup", startMs: 0, endMs: 100 }, { id: idle, startMs: 100, endMs: 1000 }, { id: "between-gestures", startMs: 1000, endMs: 2000 }],
+    runs: [
+      { lane: "freshness-status-bar", startMs: 90, durationMs: 9 },
+      { lane: "freshness-status-bar", startMs: 200, durationMs: 120 },
+      { lane: "freshness-status-bar", startMs: 500, durationMs: 50 },
+      { lane: "freshness-marks", startMs: 700, durationMs: 60 },
+      { lane: "today-marks", startMs: 805, durationMs: 10 },
+      { lane: "Daily/2026-12-04.md", startMs: 900, durationMs: 1 },
+      { lane: "today-marks", startMs: 1500, durationMs: 300 },
+      { lane: "bad", startMs: "x", durationMs: 1 },
+    ],
+  };
+  const longTasks = [
+    laneTask(50, 90, "startup"),
+    laneTask(195, 130),
+    laneTask(495, 60),
+    laneTask(690, 75),
+    laneTask(800, 55),
+    laneTask(950, 51),
+    laneTask(1490, 320, "between-gestures"),
+  ];
+  const summary = support.laneTraceSummary(trace, longTasks, idle);
+  assert.equal(summary.status, "active");
+  assert.equal(summary.reason, null);
+  assert.equal(summary.minimumRunMs, 50);
+  assert.equal(summary.tracedRuns, 7, "malformed runs are ignored");
+  assert.deepEqual(summary.idle.longTasks, { count: 5, totalMs: 371, maxMs: 130 });
+  assert.deepEqual(summary.idle.laneAttributed, { count: 3, totalMs: 265, maxMs: 130, byLane: { "freshness-status-bar": 2, "freshness-marks": 1 } });
+  assert.deepEqual(summary.idle.unattributed, { count: 2, totalMs: 106, maxMs: 55, shortLaneOverlapCount: 1 });
+  assert.equal(summary.idle.laneRunCount, 5, "runs outside the idle window do not count toward per-lane totals");
+  assert.deepEqual(summary.idle.lanes, {
+    "freshness-status-bar": { runs: 2, totalMs: 170, maxMs: 120, over50Ms: 1 },
+    "freshness-marks": { runs: 1, totalMs: 60, maxMs: 60, over50Ms: 1 },
+    "today-marks": { runs: 1, totalMs: 10, maxMs: 10, over50Ms: 0 },
+    "unrecognized-lane": { runs: 1, totalMs: 1, maxMs: 1, over50Ms: 0 },
+  });
+  assert.equal(support.laneTraceKey("freshness-status-bar"), "freshness-status-bar");
+  for (const unsafe of ["Daily/2026-12-04.md", "/home/user/bob", "", " lane", "x".repeat(81), null]) {
+    assert.equal(support.laneTraceKey(unsafe), "unrecognized-lane");
+  }
+  assert.deepEqual(support.sanitizeReport({ laneTrace: summary }, ["/home/user"]), { laneTrace: summary }, "the sanitizer keeps every lane-trace field");
+});
+
+test("an unavailable lane trace still reports idle Long Tasks and never attributes them", () => {
+  const idle = "all-enabled:idle:idle:0";
+  const longTasks = [laneTask(150, 120), laneTask(400, 60), laneTask(20, 90, "startup")];
+  for (const [trace, reason] of [[null, "not-installed"], [{ status: "unavailable", reason: "coordinator-missing" }, "coordinator-missing"], [{ status: "unavailable", reason: "/private/path" }, "not-installed"], [{ status: "unavailable", reason: "collect-failed" }, "collect-failed"]]) {
+    assert.deepEqual(support.laneTraceSummary(trace, longTasks, idle), {
+      status: "unavailable",
+      reason,
+      window: idle,
+      minimumRunMs: 50,
+      idle: { longTasks: { count: 2, totalMs: 180, maxMs: 120 } },
+    });
+  }
+  const markdown = perf.laneTraceMarkdown(support.laneTraceSummary({ status: "unavailable", reason: "coordinator-missing" }, longTasks, idle));
+  assert.match(markdown.join("\n"), /Lane trace unavailable \(coordinator-missing\)\. Idle Long Tasks: 2/u);
+});
+
+test("traced profile Markdown renders the idle lane attribution and per-lane table", () => {
+  const idle = "all-enabled:idle:idle:0";
+  const laneTrace = support.laneTraceSummary({
+    status: "active",
+    windows: [{ id: idle, startMs: 0, endMs: 1000 }],
+    runs: [{ lane: "freshness-status-bar", startMs: 100, durationMs: 130 }, { lane: "today-marks", startMs: 400, durationMs: 5 }],
+  }, [laneTask(99, 140), laneTask(398, 60), laneTask(700, 70)], idle);
+  const scenario = {
+    id: "all-enabled",
+    enablement: { enabledPluginIds: ["bob-ledger-tools"], loadedPluginIds: ["bob-ledger-tools"] },
+    operations: { requested: false, status: "not-requested", unsupported: [] },
+    measurements: { status: "not-requested", steadyState: {} },
+    startup: { coldProcessLaunchMs: 100, rendererReloadToPluginsReadyMs: 200, idleWindowRequestedMs: 70000, idleWindowActualMs: 70012 },
+    instrumentation: { incomplete: [] },
+  };
+  const report = { schemaVersion: 1, profileMode: "background-only", provenance: { host: "athena", pluginSourceSha: "source-sha" }, scenarios: [{ ...scenario, laneTrace }] };
+  const markdown = perf.makeMarkdown(report);
+  assert.match(markdown, /### Lane trace \(idle window\)/u);
+  assert.match(markdown, /Idle Long Tasks: 3 \(270\.00 ms total, 140\.00 ms max\)\. Lane-attributed: 1 \(freshness-status-bar 1\)\. Not attributed: 2, of which 1 overlap only lane runs under 50 ms\./u);
+  assert.match(markdown, /\| freshness-status-bar \| 1 \| 130\.00 \| 130\.00 \| 1 \| 1 \|/u);
+  assert.match(markdown, /\| today-marks \| 1 \| 5\.00 \| 5\.00 \| 0 \| 0 \|/u);
+  assert.doesNotMatch(perf.makeMarkdown({ ...report, scenarios: [scenario] }), /Lane trace/u, "untraced reports are unchanged");
+});

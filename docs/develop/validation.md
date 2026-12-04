@@ -161,8 +161,9 @@ npm run profile:obsidian -- \
 Public options (`-h` for the full list, alphabetical with short aliases):
 `-g/--background-only`, `-b/--bob-binary`, `-e/--executable`,
 `-f/--fixture-date`, `-h/--help`, `-i/--idle-ms` (default 1000 ms, finite positive
-values up to 120000 ms), `-o/--output`, `-p/--plugin-root` (install managed
-builds from another bob-plugins checkout; default is this repository),
+values up to 120000 ms), `-l/--lane-trace` (see below), `-o/--output`,
+`-p/--plugin-root` (install managed builds from another bob-plugins checkout;
+default is this repository),
 `-r/--runs`
 (default 10, minimum 1), `-s/--scenario`, `-v/--vault` (required),
 `-w/--warmups` (default 3). The default matrix is three independent
@@ -199,6 +200,25 @@ state that gesture coverage was not requested, and contain no three-scenario ges
 matrix. For both profile modes, `startup.idleWindowRequestedMs` records the requested
 duration and `startup.idleWindowActualMs` records the elapsed sampling window;
 `startup.idleWindowMs` remains the requested duration for existing consumers.
+
+`--lane-trace` attributes idle Long Tasks to `bob-ledger-tools` burst-refresh lanes
+from outside the plugin; it works with and without `--background-only`. After the
+census pass and before the idle window starts, the runner wraps the live
+`burstRefreshCoordinator.run`. `run()` is the only entry point for lane work, so the
+wrapper sees sliced, direct, and bypass runs alike. It replaces each `work` function
+with a timer that records `{ lane, startMs, durationMs }` in a bounded renderer buffer
+(50,000 runs; overflow is counted as `droppedRuns`). An idle-window Long Task is
+lane-attributed when a traced lane run of at least 50 ms overlaps it (open intervals:
+touching edges do not overlap); the lane with the largest overlap owns it. Each
+scenario's `laneTrace` reports the idle Long Task count, total, and max; the
+lane-attributed count with `byLane` counts; the unattributed Long Tasks, including how
+many overlap only lane runs under 50 ms; and per-lane `runs`, `totalMs`, `maxMs`, and
+`over50Ms` (runs strictly over 50 ms) for runs that start in the idle window. Lane keys
+are plugin-internal identifiers. A key that does not look like one is reported only as
+`unrecognized-lane`. A missing plugin or coordinator, as on a build that never sets up
+the coordinator, reports `laneTrace.status: "unavailable"` with a reason and still
+counts idle Long Tasks; it never fails the profile. `configuration.laneTrace` records
+the mode.
 
 A fresh scratch profile indexes the copied vault from scratch, and Obsidian keeps
 parsing thousands of notes after the workspace, plugins, and Tasks report ready. Before
@@ -364,6 +384,16 @@ The comparison Markdown reports median and p95 for cold start, census reload,
 idle CPU, Long Tasks, and per-plugin self time. Noisy or unchanged metrics stay
 in the table. Deterministic publication, config-read, minute-timer, inactive-chip,
 and burst-lane counts are package-test gates, not live-profile inferences.
+
+Add `--lane-trace` to forward it to every sample. The mode is part of the shared
+identity (`configuration.laneTrace`), so traced and untraced samples never aggregate
+or compare. Traced samples append `idleLongTaskCount` and `laneLongTaskCount` after the
+existing metrics, in each sample, the aggregate, and the matched comparison table,
+with median and p95. `laneLongTaskCount` is `null` (`n/a`) in every sample whose trace
+is unavailable, such as a coordinator-disabled control; samples that disagree on
+availability fail. The aggregate and comparison also carry a `laneTrace` section with
+per-lane idle-window medians and p95s, where a lane absent from a sample counts as
+zero.
 
 For a matched baseline-versus-final gesture comparison, omit `--background-only`.
 `--plugin-root` is the baseline checkout and `--compare-plugin-root` is the final

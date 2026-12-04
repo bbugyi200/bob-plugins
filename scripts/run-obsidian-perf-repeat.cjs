@@ -37,6 +37,7 @@ const IDENTITY_FIELDS = Object.freeze([
   "provenance.managedBuildHashes",
   "configuration.measurementRuns",
   "configuration.warmups",
+  "configuration.laneTrace",
 ]);
 const HELP = [
   "Usage: node scripts/run-obsidian-perf-repeat.cjs OPTIONS",
@@ -53,6 +54,7 @@ const HELP = [
   "  -e, --executable PATH           Obsidian Electron executable (required)",
   "  -f, --fixture-date DATE         Freeze the daily-note date (default: today)",
   "  -h, --help                      Print this help and exit",
+  "  -l, --lane-trace                Forward --lane-trace to every sample and report lane-attributed idle Long Tasks",
   "  -o, --output-dir PATH           Destination for sanitized reports (required)",
   "  -p, --plugin-root PATH          Install managed plugin builds from this checkout (default: this repository)",
   "  -v, --vault PATH                Source Obsidian vault (required; copied read-only)",
@@ -62,6 +64,8 @@ const HELP = [
   "Matched comparison (--compare-plugin-root) freezes one snapshot and records one full three-scenario matrix per checkout.",
   "With --background-only, matched comparison records five all-enabled background samples per checkout instead.",
   `Before each matrix, the 1-minute host load average must remain below ${MAX_LOAD} for ${REQUIRED_LOW_LOAD_CHECKS} checks; waiting is bounded to 120 minutes.`,
+  "--lane-trace is part of the shared identity: traced and untraced samples never aggregate or compare.",
+  "Traced background samples add idleLongTaskCount and laneLongTaskCount (null when the trace is unavailable).",
 ].join("\n");
 const SHARED_COMPARISON_FIELDS = Object.freeze([
   "input.effectiveDay",
@@ -75,6 +79,7 @@ const SHARED_COMPARISON_FIELDS = Object.freeze([
   "provenance.bobVersion",
   "provenance.bobExecutableSha256",
   "provenance.toolSourceSha256",
+  "configuration.laneTrace",
 ]);
 const MATCHED_GESTURE_FIELDS = Object.freeze([
   ...SHARED_COMPARISON_FIELDS,
@@ -83,9 +88,12 @@ const MATCHED_GESTURE_FIELDS = Object.freeze([
 ]);
 const MATRIX_OUTPUT_STEM = "obsidian-perf-matrix";
 const PLUGIN_CPU_IDS = Object.freeze(["bob-ledger-tools", "bob-command-mode", "bob-navigation-hotkeys", "task-status-cycler"]);
+// Metrics that are null, in every sample, when the lane trace is unavailable
+// (for example on a build without the burst coordinator).
+const NULLABLE_LANE_METRICS = Object.freeze(["laneLongTaskCount"]);
 
 function parseArgs(argv) {
-  const args = { backgroundOnly: false, bobBinary: null, comparePluginRoot: null, executable: null, fixtureDate: null, help: false, outputDir: null, pluginRoot: null, vault: null };
+  const args = { backgroundOnly: false, bobBinary: null, comparePluginRoot: null, executable: null, fixtureDate: null, help: false, laneTrace: false, outputDir: null, pluginRoot: null, vault: null };
   const list = Array.isArray(argv) ? argv : [];
   for (let i = 0; i < list.length; i += 1) {
     const token = list[i];
@@ -100,6 +108,7 @@ function parseArgs(argv) {
     else if (token === "-e" || token === "--executable") args.executable = value("--executable");
     else if (token === "-f" || token === "--fixture-date") args.fixtureDate = value("--fixture-date");
     else if (token === "-h" || token === "--help") args.help = true;
+    else if (token === "-l" || token === "--lane-trace") args.laneTrace = true;
     else if (token === "-o" || token === "--output-dir") args.outputDir = value("--output-dir");
     else if (token === "-p" || token === "--plugin-root") args.pluginRoot = value("--plugin-root");
     else if (token === "-v" || token === "--vault") args.vault = value("--vault");
@@ -182,7 +191,23 @@ function backgroundSample(report, runNumber) {
     sample[`startupCpu:${pluginId}`] = pluginSelfTime(startup.startupCpuAttribution, pluginId);
     sample[`idleCpu:${pluginId}`] = pluginSelfTime(startup.idleCpuAttribution, pluginId);
   }
+  if (isLaneTraced(report)) {
+    const trace = scenario.laneTrace;
+    if (!trace || !trace.idle || !trace.idle.longTasks) throw new Error(`background sample ${runNumber} requested --lane-trace but has no lane trace`);
+    sample.idleLongTaskCount = Number(trace.idle.longTasks.count);
+    sample.laneLongTaskCount = trace.status === "active" ? Number(trace.idle.laneAttributed.count) : null;
+  }
   return sample;
+}
+
+function isLaneTraced(report) {
+  return Boolean(report && report.configuration && report.configuration.laneTrace === true);
+}
+
+function assertLaneTraceMode(report, expected, label) {
+  if (isLaneTraced(report) !== Boolean(expected)) {
+    throw new Error(`${label} ${expected ? "did not record a lane trace" : "recorded an unrequested lane trace"}`);
+  }
 }
 
 function assertComparableBackgroundReports(reports) {
@@ -226,11 +251,53 @@ function numericSummary(values) {
   };
 }
 
+function metricSummary(name, values) {
+  if (NULLABLE_LANE_METRICS.includes(name) && values.every((value) => value === null)) {
+    return { sampleCount: 0, median: null, p95: null, p95Definition: "unavailable: no lane trace in any sample", rawSamples: values };
+  }
+  if (NULLABLE_LANE_METRICS.includes(name) && values.some((value) => value === null)) throw new Error(`background samples disagree on lane-trace availability for ${name}`);
+  return numericSummary(values);
+}
+
+// Per-lane idle-window totals across samples. A lane absent from a sample ran
+// zero times in it.
+function laneTraceAggregate(reports) {
+  const traces = reports.map((report) => report.scenarios[0].laneTrace);
+  const statuses = [...new Set(traces.map((trace) => trace.status))];
+  if (statuses.length !== 1) throw new Error("background samples disagree on lane-trace availability");
+  const samples = traces.map((trace, index) => ({
+    run: index + 1,
+    status: trace.status,
+    reason: trace.reason == null ? null : trace.reason,
+    idleLongTasks: trace.idle.longTasks,
+    laneAttributed: trace.status === "active" ? trace.idle.laneAttributed : null,
+    unattributed: trace.status === "active" ? trace.idle.unattributed : null,
+    laneRunCount: trace.status === "active" ? trace.idle.laneRunCount : null,
+    droppedRuns: trace.status === "active" ? trace.droppedRuns : null,
+    coordinatorReplaced: trace.status === "active" ? trace.coordinatorReplaced : null,
+    lanes: trace.status === "active" ? trace.idle.lanes : null,
+  }));
+  if (statuses[0] !== "active") return { status: statuses[0], minimumRunMs: traces[0].minimumRunMs, samples, lanes: {} };
+  const laneIds = [...new Set(traces.flatMap((trace) => [...Object.keys(trace.idle.lanes || {}), ...Object.keys(trace.idle.laneAttributed.byLane || {})]))].sort();
+  const lanes = Object.fromEntries(laneIds.map((lane) => {
+    const rows = traces.map((trace) => trace.idle.lanes[lane] || { runs: 0, totalMs: 0, maxMs: 0, over50Ms: 0 });
+    const longTasks = traces.map((trace) => Number((trace.idle.laneAttributed.byLane || {})[lane] || 0));
+    return [lane, {
+      runs: numericSummary(rows.map((row) => Number(row.runs))),
+      totalMs: numericSummary(rows.map((row) => Number(row.totalMs))),
+      maxMs: numericSummary(rows.map((row) => Number(row.maxMs))),
+      over50Ms: numericSummary(rows.map((row) => Number(row.over50Ms))),
+      longTasks: numericSummary(longTasks),
+    }];
+  }).sort((a, b) => b[1].totalMs.median - a[1].totalMs.median || a[0].localeCompare(b[0])));
+  return { status: "active", minimumRunMs: traces[0].minimumRunMs, samples, lanes };
+}
+
 function aggregateBackgroundReports(reports, frozenInput) {
   const identity = assertComparableBackgroundReports(reports);
   const samples = reports.map((report, index) => backgroundSample(report, index + 1));
   const metricNames = Object.keys(samples[0]).filter((name) => name !== "run");
-  const measurements = Object.fromEntries(metricNames.map((name) => [name, numericSummary(samples.map((sample) => sample[name]))]));
+  const measurements = Object.fromEntries(metricNames.map((name) => [name, metricSummary(name, samples.map((sample) => sample[name]))]));
   const first = reports[0];
   return {
     schemaVersion: 1,
@@ -253,12 +320,36 @@ function aggregateBackgroundReports(reports, frozenInput) {
     samples,
     measurements,
     instrumentation: { incomplete: first.scenarios[0].instrumentation.incomplete, longTasksSupported: first.scenarios[0].longTasks.supported },
+    ...(isLaneTraced(first) ? { laneTrace: laneTraceAggregate(reports) } : {}),
     privacy: { noteTextIncluded: false, noteNamesIncluded: false, absolutePrivatePathsIncluded: false, rawProfilesIncluded: false, errorsIncluded: false },
   };
 }
 
+function laneTraceAggregateMarkdown(trace, fmt) {
+  const lines = ["", "## Lane trace (idle window)", ""];
+  if (trace.status !== "active") {
+    const reasons = [...new Set(trace.samples.map((sample) => sample.reason || "unknown"))].join(", ");
+    lines.push(`Lane trace unavailable in every sample (${reasons}); idleLongTaskCount is still measured and laneLongTaskCount is n/a.`, "");
+    return lines;
+  }
+  lines.push(
+    `A Long Task is lane-attributed when a traced lane run of at least ${trace.minimumRunMs} ms overlaps it. Per-lane values cover the idle window; a lane absent from a sample counts as zero.`,
+    "",
+    "| Lane | Runs median | Total ms median | Total ms p95 | Max ms p95 | Runs over 50 ms median | Long Tasks median | Long Tasks raw |",
+    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+  );
+  for (const [lane, row] of Object.entries(trace.lanes)) {
+    lines.push(`| ${lane} | ${fmt(row.runs.median)} | ${fmt(row.totalMs.median)} | ${fmt(row.totalMs.p95)} | ${fmt(row.maxMs.p95)} | ${fmt(row.over50Ms.median)} | ${fmt(row.longTasks.median)} | ${row.longTasks.rawSamples.map(fmt).join(", ")} |`);
+  }
+  const dropped = trace.samples.reduce((sum, sample) => sum + Number(sample.droppedRuns || 0), 0);
+  const replaced = trace.samples.filter((sample) => sample.coordinatorReplaced).length;
+  const shortOverlap = trace.samples.map((sample) => sample.unattributed.shortLaneOverlapCount).join(", ");
+  lines.push("", `Unattributed idle Long Tasks overlapping only lane runs under ${trace.minimumRunMs} ms, per sample: ${shortOverlap}. Dropped runs: ${dropped}; samples whose coordinator was replaced: ${replaced}.`, "");
+  return lines;
+}
+
 function backgroundMarkdown(report, title = "Obsidian startup and background baseline") {
-  const fmt = (value) => Number.isInteger(value) ? String(value) : Number(value).toFixed(3);
+  const fmt = (value) => (value == null ? "n/a" : Number.isInteger(value) ? String(value) : Number(value).toFixed(3));
   const lines = [
     `# ${title}`,
     "",
@@ -275,6 +366,7 @@ function backgroundMarkdown(report, title = "Obsidian startup and background bas
   for (const [metric, summary] of Object.entries(report.measurements)) {
     lines.push(`| ${metric} | ${fmt(summary.median)} | ${fmt(summary.p95)} | ${summary.rawSamples.map(fmt).join(", ")} |`);
   }
+  if (report.laneTrace) lines.push(...laneTraceAggregateMarkdown(report.laneTrace, fmt).slice(0, -1));
   lines.push("", "## Plugin build hashes", "", "| Plugin | Manifest SHA-256 | main.js SHA-256 | Styles SHA-256 |", "| --- | --- | --- | --- |");
   for (const [id, hashes] of Object.entries(report.provenance.managedBuildHashes || {})) {
     lines.push(`| ${id} | ${hashes.manifest || "unavailable"} | ${hashes.main || "unavailable"} | ${hashes.styles || "unavailable"} |`);
@@ -351,7 +443,7 @@ function assertNoPrivateData(serialized, forbiddenValues) {
 }
 
 function percentChange(before, after) {
-  if (!Number.isFinite(before) || before === 0) return null;
+  if (!Number.isFinite(before) || !Number.isFinite(after) || before === 0) return null;
   return Number((((after - before) / before) * 100).toFixed(2));
 }
 
@@ -391,6 +483,7 @@ function backgroundComparisonReport(baselineAggregate, finalAggregate) {
     baseline: { provenance: baselineAggregate.provenance, measurements: baselineAggregate.measurements, samples: baselineAggregate.samples },
     final: { provenance: finalAggregate.provenance, measurements: finalAggregate.measurements, samples: finalAggregate.samples },
     measurements: metrics,
+    ...(baselineAggregate.laneTrace || finalAggregate.laneTrace ? { laneTrace: { baseline: baselineAggregate.laneTrace || null, final: finalAggregate.laneTrace || null } } : {}),
     operationBudgets: {
       source: "npm test deterministic gates",
       coldScanPublicationsIndependentOfChunkCount: true,
@@ -423,6 +516,7 @@ function backgroundComparisonMarkdown(report) {
   for (const [name, row] of Object.entries(report.measurements)) {
     lines.push(`| ${name} | ${fmt(row.baseline.median)} | ${fmt(row.final.median)} | ${delta(row.medianDeltaPercent)} | ${fmt(row.baseline.p95)} | ${fmt(row.final.p95)} |`);
   }
+  if (report.laneTrace) lines.push(...laneTraceComparisonMarkdown(report.laneTrace, fmt));
   lines.push(
     "",
     "## Deterministic operation budgets (npm test)",
@@ -437,6 +531,26 @@ function backgroundComparisonMarkdown(report) {
     "",
   );
   return `${lines.join("\n")}\n`;
+}
+
+function laneTraceComparisonMarkdown(trace, fmt) {
+  const describe = (side) => (!side ? "not traced" : side.status === "active" ? "active" : `unavailable (${[...new Set(side.samples.map((sample) => sample.reason || "unknown"))].join(", ")})`);
+  const lines = ["", "## Lane trace (idle window)", "", `Baseline trace: ${describe(trace.baseline)}; final trace: ${describe(trace.final)}.`];
+  const laneIds = [...new Set([...Object.keys((trace.baseline && trace.baseline.lanes) || {}), ...Object.keys((trace.final && trace.final.lanes) || {})])];
+  if (!laneIds.length) return lines;
+  const minimumRunMs = (trace.final && trace.final.minimumRunMs) || (trace.baseline && trace.baseline.minimumRunMs);
+  lines.push(
+    `A Long Task is lane-attributed when a traced lane run of at least ${minimumRunMs} ms overlaps it. A lane absent from a sample counts as zero.`,
+    "",
+    "| Lane | Baseline total ms median | Final total ms median | Baseline Long Tasks median | Final Long Tasks median | Final Long Tasks raw |",
+    "| --- | ---: | ---: | ---: | ---: | --- |",
+  );
+  const value = (side, lane, field) => (side && side.lanes && side.lanes[lane] ? side.lanes[lane][field].median : null);
+  for (const lane of laneIds) {
+    const finalRow = trace.final && trace.final.lanes && trace.final.lanes[lane];
+    lines.push(`| ${lane} | ${fmt(value(trace.baseline, lane, "totalMs"))} | ${fmt(value(trace.final, lane, "totalMs"))} | ${fmt(value(trace.baseline, lane, "longTasks"))} | ${fmt(value(trace.final, lane, "longTasks"))} | ${finalRow ? finalRow.longTasks.rawSamples.map(fmt).join(", ") : "n/a"} |`);
+  }
+  return lines;
 }
 
 function matchedIdentityFor(report) {
@@ -749,6 +863,7 @@ function launchMatrix(args, snapshot, reportPath, runLabel, pluginRoot = args.pl
     "--vault", snapshot, "--bob-binary", args.bobBinary, "--executable", args.executable,
     "--output", reportPath,
     ...(args.backgroundOnly ? ["--background-only", "--idle-ms", String(BACKGROUND_IDLE_MS)] : ["--runs", String(RUNS), "--warmups", String(WARMUPS)]),
+    ...(args.laneTrace ? ["--lane-trace"] : []),
     "--fixture-date", fixtureDate,
     ...(pluginRoot ? ["--plugin-root", pluginRoot] : []),
   ];
@@ -831,6 +946,7 @@ async function run(args) {
         const reportPath = path.join(root, `${label}-${index + 1}.json`);
         await launchMatrix(args, snapshot, reportPath, index + 1, pluginRoot);
         const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+        assertLaneTraceMode(report, args.laneTrace, `${label} sample ${index + 1}`);
         runs.push(report);
         const frozenAfter = support.hashFiles(snapshot, () => true);
         if (frozenBefore.sha256 !== frozenAfter.sha256 || frozenBefore.fileCount !== frozenAfter.fileCount) throw new Error(`frozen vault input changed during ${label} run ${index + 1}`);
@@ -860,6 +976,7 @@ async function run(args) {
         const reportPath = path.join(root, `${label}.json`);
         await launchMatrix(args, snapshot, reportPath, label, pluginRoot);
         const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+        assertLaneTraceMode(report, args.laneTrace, `${label} matrix`);
         const markdown = fs.readFileSync(path.join(root, `${label}.md`), "utf8");
         const frozenAfter = support.hashFiles(snapshot, () => true);
         if (frozenBefore.sha256 !== frozenAfter.sha256 || frozenBefore.fileCount !== frozenAfter.fileCount) throw new Error(`frozen vault input changed during ${label} matrix`);
@@ -888,6 +1005,7 @@ async function run(args) {
       const reportPath = path.join(root, `${args.backgroundOnly ? "background" : "matrix"}-${index + 1}.json`);
       await launchMatrix(args, snapshot, reportPath, index + 1);
       const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+      assertLaneTraceMode(report, args.laneTrace, `run ${index + 1}`);
       const markdownPath = path.join(root, `matrix-${index + 1}.md`);
       const markdown = fs.readFileSync(markdownPath, "utf8");
       runs.push({ runLabel: `Run ${index + 1}`, report, markdown });
@@ -968,16 +1086,19 @@ module.exports = {
   assertComparableReports,
   assertComparableBackgroundReports,
   assertComparableMatchedReports,
+  assertLaneTraceMode,
   assertNoPrivateData,
   assertSharedComparisonIdentity,
   aggregateBackgroundReports,
   backgroundComparisonMarkdown,
   backgroundComparisonReport,
   backgroundMarkdown,
+  backgroundSample,
   cleanupPrivateRoot,
   comparisonMarkdown,
   comparisonSummary,
   identityFor,
+  laneTraceAggregate,
   matrixComparisonMarkdown,
   matrixComparisonReport,
   parseArgs,

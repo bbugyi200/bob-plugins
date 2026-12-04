@@ -352,4 +352,83 @@ function earlyInjectionScript(pluginIds) {
   })();`;
 }
 
-module.exports = { earlyInjectionScript };
+const LANE_TRACE_PLUGIN_ID = "bob-ledger-tools";
+// Bounds the renderer buffer. A dropped run is counted, never silently lost.
+const LANE_TRACE_MAX_RUNS = 50_000;
+
+// --lane-trace: wraps the live burst coordinator's run() from outside the
+// plugin. run() is the only entry point for lane work (sliced, direct, and
+// bypass), and every work function it receives is replaced by a timing
+// wrapper before the coordinator stores or calls it. Only lane keys and
+// renderer timestamps are recorded. A missing plugin or coordinator leaves the
+// trace unavailable instead of failing the profile.
+function laneTraceInstallScript(maxRuns = LANE_TRACE_MAX_RUNS) {
+  const limit = Number.isSafeInteger(maxRuns) && maxRuns > 0 ? maxRuns : LANE_TRACE_MAX_RUNS;
+  return `(() => {
+    const existing = window.__bobPerfLaneTrace;
+    if (existing) return { status: existing.status, reason: existing.reason };
+    const trace = window.__bobPerfLaneTrace = { status: "unavailable", reason: "install-failed", runs: [], droppedRuns: 0, coordinator: null };
+    try {
+      const plugins = window.app && window.app.plugins && window.app.plugins.plugins;
+      const plugin = plugins && plugins[${JSON.stringify(LANE_TRACE_PLUGIN_ID)}];
+      if (!plugin) {
+        trace.reason = "plugin-missing";
+        return { status: trace.status, reason: trace.reason };
+      }
+      const coordinator = plugin.burstRefreshCoordinator;
+      if (!coordinator || typeof coordinator.run !== "function") {
+        trace.reason = "coordinator-missing";
+        return { status: trace.status, reason: trace.reason };
+      }
+      const originalRun = coordinator.run;
+      const record = (lane, startMs, durationMs) => {
+        if (trace.runs.length >= ${limit}) { trace.droppedRuns += 1; return; }
+        trace.runs.push({ lane, startMs, durationMs });
+      };
+      coordinator.run = function (key, work, runOptions) {
+        if (typeof work !== "function") return Reflect.apply(originalRun, this, arguments);
+        const lane = String(key || "");
+        const traced = function () {
+          const startMs = performance.now();
+          try { return Reflect.apply(work, this, arguments); }
+          finally { record(lane, startMs, performance.now() - startMs); }
+        };
+        return Reflect.apply(originalRun, this, [key, traced, runOptions]);
+      };
+      trace.coordinator = coordinator;
+      trace.status = "active";
+      trace.reason = null;
+    } catch {
+      trace.status = "unavailable";
+      trace.reason = "install-failed";
+    }
+    return { status: trace.status, reason: trace.reason };
+  })()`;
+}
+
+// Returns the lane runs plus the profiler windows resolved exactly as
+// window.__bobPerfLongTasks() resolves them, so runs and Long Tasks share one
+// half-open idle window.
+function laneTraceCollectScript() {
+  return `(() => {
+    const now = performance.now();
+    const state = window.__bobPerf;
+    const list = state && Array.isArray(state.windows) ? state.windows : [];
+    const windows = list.map((entry, index) => ({
+      id: String(entry.id),
+      startMs: entry.startMs,
+      endMs: entry.endMs == null ? (index === list.length - 1 ? now : entry.startMs) : entry.endMs,
+    }));
+    const trace = window.__bobPerfLaneTrace;
+    if (!trace) return { status: "unavailable", reason: "not-installed", windows };
+    let coordinatorReplaced = false;
+    try {
+      const plugins = window.app && window.app.plugins && window.app.plugins.plugins;
+      const plugin = plugins && plugins[${JSON.stringify(LANE_TRACE_PLUGIN_ID)}];
+      coordinatorReplaced = Boolean(trace.coordinator) && (!plugin || plugin.burstRefreshCoordinator !== trace.coordinator);
+    } catch {}
+    return { status: trace.status, reason: trace.reason, droppedRuns: trace.droppedRuns, coordinatorReplaced, runs: trace.runs.slice(), windows };
+  })()`;
+}
+
+module.exports = { LANE_TRACE_MAX_RUNS, LANE_TRACE_PLUGIN_ID, earlyInjectionScript, laneTraceCollectScript, laneTraceInstallScript };

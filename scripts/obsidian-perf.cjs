@@ -8,13 +8,16 @@ const os = require("node:os");
 const path = require("node:path");
 const { CdpClient, freePort, seedProfileVault } = require("./obsidian-startup-smoke.cjs");
 const support = require("./obsidian-perf-support.cjs");
-const { earlyInjectionScript } = require("./obsidian-perf-instrumentation.cjs");
+const { earlyInjectionScript, laneTraceCollectScript, laneTraceInstallScript } = require("./obsidian-perf-instrumentation.cjs");
 
 const repoRoot = path.resolve(__dirname, "..");
 let activePluginRoot = repoRoot;
 const STARTUP_TIMEOUT_MS = 300_000;
 const PLUGIN_TIMEOUT_MS = 180_000;
 const CDP_TIMEOUT_MS = 10_000;
+// The lane-trace buffer can hold tens of thousands of runs; give its one
+// collection round trip more room than an ordinary probe.
+const LANE_TRACE_COLLECT_TIMEOUT_MS = 30_000;
 const SETUP_INPUT_TIMEOUT_MS = 2_000;
 // One budget per profiler step: CDP acknowledges an input event only after the renderer
 // has run its handlers, so the acknowledgement includes whatever main-thread work the
@@ -58,6 +61,7 @@ const HELP_TEXT = [
   "  -f, --fixture-date DATE     Freeze the daily-note date (YYYY-MM-DD; default: today)",
   "  -h, --help                  Print this help and exit",
   "  -i, --idle-ms MS            Requested idle window in milliseconds (default: 1000; max: 120000)",
+  "  -l, --lane-trace            Time every bob-ledger-tools burst lane run and attribute idle Long Tasks to lanes",
   "  -o, --output PATH           Sanitized JSON report (Markdown summary uses the same stem)",
   "  -p, --plugin-root PATH      Install managed plugin builds from this checkout (default: this repository)",
   "  -r, --runs N                Measured repetitions per supported operation (default: 10; minimum: 1)",
@@ -68,6 +72,8 @@ const HELP_TEXT = [
   `Scenarios: ${support.SCENARIO_NAMES.join(", ")}`,
   "The full matrix requires 10 or more measured repetitions for percentile evidence.",
   "The default three-scenario matrix is bounded to 180 minutes, including vault copies and startup.",
+  "--lane-trace wraps the burst coordinator after the census pass; a Long Task is lane-attributed when a",
+  "traced lane run of at least 50 ms overlaps it. A missing plugin or coordinator reports the trace unavailable.",
   "Node 22+ has WebSocket enabled by default. Node 20 requires --experimental-websocket.",
   "Run under an independent Xvfb display, for example: xvfb-run -a node --experimental-websocket scripts/obsidian-perf.cjs -v ~/bob -e /snap/obsidian/current/app/obsidian -o /tmp/obsidian-perf.json",
 ].join("\n");
@@ -85,7 +91,7 @@ function setActivePluginRoot(root) {
 }
 
 function parseArgs(argv) {
-  const args = { backgroundOnly: false, bobBinary: null, executable: null, fixtureDate: null, help: false, idleMs: IDLE_WINDOW_MS, output: null, pluginRoot: null, runs: 10, scenario: null, vault: null, warmups: 3 };
+  const args = { backgroundOnly: false, bobBinary: null, executable: null, fixtureDate: null, help: false, idleMs: IDLE_WINDOW_MS, laneTrace: false, output: null, pluginRoot: null, runs: 10, scenario: null, vault: null, warmups: 3 };
   const list = Array.isArray(argv) ? argv : [];
   for (let index = 0; index < list.length; index += 1) {
     const token = list[index];
@@ -104,6 +110,7 @@ function parseArgs(argv) {
       if (value == null) throw new Error("--idle-ms requires a value");
       args.idleMs = parseIdleDuration(value);
     }
+    else if (token === "-l" || token === "--lane-trace") args.laneTrace = true;
     else if (token === "-o" || token === "--output") args.output = readValue("--output");
     else if (token === "-p" || token === "--plugin-root") args.pluginRoot = readValue("--plugin-root");
     else if (token === "-r" || token === "--runs") args.runs = parsePositiveInteger(readValue("--runs"), "--runs");
@@ -2317,8 +2324,34 @@ function makeMarkdown(report) {
     }
     const indexWait = Number.isFinite(scenario.startup.metadataIndexWaitMs) ? ` Untimed metadata-index wait before the first gesture: ${fmt(scenario.startup.metadataIndexWaitMs)} ms.` : "";
     lines.push("", `Startup: ${fmt(scenario.startup.coldProcessLaunchMs)} ms cold process; ${fmt(scenario.startup.rendererReloadToPluginsReadyMs)} ms census reload. Idle window: ${fmt(scenario.startup.idleWindowRequestedMs)} ms requested, ${fmt(scenario.startup.idleWindowActualMs)} ms actual.${indexWait}`, "", `Instrumentation incomplete: ${scenario.instrumentation.incomplete.join(", ") || "none"}.`, "");
+    if (scenario.laneTrace) lines.push(...laneTraceMarkdown(scenario.laneTrace));
   }
   return `${lines.join("\n")}\n`;
+}
+
+function laneTraceMarkdown(trace) {
+  const idle = trace.idle || {};
+  const longTasks = idle.longTasks || { count: 0, totalMs: 0, maxMs: 0 };
+  const lines = ["### Lane trace (idle window)", ""];
+  if (trace.status !== "active") {
+    lines.push(`Lane trace unavailable (${trace.reason || "unknown"}). Idle Long Tasks: ${longTasks.count} (${fmt(longTasks.totalMs)} ms total, ${fmt(longTasks.maxMs)} ms max); none can be attributed to lanes.`, "");
+    return lines;
+  }
+  const attributed = idle.laneAttributed;
+  const other = idle.unattributed;
+  const byLane = Object.entries(attributed.byLane || {}).map(([lane, count]) => `${lane} ${count}`).join(", ");
+  lines.push(
+    `A Long Task is lane-attributed when a traced lane run of at least ${trace.minimumRunMs} ms overlaps it.`,
+    `Idle Long Tasks: ${longTasks.count} (${fmt(longTasks.totalMs)} ms total, ${fmt(longTasks.maxMs)} ms max). Lane-attributed: ${attributed.count}${byLane ? ` (${byLane})` : ""}. Not attributed: ${other.count}, of which ${other.shortLaneOverlapCount} overlap only lane runs under ${trace.minimumRunMs} ms.`,
+    `Traced lane runs: ${trace.tracedRuns} overall, ${idle.laneRunCount} in the idle window; dropped runs: ${trace.droppedRuns}; coordinator replaced: ${trace.coordinatorReplaced ? "yes" : "no"}.`,
+  );
+  const lanes = Object.entries(idle.lanes || {});
+  if (lanes.length) {
+    lines.push("", "| Lane | Runs | Total ms | Max ms | Runs over 50 ms | Long Tasks |", "| --- | ---: | ---: | ---: | ---: | ---: |");
+    for (const [lane, row] of lanes) lines.push(`| ${lane} | ${row.runs} | ${fmt(row.totalMs)} | ${fmt(row.maxMs)} | ${row.over50Ms} | ${(attributed.byLane || {})[lane] || 0} |`);
+  }
+  lines.push("");
+  return lines;
 }
 
 function fmt(value) { return Number.isFinite(value) ? value.toFixed(2) : "n/a"; }
@@ -2438,7 +2471,7 @@ function requestStop(signal) {
   }
 }
 
-async function launchScenario(scenarioId, sourceVault, root, managedPlugins, notes, effectiveDay, explicitFixtureDate = false, backgroundOnly = false, idleMs = IDLE_WINDOW_MS) {
+async function launchScenario(scenarioId, sourceVault, root, managedPlugins, notes, effectiveDay, explicitFixtureDate = false, backgroundOnly = false, idleMs = IDLE_WINDOW_MS, laneTrace = false) {
   assertEffectiveDay(effectiveDay, explicitFixtureDate ? new Date(`${effectiveDay}T12:00:00`) : new Date());
   const scenarioRoot = path.join(root, "scenarios", scenarioDirName(scenarioId));
   const vault = path.join(scenarioRoot, "vault");
@@ -2548,9 +2581,13 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
       pluginScriptsById: [...instrumentationScriptOwners.values()].reduce((counts, id) => { counts[id] = (counts[id] || 0) + 1; return counts; }, {}),
       cpuAttribution: reloadProfile.attribution,
     };
+    // Best-effort: a failed install leaves the renderer trace absent, and
+    // collection then reports it unavailable instead of failing the profile.
+    if (laneTrace) { try { await evaluate(client, laneTraceInstallScript()); } catch {} }
+    const idleWindowId = `${scenarioId}:idle:idle:0`;
     await cpuProfileStart(client);
     const idleWindowStartedAt = Date.now();
-    await markWindow(client, `${scenarioId}:idle:idle:0`);
+    await markWindow(client, idleWindowId);
     await sleep(idleMs);
     const idleWindowActualMs = Date.now() - idleWindowStartedAt;
     profiles.push(await cpuProfileStop(client, scenarioId, "idle", { phase: "idle", sampleIndex: 0, knownPluginIds: loadedPluginIds, scriptOwners: instrumentationScriptOwners }));
@@ -2564,6 +2601,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
     });
     const measurements = gesturePhase.measurements;
     const stateLongTasks = await evaluate(client, `window.__bobPerfLongTasks ? window.__bobPerfLongTasks() : []`);
+    const laneTraceState = laneTrace ? await collectLaneTrace(client) : null;
     const profileByWindow = {};
     for (const profile of profiles) {
       profileByWindow[profile.window] = profileByWindow[profile.window] || [];
@@ -2621,6 +2659,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
         overall: { count: stateLongTasks.length, totalMs: roundSum(stateLongTasks.map((task) => task.durationMs)), maxMs: stateLongTasks.length ? Math.max(...stateLongTasks.map((task) => task.durationMs)) : 0 },
         byWindow: operationWindows,
       },
+      ...(laneTrace ? { laneTrace: support.laneTraceSummary(laneTraceState, stateLongTasks, idleWindowId) } : {}),
       instrumentation: census,
       scratchFixture: { ...fixture, copiedMarkdownFiles: copiedNotes.length, probeRowsAdded: notes.rowsAdded, sourceDailyNoteFound: notes.sourceDailyNoteFound },
       integrationSuppressions: config.suppressions,
@@ -2640,6 +2679,14 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
 }
 
 function roundSum(values) { return Number((values || []).reduce((sum, value) => sum + value, 0).toFixed(3)); }
+
+async function collectLaneTrace(client) {
+  try {
+    return await evaluate(client, laneTraceCollectScript(), LANE_TRACE_COLLECT_TIMEOUT_MS);
+  } catch {
+    return { status: "unavailable", reason: "collect-failed" };
+  }
+}
 
 async function waitForPlugins(client, expectedIds) {
   const deadline = Date.now() + PLUGIN_TIMEOUT_MS;
@@ -2696,7 +2743,7 @@ async function runProfile(args, root) {
   for (const scenarioId of selected) {
     assertProfileDay();
     console.log(`Profiling scenario ${scenarioId}`);
-    const scenario = await launchScenario(scenarioId, frozen.vault, root, managed, frozen.notes, effectiveDay, explicitFixtureDate, args.backgroundOnly, args.idleMs);
+    const scenario = await launchScenario(scenarioId, frozen.vault, root, managed, frozen.notes, effectiveDay, explicitFixtureDate, args.backgroundOnly, args.idleMs, args.laneTrace);
     scenarios.push(scenario);
   }
   assertProfileDay();
@@ -2757,6 +2804,7 @@ async function runProfile(args, root) {
       warmups: args.backgroundOnly ? null : args.warmups,
       idleWindowMs: args.idleMs,
       idleWindowRequestedMs: args.idleMs,
+      laneTrace: args.laneTrace === true,
       networkIsolation: "bubblewrap private network namespace",
       profileAndVaultDirectories: "private temporary root; deleted after aggregation",
       rawProfiles: "held only in memory and deleted after aggregation",
@@ -2872,6 +2920,7 @@ module.exports = {
   forwardedSourceDirty,
   inStep,
   isValidDateStamp,
+  laneTraceMarkdown,
   metadataIndexCleanExpression,
   makeMarkdown,
   noteIsOpenFromState,

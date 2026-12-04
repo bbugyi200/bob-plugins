@@ -426,6 +426,122 @@ function classifyLongTasks(entries, windows) {
   });
 }
 
+// --lane-trace: a Long Task belongs to a burst-coordinator lane when a traced
+// lane run of at least this many milliseconds overlaps it.
+const LANE_TRACE_MIN_RUN_MS = 50;
+const LANE_TRACE_UNAVAILABLE_REASONS = Object.freeze(["collect-failed", "coordinator-missing", "install-failed", "not-installed", "plugin-missing"]);
+const UNRECOGNIZED_LANE = "unrecognized-lane";
+// Lane keys are plugin-internal identifiers ("freshness-status-bar"). Anything
+// else could carry private text, so it is reported only as a bucket.
+const LANE_KEY_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,79}$/iu;
+
+function laneTraceKey(value) {
+  return typeof value === "string" && LANE_KEY_PATTERN.test(value) ? value : UNRECOGNIZED_LANE;
+}
+
+function longTaskStats(tasks) {
+  const durations = (tasks || []).map((task) => Number(task.durationMs));
+  return {
+    count: durations.length,
+    totalMs: roundMs(durations.reduce((sum, value) => sum + value, 0)),
+    maxMs: durations.length ? roundMs(Math.max(...durations)) : 0,
+  };
+}
+
+function normalizeLaneRuns(runs) {
+  return (Array.isArray(runs) ? runs : [])
+    .filter((run) => run && Number.isFinite(Number(run.startMs)) && Number.isFinite(Number(run.durationMs)) && Number(run.durationMs) >= 0)
+    .map((run) => ({ lane: laneTraceKey(run.lane), startMs: Number(run.startMs), durationMs: Number(run.durationMs) }))
+    .sort((a, b) => a.startMs - b.startMs || a.lane.localeCompare(b.lane));
+}
+
+// Intervals are open at both ends: a run that ends exactly when a Long Task
+// starts (or starts exactly when it ends) does not overlap it. The owning lane
+// is the qualifying run with the largest overlap; the earliest run wins a tie.
+function attributeLaneLongTasks(longTasks, runs, minimumRunMs = LANE_TRACE_MIN_RUN_MS) {
+  const laneRuns = normalizeLaneRuns(runs);
+  return (longTasks || []).map((task) => {
+    const taskStart = Number(task.startMs);
+    const taskEnd = taskStart + Number(task.durationMs);
+    let lane = null;
+    let laneOverlapMs = 0;
+    let shortRunOverlap = false;
+    for (const run of laneRuns) {
+      const runEnd = run.startMs + run.durationMs;
+      if (!(run.startMs < taskEnd && runEnd > taskStart)) continue;
+      if (run.durationMs < minimumRunMs) {
+        shortRunOverlap = true;
+        continue;
+      }
+      const overlapMs = Math.min(taskEnd, runEnd) - Math.max(taskStart, run.startMs);
+      if (overlapMs > laneOverlapMs) {
+        lane = run.lane;
+        laneOverlapMs = overlapMs;
+      }
+    }
+    return { window: task.window, startMs: taskStart, durationMs: Number(task.durationMs), lane, shortLaneOverlap: lane === null && shortRunOverlap };
+  });
+}
+
+function sortedCounts(entries) {
+  return Object.fromEntries([...entries].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
+}
+
+function laneRunTotals(runs) {
+  const lanes = new Map();
+  for (const run of runs) {
+    const row = lanes.get(run.lane) || { runs: 0, totalMs: 0, maxMs: 0, over50Ms: 0 };
+    row.runs += 1;
+    row.totalMs += run.durationMs;
+    row.maxMs = Math.max(row.maxMs, run.durationMs);
+    // Matches the Long Task convention: strictly over 50 ms.
+    if (run.durationMs > 50) row.over50Ms += 1;
+    lanes.set(run.lane, row);
+  }
+  return Object.fromEntries([...lanes.entries()]
+    .sort((a, b) => b[1].totalMs - a[1].totalMs || a[0].localeCompare(b[0]))
+    .map(([lane, row]) => [lane, { runs: row.runs, totalMs: roundMs(row.totalMs), maxMs: roundMs(row.maxMs), over50Ms: row.over50Ms }]));
+}
+
+// Summarizes one scenario's lane trace for its idle window. `trace` is the
+// renderer's collected state ({ status, reason, runs, windows, droppedRuns,
+// coordinatorReplaced }); `longTasks` are the classified Long Tasks.
+function laneTraceSummary(trace, longTasks, windowId, minimumRunMs = LANE_TRACE_MIN_RUN_MS) {
+  const idleTasks = (longTasks || [])
+    .filter((task) => task && task.window === windowId && Number(task.durationMs) > 50 && Number.isFinite(Number(task.startMs)))
+    .map((task) => ({ window: task.window, startMs: Number(task.startMs), durationMs: Number(task.durationMs) }));
+  if (!trace || trace.status !== "active") {
+    const reason = trace && LANE_TRACE_UNAVAILABLE_REASONS.includes(trace.reason) ? trace.reason : "not-installed";
+    return { status: "unavailable", reason, window: windowId, minimumRunMs, idle: { longTasks: longTaskStats(idleTasks) } };
+  }
+  const runs = normalizeLaneRuns(trace.runs);
+  const bounds = (Array.isArray(trace.windows) ? trace.windows : [])
+    .find((window) => window && window.id === windowId && Number.isFinite(Number(window.startMs)) && Number.isFinite(Number(window.endMs)));
+  // Lane runs use the same half-open window rule as Long Tasks.
+  const idleRuns = bounds ? runs.filter((run) => run.startMs >= Number(bounds.startMs) && run.startMs < Number(bounds.endMs)) : [];
+  const attributed = attributeLaneLongTasks(idleTasks, runs, minimumRunMs);
+  const laneTasks = attributed.filter((task) => task.lane !== null);
+  const otherTasks = attributed.filter((task) => task.lane === null);
+  const byLane = new Map();
+  for (const task of laneTasks) byLane.set(task.lane, (byLane.get(task.lane) || 0) + 1);
+  return {
+    status: "active",
+    reason: null,
+    window: windowId,
+    minimumRunMs,
+    coordinatorReplaced: trace.coordinatorReplaced === true,
+    droppedRuns: Math.max(0, Math.trunc(Number(trace.droppedRuns) || 0)),
+    tracedRuns: runs.length,
+    idle: {
+      longTasks: longTaskStats(idleTasks),
+      laneAttributed: { ...longTaskStats(laneTasks), byLane: sortedCounts(byLane.entries()) },
+      unattributed: { ...longTaskStats(otherTasks), shortLaneOverlapCount: otherTasks.filter((task) => task.shortLaneOverlap).length },
+      laneRunCount: idleRuns.length,
+      lanes: laneRunTotals(idleRuns),
+    },
+  };
+}
+
 function sanitizeReport(value, roots = []) {
   const replacements = (roots || []).filter((root) => typeof root === "string" && root).map((root) => [root, "<private>"]);
   function visit(item) {
@@ -622,6 +738,8 @@ module.exports = {
   SCRATCH_GESTURE_BOB_CONFIG,
   DEPENDENCY_TARGET_BLOCK,
   DEPENDENCY_TARGET_MARKER,
+  LANE_TRACE_MIN_RUN_MS,
+  LANE_TRACE_UNAVAILABLE_REASONS,
   PROBE_MARKER,
   RETIRED_BOB_PLUGIN_IDS,
   SCENARIO_NAMES,
@@ -629,6 +747,7 @@ module.exports = {
   VIMRC_SUPPORT_PLUGIN_ID,
   assertContained,
   attributeCpuProfile,
+  attributeLaneLongTasks,
   configureScenario,
   classifyLongTasks,
   copyMarkdownTree,
@@ -642,6 +761,8 @@ module.exports = {
   installTasksPlugin,
   findVimrcSupportPluginSource,
   installVimrcSupportPlugin,
+  laneTraceKey,
+  laneTraceSummary,
   missingExpectedPlugins,
   normalizeScriptUrl,
   percentileSummary,

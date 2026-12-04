@@ -268,3 +268,155 @@ test("matched gesture comparison allows plugin SHA drift and reports first use, 
   incomplete.scenarios[0].measurements.steadyState.open_today.summary.count = 9;
   assert.throws(() => repeat.assertComparableMatchedReports(baseline, incomplete), /incomplete samples/u);
 });
+
+const UNTRACED_BACKGROUND_METRICS = [
+  "coldStartupMs", "startupCpuSelfTimeMs", "censusReloadMs", "censusReloadCpuSelfTimeMs",
+  "idleWindowRequestedMs", "idleWindowActualMs", "idleCpuSelfTimeMs", "idleCpuMsPerActualSecond",
+  "longTaskCount", "longTaskTotalMs", "longTaskMaxMs",
+  "startupCpu:bob-ledger-tools", "idleCpu:bob-ledger-tools",
+  "startupCpu:bob-command-mode", "idleCpu:bob-command-mode",
+  "startupCpu:bob-navigation-hotkeys", "idleCpu:bob-navigation-hotkeys",
+  "startupCpu:task-status-cycler", "idleCpu:task-status-cycler",
+];
+
+function activeLaneTrace(runNumber) {
+  return {
+    status: "active",
+    reason: null,
+    window: "all-enabled:idle:idle:0",
+    minimumRunMs: 50,
+    coordinatorReplaced: false,
+    droppedRuns: 0,
+    tracedRuns: 40,
+    idle: {
+      longTasks: { count: 8 + runNumber, totalMs: 900, maxMs: 160 },
+      laneAttributed: { count: runNumber % 2, totalMs: 120, maxMs: 120, byLane: runNumber % 2 ? { "freshness-status-bar": 1 } : {} },
+      unattributed: { count: 8 + runNumber - (runNumber % 2), totalMs: 780, maxMs: 160, shortLaneOverlapCount: 0 },
+      laneRunCount: 30,
+      lanes: {
+        "freshness-status-bar": { runs: 30, totalMs: 3000 + runNumber, maxMs: 120 + runNumber, over50Ms: 25 },
+        ...(runNumber === 5 ? { "today-marks": { runs: 2, totalMs: 4, maxMs: 3, over50Ms: 0 } } : {}),
+      },
+    },
+  };
+}
+
+function unavailableLaneTrace(runNumber) {
+  return { status: "unavailable", reason: "coordinator-missing", window: "all-enabled:idle:idle:0", minimumRunMs: 50, idle: { longTasks: { count: 9 + runNumber, totalMs: 700, maxMs: 150 } } };
+}
+
+function makeTracedBackgroundReport(runNumber, trace = activeLaneTrace) {
+  const report = makeBackgroundReport(runNumber);
+  report.configuration.laneTrace = true;
+  report.scenarios[0].laneTrace = trace(runNumber);
+  return report;
+}
+
+test("repeat CLI parses --lane-trace and documents its identity rule", () => {
+  const base = ["-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"];
+  assert.equal(repeat.parseArgs(base).laneTrace, false);
+  assert.equal(repeat.parseArgs(["-l", ...base]).laneTrace, true);
+  assert.equal(repeat.parseArgs(["-g", "--lane-trace", "-p", "/control", "-c", "/final", ...base]).laneTrace, true);
+  assert.match(repeat.HELP, /^  -l, --lane-trace {16}Forward --lane-trace to every sample/mu);
+  assert.match(repeat.HELP, /traced and untraced samples never aggregate or compare/u);
+  assert.ok(repeat.IDENTITY_FIELDS.includes("configuration.laneTrace"));
+  assert.ok(repeat.SHARED_COMPARISON_FIELDS.includes("configuration.laneTrace"));
+  assert.ok(repeat.MATCHED_GESTURE_FIELDS.includes("configuration.laneTrace"));
+});
+
+test("traced background samples append idle and lane Long Task counts after the existing metrics", () => {
+  assert.deepEqual(Object.keys(repeat.backgroundSample(makeBackgroundReport(1), 1)).slice(1), UNTRACED_BACKGROUND_METRICS, "untraced metrics and their order are unchanged");
+  const traced = repeat.backgroundSample(makeTracedBackgroundReport(3), 3);
+  assert.deepEqual(Object.keys(traced).slice(1), [...UNTRACED_BACKGROUND_METRICS, "idleLongTaskCount", "laneLongTaskCount"]);
+  assert.equal(traced.idleLongTaskCount, 11);
+  assert.equal(traced.laneLongTaskCount, 1);
+  const control = repeat.backgroundSample(makeTracedBackgroundReport(3, unavailableLaneTrace), 3);
+  assert.equal(control.idleLongTaskCount, 12);
+  assert.equal(control.laneLongTaskCount, null, "an unavailable trace cannot claim zero lane Long Tasks");
+  const missing = makeTracedBackgroundReport(1);
+  delete missing.scenarios[0].laneTrace;
+  assert.throws(() => repeat.backgroundSample(missing, 1), /requested --lane-trace but has no lane trace/u);
+});
+
+test("traced background aggregate summarizes lane counts with median and p95 and per-lane totals", () => {
+  const reports = Array.from({ length: 5 }, (_, index) => makeTracedBackgroundReport(index + 1));
+  const aggregate = repeat.aggregateBackgroundReports(reports, { sha256: "frozen-sha", fileCount: 4, bytes: 1000 });
+  assert.deepEqual(Object.keys(aggregate.measurements), [...UNTRACED_BACKGROUND_METRICS, "idleLongTaskCount", "laneLongTaskCount"]);
+  assert.equal(aggregate.sharedIdentity["configuration.laneTrace"], true);
+  assert.deepEqual(aggregate.measurements.idleLongTaskCount.rawSamples, [9, 10, 11, 12, 13]);
+  assert.equal(aggregate.measurements.idleLongTaskCount.median, 11);
+  assert.equal(aggregate.measurements.idleLongTaskCount.p95, 13);
+  assert.deepEqual(aggregate.measurements.laneLongTaskCount.rawSamples, [1, 0, 1, 0, 1]);
+  assert.equal(aggregate.measurements.laneLongTaskCount.median, 1);
+  assert.equal(aggregate.laneTrace.status, "active");
+  assert.deepEqual(Object.keys(aggregate.laneTrace.lanes), ["freshness-status-bar", "today-marks"]);
+  assert.equal(aggregate.laneTrace.lanes["freshness-status-bar"].totalMs.median, 3003);
+  assert.deepEqual(aggregate.laneTrace.lanes["freshness-status-bar"].longTasks.rawSamples, [1, 0, 1, 0, 1]);
+  assert.deepEqual(aggregate.laneTrace.lanes["today-marks"].runs.rawSamples, [0, 0, 0, 0, 2], "a lane absent from a sample counts as zero");
+  assert.equal(aggregate.laneTrace.samples.length, 5);
+  const markdown = repeat.backgroundMarkdown(aggregate);
+  assert.match(markdown, /\| laneLongTaskCount \| 1 \| 1 \| 1, 0, 1, 0, 1 \|/u);
+  assert.match(markdown, /## Lane trace \(idle window\)/u);
+  assert.match(markdown, /\| freshness-status-bar \| 30 \| 3003 \| 3005 \| 125 \| 25 \| 1 \| 1, 0, 1, 0, 1 \|/u);
+  assert.doesNotThrow(() => repeat.assertNoPrivateData(JSON.stringify(aggregate) + markdown, ["/private/vault", "/tmp"]));
+  const untraced = repeat.backgroundMarkdown(repeat.aggregateBackgroundReports(Array.from({ length: 5 }, (_, index) => makeBackgroundReport(index + 1)), {}));
+  assert.doesNotMatch(untraced, /Lane trace|laneLongTaskCount/u);
+});
+
+test("a coordinator-free control aggregates with laneLongTaskCount unavailable, never mixed", () => {
+  const reports = Array.from({ length: 5 }, (_, index) => makeTracedBackgroundReport(index + 1, unavailableLaneTrace));
+  const aggregate = repeat.aggregateBackgroundReports(reports, {});
+  assert.equal(aggregate.measurements.laneLongTaskCount.median, null);
+  assert.equal(aggregate.measurements.laneLongTaskCount.p95, null);
+  assert.deepEqual(aggregate.measurements.laneLongTaskCount.rawSamples, [null, null, null, null, null]);
+  assert.equal(aggregate.measurements.idleLongTaskCount.median, 12);
+  assert.equal(aggregate.laneTrace.status, "unavailable");
+  const markdown = repeat.backgroundMarkdown(aggregate);
+  assert.match(markdown, /\| laneLongTaskCount \| n\/a \| n\/a \| n\/a, n\/a, n\/a, n\/a, n\/a \|/u);
+  assert.match(markdown, /Lane trace unavailable in every sample \(coordinator-missing\)/u);
+  const mixed = reports.map((report) => structuredClone(report));
+  mixed[2].scenarios[0].laneTrace = activeLaneTrace(3);
+  assert.throws(() => repeat.aggregateBackgroundReports(mixed, {}), /disagree on lane-trace availability/u);
+});
+
+test("matched traced comparison reports control versus final lane counts", () => {
+  const control = repeat.aggregateBackgroundReports(Array.from({ length: 5 }, (_, index) => makeTracedBackgroundReport(index + 1, unavailableLaneTrace)), {});
+  const finalReports = Array.from({ length: 5 }, (_, index) => {
+    const report = makeTracedBackgroundReport(index + 1);
+    report.provenance.pluginSourceSha = "final-sha";
+    return report;
+  });
+  const final = repeat.aggregateBackgroundReports(finalReports, {});
+  const comparison = repeat.backgroundComparisonReport(control, final);
+  const names = Object.keys(comparison.measurements);
+  assert.deepEqual(names.slice(-2), ["idleLongTaskCount", "laneLongTaskCount"], "new metrics follow the existing ones");
+  assert.deepEqual(names.slice(0, UNTRACED_BACKGROUND_METRICS.length), UNTRACED_BACKGROUND_METRICS);
+  assert.equal(comparison.measurements.idleLongTaskCount.baseline.median, 12);
+  assert.equal(comparison.measurements.idleLongTaskCount.final.median, 11);
+  assert.equal(comparison.measurements.laneLongTaskCount.medianDeltaPercent, null);
+  assert.equal(comparison.laneTrace.baseline.status, "unavailable");
+  assert.equal(comparison.laneTrace.final.status, "active");
+  const markdown = repeat.backgroundComparisonMarkdown(comparison);
+  assert.match(markdown, /\| laneLongTaskCount \| n\/a \| 1 \| n\/a \| n\/a \| 1 \|/u);
+  assert.match(markdown, /Baseline trace: unavailable \(coordinator-missing\); final trace: active\./u);
+  assert.match(markdown, /\| freshness-status-bar \| n\/a \| 3003 \| n\/a \| 1 \| 1, 0, 1, 0, 1 \|/u);
+});
+
+test("traced and untraced runs refuse to aggregate or compare", () => {
+  const traced = Array.from({ length: 5 }, (_, index) => makeTracedBackgroundReport(index + 1));
+  const untraced = Array.from({ length: 5 }, (_, index) => makeBackgroundReport(index + 1));
+  const mixed = [...traced.slice(0, 4), untraced[4]];
+  assert.throws(() => repeat.assertComparableBackgroundReports(mixed), /do not share provenance: configuration\.laneTrace/u);
+  const tracedAggregate = repeat.aggregateBackgroundReports(traced, {});
+  const untracedAggregate = repeat.aggregateBackgroundReports(untraced, {});
+  assert.throws(() => repeat.backgroundComparisonReport(untracedAggregate, tracedAggregate), /configuration\.laneTrace/u);
+  const tracedMatrix = makeReport();
+  tracedMatrix.configuration.laneTrace = true;
+  assert.throws(() => repeat.assertComparableReports(makeReport(), tracedMatrix), /configuration\.laneTrace/u);
+  const finalMatrix = structuredClone(tracedMatrix);
+  finalMatrix.provenance.pluginSourceSha = "final-sha";
+  assert.throws(() => repeat.assertComparableMatchedReports(makeReport(), finalMatrix), /configuration\.laneTrace/u);
+  assert.doesNotThrow(() => repeat.assertLaneTraceMode(traced[0], true, "final sample 1"));
+  assert.throws(() => repeat.assertLaneTraceMode(untraced[0], true, "final sample 1"), /final sample 1 did not record a lane trace/u);
+  assert.throws(() => repeat.assertLaneTraceMode(traced[0], false, "run 1"), /run 1 recorded an unrequested lane trace/u);
+});
