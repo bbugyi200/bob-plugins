@@ -350,7 +350,7 @@ class PropertyEditorModal extends PropertyEditorModalBase {
     if (!ordered.length) return;
     let index = ordered.findIndex((entry) => entry.id === this.selectedId);
     if (index < 0) index = 0;
-    const next = Math.max(0, Math.min(ordered.length - 1, index + delta));
+    const next = ((index + delta) % ordered.length + ordered.length) % ordered.length;
     this.propertyEditorSelect(ordered[next].id);
   }
 

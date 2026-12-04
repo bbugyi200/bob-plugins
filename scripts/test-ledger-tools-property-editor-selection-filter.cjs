@@ -94,7 +94,72 @@ test("visual range follows grouped visible order, reverses at its anchor, and ke
   assert.equal(modal.propertyEditorRangeActive, false);
   assert.deepEqual([...H.propertyEditorSelectionFilterMarkedIds(modal)], [visible[0].id, visible[1].id]);
   await modal.propertyEditorPerform("up");
-  assert.equal(modal.selectedId, visible[0].id, "ordinary navigation stays within visible rows at a boundary");
+  assert.equal(modal.selectedId, visible[0].id, "ordinary navigation moves to the first visible row");
+  await modal.propertyEditorPerform("up");
+  assert.equal(modal.selectedId, visible[3].id, "ordinary navigation wraps from the first row to the last");
+  await modal.propertyEditorPerform("down");
+  assert.equal(modal.selectedId, visible[0].id, "ordinary navigation wraps from the last row to the first");
+});
+
+test("ordinary j/k movement wraps at both ends of the visible rows", async () => {
+  const modal = modalFor([
+    row({ key: "card", role: "card", line: 3, value: "needle first" }),
+    row({ key: "loose-a", line: 4, value: "needle second" }),
+    row({ key: "loose-b", line: 5, value: "other" }),
+    row({ key: "type", role: "identity", line: 6, value: "other" }),
+  ]);
+  const visible = H.propertyEditorSelectionFilterEntries(modal);
+  assert.deepEqual(visible.map((entry) => entry.row.key), ["loose-a", "loose-b", "card", "type"]);
+  modal.selectedId = visible[3].id;
+  await modal.propertyEditorPerform("down");
+  assert.equal(modal.selectedId, visible[0].id);
+  modal.selectedId = visible[0].id;
+  await modal.propertyEditorPerform("up");
+  assert.equal(modal.selectedId, visible[3].id);
+  assert.equal(H.propertyEditorSelectionFilterMarkedIds(modal).size, 0);
+
+  H.propertyEditorSelectionFilterSetQuery(modal, "needle");
+  const matches = H.propertyEditorSelectionFilterEntries(modal);
+  assert.deepEqual(matches.map((entry) => entry.row.key), ["loose-a", "card"]);
+  modal.selectedId = matches[1].id;
+  await modal.propertyEditorPerform("down");
+  assert.equal(modal.selectedId, matches[0].id, "filtered movement wraps among matches only");
+  assert.equal(matches.some((entry) => entry.id === modal.selectedId), true);
+  assert.equal(H.propertyEditorSelectionFilterMarkedIds(modal).size, 0);
+
+  H.propertyEditorSelectionFilterSetQuery(modal, "loose-a");
+  const [only] = H.propertyEditorSelectionFilterEntries(modal);
+  modal.selectedId = only.id;
+  await modal.propertyEditorPerform("down");
+  assert.equal(modal.selectedId, only.id);
+  await modal.propertyEditorPerform("up");
+  assert.equal(modal.selectedId, only.id);
+  assert.equal(H.propertyEditorSelectionFilterMarkedIds(modal).size, 0);
+});
+
+test("range extension stops at the ends instead of wrapping", async () => {
+  const modal = modalFor([
+    row({ key: "card", role: "card", line: 3 }),
+    row({ key: "loose-a", line: 4 }),
+    row({ key: "loose-b", line: 5 }),
+    row({ key: "type", role: "identity", line: 6 }),
+  ]);
+  const visible = H.propertyEditorSelectionFilterEntries(modal);
+  modal.selectedId = visible[3].id;
+  await modal.propertyEditorPerform("visual-range");
+  const lastMarks = [...H.propertyEditorSelectionFilterMarkedIds(modal)];
+  await modal.propertyEditorPerform("down");
+  assert.equal(modal.selectedId, visible[3].id, "visual range clamps at the last row");
+  assert.deepEqual([...H.propertyEditorSelectionFilterMarkedIds(modal)], lastMarks);
+
+  await modal.propertyEditorPerform("visual-range");
+  modal.selectedId = visible[0].id;
+  await modal.propertyEditorPerform("range-up");
+  assert.equal(modal.selectedId, visible[0].id, "shifted up clamps at the first row");
+  modal.selectedId = visible[3].id;
+  await modal.propertyEditorPerform("visual-range");
+  await modal.propertyEditorPerform("range-down");
+  assert.equal(modal.selectedId, visible[3].id, "shifted down clamps at the last row");
 });
 
 test("filter opening preserves marks; query edits clear marks and hidden rows; empty results keep a target", () => {

@@ -8,7 +8,8 @@ property report from `bob props show` and sends every edit through the guarded
 `bob props update` writer. Opening, browsing, and painting rows never writes the
 note. The modal groups properties by ownership, keeps duplicate source lines
 separate, and preserves Bob's source order within each group. Keyboard movement,
-range selection, and filtering follow the visible grouped rows.
+range selection, and filtering follow the visible grouped rows. With a `/` filter,
+movement cycles within the matching rows.
 
 ## Open the editor
 
@@ -168,7 +169,7 @@ These keys act while browsing the rows, not while typing in a value field.
 
 | Keys | Action |
 | --- | --- |
-| `j` / `k`, ↑ / ↓, Ctrl+N / Ctrl+P | Move to the next or previous row |
+| `j` / `k`, ↑ / ↓, Ctrl+N / Ctrl+P | Move to the next or previous row; wraps from the last row to the first and back |
 | `g`, Home / `G`, End | Select the first or last row |
 | Enter / `l` | Edit a loose value (maps and opaque values open the YAML stage), flip a loose checkbox, or hand off a card field |
 | `o` / `O` / Mod+; | Add below, above, or at the end |
@@ -177,8 +178,8 @@ These keys act while browsing the rows, not while typing in a value field.
 | Alt+J / Alt+↓, Alt+K / Alt+↑ | Move the focused property down or up in source order |
 | Ctrl+D / Mod+Backspace | Delete marked rows together, or the focused row |
 | Space | Mark or unmark the focused row for batch actions |
-| `V` | Start or stop a visual range; `j` / `k` extend it |
-| Shift+↑ / Shift+↓ | Extend a selection range |
+| `V` | Start or stop a visual range; `j` / `k` extend it and stop at the first and last row |
+| Shift+↑ / Shift+↓ | Extend a selection range, stopping at the first and last row |
 | `/` | Open the incremental key and value filter |
 | `u` / Ctrl+Z | Undo the latest successful property edit |
 | Ctrl+R / Ctrl+Shift+Z | Redo the latest undone edit |
@@ -192,7 +193,8 @@ and never types in a field. A stage or add-name draft is canceled one layer at a
 time; it is not silently committed.
 
 The marks gutter shows selection separately from the focused row. Space toggles
-one row; `V` marks a visual range from the current row, and `j` / `k` extend it.
+one row; `V` marks a visual range from the current row, and `j` / `k` extend it,
+stopping at the first and last row.
 Pressing `V` again keeps those marks and returns to ordinary movement. Opening
 the filter does not clear marks by itself. Changing its query resets marks and
 the range anchor, so rows hidden by a filter cannot remain selected for deletion.

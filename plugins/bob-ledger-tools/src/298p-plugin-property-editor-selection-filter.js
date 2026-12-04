@@ -117,7 +117,11 @@ function propertyEditorSelectionFilterMove(modal, delta, extend = false) {
   }
   let index = visible.findIndex((entry) => entry.id === modal.selectedId);
   if (index < 0) index = 0;
-  const next = Math.max(0, Math.min(visible.length - 1, index + delta));
+  const ranging = extend || modal.propertyEditorRangeActive === true;
+  // Ordinary browse movement cycles like the Record and Task Cards; range extension stops at the ends.
+  const next = ranging
+    ? Math.max(0, Math.min(visible.length - 1, index + delta))
+    : ((index + delta) % visible.length + visible.length) % visible.length;
   if (extend && !modal.propertyEditorRangeActive) {
     modal.propertyEditorRangeActive = true;
     modal.propertyEditorRangeAnchorId = modal.selectedId || visible[index].id;
