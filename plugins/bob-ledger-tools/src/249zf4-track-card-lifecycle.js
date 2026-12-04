@@ -135,7 +135,16 @@ class BobLedgerToolsTrackCardLifecycleMixin {
       cache: this.trackCardSourceCache,
       flights: this.trackCardSourceFlights,
       active: () => this.trackCardActive === true,
+      read: (key) => this.trackCardReadSource(key),
       refresh: () => this.scheduleTrackCardRefresh?.(),
     });
+  }
+
+  // The card's own source read, separate from Obsidian's view load (both use
+  // vault.read). Holding this read keeps the card's source cold while the
+  // view itself still renders; the real-Obsidian mounts suite relies on it.
+  trackCardReadSource(path) {
+    if (typeof propertyCardFootAdapterReadSource !== "function") return Promise.resolve(null);
+    return propertyCardFootAdapterReadSource(this, path);
   }
 }

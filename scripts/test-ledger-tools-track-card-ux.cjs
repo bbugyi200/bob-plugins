@@ -395,3 +395,29 @@ test("cold source reads deduplicate, preserve newer editor text, and drop stale 
   assert.equal(await plugin.trackCardEnsureSource(path), "");
   assert.equal(plugin.trackCardSourceCache.has(path), false, "failed reads never create false source evidence");
 });
+
+test("the card's source read goes through its own seam, not the view's vault.read caller", async () => {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  plugin.trackCardActive = true;
+  plugin.trackCardSourceCache = new Map();
+  plugin.trackCardSourceFlights = new Map();
+  let refreshes = 0;
+  plugin.scheduleTrackCardRefresh = () => { refreshes += 1; };
+  plugin.app = { vault: {
+    getAbstractFileByPath: (path) => ({ path }),
+    read: async () => "vault bytes",
+  } };
+  const path = "eat/tracks/status/liked.md";
+  assert.equal(await plugin.trackCardReadSource(path), "vault bytes", "the default seam reads the vault");
+  const seen = [];
+  let release;
+  plugin.trackCardReadSource = (key) => { seen.push(key); return new Promise((resolve) => { release = resolve; }); };
+  const flight = plugin.trackCardEnsureSource(path);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(seen, [path]);
+  assert.equal(plugin.trackCardSourceCache.has(path), false, "a held card read keeps the source cold");
+  release("held bytes");
+  assert.equal(await flight, "held bytes");
+  assert.equal(plugin.trackCardSourceCache.get(path), "held bytes");
+  assert.equal(refreshes, 1, "releasing the held read refreshes the card once");
+});

@@ -314,6 +314,25 @@ function selfTest() {
   }
 }
 
+// Build identity for the report: the plugin commit, whether the tree was
+// dirty, and the hash of the exact built main.js copied into the vault.
+function pluginBuildIdentity() {
+  const git = (args) => spawnSync("git", args, { cwd: repoRoot, encoding: "utf8", timeout: 10_000 });
+  const head = git(["rev-parse", "HEAD"]);
+  const status = git(["status", "--porcelain", "--", "plugins/bob-ledger-tools", "scripts"]);
+  let mainJsSha256 = null;
+  try {
+    mainJsSha256 = crypto.createHash("sha256")
+      .update(fs.readFileSync(path.join(repoRoot, "plugins", "bob-ledger-tools", "main.js")))
+      .digest("hex");
+  } catch (_) {}
+  return {
+    commit: head.status === 0 ? String(head.stdout || "").trim() : null,
+    dirty: status.status === 0 ? String(status.stdout || "").trim() !== "" : null,
+    mainJsSha256,
+  };
+}
+
 function seedProfileVault(profileDir, vaultRealPath) {
   const id = crypto.randomBytes(8).toString("hex");
   fs.mkdirSync(profileDir, { recursive: true });
@@ -649,7 +668,13 @@ async function runMountsScenario({ client, record, report, args, vaultDir, befor
     };
     plugin.trackCardSourceCache?.clear?.();
     plugin.trackCardSourceFlights?.clear?.();
-    return { report: !!original()?.report, capabilities: original()?.report?.capabilities || [] };
+    // Report what the card now sees (masked) and what the real report holds,
+    // so absence followed by arrival is a genuine transition.
+    return {
+      maskedCapabilities: plugin.albumReportState()?.report?.capabilities || [],
+      realReport: !!original()?.report,
+      realCapabilities: original()?.report?.capabilities || [],
+    };
   })()`);
   const revealReport = async () => {
     const result = await client.evaluate(`(async () => {
@@ -665,63 +690,82 @@ async function runMountsScenario({ client, record, report, args, vaultDir, befor
     assertCheck("report-capability-arrives", result?.report === true && caps.includes("album_tracks_v1"), JSON.stringify(result));
     return result;
   };
+  // Hold every Track Card source ingress for one path so the Reading card's
+  // source evidence is genuinely cold:
+  // - the card's own read (trackCardReadSource). Obsidian's MarkdownView loads
+  //   the file through vault.read too, so gating vault.read would stall the
+  //   view itself and nothing could paint;
+  // - editor-remembered text (trackCardRememberSource). A Reading-first
+  //   MarkdownView still loads its hidden Live Preview editor, whose
+  //   decorations remember the editor text as confirmed source.
+  // Releasing hands back only the card's own read, proving Reading reaches
+  // ownership without an editor contribution; editor remembers stay dropped
+  // until restoreEditorSource().
   const gateRead = async (pathValue) => client.evaluate(`(() => {
-    const vault = window.app?.vault;
-    if (!vault || typeof vault.read !== "function") throw new Error("vault.read unavailable");
-    const original = vault.read.bind(vault);
+    const plugin = window.app?.plugins?.plugins?.["bob-ledger-tools"];
+    if (!plugin || typeof plugin.trackCardReadSource !== "function" || typeof plugin.trackCardRememberSource !== "function") {
+      throw new Error("Track Card source seams unavailable");
+    }
     if (window.__trackMountReadOriginal) throw new Error("read gate already installed");
+    const original = plugin.trackCardReadSource;
+    const remember = plugin.trackCardRememberSource;
     window.__trackMountReadOriginal = original;
+    window.__trackMountRememberOriginal = remember;
     window.__trackMountReadPath = ${JSON.stringify(pathValue)};
+    window.__trackMountReadHeld = 0;
+    window.__trackMountRememberDropped = 0;
     window.__trackMountReadDone = new Promise((resolve, reject) => {
       window.__trackMountReadSettle = { resolve, reject };
     });
-    vault.read = function(file, ...rest) {
-      if (file?.path === window.__trackMountReadPath) return new Promise((resolve, reject) => {
-        window.__trackMountReadResolve = () => original(file, ...rest).then((value) => {
-          window.__trackMountReadSettle?.resolve(value);
-          resolve(value);
-        }, (error) => {
-          window.__trackMountReadSettle?.reject(error);
-          reject(error);
+    plugin.trackCardReadSource = function(key, ...rest) {
+      if (key === window.__trackMountReadPath) {
+        window.__trackMountReadHeld += 1;
+        return new Promise((resolve, reject) => {
+          window.__trackMountReadResolve = () => original.call(plugin, key, ...rest).then((value) => {
+            window.__trackMountReadSettle?.resolve(value);
+            resolve(value);
+          }, (error) => {
+            window.__trackMountReadSettle?.reject(error);
+            reject(error);
+          });
         });
-      });
-      return original(file, ...rest);
+      }
+      return original.call(plugin, key, ...rest);
     };
-    if (vault.read === original) throw new Error("vault.read could not be gated");
+    plugin.trackCardRememberSource = function(key, text, ...rest) {
+      if (key === window.__trackMountReadPath) {
+        window.__trackMountRememberDropped += 1;
+        return text;
+      }
+      return remember.call(plugin, key, text, ...rest);
+    };
     return true;
   })()`);
   const releaseRead = async () => client.evaluate(`(async () => {
-    window.__trackMountReadResolve?.();
+    const plugin = window.app?.plugins?.plugins?.["bob-ledger-tools"];
+    const held = window.__trackMountReadHeld || 0;
+    if (!window.__trackMountReadResolve) throw new Error("the card never requested its source while gated");
+    window.__trackMountReadResolve();
     try { await window.__trackMountReadDone; } finally {
-      if (window.__trackMountReadOriginal) window.app.vault.read = window.__trackMountReadOriginal;
+      if (plugin && window.__trackMountReadOriginal) plugin.trackCardReadSource = window.__trackMountReadOriginal;
       delete window.__trackMountReadOriginal;
       delete window.__trackMountReadResolve;
       delete window.__trackMountReadSettle;
       delete window.__trackMountReadDone;
-      delete window.__trackMountReadPath;
+      delete window.__trackMountReadHeld;
     }
-    try { window.app?.plugins?.plugins?.["bob-ledger-tools"]?.scheduleTrackCardRefresh?.(); } catch (_) {}
-    return true;
+    try { plugin?.scheduleTrackCardRefresh?.(); } catch (_) {}
+    return { held, rememberDropped: window.__trackMountRememberDropped || 0 };
   })()`, 30_000);
-  // Gated opens must not await the held vault.read: fire the open and return
-  // immediately so the cold card can paint from local identity while the
-  // source stays pending. Normal opens use openNote (which awaits).
-  const openNoteNoWait = async (file, mode) => {
-    const state = markdownViewState(mode);
-    return client.evaluate(
-      `(() => {
-        const target = ${JSON.stringify(file)};
-        const wantState = ${JSON.stringify(state)};
-        const vault = window.app?.vault;
-        const targetFile = vault?.getAbstractFileByPath?.(target);
-        if (!targetFile) return { ok: false, error: "missing " + target };
-        const leaf = window.app?.workspace?.getLeaf?.(false);
-        if (!leaf) return { ok: false, error: "no leaf" };
-        try { void leaf.openFile(targetFile, { state: wantState }); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
-        return { ok: true, path: target };
-      })()`,
-    );
-  };
+  const restoreEditorSource = async () => client.evaluate(`(() => {
+    const plugin = window.app?.plugins?.plugins?.["bob-ledger-tools"];
+    if (plugin && window.__trackMountRememberOriginal) plugin.trackCardRememberSource = window.__trackMountRememberOriginal;
+    const dropped = window.__trackMountRememberDropped || 0;
+    delete window.__trackMountRememberOriginal;
+    delete window.__trackMountRememberDropped;
+    delete window.__trackMountReadPath;
+    return dropped;
+  })()`);
   const waitForCard = async (pathValue, label) => waitFor(
     client,
     `(() => { const p = window.app?.plugins?.plugins?.["bob-ledger-tools"]; return { path: window.app?.workspace?.activeLeaf?.view?.file?.path || null, cached: p?.trackCardSourceCache?.has?.(${JSON.stringify(pathValue)}) === true, sourceLength: (p?.trackCardSourceCache?.get?.(${JSON.stringify(pathValue)}) || "").length, probe: (${lib.trackUiProbe()}) }; })()`,
@@ -734,21 +778,29 @@ async function runMountsScenario({ client, record, report, args, vaultDir, befor
   // read so local identity must paint while native Properties stays visible.
   const maskedReading = await maskReport();
   await gateRead(liked);
-  const openedReading = await openNoteNoWait(liked, "preview");
+  const openedReading = await openNote(client, liked, "preview");
   assertCheck("mounts-reading-first-open", openedReading?.ok === true, JSON.stringify(openedReading));
   let first = await waitForCard(liked, "cold Reading card");
   const coldProbe = first.probe;
-  assertCheck("cold-reading-local-card", lib.assertTrackMountProbe(coldProbe).ok, JSON.stringify(coldProbe));
+  const mountCheck = (name, probeValue, options) => {
+    const verdict = lib.assertTrackMountProbe(probeValue, options);
+    assertCheck(name, verdict.ok, `${verdict.reason || "ok"}; ${JSON.stringify({ ...probeValue, sourceText: undefined })}`);
+  };
+  const noQuote = { quoteTitle: null };
+  mountCheck("cold-reading-local-card", coldProbe);
   assertCheck("cold-reading-properties-fail-open", coldProbe.nativePropertiesVisible === true && coldProbe.frontmatterOwned === false,
     `properties=${coldProbe.nativePropertiesVisible}; owned=${coldProbe.frontmatterOwned}`);
-  assertCheck("report-capability-starts-absent", !(maskedReading.capabilities || []).includes("album_tracks_v1"), JSON.stringify(maskedReading));
+  assertCheck("report-capability-starts-absent", !(maskedReading.maskedCapabilities || []).includes("album_tracks_v1"), JSON.stringify(maskedReading));
   const gated = await client.evaluate(`(() => {
     const p = window.app.plugins.plugins["bob-ledger-tools"];
     return { sourceCached: p.trackCardSourceCache.has(${JSON.stringify(liked)}), report: p.albumReportState().report?.capabilities || [] };
   })()`);
   assertCheck("reading-source-starts-cold", gated.sourceCached === false, JSON.stringify(gated));
+  const coldShot = path.join(outDir, "track-mounts-reading-cold-source.png");
+  await capturePage(client, coldShot);
+  report.screenshots.push(coldShot);
   const released = await releaseRead();
-  assertCheck("reading-source-read-released", released === true, String(released));
+  assertCheck("reading-source-read-released", released?.held >= 1, JSON.stringify(released));
   first = await waitFor(client,
     `(() => { const p = window.app?.plugins?.plugins?.["bob-ledger-tools"]; return { probe: (${lib.trackUiProbe()}), cached: (p?.trackCardSourceCache?.get?.(${JSON.stringify(liked)}) || "").length }; })()`,
     (value) => value?.cached > 0 && value?.probe?.frontmatterOwned === true,
@@ -758,6 +810,8 @@ async function runMountsScenario({ client, record, report, args, vaultDir, befor
   assertCheck("reading-ownership-after-source", first.probe.nativePropertiesVisible === false && first.probe.frontmatterOwned === true,
     JSON.stringify(first.probe));
   assertCheck("reading-inline-title-hidden", first.probe.inlineTitleVisible === false, JSON.stringify(first.probe));
+  const restoredEditor = await restoreEditorSource();
+  record("reading-editor-source-held", true, `editor remembers dropped while cold=${restoredEditor}`);
   const firstShot = path.join(outDir, "track-mounts-reading-first.png");
   await capturePage(client, firstShot);
   report.screenshots.push(firstShot);
@@ -769,7 +823,7 @@ async function runMountsScenario({ client, record, report, args, vaultDir, befor
   const openedLive = await openNote(client, liked, "live");
   assertCheck("mounts-reading-to-live-order", openedLive?.ok === true, JSON.stringify(openedLive));
   first = await waitForCard(liked, "Reading to Live Preview transition");
-  assertCheck("reading-to-live-one-card", lib.assertTrackMountProbe(first.probe).ok, JSON.stringify(first.probe));
+  mountCheck("reading-to-live-one-card", first.probe);
   assertCheck("reading-to-live-properties-owned", first.probe.frontmatterOwned === true && first.probe.nativePropertiesVisible === false,
     JSON.stringify(first.probe));
   const liveShot = path.join(outDir, "track-mounts-live-after-reading.png");
@@ -781,10 +835,10 @@ async function runMountsScenario({ client, record, report, args, vaultDir, befor
   const openedLiveFirst = await openNote(client, turn, "live");
   assertCheck("mounts-live-first-open", openedLiveFirst?.ok === true, JSON.stringify(openedLiveFirst));
   let second = await waitForCard(turn, "cold Live Preview card");
-  assertCheck("cold-live-local-card", lib.assertTrackMountProbe(second.probe).ok, JSON.stringify(second.probe));
+  mountCheck("cold-live-local-card", second.probe, noQuote);
   assertCheck("cold-live-properties-owned-from-current-source", second.probe.frontmatterOwned === true
     && second.probe.nativePropertiesVisible === false, JSON.stringify(second.probe));
-  assertCheck("live-report-capability-starts-absent", !(maskedLive.capabilities || []).includes("album_tracks_v1"), JSON.stringify(maskedLive));
+  assertCheck("live-report-capability-starts-absent", !(maskedLive.maskedCapabilities || []).includes("album_tracks_v1"), JSON.stringify(maskedLive));
   const liveShotCold = path.join(outDir, "track-mounts-live-first.png");
   await capturePage(client, liveShotCold);
   report.screenshots.push(liveShotCold);
@@ -795,7 +849,7 @@ async function runMountsScenario({ client, record, report, args, vaultDir, befor
   const openedReadingLast = await openNote(client, turn, "preview");
   assertCheck("mounts-live-to-reading-order", openedReadingLast?.ok === true, JSON.stringify(openedReadingLast));
   second = await waitForCard(turn, "Live Preview to Reading transition");
-  assertCheck("live-to-reading-one-card", lib.assertTrackMountProbe(second.probe).ok, JSON.stringify(second.probe));
+  mountCheck("live-to-reading-one-card", second.probe, noQuote);
   assertCheck("live-to-reading-properties-owned", second.probe.frontmatterOwned === true
     && second.probe.nativePropertiesVisible === false, JSON.stringify(second.probe));
 
@@ -845,8 +899,21 @@ async function runMountsScenario({ client, record, report, args, vaultDir, befor
 
   const sourceOpen = await openNote(client, turn, "source");
   assertCheck("mounts-source-mode-open", sourceOpen?.ok === true, JSON.stringify(sourceOpen));
-  const sourceProbe = await client.evaluate(`(() => ({ cards: document.querySelectorAll(".bob-track-card").length, source: document.querySelector(".markdown-source-view")?.innerText || "" }))()`);
-  assertCheck("source-mode-restores-markdown", sourceProbe.cards === 0 && /> \\[!track\\]/.test(sourceProbe.source), JSON.stringify({ cards: sourceProbe.cards, source: sourceProbe.source.slice(0, 160) }));
+  // The hidden Reading container may retain its DOM; Source mode must show
+  // no visible card and expose the stored callout bytes.
+  const sourceProbe = await client.evaluate(`(() => {
+    const view = window.app?.workspace?.activeLeaf?.view;
+    const visible = (node) => { const style = getComputedStyle(node); const rect = node.getBoundingClientRect(); return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0; };
+    const sourceView = view?.containerEl?.querySelector?.(".markdown-source-view");
+    return {
+      mode: typeof view?.getMode === "function" ? view.getMode() : "",
+      sourceMode: view?.getState?.()?.source === true,
+      cards: Array.from(document.querySelectorAll(".bob-track-card")).filter(visible).length,
+      source: view?.editor?.getValue?.() || sourceView?.innerText || "",
+    };
+  })()`);
+  assertCheck("source-mode-restores-markdown", sourceProbe.sourceMode === true && sourceProbe.cards === 0
+    && /> \[!track\]/.test(sourceProbe.source), JSON.stringify({ ...sourceProbe, source: sourceProbe.source.slice(0, 160) }));
 
   const reopened = await openNote(client, turn, "preview");
   assertCheck("mounts-reopen-before-unload", reopened?.ok === true, JSON.stringify(reopened));
@@ -864,8 +931,7 @@ async function runMountsScenario({ client, record, report, args, vaultDir, befor
   })()`, 30_000);
   assertCheck("plugin-reenable-succeeds", enabled === true, String(enabled));
   const afterEnable = await waitForCard(turn, "after plugin re-enable");
-  assertCheck("plugin-reenable-remounts-one-card", lib.assertTrackMountProbe(afterEnable.probe).ok
-    && afterEnable.probe.cardCount === 1, JSON.stringify(afterEnable.probe));
+  mountCheck("plugin-reenable-remounts-one-card", afterEnable.probe, noQuote);
 
   const afterHashes = hashNotes(vaultDir);
   const changed = Object.keys(beforeHashes).filter((key) => beforeHashes[key] !== afterHashes[key]);
@@ -966,6 +1032,7 @@ async function runTrackSuite(args) {
     vault: fixtureRealPath,
     realBob: bobBin,
     bobVersion: String(bobVersion.stdout || bobVersion.stderr || "").trim(),
+    plugin: pluginBuildIdentity(),
     generatedTracks: ["eat/tracks/status/liked.md", "eat/tracks/status/archived.md", "play/tracks/turn/first.md", "play/tracks/mode/solo.md"],
     checks: [],
     screenshots: [],

@@ -227,7 +227,12 @@ function trackUiProbe() {
   return [
     "(() => {",
     '  const view = window.app?.workspace?.activeLeaf?.view;',
-    '  const root = view?.containerEl || document;',
+    // A MarkdownView keeps both mode containers in its DOM; the inactive one
+    // is hidden but still carries rendered callouts, Properties, and owner
+    // classes. Probe only the active mode so Reading never reads the editor.
+    '  const container = view?.containerEl || document;',
+    '  const mode = typeof view?.getMode === "function" ? view.getMode() : "";',
+    '  const root = (mode === "preview" ? container.querySelector(".markdown-reading-view") : container.querySelector(".markdown-source-view")) || container;',
     '  const visible = (node) => { if (!node) return false; const style = getComputedStyle(node); const rect = node.getBoundingClientRect(); return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0; };',
     '  const cards = Array.from(root.querySelectorAll(".bob-track-card")).filter(visible);',
     '  const card = cards[0] || null;',
@@ -243,10 +248,10 @@ function trackUiProbe() {
     '  const quoteTitle = quote?.querySelector(".callout-title") || null;',
     '  const title = root.querySelector(".inline-title");',
     '  const nativeProperties = root.querySelector(".metadata-container");',
-    '  const scope = root.querySelector(".cm-editor, .markdown-preview-view");',
-    '  const sourceText = root.querySelector(".markdown-preview-view")?.innerText || root.querySelector(".cm-content")?.innerText || "";',
+    '  const scope = mode === "preview" ? root.querySelector(".markdown-preview-view") : root.querySelector(".cm-editor");',
+    '  const sourceText = (mode === "preview" ? root.querySelector(".markdown-preview-view") : root.querySelector(".cm-content"))?.innerText || "";',
     '  const cabinetStacks = card?.querySelectorAll(".bob-property-card-cabinets").length || 0;',
-    "  return { card: !!card, cardCount: cards.length, cabinetStacks, absorbed, trackCalloutVisible: visible(trackCallout), railText, h2s, action: !!action, hue, quoteBar, quoteTitle: quoteTitle?.textContent?.trim() || \"\", quoteTitleVisible: visible(quoteTitle), inlineTitleVisible: visible(title), nativePropertiesVisible: visible(nativeProperties), frontmatterOwned: !!scope?.classList?.contains(\"bob-property-card-owns-frontmatter\"), noCreatedDate: /no created date/i.test(card?.textContent || \"\"), sourceText };",
+    "  return { mode, card: !!card, cardCount: cards.length, cabinetStacks, absorbed, trackCalloutVisible: visible(trackCallout), railText, h2s, action: !!action, hue, quoteBar, quoteTitle: quoteTitle?.textContent?.trim() || \"\", quoteTitleVisible: visible(quoteTitle), inlineTitleVisible: visible(title), nativePropertiesVisible: visible(nativeProperties), frontmatterOwned: !!scope?.classList?.contains(\"bob-property-card-owns-frontmatter\"), noCreatedDate: /no created date/i.test(card?.textContent || \"\"), sourceText };",
     "})()",
   ].join("\n");
 }
@@ -259,12 +264,15 @@ function assertTrackProbe(result) {
   return { ok: true };
 }
 
-function assertTrackMountProbe(result) {
+// `quoteTitle` names the authored quote title the page's records carry (the
+// liked track's "Recipe note"); pages without authored quotes pass null.
+function assertTrackMountProbe(result, options = {}) {
+  const quoteTitle = Object.prototype.hasOwnProperty.call(options, "quoteTitle") ? options.quoteTitle : "Recipe note";
   if (!result || result.card !== true) return { ok: false, reason: "Track Card did not mount" };
   if (result.cardCount !== 1) return { ok: false, reason: `expected one Track Card, found ${result.cardCount}` };
   if (result.cabinetStacks !== 1) return { ok: false, reason: `expected one cabinet stack, found ${result.cabinetStacks}` };
   if (result.noCreatedDate) return { ok: false, reason: "Track Card shows a false no created date stamp" };
-  if (result.quoteTitle !== "Recipe note" || result.quoteTitleVisible !== true) {
+  if (quoteTitle != null && (result.quoteTitle !== quoteTitle || result.quoteTitleVisible !== true)) {
     return { ok: false, reason: "authored quote title is missing or hidden" };
   }
   return { ok: true };

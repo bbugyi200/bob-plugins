@@ -136060,9 +136060,9 @@ function trackCardTallyText(count, plural) {
   }
 }
 
-// Shown only when not current: Refreshing… while a sync runs, Missing —
-// syncing… for a planned-but-absent page, Edited by hand (red) with
-// Restore for a hand edit. `null` keeps the title row quiet when current.
+// Only a report-confirmed hand edit shows a pill: Edited by hand (red) with
+// Restore. Unknown, current, stale, and missing states keep the title row
+// quiet (`null`) until truthful sync status lands; never a false label.
 function trackCardStatePill(state) {
   try {
     if (state === "edited") return Object.freeze({ text: "Edited by hand", tone: "solid" });
@@ -137346,8 +137346,17 @@ class BobLedgerToolsTrackCardLifecycleMixin {
       cache: this.trackCardSourceCache,
       flights: this.trackCardSourceFlights,
       active: () => this.trackCardActive === true,
+      read: (key) => this.trackCardReadSource(key),
       refresh: () => this.scheduleTrackCardRefresh?.(),
     });
+  }
+
+  // The card's own source read, separate from Obsidian's view load (both use
+  // vault.read). Holding this read keeps the card's source cold while the
+  // view itself still renders; the real-Obsidian mounts suite relies on it.
+  trackCardReadSource(path) {
+    if (typeof propertyCardFootAdapterReadSource !== "function") return Promise.resolve(null);
+    return propertyCardFootAdapterReadSource(this, path);
   }
 }
 // ---- src/249zg-track-card-ux.js ----

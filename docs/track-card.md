@@ -87,8 +87,10 @@ Preview Vim stays clean.
 
 The card is absent in Source mode, where the stored page already reads as a
 clean document. The `mounts` real-Obsidian suite exercises cold Reading-first
-and Live-Preview-first opens, delayed source reads, report capability arrival,
-title-slot fallback, Source restoration, unload cleanup, and byte preservation:
+and Live-Preview-first opens, a held card source read (with the hidden
+editor's text also withheld, so Reading keeps native Properties until its own
+read lands), report capability arrival, title-slot fallback, Source
+restoration, unload cleanup, and byte preservation:
 
 ```sh
 BOB_BIN="$(command -v bob)" xvfb-run -a node --experimental-websocket \

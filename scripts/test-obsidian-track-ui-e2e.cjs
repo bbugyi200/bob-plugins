@@ -53,6 +53,12 @@ test("mount probe requires one local card and retains authored quote titles", ()
   assert.equal(lib.assertTrackMountProbe({ card: true, cardCount: 2, cabinetStacks: 1 }).ok, false);
   assert.equal(lib.assertTrackMountProbe({ card: true, cardCount: 1, cabinetStacks: 1, quoteTitle: "", quoteTitleVisible: false }).ok, false);
   assert.equal(lib.assertTrackMountProbe({ card: true, cardCount: 1, cabinetStacks: 2 }).ok, false);
+  // Pages whose records carry no authored quote opt out of the quote check
+  // but still require exactly one card, one stack, and no false date stamp.
+  const quoteless = { card: true, cardCount: 1, cabinetStacks: 1, quoteTitle: "", quoteTitleVisible: false, noCreatedDate: false };
+  assert.equal(lib.assertTrackMountProbe(quoteless, { quoteTitle: null }).ok, true);
+  assert.equal(lib.assertTrackMountProbe({ ...quoteless, cardCount: 2 }, { quoteTitle: null }).ok, false);
+  assert.equal(lib.assertTrackMountProbe({ ...quoteless, noCreatedDate: true }, { quoteTitle: null }).ok, false);
 });
 
 test("track head accepts both generated callout shapes", () => {
