@@ -300,6 +300,13 @@ function propertyCardCabinetConfiguredRule(species, kind, options = {}) {
     } catch (_) {}
     return undefined;
   };
+  // Track Card content cabinets duplicate catalogs shown in the page body, so
+  // only an explicit track rule may open them. Keep this in rule resolution
+  // so latched defaults and other callers share the same policy.
+  if (effective === "track" && ["records", "tracks"].includes(normalizedKind)) {
+    const direct = at("track", normalizedKind);
+    return direct === undefined ? null : direct;
+  }
   if (effective) {
     const direct = at(effective, normalizedKind);
     if (direct !== undefined) return direct;
@@ -314,27 +321,6 @@ function propertyCardCabinetConfiguredRule(species, kind, options = {}) {
 }
 
 function propertyCardCabinetConfiguredOpen(species, kind, options = {}) {
-  const normalizedKind = typeof kind === "string" ? kind.trim().toLowerCase() : "";
-  let effective = "";
-  try {
-    const raw = species !== undefined && species !== null && species !== "" ? species : options.species;
-    effective = propertyCardCabinetDefaultsNormalizeType(typeof raw === "string" ? raw : "") || "";
-  } catch (_) {}
-  // The Track Card shows the same record sections directly below its floor.
-  // Its Records and Tracks cabinets therefore require an explicit track rule;
-  // broad `all` defaults (especially count thresholds) must not open duplicate
-  // catalogs by surprise.
-  if (effective === "track" && ["records", "tracks"].includes(normalizedKind)) {
-    let snapshot = null;
-    try { snapshot = loadPropertyCardCabinetDefaults(options); } catch (_) {}
-    const rule = snapshot?.rules?.track?.[normalizedKind] || null;
-    if (rule?.type === "fixed") return rule.open === true;
-    if (rule?.type === "upTo") {
-      const count = options && options.count;
-      return Number.isInteger(count) && count >= 1 && count <= rule.max;
-    }
-    return false;
-  }
   const rule = propertyCardCabinetConfiguredRule(species, kind, options);
   if (rule?.type === "fixed") return rule.open === true;
   if (rule?.type === "upTo") {

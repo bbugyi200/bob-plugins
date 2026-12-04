@@ -154,8 +154,13 @@ test("Track Card Records and Tracks ignore broad rules and open only by a direct
     configPath: "/tmp/track-broad/config.yml",
   });
   for (const kind of ["records", "tracks"]) {
+    assert.equal(H.propertyCardCabinetConfiguredRule("track", kind, { ...broad, count: 3 }), null,
+      `${kind} has no Track Card rule when only broad rules exist`);
     assert.equal(H.propertyCardCabinetConfiguredOpen("track", kind, { ...broad, count: 3 }), false,
       `${kind} ignores broad all rules on Track Card`);
+    assert.equal(H.propertyCardCabinetIsOpen(`Track Card/${kind}.md`, kind, {
+      ...broad, species: "track", count: 3,
+    }), false, `${kind} state defaults ignore broad all rules on Track Card`);
     assert.equal(H.propertyCardCabinetConfiguredOpen("album", kind, { ...broad, count: 3 }), true,
       `${kind} keeps broad rules on other card kinds`);
   }
@@ -168,6 +173,15 @@ test("Track Card Records and Tracks ignore broad rules and open only by a direct
   assert.equal(H.propertyCardCabinetConfiguredOpen("track", "records", direct), true);
   assert.equal(H.propertyCardCabinetConfiguredOpen("track", "tracks", { ...direct, count: 5 }), true);
   assert.equal(H.propertyCardCabinetConfiguredOpen("track", "tracks", { ...direct, count: 6 }), false);
+  assert.equal(H.propertyCardCabinetIsOpen("Track Card/direct-records.md", "records", {
+    ...direct, species: "track", count: 3,
+  }), true, "explicit Track Card Records rule opens in state" );
+  assert.equal(H.propertyCardCabinetIsOpen("Track Card/direct-tracks.md", "tracks", {
+    ...direct, species: "track", count: 5,
+  }), true, "explicit Track Card Tracks threshold opens in state" );
+  assert.equal(H.propertyCardCabinetIsOpen("Track Card/direct-tracks-over.md", "tracks", {
+    ...direct, species: "track", count: 6,
+  }), false, "explicit Track Card Tracks threshold stays closed over its maximum" );
 });
 
 test("thresholds on fold-owned and foot kinds stay closed without a count", () => {
