@@ -23,6 +23,22 @@ class FakeTimers {
     return id;
   };
   clearTimeout = (id) => { this.rows.delete(id); };
+  runNext() {
+    const next = Array.from(this.rows.values()).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+    if (!next) return false;
+    this.time = Math.max(this.time, next.at);
+    this.rows.delete(next.id);
+    next.callback();
+    return true;
+  }
+  runAt(at) {
+    const next = Array.from(this.rows.values()).filter((row) => row.at === at).sort((a, b) => a.id - b.id)[0];
+    if (!next) return false;
+    this.time = Math.max(this.time, next.at);
+    this.rows.delete(next.id);
+    next.callback();
+    return true;
+  }
   advance(ms) {
     const end = this.time + ms;
     while (true) {
@@ -74,7 +90,7 @@ test("the coordinator counts distinct Markdown paths and observes old and new re
   assert.equal(coordinator.isActive(), false);
 });
 
-test("isolated edits run immediately and burst lanes coalesce once per quiet release", () => {
+test("isolated edits run immediately and a quiet release slices coalesced lanes one per timer", () => {
   const timers = new FakeTimers();
   const coordinator = createBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
   const calls = new Map();
@@ -85,7 +101,8 @@ test("isolated edits run immediately and burst lanes coalesce once per quiet rel
   coordinator.observe("notes/a.md");
   timers.advance(20);
   coordinator.observe("notes/b.md");
-  for (const lane of ["relation-publish", "plan", "widgets", "dashboard", "stats", "day-strip", "freshness", "dependency", "review"]) {
+  const lanes = ["relation-publish", "plan", "widgets", "dashboard", "stats", "day-strip", "freshness", "dependency", "review"];
+  for (const lane of lanes) {
     run(lane, 1);
     run(lane, 2);
   }
@@ -93,12 +110,127 @@ test("isolated edits run immediately and burst lanes coalesce once per quiet rel
   assert.equal(coordinator.pendingLanes().length, 9);
   timers.advance(149);
   assert.equal(calls.get("plan"), undefined);
-  timers.advance(1);
+  timers.runNext();
   assert.equal(coordinator.isActive(), false);
+  assert.equal(calls.get(lanes[0]), 2, "the first lane runs in the release task");
+  assert.equal(calls.get(lanes[1]), undefined, "the next lane waits for a macrotask");
+  assert.equal(coordinator.pendingLanes().length, lanes.length - 1);
+  for (const lane of lanes.slice(1)) {
+    assert.equal(timers.runNext(), true, "each remaining lane has its own timer callback");
+    assert.equal(calls.get(lane), 2, `${lane} uses the newest facts and runs once`);
+    assert.equal(coordinator.hasQueued(lane), false);
+  }
   assert.equal(coordinator.pendingLanes().length, 0);
-  for (const lane of ["relation-publish", "plan", "widgets", "dashboard", "stats", "day-strip", "freshness", "dependency", "review"]) {
+  for (const lane of lanes) {
     assert.equal(calls.get(lane), 2, `${lane} uses the newest facts and runs once`);
   }
+});
+
+test("re-queue during slicing replaces a pending lane without changing insertion order", () => {
+  const timers = new FakeTimers();
+  const coordinator = createBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const calls = [];
+  coordinator.observe("notes/a.md");
+  timers.advance(10);
+  coordinator.observe("notes/b.md");
+  coordinator.run("first", () => {
+    calls.push("first");
+    coordinator.run("first", () => calls.push("first-duplicate"));
+    coordinator.run("third", () => calls.push("third-old"));
+    coordinator.run("second", () => calls.push("second-new"));
+  });
+  coordinator.run("second", () => calls.push("second-old"));
+  coordinator.run("third", () => calls.push("third-old"));
+  timers.advance(149);
+  timers.runNext();
+  assert.deepEqual(calls, ["first"], "only the first lane runs in the release task");
+  assert.equal(coordinator.pendingLanes().length, 2);
+  timers.runNext();
+  timers.runNext();
+  assert.deepEqual(calls, ["first", "second-new", "third-old"]);
+});
+
+test("a direct run during slicing consumes its pending slice", () => {
+  const timers = new FakeTimers();
+  const coordinator = createBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const calls = [];
+  coordinator.observe("notes/a.md");
+  timers.advance(10);
+  coordinator.observe("notes/b.md");
+  coordinator.run("first", () => calls.push("first"));
+  coordinator.run("direct", () => calls.push("queued-old"));
+  timers.advance(149);
+  timers.runNext();
+  assert.deepEqual(calls, ["first"]);
+  coordinator.run("direct", () => calls.push("direct-now"));
+  assert.deepEqual(calls, ["first", "direct-now"]);
+  assert.equal(coordinator.hasQueued("direct"), false);
+  timers.runNext();
+  assert.deepEqual(calls, ["first", "direct-now"]);
+  assert.equal(coordinator.pendingLanes().length, 0);
+});
+
+test("a bypass during an active sliced flush consumes the pending lane", () => {
+  const timers = new FakeTimers();
+  const coordinator = createBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const calls = [];
+  coordinator.observe("notes/a.md");
+  timers.time = 10;
+  coordinator.observe("notes/b.md");
+  coordinator.run("first", () => calls.push("first"));
+  coordinator.run("bypass", () => calls.push("queued-old"));
+  timers.time = 2009;
+  coordinator.observe("notes/c.md");
+  assert.equal(timers.runAt(2010), true, "maximum deferral begins the sliced flush");
+  assert.deepEqual(calls, ["first"]);
+  coordinator.run("bypass", () => calls.push("bypass-now"), { bypass: true });
+  assert.deepEqual(calls, ["first", "bypass-now"]);
+  assert.equal(coordinator.hasQueued("bypass"), false);
+  timers.runNext();
+  assert.deepEqual(calls, ["first", "bypass-now"]);
+});
+
+test("dispose mid-flush cancels the pending slice timer and drops remaining lanes", () => {
+  const timers = new FakeTimers();
+  const coordinator = createBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const calls = [];
+  coordinator.observe("notes/a.md");
+  timers.advance(10);
+  coordinator.observe("notes/b.md");
+  coordinator.run("first", () => calls.push("first"));
+  coordinator.run("second", () => calls.push("second"));
+  coordinator.run("third", () => calls.push("third"));
+  timers.advance(149);
+  timers.runNext();
+  assert.deepEqual(calls, ["first"]);
+  coordinator.dispose();
+  assert.equal(coordinator.pendingLanes().length, 0);
+  timers.advance(5000);
+  assert.deepEqual(calls, ["first"]);
+});
+
+test("continuous bursts across two maximum-deferral intervals share one slice chain", () => {
+  const timers = new FakeTimers();
+  const coordinator = createBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const calls = [];
+  coordinator.observe("notes/a.md");
+  timers.time = 1;
+  coordinator.observe("notes/b.md");
+  coordinator.run("first", () => calls.push("first"));
+  coordinator.run("second", () => calls.push("second"));
+  timers.time = 1900;
+  coordinator.observe("notes/c.md");
+  assert.equal(timers.runAt(2001), true, "the first maximum-deferral timer fires");
+  assert.deepEqual(calls, ["first"], "maximum deferral starts one lane and schedules its successor");
+  coordinator.run("third", () => calls.push("third"));
+  timers.time = 3900;
+  coordinator.observe("notes/d.md");
+  assert.equal(timers.runAt(4001), true, "the second maximum-deferral timer fires before pending slices");
+  assert.deepEqual(calls, ["first"], "the second cap merges work into the existing chain");
+  timers.runNext();
+  assert.deepEqual(calls, ["first", "second"]);
+  timers.runNext();
+  assert.deepEqual(calls, ["first", "second", "third"]);
 });
 
 test("an explicit bypass consumes queued passive work; a sustained stream flushes every two seconds", () => {
