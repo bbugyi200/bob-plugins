@@ -52248,7 +52248,40 @@ function freshnessSnapshotAtom(value) {
   return freshnessSnapshotUnrepresentable();
 }
 
-function freshnessSnapshotDateField(value) {
+// A Tasks `TasksDate` wrapper: what Tasks 8.x returns from `task.due`,
+// `task.start`, `task.scheduled`, and `task.created`. It exposes only a
+// `moment` getter, which is `null` when the task has no such date.
+function freshnessSnapshotIsTasksDate(value) {
+  return (
+    Boolean(value) &&
+    typeof value === "object" &&
+    !(value instanceof Date) &&
+    !Array.isArray(value) &&
+    typeof value.isSameOrBefore !== "function" &&
+    "moment" in value
+  );
+}
+
+// An invalid moment, which Tasks keeps for a malformed date such as
+// `📅 2026-02-30`. The row adapter reads it as no date at all.
+function freshnessSnapshotIsInvalidMoment(value) {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  if (
+    typeof value.isSameOrBefore !== "function" ||
+    typeof value.isValid !== "function"
+  ) {
+    return false;
+  }
+  try {
+    return value.isValid() === false;
+  } catch (error) {
+    return false;
+  }
+}
+
+function freshnessSnapshotDateField(value, depth = 0) {
   if (value === undefined) {
     return ["u"];
   }
@@ -52258,6 +52291,24 @@ function freshnessSnapshotDateField(value) {
   if (typeof value === "string" || typeof value === "number") {
     return freshnessSnapshotAtom(value);
   }
+  if (freshnessSnapshotIsTasksDate(value)) {
+    // `planCoerceDate` reads a wrapper as its moment, so the wrapper's
+    // snapshot is its moment's snapshot. An undated wrapper is a null
+    // field: the row adapter skips both alike.
+    if (depth > 2) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    let moment = null;
+    try {
+      moment = value.moment;
+    } catch (error) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    if (moment === undefined || moment === null) {
+      return ["n"];
+    }
+    return freshnessSnapshotDateField(moment, depth + 1);
+  }
   try {
     const coerced = planCoerceDate(value);
     if (coerced) {
@@ -52266,7 +52317,30 @@ function freshnessSnapshotDateField(value) {
   } catch (error) {
     return freshnessSnapshotUnrepresentable();
   }
+  if (freshnessSnapshotIsInvalidMoment(value)) {
+    return ["date", "invalid"];
+  }
   return freshnessSnapshotUnrepresentable();
+}
+
+// Tasks keeps `task.recurrence` as a `Recurrence` object. The row adapter
+// reads only its truthiness; the rule text keeps the signature exact.
+function freshnessSnapshotRecurrence(value) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    value instanceof Date
+  ) {
+    return freshnessSnapshotAtom(value);
+  }
+  let text = null;
+  try {
+    text = typeof value.toText === "function" ? value.toText() : null;
+  } catch (error) {
+    text = null;
+  }
+  return ["recurrence", typeof text === "string" ? text : null];
 }
 
 function freshnessSnapshotStatus(task) {
@@ -52504,7 +52578,7 @@ function freshnessTaskInputSnapshot(task, index, context, list) {
     ["rawLine", freshnessSnapshotAtom(rawLine)],
     status,
     ["done", Boolean(task.done === true)],
-    ["recurrence", freshnessSnapshotAtom(task.recurrence)],
+    ["recurrence", freshnessSnapshotRecurrence(task.recurrence)],
     ["isRecurring", Boolean(task.isRecurring === true)],
     ["recurring", Boolean(task.recurring === true)],
     ["blockLink", freshnessSnapshotAtom(task.blockLink)],

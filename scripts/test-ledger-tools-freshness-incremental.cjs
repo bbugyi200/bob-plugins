@@ -556,3 +556,389 @@ test("task-only edits still suppress the review reload event", () => {
     }
   });
 });
+
+// Tasks 8.x shapes, modeled on Tasks' own classes rather than loaded from
+// the vault's plugin bundle. `task.due` and its siblings are `TasksDate`
+// wrappers whose `moment` getter is `null` for an undated task, and
+// `task.recurrence` is a `Recurrence` object.
+class MomentStub {
+  constructor(year, month, day) {
+    const probe = new Date(year, month, day);
+    this.valid =
+      probe.getFullYear() === year &&
+      probe.getMonth() === month &&
+      probe.getDate() === day;
+    this.parts = [year, month, day];
+  }
+
+  static parse(text) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+    return new MomentStub(
+      Number(match[1]),
+      Number(match[2]) - 1,
+      Number(match[3]),
+    );
+  }
+
+  clone() {
+    return new MomentStub(...this.parts);
+  }
+
+  isValid() {
+    return this.valid;
+  }
+
+  isSameOrBefore() {
+    return false;
+  }
+
+  year() {
+    return this.valid ? this.parts[0] : NaN;
+  }
+
+  month() {
+    return this.valid ? this.parts[1] : NaN;
+  }
+
+  date() {
+    return this.valid ? this.parts[2] : NaN;
+  }
+}
+
+class TasksDateStub {
+  constructor(date) {
+    this.date = date;
+  }
+
+  get moment() {
+    return this.date ? this.date.clone() : null;
+  }
+}
+
+class RecurrenceStub {
+  constructor(text) {
+    this.text = text;
+  }
+
+  toText() {
+    return this.text;
+  }
+}
+
+class StatusStub {
+  constructor(type, name, symbol) {
+    this.configuration = { type, name, symbol };
+  }
+
+  get type() {
+    return this.configuration.type;
+  }
+
+  get name() {
+    return this.configuration.name;
+  }
+
+  get symbol() {
+    return this.configuration.symbol;
+  }
+}
+
+const TODO_STATUS = new StatusStub("TODO", "Todo", " ");
+const DONE_STATUS = new StatusStub("DONE", "Done", "x");
+
+class TasksTaskStub {
+  constructor(fields) {
+    this.status = fields.status || TODO_STATUS;
+    this.description = fields.description;
+    this.taskLocation = { path: fields.path, lineNumber: fields.lineNumber };
+    this.tags = fields.tags || ["#task"];
+    this.originalMarkdown = fields.originalMarkdown;
+    this.blockLink = fields.blockLink || "";
+    this.id = fields.id || "";
+    this.dependsOn = fields.dependsOn || [];
+    this.recurrence = fields.recurrence || null;
+    this.createdDate = fields.createdDate || null;
+    this.startDate = fields.startDate || null;
+    this.scheduledDate = fields.scheduledDate || null;
+    this.dueDate = fields.dueDate || null;
+    this.doneDate = null;
+    this.cancelledDate = null;
+    this.scheduledDateIsInferred = false;
+  }
+
+  get path() {
+    return this.taskLocation.path;
+  }
+
+  get lineNumber() {
+    return this.taskLocation.lineNumber;
+  }
+
+  get created() {
+    return new TasksDateStub(this.createdDate);
+  }
+
+  get start() {
+    return new TasksDateStub(this.startDate);
+  }
+
+  get scheduled() {
+    return new TasksDateStub(this.scheduledDate);
+  }
+
+  get due() {
+    return new TasksDateStub(this.dueDate);
+  }
+
+  get done() {
+    return new TasksDateStub(this.doneDate);
+  }
+
+  get cancelled() {
+    return new TasksDateStub(this.cancelledDate);
+  }
+
+  get isRecurring() {
+    return this.recurrence !== null;
+  }
+
+  isBlocked(allTasks) {
+    if (this.dependsOn.length === 0) {
+      return false;
+    }
+    return (Array.isArray(allTasks) ? allTasks : []).some(
+      (task) =>
+        task &&
+        this.dependsOn.includes(task.id) &&
+        task.status.type !== "DONE",
+    );
+  }
+}
+
+function tasksShapedTask(note, row, extra = {}) {
+  const notePath = `tasks/note-${String(note).padStart(4, "0")}.md`;
+  const id = `n${note}r${row}`;
+  const due = extra.due === undefined && row % 4 === 1 ? "2026-10-20" : extra.due;
+  const text = `Tasks-shaped ${note}.${row}`;
+  return new TasksTaskStub({
+    path: notePath,
+    lineNumber: row,
+    description: text,
+    originalMarkdown: `- [ ] #task ${text}${due ? ` 📅 ${due}` : ""} ^${id}`,
+    blockLink: ` ^${id}`,
+    dueDate: due ? MomentStub.parse(due) : null,
+    startDate: row % 5 === 2 ? MomentStub.parse("2026-10-01") : null,
+    createdDate: MomentStub.parse("2026-09-01"),
+    recurrence: row % 7 === 3 ? new RecurrenceStub("every week") : null,
+    ...extra,
+  });
+}
+
+function tasksShapedFixture(noteCount, perNote) {
+  const tasks = [];
+  for (let note = 0; note < noteCount; note += 1) {
+    for (let row = 0; row < perNote; row += 1) {
+      tasks.push(tasksShapedTask(note, row));
+    }
+  }
+  return tasks;
+}
+
+function recordNoteEvaluations(plugin) {
+  const calls = [];
+  const original = plugin.freshnessEvaluateNoteTasks;
+  plugin.freshnessEvaluateNoteTasks = function recordedNoteEvaluation(
+    entries,
+    ...rest
+  ) {
+    calls.push(entries.length > 0 ? entries[0].task.path : "");
+    return original.call(this, entries, ...rest);
+  };
+  return calls;
+}
+
+function noteSignature(plugin, notePath) {
+  const cached = plugin.freshnessNoteCache.get(notePath);
+  return cached ? cached.signature : undefined;
+}
+
+test("Tasks-shaped dated and undated TasksDate fields keep the per-note cache", () => {
+  withMissingConfig(() => {
+    const tasks = tasksShapedFixture(6, 8);
+    tasks[2].dueDate = new MomentStub(2026, 1, 30);
+    const plugin = loadPlugin(tasks);
+    try {
+      const calls = recordNoteEvaluations(plugin);
+      plugin.freshnessEnsureMemo(NOW);
+      assert.equal(calls.length, 6, "a cold build evaluates every note once");
+      for (const notePath of new Set(tasks.map((task) => task.path))) {
+        const signature = noteSignature(plugin, notePath);
+        assert.equal(typeof signature, "string");
+        assert.notEqual(signature, "", `${notePath} has a representable signature`);
+      }
+      const undated = JSON.parse(noteSignature(plugin, tasks[0].path))[0];
+      const field = (name) => undated.find((entry) => entry[0] === name)[1];
+      assert.deepEqual(field("due"), ["n"], "an undated TasksDate snapshots as null");
+      assert.deepEqual(field("dueDate"), ["n"]);
+      const dated = JSON.parse(noteSignature(plugin, tasks[1].path))[1];
+      const datedField = (name) => dated.find((entry) => entry[0] === name)[1];
+      assert.deepEqual(datedField("due"), ["date", "2026-10-20"]);
+      assert.deepEqual(datedField("dueDate"), ["date", "2026-10-20"]);
+      const invalid = JSON.parse(noteSignature(plugin, tasks[2].path))[2];
+      assert.deepEqual(
+        invalid.find((entry) => entry[0] === "due")[1],
+        ["date", "invalid"],
+        "an invalid Tasks date stays representable",
+      );
+      const recurring = JSON.parse(noteSignature(plugin, tasks[3].path))[3];
+      assert.deepEqual(
+        recurring.find((entry) => entry[0] === "recurrence")[1],
+        ["recurrence", "every week"],
+      );
+
+      calls.length = 0;
+      plugin.freshnessTasksGen += 1;
+      plugin.freshnessEnsureMemo(NOW);
+      assert.deepEqual(calls, [], "an unchanged Tasks update re-evaluates nothing");
+      assertMatchesFullRebuild(plugin);
+    } finally {
+      plugin.onunload();
+    }
+  });
+});
+
+test("adding or removing a Tasks due date changes only that note's signature", () => {
+  withMissingConfig(() => {
+    const tasks = tasksShapedFixture(3, 4);
+    const plugin = loadPlugin(tasks);
+    try {
+      const calls = recordNoteEvaluations(plugin);
+      plugin.freshnessEnsureMemo(NOW);
+      const target = tasks[4];
+      assert.equal(target.dueDate, null);
+      const before = noteSignature(plugin, target.path);
+      const untouched = noteSignature(plugin, tasks[0].path);
+
+      // Only the date changes, so the signature must see the date fields.
+      calls.length = 0;
+      target.dueDate = MomentStub.parse("2026-10-06");
+      plugin.freshnessTasksGen += 1;
+      const added = plugin.freshnessEnsureMemo(NOW);
+      const withDue = noteSignature(plugin, target.path);
+      assert.notEqual(withDue, before, "adding a due date changes the signature");
+      assert.equal(noteSignature(plugin, tasks[0].path), untouched);
+      assert.deepEqual(calls, [target.path]);
+      assert.equal(added.rows[4].due, "2026-10-06");
+      assertMatchesFullRebuild(plugin);
+
+      calls.length = 0;
+      target.dueDate = null;
+      plugin.freshnessTasksGen += 1;
+      const removed = plugin.freshnessEnsureMemo(NOW);
+      assert.notEqual(noteSignature(plugin, target.path), withDue);
+      assert.equal(noteSignature(plugin, target.path), before);
+      assert.deepEqual(calls, [target.path]);
+      assert.equal(removed.rows[4].due, null);
+      assertMatchesFullRebuild(plugin);
+    } finally {
+      plugin.onunload();
+    }
+  });
+});
+
+test("a Tasks-shaped edit re-evaluates only its note and the notes its identity dirties", () => {
+  withMissingConfig(() => {
+    const tasks = tasksShapedFixture(5, 6);
+    const prerequisite = tasks[0];
+    const dependentIndex = 3 * 6;
+    tasks[dependentIndex] = tasksShapedTask(3, 0, {
+      originalMarkdown:
+        "- [ ] #task Waits on note 0 ⛔ n0r0 ^n3r0\n  - ⛓️ **DEPENDS ON:** [[note-0000#^n0r0]]",
+      dependsOn: ["n0r0"],
+    });
+    prerequisite.id = "n0r0";
+    const dependent = tasks[dependentIndex];
+    const plugin = loadPlugin(tasks);
+    try {
+      const calls = recordNoteEvaluations(plugin);
+      const first = plugin.freshnessEnsureMemo(NOW);
+      assert.equal(first.rows[dependentIndex].laneVisible, false);
+
+      calls.length = 0;
+      tasks[7].description = "Tasks-shaped 1.1 edited";
+      tasks[7].originalMarkdown = "- [ ] #task Tasks-shaped 1.1 edited 📅 2026-10-20 ^n1r1";
+      plugin.freshnessTasksGen += 1;
+      plugin.freshnessEnsureMemo(NOW);
+      assert.deepEqual(calls, [tasks[7].path], "a text edit re-evaluates one note");
+      assertMatchesFullRebuild(plugin);
+
+      calls.length = 0;
+      prerequisite.status = DONE_STATUS;
+      prerequisite.doneDate = MomentStub.parse("2026-10-08");
+      prerequisite.originalMarkdown = "- [x] #task Tasks-shaped 0.0 ✅ 2026-10-08 ^n0r0";
+      plugin.freshnessTasksGen += 1;
+      const next = plugin.freshnessEnsureMemo(NOW);
+      assert.deepEqual(
+        calls.slice().sort(),
+        [prerequisite.path, dependent.path].sort(),
+        "an identity change also dirties the dependent note, and nothing else",
+      );
+      assert.equal(next.rows[dependentIndex].laneVisible, true);
+      assertMatchesFullRebuild(plugin);
+    } finally {
+      plugin.onunload();
+    }
+  });
+});
+
+test("a truly unreadable Tasks date still falls back to a full re-evaluation", () => {
+  withMissingConfig(() => {
+    const tasks = tasksShapedFixture(3, 3);
+    const plugin = loadPlugin(tasks);
+    try {
+      const calls = recordNoteEvaluations(plugin);
+      plugin.freshnessEnsureMemo(NOW);
+      calls.length = 0;
+      Object.defineProperty(tasks[0], "due", {
+        configurable: true,
+        get() {
+          return {
+            get moment() {
+              throw new Error("unreadable");
+            },
+          };
+        },
+      });
+      plugin.freshnessTasksGen += 1;
+      plugin.freshnessEnsureMemo(NOW);
+      assert.equal(calls.length, 3, "an unreadable field re-evaluates every note");
+      assertMatchesFullRebuild(plugin);
+    } finally {
+      plugin.onunload();
+    }
+  });
+});
+
+test("a large Tasks-shaped fixture re-evaluates one note when one note changes", () => {
+  withMissingConfig(() => {
+    const tasks = tasksShapedFixture(250, 20);
+    assert.equal(tasks.length, 5000);
+    const plugin = loadPlugin(tasks);
+    try {
+      const calls = recordNoteEvaluations(plugin);
+      plugin.freshnessEnsureMemo(NOW);
+      assert.equal(calls.length, 250);
+
+      calls.length = 0;
+      const edited = tasks[20 * 117 + 5];
+      edited.description = "Tasks-shaped 117.5 edited";
+      edited.originalMarkdown = "- [ ] #task Tasks-shaped 117.5 edited ^n117r5";
+      plugin.freshnessTasksGen += 1;
+      plugin.freshnessEnsureMemo(NOW);
+      assert.deepEqual(calls, [edited.path]);
+      assertMatchesFullRebuild(plugin);
+    } finally {
+      plugin.onunload();
+    }
+  });
+});
