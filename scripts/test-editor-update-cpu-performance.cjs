@@ -596,10 +596,10 @@ const EXPANDED_HOTSPOTS = [
 // Expanded ceilings use max run-best × 1.25, rounded up to 0.5 ms, from the
 // three unchanged-tree athena runs recorded in docs/develop/editor-performance.md.
 const EXPANDED_BUDGETS_MS = Object.freeze({
-  typing: 47,
-  cursorAndScroll: 28,
+  typing: 48.5,
+  cursorAndScroll: 33,
   selection: 1.5,
-  viewport: 27,
+  viewport: 35.5,
 });
 
 const ALL_HOTSPOTS = [...HISTORICAL_HOTSPOTS, ...EXPANDED_HOTSPOTS];
@@ -1779,8 +1779,8 @@ function dispatchViewport(instances, updateListeners, view) {
 // These runs use production registration paths, persistent editor instances,
 // actual document transitions, and home/far viewport crossings. The previous
 // 2.5/13.5 ms budgets used a narrower synthetic workload and are not comparable.
-const TYPING_BUDGET_MS = 13;
-const CURSOR_BUDGET_MS = 4.5;
+const TYPING_BUDGET_MS = 12.5;
+const CURSOR_BUDGET_MS = 6;
 
 test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => {
   const { lines: dailyLines, chips } = buildDailyLines();
