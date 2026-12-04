@@ -54,13 +54,17 @@ The generated header — the walk line and the `[!track]` callout below it —
 is hidden only after the card in that exact view owns the page. Ownership
 requires all of these:
 
-- the card is mounted and connected in desktop Live Preview or Reading view,
-  in Obsidian's title slot or as the Live Preview frontmatter widget;
+- the card is mounted and connected in desktop Live Preview or Reading view
+  in Obsidian's title slot;
 - frontmatter ownership was accepted for that mount (the `props_v1` and
   source-versus-cache checks above), for the page's own path;
 - the header recognizer accepts the current source bytes;
 - in Reading view, the renderer's section positions for the walk line and the
   callout match the recognized source lines exactly.
+
+A Live Preview fallback widget at the frontmatter boundary and a Reading
+body-inserted card never own the page: native Properties and the stored header
+stay visible below them.
 
 The recognizer accepts both stored header shapes. The current shape gives the
 tally its own line:
@@ -76,7 +80,10 @@ continues with `> whose …`. Both shapes also cover the empty-track
 instruction (`… lands here. Set …`), group tallies, `includes` for list
 fields, and the hub-only walk line of a single-choice field. The tally, member
 noun, album link, field label, and choice label must agree with the page's
-frontmatter and canonical path. When an empty track's writer trailer directly
+frontmatter and canonical path. This is a generated-grammar and local-identity
+check only: it does not prove that every grammar-preserving edit was
+machine-generated, nor does it compare a field's display label or member count
+against an authoritative schema or report. When an empty track's writer trailer directly
 follows the callout, the claim also covers that trailer line, because Live
 Preview folds it into the callout widget.
 
@@ -96,7 +103,8 @@ The stored header stays visible (fail open) when:
 - the frontmatter contradicts the path (album, field, value, or title), or a
   key is duplicated;
 - frontmatter ownership is not accepted, the mount is detached or on the wrong
-  path, or Reading falls back to a body mount outside the title slot;
+  path, or either view falls back outside the title slot (the Live Preview
+  frontmatter-boundary widget or a Reading body mount);
 - a Reading render is stale or its sections shift away from the source lines;
 - a Live Preview edit breaks the header (the header returns at once, and is
   hidden again when the header is valid);
