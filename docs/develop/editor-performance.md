@@ -227,7 +227,7 @@ selection-independent providers retain their decoration objects.
 
 The final same-harness comparison and unchanged-tree calibration ran on athena
 with 64 CPUs, `process.cpuUsage()`, three warmups, and seven measured batches
-of 20 operations. Node 22.14.0 was `/home/bryan/.config/nvm/versions/node/v22.14.0/bin/node`;
+of 20 operations. Node 22.14.0 was `/home/alex/.config/nvm/versions/node/v22.14.0/bin/node`;
 Node 20.19.2 was `/usr/bin/node`. Both use the same 2,000-line daily note
 (180 chips) and 127-line bank note. Expanded runs use 2,008 daily lines plus
 127 bank lines. All accepted run-start and run-end one-minute loads were below

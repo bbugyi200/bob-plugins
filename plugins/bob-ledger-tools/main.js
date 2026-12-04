@@ -1057,7 +1057,6 @@ function editorDocumentFacts(doc) {
             }
             textMaterialized = true;
             editorFactsCounters.fullTextMaterializations += 1;
-            if (process.env.BOB_DEBUG_EDITOR_FACTS) console.error(new Error("editor facts text materialized").stack);
           }
           return text;
         } catch (error) {
@@ -1882,6 +1881,13 @@ function dailyContextDocState(doc) {
         else if (typeof doc.line === "function") {
           const line = doc.line(index + 1);
           if (line && typeof line.text === "string") text = line.text;
+        }
+        if (typeof text !== "string" && typeof doc.toString === "function" && doc.toString !== Object.prototype.toString) {
+          if (!fallbackLines) {
+            const source = facts && typeof facts.text === "function" ? facts.text() : doc.toString();
+            fallbackLines = String(source).split("\n");
+          }
+          if (index < fallbackLines.length) text = fallbackLines[index];
         }
       } catch (error) {
         text = null;
@@ -209885,12 +209891,23 @@ function gcalEventsCarryScanForLine(plugin, view, lines, isToday, nowMinutes, pa
     ) return null;
     const lineIndex = newStart.number - 1;
     const section = previous.scanned.section;
-    if (lineIndex < section.start || lineIndex >= section.end) return null;
+    const newText = String(newStart.text || "");
+    if (lineIndex < section.start || lineIndex >= section.end) {
+      // Calendar rows and the sync stamp are scoped to the Events section.
+      // A one-line edit elsewhere cannot change that scan unless it creates a
+      // heading that may move or replace the section boundary.
+      if (gcalEventsIsAtxHeading(newText)) return null;
+      const docState = typeof dailyContextDocState === "function" ? dailyContextDocState(doc) : null;
+      if (!docState) return null;
+      const entry = { doc, path, isToday, nowMinutes, scanned: previous.scanned, starts: docState.starts, lines };
+      if (typeof dailyContextScanStore === "function") dailyContextScanStore(doc, entry);
+      plugin.calendarEventScanCache = entry;
+      return entry;
+    }
     const previousRow = previous.scanned.rows.find((row) => row && row.line === lineIndex);
     // The full parser proved that this old row is an event. New event rows
     // and structural edits use the full scanner.
     if (!previousRow) return null;
-    const newText = String(newStart.text || "");
     if (
       gcalEventsIsAtxHeading(newText) ||
       /^ {0,3}(?:`{3,}|~{3,})/.test(newText) ||
