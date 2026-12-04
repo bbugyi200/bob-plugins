@@ -91,6 +91,228 @@ class BobLedgerToolsTrackCardBuildMixin {
     }
   }
 
+  // The single-flight sync snapshot for the provenance slot: "running" while a
+  // flight is queued or running, "failed" after a failed attempt settles with
+  // no flight running, else "idle". Reads album state only; never spawns bob.
+  trackCardSyncSnapshot() {
+    try {
+      const state = typeof this.albumReportState === "function" ? this.albumReportState() : null;
+      const running = Boolean(this.albumSyncFlight)
+        || Boolean(this.albumSyncBusy)
+        || Boolean(state && state.syncBusy);
+      if (running) return "running";
+      if (Boolean(this.albumSyncTrailing) || Boolean(this.albumSyncDebounceTimer)) return "running";
+      if (state && state.syncError) return "failed";
+      return "idle";
+    } catch (_) {
+      return "idle";
+    }
+  }
+
+  trackCardProvenanceFor(model) {
+    try {
+      if (typeof trackCardProvenanceSlot !== "function") return null;
+      return trackCardProvenanceSlot({
+        state: model?.state,
+        sync: this.trackCardSyncSnapshot(),
+        plural: model?.plural,
+        fieldLabel: model?.fieldLabel,
+        choice: model?.label,
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardDekChip(doc, chip, onLink) {
+    try {
+      const text = chip && typeof chip.text === "string" ? chip.text.trim() : "";
+      if (!text) return null;
+      const target = chip && typeof chip.target === "string" ? chip.target.trim() : "";
+      if (target && typeof doc.createElement === "function") {
+        const link = doc.createElement("a");
+        link.setAttribute("class", "bob-track-card-dek-chip-link");
+        link.setAttribute("data-href", target);
+        link.setAttribute("href", target);
+        if (typeof link.appendChild === "function" && typeof doc.createTextNode === "function") {
+          link.appendChild(doc.createTextNode(text));
+        } else {
+          link.textContent = text;
+        }
+        if (typeof link.addEventListener === "function" && typeof onLink === "function") {
+          link.addEventListener("click", (event) => {
+            try { event?.preventDefault?.(); } catch (_) {}
+            void onLink(target, event);
+          });
+          link.addEventListener("auxclick", (event) => {
+            if (event?.button !== 1) return;
+            try { event?.preventDefault?.(); } catch (_) {}
+            void onLink(target, event);
+          });
+        }
+        return link;
+      }
+      const node = doc.createElement("span");
+      node.setAttribute("class", "bob-track-card-dek-chip");
+      if (typeof node.appendChild === "function" && typeof doc.createTextNode === "function") {
+        node.appendChild(doc.createTextNode(text));
+      } else {
+        node.textContent = text;
+      }
+      return node;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // The dek row: data-driven chips plus one provenance slot, or the quiet
+  // teaching strip on an empty track. Links route through onLink so modifier
+  // keys keep jump history; buttons run the single-flight sync or Restore.
+  trackCardBuildDek(doc, model, options = {}) {
+    try {
+      if (!doc || typeof doc.createElement !== "function") return null;
+      const row = doc.createElement("div");
+      row.setAttribute("class", "bob-track-card-dek");
+      if (model?.isEmpty === true) {
+        const strip = doc.createElement("span");
+        strip.setAttribute("class", "bob-track-card-empty");
+        const text = String(model.emptyStrip || "").trim();
+        if (typeof strip.appendChild === "function" && typeof doc.createTextNode === "function") {
+          strip.appendChild(doc.createTextNode(text));
+        } else {
+          strip.textContent = text;
+        }
+        row.appendChild(strip);
+      } else {
+        const chips = Array.isArray(model?.chips) ? model.chips : [];
+        let first = true;
+        for (const chip of chips) {
+          if (!first) {
+            const sep = doc.createElement("span");
+            sep.setAttribute("class", "bob-track-card-dek-sep");
+            sep.setAttribute("aria-hidden", "true");
+            if (typeof sep.appendChild === "function" && typeof doc.createTextNode === "function") {
+              sep.appendChild(doc.createTextNode("·"));
+            } else {
+              sep.textContent = "·";
+            }
+            row.appendChild(sep);
+          }
+          first = false;
+          const node = this.trackCardDekChip(doc, chip, options.onLink);
+          if (node) row.appendChild(node);
+        }
+      }
+      const provenance = this.trackCardProvenanceFor(model);
+      if (!provenance || provenance.kind === "edited") return row;
+      const slot = doc.createElement("span");
+      slot.setAttribute("class", "bob-track-card-provenance");
+      slot.setAttribute("data-provenance", provenance.kind);
+      slot.setAttribute("aria-live", "polite");
+      if (provenance.description) slot.setAttribute("title", provenance.description);
+      const cue = doc.createElement("span");
+      cue.setAttribute("class", "bob-track-card-provenance-text");
+      cue.setAttribute("aria-hidden", provenance.action ? "false" : "true");
+      if (typeof cue.appendChild === "function" && typeof doc.createTextNode === "function") {
+        cue.appendChild(doc.createTextNode(`${provenance.kind === "generated" ? "◇ " : ""}${provenance.text}`));
+      } else {
+        cue.textContent = `${provenance.kind === "generated" ? "◇ " : ""}${provenance.text}`;
+      }
+      slot.appendChild(cue);
+      if (provenance.description) {
+        const note = doc.createElement("span");
+        note.setAttribute("class", "bob-track-card-visually-hidden");
+        if (typeof note.appendChild === "function" && typeof doc.createTextNode === "function") {
+          note.appendChild(doc.createTextNode(provenance.description));
+        } else {
+          note.textContent = provenance.description;
+        }
+        slot.appendChild(note);
+      }
+      if ((provenance.action === "refresh" || provenance.action === "retry") && typeof options.onSync === "function") {
+        const run = doc.createElement("button");
+        run.type = "button";
+        run.setAttribute("class", "bob-track-card-provenance-action");
+        const label = provenance.action === "retry" ? "Retry" : "Refresh";
+        if (typeof run.appendChild === "function" && typeof doc.createTextNode === "function") {
+          run.appendChild(doc.createTextNode(label));
+        } else {
+          run.textContent = label;
+        }
+        run.setAttribute("aria-label", provenance.action === "retry" ? "Retry the albums sync" : "Refresh this track now");
+        if (typeof run.addEventListener === "function") {
+          run.addEventListener("click", (event) => {
+            try { event.preventDefault?.(); event.stopPropagation?.(); } catch (_) {}
+            void options.onSync(provenance.action);
+          });
+        }
+        slot.appendChild(run);
+      }
+      row.appendChild(slot);
+      return row;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async trackCardCopyCapture(model, event) {
+    try {
+      const draft = String(model?.captureDraft || "").trim();
+      if (!draft) {
+        try { new Notice("The capture route is unavailable."); } catch (_) {}
+        return { ok: false, reason: "missing draft" };
+      }
+      const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : null;
+      if (!clipboard || typeof clipboard.writeText !== "function") {
+        try { new Notice("Clipboard is unavailable."); } catch (_) {}
+        return { ok: false, reason: "clipboard is unavailable" };
+      }
+      await clipboard.writeText(draft);
+      const label = String(model?.label || "").trim();
+      try { new Notice(`Copied capture draft${label ? ` for ${label}` : ""}: ${draft.replace(/\n/g, " + ")}.`); } catch (_) {}
+      return { ok: true, value: draft };
+    } catch (_) {
+      try { new Notice("Could not copy the capture draft."); } catch (_) {}
+      return { ok: false, reason: "clipboard write failed" };
+    }
+  }
+
+  async trackCardOpenSchemaAt(model, event) {
+    try {
+      const albumPath = String(model?.albumPath || "").trim();
+      const field = String(model?.field || "").trim();
+      if (!albumPath || !field) {
+        try { new Notice("Could not open the Schema Card."); } catch (_) {}
+        return { ok: false, reason: "missing track" };
+      }
+      if (typeof this.openAlbumSchemaEntry === "function") {
+        return await this.openAlbumSchemaEntry({ filePath: albumPath, field });
+      }
+      if (typeof this.openAlbumSchemaCard === "function") {
+        return await this.openAlbumSchemaCard(null, albumPath, { field });
+      }
+    } catch (_) {}
+    try { new Notice("Could not open the Schema Card."); } catch (_) {}
+    return { ok: false, reason: "open failed" };
+  }
+
+  async trackCardRunSync(action) {
+    try {
+      if (typeof this.apiAlbumSync !== "function") {
+        try { new Notice("Sync is unavailable."); } catch (_) {}
+        return { ok: false, reason: "sync unavailable" };
+      }
+      // apiAlbumSync is single-flight: a running sync returns its flight.
+      const result = await this.apiAlbumSync({ automatic: action !== "manual" });
+      try { this.scheduleTrackCardRefresh?.(); } catch (_) {}
+      return { ok: Boolean(result && result.ok !== false), result };
+    } catch (error) {
+      try { new Notice("The albums sync failed."); } catch (_) {}
+      try { this.scheduleTrackCardRefresh?.(); } catch (_) {}
+      return { ok: false, reason: error?.message || "sync failed" };
+    }
+  }
+
   trackCardBuildEl(doc, model, options = {}) {
     try {
       if (!doc || typeof doc.createElement !== "function" || typeof doc.createTextNode !== "function") return null;
@@ -104,26 +326,78 @@ class BobLedgerToolsTrackCardBuildMixin {
         trackCardApplyHue(card, null, hue);
       } catch (_) {}
       try { propertyCardApplyIdentity?.(card, { kind: TRACK_CARD_HOST_KIND, title: model.title }); } catch (_) {}
+      const provenance = this.trackCardProvenanceFor(model);
+      const edited = Boolean(provenance && provenance.kind === "edited");
       const block = propertyCardBuildTitleBlock(doc, {
         kind: TRACK_CARD_HOST_KIND,
         title: model.title,
         kicker: Array.isArray(model.kicker) ? model.kicker : [],
-        tile: { emoji: model.emoji },
-        subtitle: model.dek || "",
-        pill: model.pill || undefined,
+        tile: { emoji: model.emoji, tabStop: model.tabStop },
+        subtitle: "",
+        pill: edited ? { text: provenance.text, tone: "solid" } : undefined,
         onLink: (target, event) => { void this.trackCardOpenPath(target, model.path, event); },
       });
       if (!block) return null;
+      // Only the album crumb truncates, with an ellipsis; the kicker never
+      // wraps. The crumb is the kicker's one link to the album note.
       try {
-        if (block.actions && typeof this.trackCardOpenRecordFromCard === "function") {
-          const open = doc.createElement("button");
-          open.type = "button"; open.className = "bob-track-card-open-record"; open.textContent = "↗ Record";
-          open.setAttribute("aria-label", "Open the record under the cursor"); open.setAttribute("title", "Open the record under the cursor");
-          open.addEventListener("click", (event) => { try { event.preventDefault?.(); event.stopPropagation?.(); } catch (_) {} void this.trackCardOpenRecordFromCard(model.path, event); });
-          block.actions.appendChild(open);
+        const kickerLinks = block.kicker && Array.isArray(block.kicker.children)
+          ? block.kicker.children.filter((node) => node && node.tagName === "a")
+          : (typeof block.kicker?.querySelectorAll === "function"
+            ? Array.from(block.kicker.querySelectorAll(".bob-property-card-kicker-link"))
+            : []);
+        for (const link of kickerLinks) {
+          try {
+            const current = typeof link.getAttribute === "function" ? link.getAttribute("class") : link.className;
+            const next = `${current || ""} bob-track-card-kicker-crumb`.trim();
+            if (typeof link.setAttribute === "function") link.setAttribute("class", next);
+            else link.className = next;
+          } catch (_) {}
         }
       } catch (_) {}
-      if (model.state === "edited" && typeof options.onRestore === "function" && block.pill?.parentNode) {
+      // Header actions: a capture draft seeded with this choice, and the
+      // album Schema Card at this track's field. The per-record `↗` links on
+      // each record meta line already open a source record, so the header no
+      // longer carries a `↗ Record` action that always opened record #1.
+      try {
+        if (block.actions) {
+          const noun = String(model.noun || "record").trim() || "record";
+          const capture = doc.createElement("button");
+          capture.type = "button";
+          capture.setAttribute("class", "bob-track-card-capture");
+          const captureText = `＋ ${noun}`;
+          if (typeof capture.appendChild === "function") capture.appendChild(doc.createTextNode(captureText));
+          else capture.textContent = captureText;
+          const choiceLabel = String(model.label || "").trim();
+          capture.setAttribute("aria-label", `Copy a capture draft for ${choiceLabel || noun}`);
+          capture.setAttribute("title", `Copy a capture draft seeded with ${choiceLabel || noun}`);
+          capture.setAttribute("data-track-card-focus", "capture");
+          if (typeof capture.addEventListener === "function") {
+            capture.addEventListener("click", (event) => {
+              try { event.preventDefault?.(); event.stopPropagation?.(); } catch (_) {}
+              void this.trackCardCopyCapture(model, event);
+            });
+          }
+          block.actions.appendChild(capture);
+          const schema = doc.createElement("button");
+          schema.type = "button";
+          schema.setAttribute("class", "bob-track-card-schema");
+          if (typeof schema.appendChild === "function") schema.appendChild(doc.createTextNode("⊞ Schema"));
+          else schema.textContent = "⊞ Schema";
+          const fieldLabel = String(model.fieldLabel || "").trim();
+          schema.setAttribute("aria-label", `Open album schema at the ${fieldLabel || "track"} field`);
+          schema.setAttribute("title", "Album field settings — edits the album's schema, not this page");
+          schema.setAttribute("data-track-card-focus", "schema");
+          if (typeof schema.addEventListener === "function") {
+            schema.addEventListener("click", (event) => {
+              try { event.preventDefault?.(); event.stopPropagation?.(); } catch (_) {}
+              void this.trackCardOpenSchemaAt(model, event);
+            });
+          }
+          block.actions.appendChild(schema);
+        }
+      } catch (_) {}
+      if (edited && typeof options.onRestore === "function" && block.pill?.parentNode) {
         const restore = doc.createElement("button");
         restore.type = "button";
         restore.className = "bob-track-card-restore";
@@ -135,6 +409,11 @@ class BobLedgerToolsTrackCardBuildMixin {
         });
         block.pill.parentNode.appendChild(restore);
       }
+      try {
+        const main = block.main || block.element;
+        const dek = this.trackCardBuildDek(doc, model, options);
+        if (dek && main && typeof main.appendChild === "function") main.appendChild(dek);
+      } catch (_) {}
       card.appendChild(block.element);
       try {
         options.appendFoot?.(card, model, doc);
@@ -342,6 +621,8 @@ class BobLedgerToolsTrackCardBuildMixin {
       keyLive: keyLive === true,
       onLink: (target, event) => { void this.trackCardOpenPath?.(target, path, event); },
       onRestore: () => this.trackCardConfirmRestore?.(path),
+      onSync: (action) => this.trackCardRunSync?.(action),
+      syncPhase: this.trackCardSyncSnapshot?.(),
     };
   }
 
@@ -352,6 +633,7 @@ class BobLedgerToolsTrackCardBuildMixin {
         extra?.footDigest || "",
         extra?.footOpen === true,
         options?.keyLive === true,
+        options?.syncPhase || "idle",
       ]);
     } catch (_) {
       return "";

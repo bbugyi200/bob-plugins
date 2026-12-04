@@ -37,13 +37,24 @@ test("track fixture covers empty, turn, single-choice, and authored quote conten
   for (const name of lib.requiredNoteNames()) assert.ok(notes[name], name);
 });
 
-test("track probe covers mount, absorption, rail, action, hue, and visible quote title", () => {
+test("track probe covers mount, absorption, rail, head actions, hue, and visible quote title", () => {
   const probe = lib.trackUiProbe();
-  for (const token of [".bob-track-card", ".bob-track-card-open-record", "absorbed", "railText", "cabinetStacks", "quoteTitleVisible"]) {
+  for (const token of [".bob-track-card", ".bob-track-card-capture", ".bob-track-card-schema", "data-tile-form",
+    ".bob-track-card-provenance", ".bob-track-card-empty", "absorbed", "railText", "cabinetStacks", "quoteTitleVisible"]) {
     assert.ok(probe.includes(token), token);
   }
-  assert.equal(lib.assertTrackProbe({ card: true, absorbed: true, railText: "2 of 3", action: true }).ok, true);
-  assert.equal(lib.assertTrackProbe({ card: true, absorbed: true, railText: "2 of 3", action: false }).ok, false);
+  const headed = { card: true, absorbed: true, railText: "2 of 3", actionLabels: ["＋ Restaurant", "⊞ Schema"], hasRecordAction: false };
+  assert.equal(lib.assertTrackProbe(headed).ok, true);
+  assert.equal(lib.assertTrackProbe({ card: true, absorbed: true, railText: "2 of 3", actionLabels: [] }).ok, false);
+  assert.equal(lib.assertTrackProbe({ ...headed, hasRecordAction: true }).ok, false);
+  assert.equal(lib.assertTrackHeadProbe({
+    card: true, tileForm: "divider", tabStop: "2", dekText: "3 of 5 restaurants",
+    provenanceKind: "needs-refresh", provenanceText: "Needs refresh", provenanceButton: "Refresh", pillText: "",
+    actionLabels: ["＋ Restaurant", "⊞ Schema"], hasRecordAction: false, emptyText: "", cabinets: [],
+  }, {
+    tileForm: "divider", dek: /3 of 5/, provenanceKind: "needs-refresh", provenanceButton: "Refresh",
+    actions: ["＋ Restaurant", "⊞ Schema"], noEmpty: true, noRecordAction: true,
+  }).ok, true);
 });
 
 test("mount probe requires one local card and retains authored quote titles", () => {

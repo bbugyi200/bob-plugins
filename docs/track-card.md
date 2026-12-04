@@ -1,6 +1,6 @@
 ---
 title: "Track Card"
-description: "Reference for the track title card: identity, tally, state pill, header ownership, Records cabinet, rail, and record styling."
+description: "Reference for the track title card: identity, tally, provenance slot, header actions, header ownership, Records cabinet, rail, and record styling."
 ---
 
 Bob Ledger Tools paints a **Track Card** at the top of a stored album track
@@ -24,25 +24,70 @@ not need an earlier editor visit.
 
 ## Identity
 
-The tile uses the stored choice emoji when present; otherwise the Track
-species icon remains. The **TRACK · Album · Field** kicker uses the album
-page and schema from Obsidian's cached metadata, with path-derived labels as
-the local fallback. The dek reuses the stored `[!track]` tally (for example,
-`3 zettels · 🌱 3 Seed`). A matching report item may patch the local label,
-tally, and album details. Missing or mismatched report data leaves the local
-card intact with `unknown` state, no pill, and no invented member count or
-`1 of 1` ring. The card adds no bob process or vault mutation.
+The tile is a **divider**: a card silhouette with a raised tab on its top
+edge, wearing the choice emoji in the album hue, else the Lucide `tag` icon.
+The tab's horizontal offset steps with the choice's position in its field
+ring, quantized to five stops; it sits at the left stop when the position is
+unknown and never animates. The form — not the hue — names the species in
+grayscale and forced-colors.
 
-Only a matching report can show the red **Edited by hand** pill and enable
+The **TRACK · Album · Field** kicker uses the album page and schema from
+Obsidian's cached metadata, with path-derived labels as the local fallback.
+The album crumb is a real link to the album note. Only the album crumb
+truncates, with an ellipsis; the kicker never wraps. The title is the choice
+label with its leading emoji moved into the tile; it wraps naturally, and the
+file stem never leads the page.
+
+The dek is data-driven chips, never scraped prose. The primary tally comes
+from the stored `[!track]` title line — the same snapshot the reader sees —
+in either stored byte shape. Report numbers join only when the report item's
+state is `current`, so two snapshots never mix: then `of N` (the album's
+record total, the number the Album Card shows), `newest <Mon D>` (from the
+report item's `latest`), and group chips that link to the sibling track for
+each group value when that field is tracked (from the item's `breakdown`).
+Otherwise the chips are static stored text. The noun is the album entry's
+`singular`, never a plural with its trailing `s` trimmed. A matching report
+item may also patch the local label, tally, and album details. Missing or
+mismatched report data leaves the local card intact with `unknown` state and
+no invented member count or `1 of 1` ring. The card adds no bob process or
+vault mutation.
+
+One provenance slot sits at the right of the dek row, with exactly one
+message at a time:
+
+| Report item state    | Sync flight         | Slot shows         | Action                         |
+| -------------------- | ------------------- | ------------------ | ------------------------------ |
+| `unknown` or no item | any                 | `◇ Generated`      | —                              |
+| `current`            | any                 | `◇ Generated`      | —                              |
+| `stale` or `missing` | queued or running   | `Refreshing…`      | —                              |
+| `stale` or `missing` | idle                | `Needs refresh`    | `Refresh` (single-flight sync) |
+| `stale` or `missing` | last attempt failed | `Couldn't refresh` | `Retry`                        |
+| `edited`             | any                 | `Edited by hand`   | `Restore` (existing confirm)   |
+
+`Generated` is a button-less caption with an accessible description:
+"Assembled by bob from the zettels whose Section is …; edit the zettels, not
+this page." A small polite live region announces refresh outcomes. Only a
+matching report can show the red **Edited by hand** pill and enable
 **Restore**. Restore asks for confirmation, moves the edited file to system
 trash, syncs the album, and reopens the generated track when it returns.
-Unknown, stale, and missing report data do not show a misleading operation
-label.
 
-The `=` key opens the album Schema Card at this track's field. `Ctrl+Shift+P`
-on a track does the same, reading the track's field from cached frontmatter and
-never falling through to the bullet picker. The title block carries a
-**↗ Record** action that runs `bob-ledger-tools:open-track-record`.
+The header carries two actions. **＋ \<Noun\>** copies a capture draft seeded
+with this choice (`Name @<album>/`, then `- <field>:: <choice key>` with the
+canonical field key and choice key, so `bob capture --dry-run` plans a record
+carrying the track's field value for scalar and list Choices fields alike);
+the Notice names what was copied. **⊞ Schema** opens the album Schema Card at
+this track's field ("Album field settings — edits the album's schema, not this
+page"). The `=` key opens the same Schema Card at this track's field.
+`Ctrl+Shift+P` on a track does the same, reading the track's field from cached
+frontmatter and never falling through to the bullet picker. Each record's meta
+line already carries its own `↗ <Noun>` link to the source record; the header
+no longer duplicates it.
+
+About 21% of live tracks are intentionally empty. They are valid pages, not
+errors: the dek is replaced by one quiet teaching strip ("No zettels in this
+section yet. Set Section to 🔁 Turn… on a zettel, or press ＋ Zettel."), the
+Records cabinet is omitted, and nothing implies a refresh would populate the
+page.
 
 Every stored frontmatter key (`type`, `album`, `track_field`,
 `track_value`, `title`, `aliases`) is bob-owned and read-only, so the
@@ -199,7 +244,8 @@ uses Obsidian's editor undo. The notice skips IME input, Bob's annotated
 machine writes, and edits made while a modal is open.
 
 The command **Open track record at this section** (`bob-ledger-tools:open-track-record`,
-palette plus the card's **↗ Record** action) opens the enclosing record at the
-matching section; outside any record section it opens the first record. It has
-no default hotkey. A missing track names its album title from the cached album
-report when available, falling back to the folder stem.
+palette only) opens the enclosing record at the matching section; outside any
+record section it opens the first record. It has no default hotkey. Each
+record's meta line carries its own `↗ <Noun>` link to the same target. A
+missing track names its album title from the cached album report when
+available, falling back to the folder stem.

@@ -41,6 +41,7 @@ try {
       propertyCardAccessibleName,
       propertyCardApplyIdentity,
       propertyCardBuildGlyphTile,
+      propertyCardDividerStop,
       propertyCardBuildTitleBlock,
       propertyCardBuildRail,
       propertyCardCleanInlineText,

@@ -102515,7 +102515,7 @@ const PROPERTY_CARD_SPECIES = Object.freeze({
   notebook: Object.freeze({ kind: "notebook", word: "Notebook", tile: "spine", icon: "notebook-tabs", band: "", temporal: false, foldDefault: true }),
   prose: Object.freeze({ kind: "prose", word: "Prose", tile: "folio", icon: "pilcrow", band: "", temporal: false }),
   ref: Object.freeze({ kind: "ref", word: "Ref", tile: "ribbon", icon: "bookmark", band: "", temporal: false, foldDefault: true }),
-  track: Object.freeze({ kind: "track", word: "Track", tile: "plain", icon: "disc-3", band: "", temporal: false }),
+  track: Object.freeze({ kind: "track", word: "Track", tile: "divider", icon: "tag", band: "", temporal: false }),
 });
 
 // Frozen descriptor { kind, word, tile, icon, band, temporal, foldDefault? }
@@ -102634,15 +102634,25 @@ function propertyCardKitLink(doc, className, target, unresolved) {
 }
 
 // span.bob-property-card-tile[data-tile-form][aria-hidden]. Stack, sheet, and
-// plain tiles show the emoji, else the species (or given) icon. A leaf tile
-// shows a band (weekday or WEEK/QTR/YEAR) over a large value. A folio tile
-// (prose) shows a value — the title initial — else the species icon, so the
-// prose initial reads as a species in grayscale. A spine tile (notebook)
-// needs no extra node: CSS paints its bound edge. A ribbon tile (ref) shows
-// the kind's Lucide icon (or a per-card override) inside a notched bookmark
-// so it stays distinct from every other tile in grayscale and forced-colors.
-// A medallion tile (vault root) is a circle; the Root Card wraps it in a
-// 2px hue ring.
+// plain tiles show the emoji, else the species (or given) icon. A divider
+// tile (track) is a card silhouette with a raised tab on its top edge: the
+// tab names the species in grayscale and forced-colors, never the hue. A
+// leaf tile shows a band (weekday or WEEK/QTR/YEAR) over a large value. A
+// folio tile (prose) shows a value — the title initial — else the species
+// icon, so the prose initial reads as a species in grayscale. A spine tile
+// (notebook) needs no extra node: CSS paints its bound edge. A ribbon tile
+// (ref) shows the kind's Lucide icon (or a per-card override) inside a
+// notched bookmark so it stays distinct from every other tile in grayscale
+// and forced-colors. A medallion tile (vault root) is a circle; the Root
+// Card wraps it in a 2px hue ring.
+// Divider tab stops are quantized to five positions (0-4). Anything outside
+// the range, including an unknown position, sits at the left stop (0).
+function propertyCardDividerStop(value) {
+  const stop = Number(value);
+  if (!Number.isInteger(stop) || stop < 0 || stop > 4) return 0;
+  return stop;
+}
+
 function propertyCardBuildGlyphTile(doc, spec = {}) {
   try {
     if (!propertyCardKitDocOk(doc)) return null;
@@ -102670,6 +102680,14 @@ function propertyCardBuildGlyphTile(doc, spec = {}) {
         tile.appendChild(value);
         return tile;
       }
+    }
+    // Divider (track): the choice emoji in the album hue, else the species
+    // icon. The tab offset is quantized to five stops (0-4) from the choice's
+    // position in its field ring; 0 is the left stop for an unknown position.
+    // The tile never animates: the stop is a data attribute, and CSS holds
+    // every stop without a transition.
+    if (species.tile === "divider") {
+      tile.setAttribute("data-tab-stop", String(propertyCardDividerStop(spec.tabStop)));
     }
     const glyph = propertyCardKitEl(doc, "span", "bob-property-card-tile-glyph");
     const emoji = propertyCardKitText(spec.emoji).trim();
@@ -102721,7 +102739,7 @@ function propertyCardKitKickerPart(doc, part, onLink) {
   return node;
 }
 
-// { element, tile, kicker, heading, pill, subtitle, actions } or null.
+// { element, tile, kicker, heading, pill, subtitle, actions, main } or null.
 // spec: { kind, title, kicker = [{ text, target?, unresolved? }],
 //         pill?: { text, tone: "solid" | "outline" }, subtitle?,
 //         tile = {}, icon?, onLink?(target, event) }.
@@ -102784,7 +102802,7 @@ function propertyCardBuildTitleBlock(doc, spec = {}) {
       main.appendChild(subtitle);
     }
     element.appendChild(main);
-    return { element, tile, kicker, heading, pill, subtitle, actions };
+    return { element, tile, kicker, heading, pill, subtitle, actions, main };
   } catch (_) {
     return null;
   }
@@ -136001,6 +136019,22 @@ function trackCardEntryPlural(entry) {
   }
 }
 
+// The noun uses entry.singular, never a plural with its trailing s removed:
+// some plurals ("glass", "zines") do not round-trip through that rule.
+function trackCardEntrySingular(entry, plural) {
+  try {
+    const singular = entry && typeof entry.singular === "string" ? entry.singular.trim() : "";
+    if (singular) return singular.toLowerCase();
+    const noun = entry && typeof entry.noun === "string" ? entry.noun.trim() : "";
+    if (noun) return noun.toLowerCase();
+  } catch (_) {}
+  try {
+    const word = String(plural || "").trim().toLowerCase();
+    if (word) return word.replace(/s$/, "") || "record";
+  } catch (_) {}
+  return "record";
+}
+
 function trackCardItemFor(entry, field, value) {
   try {
     const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
@@ -136091,15 +136125,169 @@ function trackCardTallyText(count, plural) {
   }
 }
 
-// Only a report-confirmed hand edit shows a pill: Edited by hand (red) with
-// Restore. Unknown, current, stale, and missing states keep the title row
-// quiet (`null`) until truthful sync status lands; never a false label.
-function trackCardStatePill(state) {
+// One provenance slot at the right of the dek row. Exactly one message at a
+// time, wired to the report item state and the single-flight sync state:
+// `sync` is "running" (queued or running flight), "idle", or "failed" (the
+// last attempt failed with no flight running). Unknown and cold items read
+// Generated; only a report-confirmed hand edit shows the red Edited pill
+// with Restore. Never a Refreshing or Missing label with no operation input.
+function trackCardProvenanceSlot(input = {}) {
   try {
-    if (state === "edited") return Object.freeze({ text: "Edited by hand", tone: "solid" });
-    return null;
+    const state = typeof input.state === "string" ? input.state : "unknown";
+    const sync = typeof input.sync === "string" ? input.sync : "idle";
+    if (state === "edited") {
+      return Object.freeze({
+        kind: "edited",
+        text: "Edited by hand",
+        tone: "solid",
+        action: "restore",
+        description: "This page was edited by hand. Restore moves it to system trash and regenerates it from its records.",
+      });
+    }
+    if (state === "current" || state === "unknown") {
+      const plural = String(input.plural || "records").trim() || "records";
+      const fieldLabel = String(input.fieldLabel || "field").trim() || "field";
+      const choice = String(input.choice || "").trim();
+      return Object.freeze({
+        kind: "generated",
+        text: "Generated",
+        tone: "quiet",
+        action: null,
+        description: `Assembled by bob from the ${plural} whose ${fieldLabel} is ${choice || "this value"}; edit the ${plural}, not this page.`,
+      });
+    }
+    if (sync === "running") {
+      return Object.freeze({
+        kind: "refreshing",
+        text: "Refreshing…",
+        tone: "live",
+        action: null,
+        description: "A sync is refreshing this track.",
+      });
+    }
+    if (sync === "failed") {
+      return Object.freeze({
+        kind: "couldnt-refresh",
+        text: "Couldn't refresh",
+        tone: "attention",
+        action: "retry",
+        description: "The last sync attempt failed. Retry the sync.",
+      });
+    }
+    return Object.freeze({
+      kind: "needs-refresh",
+      text: "Needs refresh",
+      tone: "attention",
+      action: "refresh",
+      description: "This track is out of date. Refresh runs one albums sync.",
+    });
+  } catch (_) {
+    return Object.freeze({ kind: "generated", text: "Generated", tone: "quiet", action: null, description: "" });
+  }
+}
+
+// `latest` is YYYY-MM-DD; the dek reads "newest Dec 3". Parsed by hand so a
+// timezone never shifts the day.
+function trackCardNewestText(latest) {
+  try {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(latest || "").trim());
+    if (!match) return "";
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (!Number.isInteger(month) || month < 1 || month > 12
+      || !Number.isInteger(day) || day < 1 || day > 31) return "";
+    const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return `newest ${names[month - 1]} ${day}`;
+  } catch (_) {
+    return "";
+  }
+}
+
+// The album's record total — the number the Album Card shows — for `of N`.
+// Only a report-confirmed entry carries it; otherwise the dek stays silent.
+function trackCardOfTotal(entry) {
+  try {
+    const total = entry && Number(entry.records);
+    return Number.isInteger(total) && total >= 0 ? total : null;
   } catch (_) {
     return null;
+  }
+}
+
+// The stored [!track] head split into chips: the primary tally first, then
+// the stored group fragments. Both byte shapes carry the tally; only the
+// whole-head line is the tally in the new shape (the parser already strips
+// `Every …` for the old shape).
+function trackCardStoredChips(head) {
+  try {
+    const text = String(head || "").trim();
+    if (!text) return Object.freeze([]);
+    const parts = text.split(/\s*·\s*/).map((part) => part.trim()).filter(Boolean);
+    return Object.freeze(parts.map((part) => Object.freeze({ text: part, target: null })));
+  } catch (_) {
+    return Object.freeze([]);
+  }
+}
+
+// Group chips from the report breakdown, linking to the sibling track for
+// each group value when that field is tracked. Static stored text otherwise:
+// a report value never mixes with a stored snapshot.
+function trackCardBreakdownChips(entry, item) {
+  try {
+    const breakdown = item && typeof item === "object" ? item.breakdown : null;
+    const groups = breakdown && Array.isArray(breakdown.groups) ? breakdown.groups : [];
+    if (!breakdown || !groups.length) return null;
+    const field = typeof breakdown.field === "string" ? breakdown.field.trim() : "";
+    if (!field) return null;
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    const items = tracks && Array.isArray(tracks.items) ? tracks.items : [];
+    const chips = [];
+    for (const group of groups) {
+      const value = group && typeof group.value === "string" ? group.value : "";
+      const label = group && typeof group.label === "string" ? group.label.trim() : "";
+      const count = group && Number(group.count);
+      if (!value || !label || !Number.isInteger(count) || count < 0) continue;
+      const sibling = items.find((candidate) => candidate
+        && candidate.field === field && candidate.value === value
+        && typeof candidate.path === "string" && candidate.path);
+      chips.push(Object.freeze({
+        text: `${count} ${label}`,
+        target: sibling ? sibling.path : null,
+      }));
+    }
+    return Object.freeze(chips);
+  } catch (_) {
+    return null;
+  }
+}
+
+// The capture draft seeded with this choice: a Name route plus one field
+// bullet using the canonical field key and choice key, so `bob capture
+// --dry-run` plans a record carrying the track's field value for scalar and
+// list Choices fields alike.
+function trackCardCaptureDraft(stem, field, value) {
+  try {
+    const stemText = String(stem || "").trim();
+    const fieldKey = String(field || "").trim();
+    const choiceKey = String(value || "").trim();
+    if (!stemText || !fieldKey || !choiceKey) return "";
+    if (!/^[A-Za-z0-9_-]+$/.test(fieldKey)) return "";
+    return `Name @${stemText}/\n- ${fieldKey}:: ${choiceKey}`;
+  } catch (_) {
+    return "";
+  }
+}
+
+// Quantized divider tab stop from the choice ring position: five stops, and
+// the left stop (0) when the position is unknown.
+function trackCardTabStop(ring) {
+  try {
+    const position = Number(ring && ring.position);
+    const size = Number(ring && ring.size);
+    if (!Number.isInteger(position) || !Number.isInteger(size) || size <= 0) return 0;
+    return Math.max(0, Math.min(4, Math.floor(((position - 1) / size) * 5)));
+  } catch (_) {
+    return 0;
   }
 }
 
@@ -136215,15 +136403,42 @@ function trackCardModel(input = {}) {
       ? record.plural.trim()
       : typeof record.noun === "string" && record.noun.trim() ? `${record.noun.trim()}s` : "records";
     const plural = validPatch ? trackCardEntryPlural(entry) : pluralLocal;
-    let dek = "";
-    try {
-      const head = typeof trackCardDekFromSource === "function"
-        ? trackCardDekFromSource(input.sourceText)
-        : "";
-      if (head) dek = head;
-    } catch (_) {}
+    const singular = trackCardEntrySingular(validPatch ? entry : null, plural);
+    const storedHead = (() => {
+      try {
+        return typeof trackCardDekFromSource === "function" ? trackCardDekFromSource(input.sourceText) : "";
+      } catch (_) {
+        return "";
+      }
+    })();
+    let dek = storedHead;
     if (!dek && validPatch) dek = trackCardTallyText(count, plural);
     const state = validPatch ? trackCardReportState(entry, item) : "unknown";
+    const isCurrent = validPatch && state === "current";
+    // Dek chips are data, never scraped prose beyond the stored head: the
+    // primary tally is the stored title line (the same snapshot the reader
+    // sees), and report numbers join only for a current item, so two
+    // snapshots never mix.
+    const storedChips = trackCardStoredChips(dek);
+    let chips = storedChips;
+    if (isCurrent) {
+      const tallyWord = count === 1 ? singular : plural;
+      const ofTotal = trackCardOfTotal(entry);
+      const tallyText = ofTotal == null
+        ? `${count} ${tallyWord}`
+        : `${count} of ${ofTotal} ${tallyWord}`;
+      const groupChips = trackCardBreakdownChips(entry, item) || storedChips.slice(1);
+      const newestText = trackCardNewestText(item.latest);
+      const next = [Object.freeze({ text: tallyText, target: null }), ...groupChips];
+      if (newestText) next.push(Object.freeze({ text: newestText, target: null }));
+      chips = Object.freeze(next);
+    }
+    // An empty track is a valid page, never an error: no member records.
+    const isEmpty = validPatch ? count === 0 : /^No\s/i.test(dek);
+    const noun = singular.charAt(0).toUpperCase() + singular.slice(1);
+    const emptyStrip = isEmpty
+      ? `No ${plural} in this ${fieldLabel} yet. Set ${fieldLabel} to ${rawLabel} on a ${singular}, or press ＋ ${noun}.`
+      : "";
     const ringItems = validPatch ? trackCardFieldItems(entry, field) : [];
     const ring = validPatch ? trackCardRing(ringItems, path) : null;
     const model = {
@@ -136240,10 +136455,16 @@ function trackCardModel(input = {}) {
       emoji,
       title,
       dek,
+      chips,
       count,
       plural,
+      singular,
+      noun,
       state,
-      pill: trackCardStatePill(state),
+      isEmpty,
+      emptyStrip,
+      captureDraft: trackCardCaptureDraft(stem, field, value),
+      tabStop: trackCardTabStop(ring),
       ring,
       heads: trackCardGroupHeads(entry),
       managed: TRACK_CARD_MANAGED_KEYS,
@@ -137080,6 +137301,228 @@ class BobLedgerToolsTrackCardBuildMixin {
     }
   }
 
+  // The single-flight sync snapshot for the provenance slot: "running" while a
+  // flight is queued or running, "failed" after a failed attempt settles with
+  // no flight running, else "idle". Reads album state only; never spawns bob.
+  trackCardSyncSnapshot() {
+    try {
+      const state = typeof this.albumReportState === "function" ? this.albumReportState() : null;
+      const running = Boolean(this.albumSyncFlight)
+        || Boolean(this.albumSyncBusy)
+        || Boolean(state && state.syncBusy);
+      if (running) return "running";
+      if (Boolean(this.albumSyncTrailing) || Boolean(this.albumSyncDebounceTimer)) return "running";
+      if (state && state.syncError) return "failed";
+      return "idle";
+    } catch (_) {
+      return "idle";
+    }
+  }
+
+  trackCardProvenanceFor(model) {
+    try {
+      if (typeof trackCardProvenanceSlot !== "function") return null;
+      return trackCardProvenanceSlot({
+        state: model?.state,
+        sync: this.trackCardSyncSnapshot(),
+        plural: model?.plural,
+        fieldLabel: model?.fieldLabel,
+        choice: model?.label,
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardDekChip(doc, chip, onLink) {
+    try {
+      const text = chip && typeof chip.text === "string" ? chip.text.trim() : "";
+      if (!text) return null;
+      const target = chip && typeof chip.target === "string" ? chip.target.trim() : "";
+      if (target && typeof doc.createElement === "function") {
+        const link = doc.createElement("a");
+        link.setAttribute("class", "bob-track-card-dek-chip-link");
+        link.setAttribute("data-href", target);
+        link.setAttribute("href", target);
+        if (typeof link.appendChild === "function" && typeof doc.createTextNode === "function") {
+          link.appendChild(doc.createTextNode(text));
+        } else {
+          link.textContent = text;
+        }
+        if (typeof link.addEventListener === "function" && typeof onLink === "function") {
+          link.addEventListener("click", (event) => {
+            try { event?.preventDefault?.(); } catch (_) {}
+            void onLink(target, event);
+          });
+          link.addEventListener("auxclick", (event) => {
+            if (event?.button !== 1) return;
+            try { event?.preventDefault?.(); } catch (_) {}
+            void onLink(target, event);
+          });
+        }
+        return link;
+      }
+      const node = doc.createElement("span");
+      node.setAttribute("class", "bob-track-card-dek-chip");
+      if (typeof node.appendChild === "function" && typeof doc.createTextNode === "function") {
+        node.appendChild(doc.createTextNode(text));
+      } else {
+        node.textContent = text;
+      }
+      return node;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // The dek row: data-driven chips plus one provenance slot, or the quiet
+  // teaching strip on an empty track. Links route through onLink so modifier
+  // keys keep jump history; buttons run the single-flight sync or Restore.
+  trackCardBuildDek(doc, model, options = {}) {
+    try {
+      if (!doc || typeof doc.createElement !== "function") return null;
+      const row = doc.createElement("div");
+      row.setAttribute("class", "bob-track-card-dek");
+      if (model?.isEmpty === true) {
+        const strip = doc.createElement("span");
+        strip.setAttribute("class", "bob-track-card-empty");
+        const text = String(model.emptyStrip || "").trim();
+        if (typeof strip.appendChild === "function" && typeof doc.createTextNode === "function") {
+          strip.appendChild(doc.createTextNode(text));
+        } else {
+          strip.textContent = text;
+        }
+        row.appendChild(strip);
+      } else {
+        const chips = Array.isArray(model?.chips) ? model.chips : [];
+        let first = true;
+        for (const chip of chips) {
+          if (!first) {
+            const sep = doc.createElement("span");
+            sep.setAttribute("class", "bob-track-card-dek-sep");
+            sep.setAttribute("aria-hidden", "true");
+            if (typeof sep.appendChild === "function" && typeof doc.createTextNode === "function") {
+              sep.appendChild(doc.createTextNode("·"));
+            } else {
+              sep.textContent = "·";
+            }
+            row.appendChild(sep);
+          }
+          first = false;
+          const node = this.trackCardDekChip(doc, chip, options.onLink);
+          if (node) row.appendChild(node);
+        }
+      }
+      const provenance = this.trackCardProvenanceFor(model);
+      if (!provenance || provenance.kind === "edited") return row;
+      const slot = doc.createElement("span");
+      slot.setAttribute("class", "bob-track-card-provenance");
+      slot.setAttribute("data-provenance", provenance.kind);
+      slot.setAttribute("aria-live", "polite");
+      if (provenance.description) slot.setAttribute("title", provenance.description);
+      const cue = doc.createElement("span");
+      cue.setAttribute("class", "bob-track-card-provenance-text");
+      cue.setAttribute("aria-hidden", provenance.action ? "false" : "true");
+      if (typeof cue.appendChild === "function" && typeof doc.createTextNode === "function") {
+        cue.appendChild(doc.createTextNode(`${provenance.kind === "generated" ? "◇ " : ""}${provenance.text}`));
+      } else {
+        cue.textContent = `${provenance.kind === "generated" ? "◇ " : ""}${provenance.text}`;
+      }
+      slot.appendChild(cue);
+      if (provenance.description) {
+        const note = doc.createElement("span");
+        note.setAttribute("class", "bob-track-card-visually-hidden");
+        if (typeof note.appendChild === "function" && typeof doc.createTextNode === "function") {
+          note.appendChild(doc.createTextNode(provenance.description));
+        } else {
+          note.textContent = provenance.description;
+        }
+        slot.appendChild(note);
+      }
+      if ((provenance.action === "refresh" || provenance.action === "retry") && typeof options.onSync === "function") {
+        const run = doc.createElement("button");
+        run.type = "button";
+        run.setAttribute("class", "bob-track-card-provenance-action");
+        const label = provenance.action === "retry" ? "Retry" : "Refresh";
+        if (typeof run.appendChild === "function" && typeof doc.createTextNode === "function") {
+          run.appendChild(doc.createTextNode(label));
+        } else {
+          run.textContent = label;
+        }
+        run.setAttribute("aria-label", provenance.action === "retry" ? "Retry the albums sync" : "Refresh this track now");
+        if (typeof run.addEventListener === "function") {
+          run.addEventListener("click", (event) => {
+            try { event.preventDefault?.(); event.stopPropagation?.(); } catch (_) {}
+            void options.onSync(provenance.action);
+          });
+        }
+        slot.appendChild(run);
+      }
+      row.appendChild(slot);
+      return row;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async trackCardCopyCapture(model, event) {
+    try {
+      const draft = String(model?.captureDraft || "").trim();
+      if (!draft) {
+        try { new Notice("The capture route is unavailable."); } catch (_) {}
+        return { ok: false, reason: "missing draft" };
+      }
+      const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : null;
+      if (!clipboard || typeof clipboard.writeText !== "function") {
+        try { new Notice("Clipboard is unavailable."); } catch (_) {}
+        return { ok: false, reason: "clipboard is unavailable" };
+      }
+      await clipboard.writeText(draft);
+      const label = String(model?.label || "").trim();
+      try { new Notice(`Copied capture draft${label ? ` for ${label}` : ""}: ${draft.replace(/\n/g, " + ")}.`); } catch (_) {}
+      return { ok: true, value: draft };
+    } catch (_) {
+      try { new Notice("Could not copy the capture draft."); } catch (_) {}
+      return { ok: false, reason: "clipboard write failed" };
+    }
+  }
+
+  async trackCardOpenSchemaAt(model, event) {
+    try {
+      const albumPath = String(model?.albumPath || "").trim();
+      const field = String(model?.field || "").trim();
+      if (!albumPath || !field) {
+        try { new Notice("Could not open the Schema Card."); } catch (_) {}
+        return { ok: false, reason: "missing track" };
+      }
+      if (typeof this.openAlbumSchemaEntry === "function") {
+        return await this.openAlbumSchemaEntry({ filePath: albumPath, field });
+      }
+      if (typeof this.openAlbumSchemaCard === "function") {
+        return await this.openAlbumSchemaCard(null, albumPath, { field });
+      }
+    } catch (_) {}
+    try { new Notice("Could not open the Schema Card."); } catch (_) {}
+    return { ok: false, reason: "open failed" };
+  }
+
+  async trackCardRunSync(action) {
+    try {
+      if (typeof this.apiAlbumSync !== "function") {
+        try { new Notice("Sync is unavailable."); } catch (_) {}
+        return { ok: false, reason: "sync unavailable" };
+      }
+      // apiAlbumSync is single-flight: a running sync returns its flight.
+      const result = await this.apiAlbumSync({ automatic: action !== "manual" });
+      try { this.scheduleTrackCardRefresh?.(); } catch (_) {}
+      return { ok: Boolean(result && result.ok !== false), result };
+    } catch (error) {
+      try { new Notice("The albums sync failed."); } catch (_) {}
+      try { this.scheduleTrackCardRefresh?.(); } catch (_) {}
+      return { ok: false, reason: error?.message || "sync failed" };
+    }
+  }
+
   trackCardBuildEl(doc, model, options = {}) {
     try {
       if (!doc || typeof doc.createElement !== "function" || typeof doc.createTextNode !== "function") return null;
@@ -137093,26 +137536,78 @@ class BobLedgerToolsTrackCardBuildMixin {
         trackCardApplyHue(card, null, hue);
       } catch (_) {}
       try { propertyCardApplyIdentity?.(card, { kind: TRACK_CARD_HOST_KIND, title: model.title }); } catch (_) {}
+      const provenance = this.trackCardProvenanceFor(model);
+      const edited = Boolean(provenance && provenance.kind === "edited");
       const block = propertyCardBuildTitleBlock(doc, {
         kind: TRACK_CARD_HOST_KIND,
         title: model.title,
         kicker: Array.isArray(model.kicker) ? model.kicker : [],
-        tile: { emoji: model.emoji },
-        subtitle: model.dek || "",
-        pill: model.pill || undefined,
+        tile: { emoji: model.emoji, tabStop: model.tabStop },
+        subtitle: "",
+        pill: edited ? { text: provenance.text, tone: "solid" } : undefined,
         onLink: (target, event) => { void this.trackCardOpenPath(target, model.path, event); },
       });
       if (!block) return null;
+      // Only the album crumb truncates, with an ellipsis; the kicker never
+      // wraps. The crumb is the kicker's one link to the album note.
       try {
-        if (block.actions && typeof this.trackCardOpenRecordFromCard === "function") {
-          const open = doc.createElement("button");
-          open.type = "button"; open.className = "bob-track-card-open-record"; open.textContent = "↗ Record";
-          open.setAttribute("aria-label", "Open the record under the cursor"); open.setAttribute("title", "Open the record under the cursor");
-          open.addEventListener("click", (event) => { try { event.preventDefault?.(); event.stopPropagation?.(); } catch (_) {} void this.trackCardOpenRecordFromCard(model.path, event); });
-          block.actions.appendChild(open);
+        const kickerLinks = block.kicker && Array.isArray(block.kicker.children)
+          ? block.kicker.children.filter((node) => node && node.tagName === "a")
+          : (typeof block.kicker?.querySelectorAll === "function"
+            ? Array.from(block.kicker.querySelectorAll(".bob-property-card-kicker-link"))
+            : []);
+        for (const link of kickerLinks) {
+          try {
+            const current = typeof link.getAttribute === "function" ? link.getAttribute("class") : link.className;
+            const next = `${current || ""} bob-track-card-kicker-crumb`.trim();
+            if (typeof link.setAttribute === "function") link.setAttribute("class", next);
+            else link.className = next;
+          } catch (_) {}
         }
       } catch (_) {}
-      if (model.state === "edited" && typeof options.onRestore === "function" && block.pill?.parentNode) {
+      // Header actions: a capture draft seeded with this choice, and the
+      // album Schema Card at this track's field. The per-record `↗` links on
+      // each record meta line already open a source record, so the header no
+      // longer carries a `↗ Record` action that always opened record #1.
+      try {
+        if (block.actions) {
+          const noun = String(model.noun || "record").trim() || "record";
+          const capture = doc.createElement("button");
+          capture.type = "button";
+          capture.setAttribute("class", "bob-track-card-capture");
+          const captureText = `＋ ${noun}`;
+          if (typeof capture.appendChild === "function") capture.appendChild(doc.createTextNode(captureText));
+          else capture.textContent = captureText;
+          const choiceLabel = String(model.label || "").trim();
+          capture.setAttribute("aria-label", `Copy a capture draft for ${choiceLabel || noun}`);
+          capture.setAttribute("title", `Copy a capture draft seeded with ${choiceLabel || noun}`);
+          capture.setAttribute("data-track-card-focus", "capture");
+          if (typeof capture.addEventListener === "function") {
+            capture.addEventListener("click", (event) => {
+              try { event.preventDefault?.(); event.stopPropagation?.(); } catch (_) {}
+              void this.trackCardCopyCapture(model, event);
+            });
+          }
+          block.actions.appendChild(capture);
+          const schema = doc.createElement("button");
+          schema.type = "button";
+          schema.setAttribute("class", "bob-track-card-schema");
+          if (typeof schema.appendChild === "function") schema.appendChild(doc.createTextNode("⊞ Schema"));
+          else schema.textContent = "⊞ Schema";
+          const fieldLabel = String(model.fieldLabel || "").trim();
+          schema.setAttribute("aria-label", `Open album schema at the ${fieldLabel || "track"} field`);
+          schema.setAttribute("title", "Album field settings — edits the album's schema, not this page");
+          schema.setAttribute("data-track-card-focus", "schema");
+          if (typeof schema.addEventListener === "function") {
+            schema.addEventListener("click", (event) => {
+              try { event.preventDefault?.(); event.stopPropagation?.(); } catch (_) {}
+              void this.trackCardOpenSchemaAt(model, event);
+            });
+          }
+          block.actions.appendChild(schema);
+        }
+      } catch (_) {}
+      if (edited && typeof options.onRestore === "function" && block.pill?.parentNode) {
         const restore = doc.createElement("button");
         restore.type = "button";
         restore.className = "bob-track-card-restore";
@@ -137124,6 +137619,11 @@ class BobLedgerToolsTrackCardBuildMixin {
         });
         block.pill.parentNode.appendChild(restore);
       }
+      try {
+        const main = block.main || block.element;
+        const dek = this.trackCardBuildDek(doc, model, options);
+        if (dek && main && typeof main.appendChild === "function") main.appendChild(dek);
+      } catch (_) {}
       card.appendChild(block.element);
       try {
         options.appendFoot?.(card, model, doc);
@@ -137331,6 +137831,8 @@ class BobLedgerToolsTrackCardBuildMixin {
       keyLive: keyLive === true,
       onLink: (target, event) => { void this.trackCardOpenPath?.(target, path, event); },
       onRestore: () => this.trackCardConfirmRestore?.(path),
+      onSync: (action) => this.trackCardRunSync?.(action),
+      syncPhase: this.trackCardSyncSnapshot?.(),
     };
   }
 
@@ -137341,6 +137843,7 @@ class BobLedgerToolsTrackCardBuildMixin {
         extra?.footDigest || "",
         extra?.footOpen === true,
         options?.keyLive === true,
+        options?.syncPhase || "idle",
       ]);
     } catch (_) {
       return "";
@@ -143907,10 +144410,24 @@ function trackRecordsAppliesFor(plugin, context = {}) {
       : trackRecordsFrontmatter(plugin, path);
     const state = trackRecordsReportState(plugin);
     const report = state && state.report ? state.report : null;
+    const sourceText = typeof context.source === "string" && context.source
+      ? context.source
+      : (() => {
+        try {
+          return plugin && plugin.trackCardSourceCache instanceof Map
+            ? plugin.trackCardSourceCache.get(path) || ""
+            : "";
+        } catch (_) {
+          return "";
+        }
+      })();
     const model = typeof trackCardModel === "function"
-      ? trackCardModel({ path, frontmatter, report })
+      ? trackCardModel({ path, frontmatter, report, sourceText })
       : null;
     if (!model) return null;
+    // Empty tracks are valid pages with a teaching strip, not errors: an
+    // empty catalog gets no cabinet.
+    if (model.isEmpty === true) return null;
     const rows = trackRecordsHeadings(plugin, path);
     const record = {
       summary: model.dek || "Records",
@@ -245011,6 +245528,7 @@ try {
       propertyCardAccessibleName,
       propertyCardApplyIdentity,
       propertyCardBuildGlyphTile,
+      propertyCardDividerStop,
       propertyCardBuildTitleBlock,
       propertyCardBuildRail,
       propertyCardCleanInlineText,
@@ -245379,7 +245897,14 @@ try {
       trackCardDekFromSource,
       trackCardAlbumHue,
       trackCardApplyHue,
-      trackCardStatePill,
+      trackCardProvenanceSlot,
+      trackCardNewestText,
+      trackCardOfTotal,
+      trackCardStoredChips,
+      trackCardBreakdownChips,
+      trackCardCaptureDraft,
+      trackCardEntrySingular,
+      trackCardTabStop,
       trackCardRing,
       trackCardGroupHeads,
       trackCardOpenRecordTarget,

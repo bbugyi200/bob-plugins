@@ -409,12 +409,25 @@ function trackUiProbe() {
     '  const visible = (node) => { if (!node) return false; const style = getComputedStyle(node); const rect = node.getBoundingClientRect(); return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0; };',
     '  const cards = Array.from(root.querySelectorAll(".bob-track-card")).filter(visible);',
     '  const card = cards[0] || null;',
+    '  const viewState = (typeof view?.getState === "function" ? view.getState() : {}) || {};',
     '  const trackCallout = root.querySelector(\'.callout[data-callout="track"]\');',
     '  const absorbed = !visible(trackCallout);',
     '  const rail = root.querySelector(".bob-property-card-rail");',
     '  const railText = rail ? rail.textContent || "" : "";',
     '  const h2s = card ? card.querySelectorAll(".el-h2, h2").length : 0;',
-    '  const action = card?.querySelector(".bob-track-card-open-record") || null;',
+    '  const tile = card?.querySelector(".bob-property-card-tile") || null;',
+    '  const kicker = card?.querySelector(".bob-property-card-kicker") || null;',
+    '  const cardTitle = card?.querySelector(".bob-property-card-title") || null;',
+    '  const dek = card?.querySelector(".bob-track-card-dek") || null;',
+    '  const empty = dek?.querySelector(".bob-track-card-empty") || null;',
+    '  const provenance = dek?.querySelector(".bob-track-card-provenance") || null;',
+    '  const pill = card?.querySelector(".bob-property-card-pill") || null;',
+    '  const captureBtn = card?.querySelector(".bob-track-card-capture") || null;',
+    '  const schemaBtn = card?.querySelector(".bob-track-card-schema") || null;',
+    '  const headButtons = [captureBtn, schemaBtn].filter(Boolean).map((node) => (node.textContent || "").trim());',
+    '  const hasRecordAction = Array.from(card?.querySelectorAll(".bob-property-card-actions button") || []).some((node) => /Record/.test(node.textContent || ""));',
+    '  const provenanceButton = provenance?.querySelector("button") || null;',
+    '  const cabinets = Array.from(card?.querySelectorAll(".bob-cabinet-panel") || []).map((node) => String(node.getAttribute("class") || ""));',
     '  const hue = card?.getAttribute("data-root-hue") || "";',
     '  const quote = root.querySelector(".bob-track-card-surface .callout[data-callout=\\"quote\\"]");',
     '  const quoteBar = quote ? getComputedStyle(quote).borderInlineStartWidth || "" : "";',
@@ -424,7 +437,10 @@ function trackUiProbe() {
     '  const scope = mode === "preview" ? root.querySelector(".markdown-preview-view") : root.querySelector(".cm-editor");',
     '  const sourceText = (mode === "preview" ? root.querySelector(".markdown-preview-view") : root.querySelector(".cm-content"))?.innerText || "";',
     '  const cabinetStacks = card?.querySelectorAll(".bob-property-card-cabinets").length || 0;',
-    "  return { mode, card: !!card, cardCount: cards.length, cabinetStacks, absorbed, trackCalloutVisible: visible(trackCallout), railText, h2s, action: !!action, hue, quoteBar, quoteTitle: quoteTitle?.textContent?.trim() || \"\", quoteTitleVisible: visible(quoteTitle), inlineTitleVisible: visible(title), nativePropertiesVisible: visible(nativeProperties), frontmatterOwned: !!scope?.classList?.contains(\"bob-property-card-owns-frontmatter\"), noCreatedDate: /no created date/i.test(card?.textContent || \"\"), sourceText };",
+    "  return { mode, sourceMode: viewState.source === true, card: !!card, cardCount: cards.length, cabinetStacks, absorbed, trackCalloutVisible: visible(trackCallout), railText, h2s, hue, quoteBar, quoteTitle: quoteTitle?.textContent?.trim() || \"\", quoteTitleVisible: visible(quoteTitle), inlineTitleVisible: visible(title), nativePropertiesVisible: visible(nativeProperties), frontmatterOwned: !!scope?.classList?.contains(\"bob-property-card-owns-frontmatter\"), noCreatedDate: /no created date/i.test(card?.textContent || \"\"), sourceText,",
+    "  tileForm: tile?.getAttribute(\"data-tile-form\") || \"\", tabStop: tile?.getAttribute(\"data-tab-stop\") || \"\", kickerText: (kicker?.textContent || \"\").trim(), cardTitleText: (cardTitle?.textContent || \"\").trim(), dekText: (dek?.textContent || \"\").trim(),",
+    "  provenanceKind: provenance?.getAttribute(\"data-provenance\") || \"\", provenanceText: (provenance?.textContent || \"\").trim(), provenanceButton: (provenanceButton?.textContent || \"\").trim(),",
+    "  pillText: (pill?.textContent || \"\").trim(), actionLabels: headButtons, hasRecordAction, emptyText: (empty?.textContent || \"\").trim(), cabinets };",
     "})()",
   ].join("\n");
 }
@@ -433,7 +449,71 @@ function assertTrackProbe(result) {
   if (!result || result.card !== true) return { ok: false, reason: "Track Card did not mount" };
   if (result.absorbed !== true) return { ok: false, reason: "[!track] was not absorbed" };
   if (!/\d+ of \d+/.test(String(result.railText || ""))) return { ok: false, reason: "rail does not read k of n" };
-  if (!result.action) return { ok: false, reason: "Track Card action is missing" };
+  const labels = Array.isArray(result.actionLabels) ? result.actionLabels : [];
+  if (!labels.some((label) => /^＋ /.test(label))) return { ok: false, reason: "capture action is missing" };
+  if (!labels.includes("⊞ Schema")) return { ok: false, reason: "Schema action is missing" };
+  if (result.hasRecordAction === true) return { ok: false, reason: "the header Record action was not removed" };
+  return { ok: true };
+}
+
+function matchText(actual, wanted) {
+  if (wanted == null) return true;
+  const text = String(actual || "");
+  return wanted instanceof RegExp ? wanted.test(text) : text.includes(String(wanted));
+}
+
+// Header assertions for one mounted card: the divider tile with a quantized
+// tab stop, the dek text or teaching strip, the one provenance message, the
+// two header actions without the old Record action, and the Records cabinet
+// presence. `expected` fields: { tileForm, tabStop, dek, provenanceKind,
+// provenanceText, provenanceButton, actions, pillText, empty, noRecordAction,
+// noRecordsCabinet }. Unset fields are not checked.
+function assertTrackHeadProbe(result, expected = {}) {
+  if (!result || result.card !== true) return { ok: false, reason: "Track Card did not mount" };
+  if (expected.tileForm != null && result.tileForm !== expected.tileForm) {
+    return { ok: false, reason: `tile form is ${result.tileForm || "(none)"}, expected ${expected.tileForm}` };
+  }
+  if (expected.tabStop != null && result.tabStop !== String(expected.tabStop)) {
+    return { ok: false, reason: `tab stop is ${result.tabStop || "(none)"}, expected ${expected.tabStop}` };
+  }
+  if (!matchText(result.dekText, expected.dek)) {
+    return { ok: false, reason: `dek reads ${JSON.stringify(String(result.dekText || "").slice(0, 120))}` };
+  }
+  if (expected.provenanceKind != null && result.provenanceKind !== expected.provenanceKind) {
+    return { ok: false, reason: `provenance is ${result.provenanceKind || "(none)"}, expected ${expected.provenanceKind}` };
+  }
+  if (!matchText(result.provenanceText, expected.provenanceText)) {
+    return { ok: false, reason: `provenance reads ${JSON.stringify(String(result.provenanceText || "").slice(0, 120))}` };
+  }
+  if (expected.provenanceButton != null && result.provenanceButton !== expected.provenanceButton) {
+    return { ok: false, reason: `provenance button is ${result.provenanceButton || "(none)"}, expected ${expected.provenanceButton}` };
+  }
+  if (Array.isArray(expected.actions)) {
+    const labels = Array.isArray(result.actionLabels) ? result.actionLabels : [];
+    for (const wanted of expected.actions) {
+      if (!labels.some((label) => label === wanted || (wanted instanceof RegExp && wanted.test(label)))) {
+        return { ok: false, reason: `header action missing: ${String(wanted)} (have ${labels.join(" | ")})` };
+      }
+    }
+  }
+  if (!matchText(result.pillText, expected.pillText)) {
+    return { ok: false, reason: `title pill reads ${JSON.stringify(String(result.pillText || "").slice(0, 80))}` };
+  }
+  if (expected.empty != null) {
+    if (!matchText(result.emptyText, expected.empty)) {
+      return { ok: false, reason: `empty strip reads ${JSON.stringify(String(result.emptyText || "").slice(0, 120))}` };
+    }
+  } else if (expected.noEmpty === true && String(result.emptyText || "")) {
+    return { ok: false, reason: `expected no teaching strip, found ${JSON.stringify(String(result.emptyText).slice(0, 80))}` };
+  }
+  if (expected.noRecordAction === true && result.hasRecordAction === true) {
+    return { ok: false, reason: "the header Record action was not removed" };
+  }
+  if (expected.noRecordsCabinet === true) {
+    const cabinets = Array.isArray(result.cabinets) ? result.cabinets : [];
+    const records = cabinets.filter((classes) => classes.includes("bob-cabinet-panel-track-records"));
+    if (records.length) return { ok: false, reason: "an empty track keeps a Records cabinet" };
+  }
   return { ok: true };
 }
 
@@ -481,6 +561,7 @@ module.exports = {
   assertVisibleHeaderProbe,
   trackUiProbe,
   assertTrackProbe,
+  assertTrackHeadProbe,
   assertTrackMountProbe,
   FIXTURE_TODAY,
 };

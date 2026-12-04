@@ -26,16 +26,30 @@ Module._load = originalLoad;
 
 function trackReport(state = "current") {
   const items = [
-    { field: "status", value: "liked", label: "💚 Liked", count: 2, path: "eat/tracks/status/liked.md", state },
+    { field: "status", value: "liked", label: "💚 Liked", count: 2, path: "eat/tracks/status/liked.md", state, latest: "2026-12-03" },
     { field: "status", value: "seed", label: "🌱 Seed", count: 1, path: "eat/tracks/status/seed.md", state: "current" },
-    { field: "category", value: "coffee", label: "☕ Coffee", count: 3, path: "eat/tracks/category/coffee.md", state: "current" },
+    {
+      field: "category", value: "coffee", label: "☕ Coffee", count: 3, path: "eat/tracks/category/coffee.md", state: "current",
+      latest: "2026-12-01",
+      breakdown: {
+        field: "status",
+        groups: [
+          { value: "liked", label: "💚 Liked", count: 2 },
+          { value: "seed", label: "🌱 Seed", count: 1 },
+        ],
+        needs_status: 0,
+      },
+    },
   ];
   const entry = {
     stem: "eat",
     path: "eat.md",
     title: "Eat",
     emoji: "🍽️",
+    noun: "restaurant",
+    singular: "restaurant",
     plural: "restaurants",
+    records: 3,
     fields: [
       { key: "status", label: "Status" },
       { key: "category", label: "Category" },
@@ -116,7 +130,7 @@ function navPlugin(report, existing = null) {
 test("the registry carries the track species", () => {
   assert.ok(H.PROPERTY_CARD_KINDS.includes("track"));
   assert.deepEqual(H.propertyCardSpecies("track"), {
-    kind: "track", word: "Track", tile: "plain", icon: "disc-3",
+    kind: "track", word: "Track", tile: "divider", icon: "tag",
     band: "", temporal: false,
   });
   assert.equal(H.propertyCardAccessibleName("track", "Liked"), "Track: Liked");
@@ -170,7 +184,17 @@ test("the title model frames the track from the report item", () => {
   assert.equal(model.emoji, "💚");
   assert.equal(model.dek, "2 restaurants · 🌱 2 seed");
   assert.equal(model.count, 2);
-  assert.equal(model.pill, null);
+  assert.equal(model.singular, "restaurant");
+  assert.equal(model.noun, "Restaurant");
+  assert.deepEqual(model.chips, [
+    { text: "2 of 3 restaurants", target: null },
+    { text: "🌱 2 seed", target: null },
+    { text: "newest Dec 3", target: null },
+  ]);
+  assert.equal(model.isEmpty, false);
+  assert.equal(model.emptyStrip, "");
+  assert.equal(model.captureDraft, "Name @eat/\n- status:: liked");
+  assert.equal(model.tabStop, 0);
   assert.deepEqual(model.kicker, [
     { text: "🍽️ Eat", target: "eat.md", tooltip: "eat.md" },
     { text: "Status" },
@@ -198,10 +222,14 @@ test("the title model falls back without a report item", () => {
   assert.equal(model.albumTitle, "Eat");
   assert.equal(model.fieldLabel, "Status");
   assert.equal(model.dek, "2 restaurants · 🌱 2 seed");
+  assert.deepEqual(model.chips, [
+    { text: "2 restaurants", target: null },
+    { text: "🌱 2 seed", target: null },
+  ]);
   assert.equal(model.count, null);
   assert.equal(model.state, "unknown");
-  assert.equal(model.pill, null);
   assert.equal(model.ring, null);
+  assert.equal(model.tabStop, 0);
   assert.deepEqual(model.heads, []);
 });
 
@@ -235,12 +263,33 @@ test("local identity mounts without a report and invalid patches cannot redirect
   assert.equal(H.trackCardModel({ path: "eat/liked.md", frontmatter: TRACK_FRONTMATTER, report: trackReport() }), null);
 });
 
-test("the state pill speaks only when not current", () => {
-  assert.equal(H.trackCardStatePill("current"), null);
-  assert.equal(H.trackCardStatePill("unknown"), null);
-  assert.equal(H.trackCardStatePill("stale"), null);
-  assert.equal(H.trackCardStatePill("missing"), null);
-  assert.deepEqual(H.trackCardStatePill("edited"), { text: "Edited by hand", tone: "solid" });
+test("the provenance slot tells the truth about item state and sync flight", () => {
+  const generated = (overrides = {}) => H.trackCardProvenanceSlot({
+    state: "current", sync: "idle", plural: "restaurants", fieldLabel: "Status", choice: "💚 Liked", ...overrides,
+  });
+  assert.deepEqual(generated(), {
+    kind: "generated", text: "Generated", tone: "quiet", action: null,
+    description: "Assembled by bob from the restaurants whose Status is 💚 Liked; edit the restaurants, not this page.",
+  });
+  assert.equal(generated({ state: "unknown" }).kind, "generated");
+  assert.deepEqual(H.trackCardProvenanceSlot({ state: "edited", sync: "idle" }), {
+    kind: "edited", text: "Edited by hand", tone: "solid", action: "restore",
+    description: "This page was edited by hand. Restore moves it to system trash and regenerates it from its records.",
+  });
+  assert.deepEqual(H.trackCardProvenanceSlot({ state: "stale", sync: "running" }), {
+    kind: "refreshing", text: "Refreshing…", tone: "live", action: null,
+    description: "A sync is refreshing this track.",
+  });
+  assert.equal(H.trackCardProvenanceSlot({ state: "missing", sync: "running" }).kind, "refreshing");
+  assert.deepEqual(H.trackCardProvenanceSlot({ state: "stale", sync: "idle" }), {
+    kind: "needs-refresh", text: "Needs refresh", tone: "attention", action: "refresh",
+    description: "This track is out of date. Refresh runs one albums sync.",
+  });
+  assert.deepEqual(H.trackCardProvenanceSlot({ state: "stale", sync: "failed" }), {
+    kind: "couldnt-refresh", text: "Couldn't refresh", tone: "attention", action: "retry",
+    description: "The last sync attempt failed. Retry the sync.",
+  });
+  // A report-confirmed hand edit still resolves through the model.
   const stale = H.trackCardModel({
     path: "eat/tracks/category/coffee.md",
     frontmatter: { type: "[[track]]", album: "[[eat]]", track_field: "category", track_value: "coffee", title: "☕ Coffee" },
@@ -252,7 +301,56 @@ test("the state pill speaks only when not current", () => {
     })(),
     ...trackLocalContext(),
   });
-  assert.deepEqual(stale.pill, { text: "Edited by hand", tone: "solid" });
+  assert.equal(stale.state, "edited");
+  assert.deepEqual(H.trackCardProvenanceSlot({ state: stale.state, sync: "idle" }).kind, "edited");
+});
+
+test("the noun uses entry.singular and the newest date never shifts", () => {
+  assert.equal(H.trackCardEntrySingular({ singular: "Zettel" }, "Zettel"), "zettel");
+  assert.equal(H.trackCardEntrySingular({ noun: "Zettel" }, "Zettels"), "zettel");
+  assert.equal(H.trackCardEntrySingular({}, "glass"), "glas");
+  assert.equal(H.trackCardNewestText("2026-12-03"), "newest Dec 3");
+  assert.equal(H.trackCardNewestText("2026-01-09"), "newest Jan 9");
+  assert.equal(H.trackCardNewestText(null), "");
+  assert.equal(H.trackCardNewestText("Dec 3"), "");
+  assert.equal(H.trackCardNewestText("2026-13-01"), "");
+  assert.equal(H.trackCardOfTotal({ records: 50 }), 50);
+  assert.equal(H.trackCardOfTotal({}), null);
+  assert.equal(H.trackCardOfTotal(null), null);
+});
+
+test("breakdown chips link only to tracked sibling values", () => {
+  const report = trackReport();
+  const entry = report.albumsByStem.get("eat");
+  const coffee = entry.tracks.items.find((item) => item.value === "coffee");
+  assert.deepEqual(H.trackCardBreakdownChips(entry, coffee), [
+    { text: "2 💚 Liked", target: "eat/tracks/status/liked.md" },
+    { text: "1 🌱 Seed", target: "eat/tracks/status/seed.md" },
+  ]);
+  assert.equal(H.trackCardBreakdownChips(entry, entry.tracks.items[0]), null);
+  const untracked = {
+    ...coffee,
+    breakdown: { field: "mode", groups: [{ value: "solo", label: "Solo", count: 1 }], needs_status: 0 },
+  };
+  assert.deepEqual(H.trackCardBreakdownChips(entry, untracked), [{ text: "1 Solo", target: null }]);
+});
+
+test("the divider tab stop quantizes the ring position", () => {
+  assert.equal(H.trackCardTabStop(null), 0);
+  assert.equal(H.trackCardTabStop({ position: 1, size: 2 }), 0);
+  assert.equal(H.trackCardTabStop({ position: 2, size: 2 }), 2);
+  assert.equal(H.trackCardTabStop({ position: 16, size: 16 }), 4);
+  assert.equal(H.trackCardTabStop({ position: 3, size: 0 }), 0);
+  assert.equal(H.propertyCardDividerStop(3), 3);
+  assert.equal(H.propertyCardDividerStop(9), 0);
+  assert.equal(H.propertyCardDividerStop(), 0);
+});
+
+test("the capture draft seeds the track choice with canonical keys", () => {
+  assert.equal(H.trackCardCaptureDraft("eat", "status", "liked"), "Name @eat/\n- status:: liked");
+  assert.equal(H.trackCardCaptureDraft("eat", "category", "coffee"), "Name @eat/\n- category:: coffee");
+  assert.equal(H.trackCardCaptureDraft("eat", "Status Label", "liked"), "");
+  assert.equal(H.trackCardCaptureDraft("", "status", "liked"), "");
 });
 
 test("the tally text stays grammatical at the edges", () => {
@@ -381,10 +479,25 @@ test("the tile forms and card regions ship in styles.css", () => {
     "lucide-disc-3",
     "/* Track Card (bob-cli-tz track-card): start.",
     "/* Track callout (bob-cli-tz track-card): start.",
+    '.bob-property-card-tile[data-tile-form="divider"]',
+    '.bob-property-card-tile[data-tile-form="divider"][data-tab-stop="0"]::before',
+    '.bob-property-card-tile[data-tile-form="divider"][data-tab-stop="4"]::before',
+    ".bob-track-card-kicker-crumb",
+    ".bob-track-card-capture",
+    ".bob-track-card-schema",
+    ".bob-track-card-dek",
+    ".bob-track-card-dek-chip-link",
+    ".bob-track-card-empty",
+    ".bob-track-card-provenance",
+    ".bob-track-card-provenance-action",
+    ".bob-track-card-visually-hidden",
+    "@media (max-width: 28rem)",
   ]) {
     assert.ok(css.includes(token), `styles.css carries ${token}`);
   }
   assert.ok(!css.includes('.bob-track-card-surface .callout[data-callout="quote"] > .callout-title { display: none; }'));
+  assert.ok(!css.includes("bob-track-card-shimmer"));
+  assert.ok(!css.includes(".bob-track-card-open-record"));
 });
 
 test("the dek reuses the stored [!track] head with its breakdown", () => {
@@ -409,6 +522,74 @@ test("the dek reuses the stored [!track] head with its breakdown", () => {
   assert.equal(H.trackCardDekFromSource(sourceText), "2 restaurants · 🌱 2 seed");
   assert.equal(H.trackCardDekFromSource("> [!track] No restaurants yet Every restaurant in [[eat|Eat]]"), "No restaurants yet");
   assert.equal(H.trackCardDekFromSource("no callout here"), "");
+  // No matching report item: the chips stay stored text, never invented.
+  assert.deepEqual(model.chips, [
+    { text: "2 restaurants", target: null },
+    { text: "🌱 2 seed", target: null },
+  ]);
+});
+
+test("a current item joins report numbers without mixing snapshots", () => {
+  const model = H.trackCardModel({
+    path: "eat/tracks/category/coffee.md",
+    frontmatter: { type: "[[track]]", album: "[[eat]]", track_field: "category", track_value: "coffee", title: "☕ Coffee" },
+    report: trackReport(),
+    ...trackLocalContext(),
+  });
+  assert.equal(model.state, "current");
+  assert.deepEqual(model.chips, [
+    { text: "3 of 3 restaurants", target: null },
+    { text: "2 💚 Liked", target: "eat/tracks/status/liked.md" },
+    { text: "1 🌱 Seed", target: "eat/tracks/status/seed.md" },
+    { text: "newest Dec 1", target: null },
+  ]);
+  // Stale report: the stored snapshot stands alone, report numbers stay out.
+  const staleReport = trackReport("stale");
+  staleReport.albumsByStem.get("eat").tracks.items.find((item) => item.value === "coffee").state = "stale";
+  const stale = H.trackCardModel({
+    path: "eat/tracks/category/coffee.md",
+    frontmatter: { type: "[[track]]", album: "[[eat]]", track_field: "category", track_value: "coffee", title: "☕ Coffee" },
+    report: staleReport,
+    sourceText: [
+      "---", "type: [[track]]", "---",
+      "> [!track] 3 restaurants · 💚 2 liked",
+      "> Every restaurant in [[eat|Eat]] whose Category is ☕ Coffee.",
+      "> Generated by `bob albums sync` — edit the restaurants, not this page.",
+    ].join("\n"),
+  });
+  assert.equal(stale.state, "stale");
+  assert.deepEqual(stale.chips, [
+    { text: "3 restaurants", target: null },
+    { text: "💚 2 liked", target: null },
+  ]);
+});
+
+test("an empty track is a valid page with a teaching strip and no cabinet", () => {
+  const sourceText = [
+    "---", "type: [[track]]", "---",
+    "> [!track] No restaurants yet",
+    "> Every restaurant in [[eat|Eat]] whose Status is Archived lands here. Set `status: archived` on a restaurant, or capture `Title @eat/` with `- status:: archived`.",
+    "> Generated by `bob albums sync` — edit the restaurants, not this page.",
+  ].join("\n");
+  const cold = H.trackCardModel({
+    path: "eat/tracks/status/archived.md",
+    frontmatter: { type: "[[track]]", album: "[[eat]]", track_field: "status", track_value: "archived", title: "Archived" },
+    report: null,
+    sourceText,
+    albumFrontmatter: {
+      emoji: "🍽️",
+      record: { noun: "restaurant", plural: "restaurants", fields: { status: { label: "Status" } } },
+    },
+  });
+  assert.equal(cold.isEmpty, true);
+  assert.equal(cold.emptyStrip, "No restaurants in this Status yet. Set Status to Archived on a restaurant, or press ＋ Restaurant.");
+  const plugin = { albumReportState: () => ({ report: null, stale: false }) };
+  assert.equal(H.trackRecordsAppliesFor(plugin, {
+    path: "eat/tracks/status/archived.md",
+    species: "track",
+    frontmatter: { type: "[[track]]", album: "[[eat]]", track_field: "status", track_value: "archived", title: "Archived" },
+    source: sourceText,
+  }), null);
 });
 
 test("the card resolves the album hue from cached data without spawning", () => {
@@ -419,27 +600,140 @@ test("the card resolves the album hue from cached data without spawning", () => 
   assert.equal(H.trackCardAlbumHue(plugin, null), "");
 });
 
-test("the Track Card title block carries the open-record action", () => {
+function stubDoc() {
   const doc = {
     createElement: (tag) => ({
       tagName: tag, type: "", className: "", textContent: "",
+      parentNode: null,
       attributes: new Map(),
+      getAttribute(name) { return this.attributes.get(name); },
       setAttribute(name, value) { this.attributes.set(name, value); },
       addEventListener() {},
-      appendChild(child) { (this.children = this.children || []).push(child); return child; },
+      appendChild(child) {
+        (this.children = this.children || []).push(child);
+        try { if (child && typeof child === "object") child.parentNode = this; } catch (_) {}
+        return child;
+      },
     }),
     createTextNode: (text) => ({ textContent: text }),
   };
+  return doc;
+}
+
+function stubPlugin() {
+  const plugin = Object.create(Object.getPrototypeOf({}));
+  Object.setPrototypeOf(plugin, LedgerToolsPlugin.prototype);
+  plugin.trackCardOpenPath = async () => true;
+  return plugin;
+}
+
+function nodeText(node) {
+  const parts = [];
+  const walk = (current) => {
+    if (!current) return;
+    if (typeof current.textContent === "string" && (!current.children || !current.children.length)) {
+      parts.push(current.textContent);
+      return;
+    }
+    for (const child of current.children || []) walk(child);
+  };
+  walk(node);
+  return parts.join("");
+}
+
+function findNodes(node, predicate, found = []) {
+  if (!node) return found;
+  if (predicate(node)) found.push(node);
+  for (const child of node.children || []) findNodes(child, predicate, found);
+  return found;
+}
+
+test("the Track Card title block carries capture and schema actions", () => {
+  const doc = stubDoc();
   const model = H.trackCardModel({
     path: "eat/tracks/status/liked.md",
     frontmatter: TRACK_FRONTMATTER,
     report: trackReport(),
+    ...trackLocalContext(),
   });
-  const calls = [];
-  const plugin = Object.create(Object.getPrototypeOf({}));
-  Object.setPrototypeOf(plugin, LedgerToolsPlugin.prototype);
-  plugin.trackCardOpenPath = async () => true;
-  plugin.trackCardOpenRecordFromCard = async (path) => { calls.push(path); return true; };
-  const card = plugin.trackCardBuildEl(doc, model, {});
-  assert.ok(card, "the card builds with the action");
+  const plugin = stubPlugin();
+  const card = plugin.trackCardBuildEl(doc, model, { onSync: async () => ({ ok: true }) });
+  assert.ok(card, "the card builds with the head actions");
+  const buttons = findNodes(card, (node) => node.tagName === "button");
+  const labels = buttons.map((button) => nodeText(button));
+  assert.ok(labels.includes("＋ Restaurant"), `capture action labels the noun: ${labels.join(" | ")}`);
+  assert.ok(labels.includes("⊞ Schema"), `schema action is present: ${labels.join(" | ")}`);
+  assert.ok(!labels.some((label) => label.includes("Record")), "no Record action stays in the header");
+  const tile = findNodes(card, (node) => node.tagName === "span"
+    && String(node.attributes.get("class") || "").includes("bob-property-card-tile"))[0];
+  assert.equal(tile.attributes.get("data-tile-form"), "divider");
+  assert.equal(tile.attributes.get("data-tab-stop"), "0");
+  const crumb = findNodes(card, (node) => node.tagName === "a"
+    && String(node.attributes.get("class") || "").includes("bob-track-card-kicker-crumb"));
+  assert.equal(crumb.length, 1);
+  const dek = findNodes(card, (node) => node.tagName === "div"
+    && String(node.attributes.get("class") || "") === "bob-track-card-dek")[0];
+  assert.ok(dek, "the dek row renders");
+  const provenance = findNodes(dek, (node) => node.tagName === "span"
+    && String(node.attributes.get("class") || "").includes("bob-track-card-provenance"))[0];
+  assert.ok(provenance, "the provenance slot renders");
+  assert.equal(provenance.attributes.get("data-provenance"), "generated");
+  assert.equal(provenance.attributes.get("aria-live"), "polite");
+});
+
+test("a stale card offers Refresh and a failed sync offers Retry", () => {
+  const doc = stubDoc();
+  const sourceText = [
+    "---", "type: [[track]]", "---",
+    "> [!track] 3 restaurants · 💚 2 liked",
+    "> Every restaurant in [[eat|Eat]] whose Category is ☕ Coffee.",
+    "> Generated by `bob albums sync` — edit the restaurants, not this page.",
+  ].join("\n");
+  const staleOnce = trackReport("stale");
+  staleOnce.albumsByStem.get("eat").tracks.items.find((item) => item.value === "coffee").state = "stale";
+  const model = H.trackCardModel({
+    path: "eat/tracks/category/coffee.md",
+    frontmatter: { type: "[[track]]", album: "[[eat]]", track_field: "category", track_value: "coffee", title: "☕ Coffee" },
+    report: staleOnce,
+    sourceText,
+  });
+  assert.equal(model.state, "stale");
+  const idle = stubPlugin();
+  idle.albumReportState = () => ({ report: trackReport("stale"), stale: true, syncError: null });
+  const idleCard = idle.trackCardBuildEl(doc, model, { onSync: async () => ({ ok: true }) });
+  assert.ok(nodeText(idleCard).includes("Needs refresh"), "a stale track needs refresh when idle");
+  assert.ok(findNodes(idleCard, (node) => node.tagName === "button" && nodeText(node) === "Refresh").length === 1);
+  const failed = stubPlugin();
+  failed.albumReportState = () => ({ report: trackReport("stale"), stale: true, syncError: { code: "failed", message: "nope" } });
+  const failedCard = failed.trackCardBuildEl(doc, model, { onSync: async () => ({ ok: true }) });
+  assert.ok(nodeText(failedCard).includes("Couldn't refresh"), "a failed sync offers retry");
+  const running = stubPlugin();
+  running.albumSyncFlight = Promise.resolve({ ok: true });
+  running.albumReportState = () => ({ report: trackReport("stale"), stale: true, syncError: null });
+  const runningCard = running.trackCardBuildEl(doc, model, { onSync: async () => ({ ok: true }) });
+  assert.ok(nodeText(runningCard).includes("Refreshing…"), "a running flight reads Refreshing");
+  assert.equal(findNodes(runningCard, (node) => node.tagName === "button"
+    && (nodeText(node) === "Refresh" || nodeText(node) === "Retry")).length, 0);
+});
+
+test("an edited card keeps the red pill with Restore", () => {
+  const doc = stubDoc();
+  const model = H.trackCardModel({
+    path: "eat/tracks/category/coffee.md",
+    frontmatter: { type: "[[track]]", album: "[[eat]]", track_field: "category", track_value: "coffee", title: "☕ Coffee" },
+    report: (() => {
+      const report = trackReport("stale");
+      report.albumsByStem.get("eat").tracks.items.find((item) => item.value === "coffee").state = "edited";
+      return report;
+    })(),
+    ...trackLocalContext(),
+  });
+  assert.equal(model.state, "edited");
+  let restored = 0;
+  const plugin = stubPlugin();
+  const card = plugin.trackCardBuildEl(doc, model, { onRestore: () => { restored += 1; } });
+  const text = nodeText(card);
+  assert.ok(text.includes("Edited by hand"), "the edited pill stays in the title row");
+  const restore = findNodes(card, (node) => node.tagName === "button" && nodeText(node) === "Restore");
+  assert.equal(restore.length, 1);
 });

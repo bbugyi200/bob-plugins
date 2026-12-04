@@ -131,7 +131,7 @@ test("registry covers fourteen frozen species with presentation and fold default
     notebook: { kind: "notebook", word: "Notebook", tile: "spine", icon: "notebook-tabs", band: "", temporal: false, foldDefault: true },
     prose: { kind: "prose", word: "Prose", tile: "folio", icon: "pilcrow", band: "", temporal: false },
     ref: { kind: "ref", word: "Ref", tile: "ribbon", icon: "bookmark", band: "", temporal: false, foldDefault: true },
-    track: { kind: "track", word: "Track", tile: "plain", icon: "disc-3", band: "", temporal: false },
+    track: { kind: "track", word: "Track", tile: "divider", icon: "tag", band: "", temporal: false },
   };
   for (const kind of H.PROPERTY_CARD_KINDS) {
     const species = H.propertyCardSpecies(kind);
@@ -448,7 +448,7 @@ test("identity badge: tile plus species word, never a heading, fails closed", ()
   const doc = makeDoc();
   assert.equal(H.PROPERTY_CARD_IDENTITY_CLASS, "bob-property-card-identity");
   assert.equal(H.PROPERTY_CARD_IDENTITY_WORD_CLASS, "bob-property-card-identity-word");
-  const forms = { album: "stack", record: "sheet", day: "leaf", week: "leaf", quarter: "leaf", year: "leaf", bank: "plain", root: "medallion", area: "field", project: "pennant", notebook: "spine", prose: "folio", ref: "ribbon", track: "plain" };
+  const forms = { album: "stack", record: "sheet", day: "leaf", week: "leaf", quarter: "leaf", year: "leaf", bank: "plain", root: "medallion", area: "field", project: "pennant", notebook: "spine", prose: "folio", ref: "ribbon", track: "divider" };
   for (const kind of H.PROPERTY_CARD_KINDS) {
     const badge = H.propertyCardBuildIdentityBadge(doc, { kind, emoji: "🍽️", band: "FRI", value: "20" });
     assert.ok(badge, kind);

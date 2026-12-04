@@ -73,15 +73,25 @@ function propertyCardKitLink(doc, className, target, unresolved) {
 }
 
 // span.bob-property-card-tile[data-tile-form][aria-hidden]. Stack, sheet, and
-// plain tiles show the emoji, else the species (or given) icon. A leaf tile
-// shows a band (weekday or WEEK/QTR/YEAR) over a large value. A folio tile
-// (prose) shows a value — the title initial — else the species icon, so the
-// prose initial reads as a species in grayscale. A spine tile (notebook)
-// needs no extra node: CSS paints its bound edge. A ribbon tile (ref) shows
-// the kind's Lucide icon (or a per-card override) inside a notched bookmark
-// so it stays distinct from every other tile in grayscale and forced-colors.
-// A medallion tile (vault root) is a circle; the Root Card wraps it in a
-// 2px hue ring.
+// plain tiles show the emoji, else the species (or given) icon. A divider
+// tile (track) is a card silhouette with a raised tab on its top edge: the
+// tab names the species in grayscale and forced-colors, never the hue. A
+// leaf tile shows a band (weekday or WEEK/QTR/YEAR) over a large value. A
+// folio tile (prose) shows a value — the title initial — else the species
+// icon, so the prose initial reads as a species in grayscale. A spine tile
+// (notebook) needs no extra node: CSS paints its bound edge. A ribbon tile
+// (ref) shows the kind's Lucide icon (or a per-card override) inside a
+// notched bookmark so it stays distinct from every other tile in grayscale
+// and forced-colors. A medallion tile (vault root) is a circle; the Root
+// Card wraps it in a 2px hue ring.
+// Divider tab stops are quantized to five positions (0-4). Anything outside
+// the range, including an unknown position, sits at the left stop (0).
+function propertyCardDividerStop(value) {
+  const stop = Number(value);
+  if (!Number.isInteger(stop) || stop < 0 || stop > 4) return 0;
+  return stop;
+}
+
 function propertyCardBuildGlyphTile(doc, spec = {}) {
   try {
     if (!propertyCardKitDocOk(doc)) return null;
@@ -109,6 +119,14 @@ function propertyCardBuildGlyphTile(doc, spec = {}) {
         tile.appendChild(value);
         return tile;
       }
+    }
+    // Divider (track): the choice emoji in the album hue, else the species
+    // icon. The tab offset is quantized to five stops (0-4) from the choice's
+    // position in its field ring; 0 is the left stop for an unknown position.
+    // The tile never animates: the stop is a data attribute, and CSS holds
+    // every stop without a transition.
+    if (species.tile === "divider") {
+      tile.setAttribute("data-tab-stop", String(propertyCardDividerStop(spec.tabStop)));
     }
     const glyph = propertyCardKitEl(doc, "span", "bob-property-card-tile-glyph");
     const emoji = propertyCardKitText(spec.emoji).trim();
@@ -160,7 +178,7 @@ function propertyCardKitKickerPart(doc, part, onLink) {
   return node;
 }
 
-// { element, tile, kicker, heading, pill, subtitle, actions } or null.
+// { element, tile, kicker, heading, pill, subtitle, actions, main } or null.
 // spec: { kind, title, kicker = [{ text, target?, unresolved? }],
 //         pill?: { text, tone: "solid" | "outline" }, subtitle?,
 //         tile = {}, icon?, onLink?(target, event) }.
@@ -223,7 +241,7 @@ function propertyCardBuildTitleBlock(doc, spec = {}) {
       main.appendChild(subtitle);
     }
     element.appendChild(main);
-    return { element, tile, kicker, heading, pill, subtitle, actions };
+    return { element, tile, kicker, heading, pill, subtitle, actions, main };
   } catch (_) {
     return null;
   }

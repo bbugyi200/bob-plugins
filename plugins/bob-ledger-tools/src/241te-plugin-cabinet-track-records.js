@@ -61,10 +61,24 @@ function trackRecordsAppliesFor(plugin, context = {}) {
       : trackRecordsFrontmatter(plugin, path);
     const state = trackRecordsReportState(plugin);
     const report = state && state.report ? state.report : null;
+    const sourceText = typeof context.source === "string" && context.source
+      ? context.source
+      : (() => {
+        try {
+          return plugin && plugin.trackCardSourceCache instanceof Map
+            ? plugin.trackCardSourceCache.get(path) || ""
+            : "";
+        } catch (_) {
+          return "";
+        }
+      })();
     const model = typeof trackCardModel === "function"
-      ? trackCardModel({ path, frontmatter, report })
+      ? trackCardModel({ path, frontmatter, report, sourceText })
       : null;
     if (!model) return null;
+    // Empty tracks are valid pages with a teaching strip, not errors: an
+    // empty catalog gets no cabinet.
+    if (model.isEmpty === true) return null;
     const rows = trackRecordsHeadings(plugin, path);
     const record = {
       summary: model.dek || "Records",

@@ -437,7 +437,187 @@ async function runOwnershipScenario({ client, record, report, vaultDir, beforeHa
   assertCheck("reenable-succeeds", enabled === true, String(enabled));
   await owned("reenable-reclaims", TURN, "preview");
 
-  // 9. Painting never wrote the vault.
+  // 9. Card head: the divider tile, data-driven dek, provenance truth table,
+  //    header actions, and the empty-track strip — all through real views.
+  const headWait = async (name, pathValue, mode, expected, timeoutMs = 30_000) => {
+    const value = await h.waitFor(client,
+      `(() => ({ path: window.app?.workspace?.activeLeaf?.view?.file?.path || null, head: (${lib.trackUiProbe()}) }))()`,
+      (value) => value?.path === pathValue
+        && (mode === "live"
+          ? value?.head?.mode === "source" && value?.head?.sourceMode !== true
+          : value?.head?.mode === mode)
+        && lib.assertTrackHeadProbe(value.head, expected).ok,
+      name, timeoutMs);
+    report.probes[name] = value.head;
+    const verdict = lib.assertTrackHeadProbe(value.head, expected);
+    assertCheck(name, verdict.ok, `${verdict.reason || "head matches"}; ${brief(value.head)}`);
+    return value.head;
+  };
+  const pluginEval = (body, timeoutMs) => client.evaluate(`(() => {
+    const plugin = window.app?.plugins?.plugins?.["bob-ledger-tools"];
+    if (!plugin) return { ok: false, reason: "bob-ledger-tools unavailable" };
+    return ((${body}))(plugin);
+  })()`, timeoutMs);
+  await open(LIKED, "preview", "head-warm-open");
+  const warm = await headWait("head-warm-reading", LIKED, "preview", {
+    tileForm: "divider", tabStop: "1", dek: /3 of 4 restaurants/, provenanceKind: "generated",
+    provenanceText: /Generated/, actions: [/^＋ Restaurant$/, "⊞ Schema"], noEmpty: true, noRecordAction: true,
+  });
+  assertCheck("head-warm-kicker", /Track/.test(warm.kickerText) && warm.kickerText.includes("Eat") && warm.kickerText.includes("Status"),
+    `kicker=${JSON.stringify(warm.kickerText.slice(0, 120))}`);
+  assertCheck("head-warm-title", warm.cardTitleText === "Liked", `title=${JSON.stringify(warm.cardTitleText)}`);
+  await shot("card-head-warm");
+  // Cold report: the stored snapshot stands alone, still quiet Generated.
+  await open(ALBUM, "preview", "head-cold-leave-page");
+  const maskedHead = await maskReport();
+  assertCheck("head-cold-masked", !(maskedHead.maskedCapabilities || []).includes("album_tracks_v1"), brief(maskedHead));
+  await open(LIKED, "preview", "head-cold-open");
+  const cold = await headWait("head-cold-reading", LIKED, "preview", {
+    tileForm: "divider", dek: /restaurants/, provenanceKind: "generated",
+    provenanceText: /Generated/, noEmpty: true, noRecordAction: true,
+  });
+  assertCheck("head-cold-no-report-join", !/of \d+/.test(cold.dekText), `dek=${JSON.stringify(cold.dekText.slice(0, 160))}`);
+  await revealReport("head-cold-report-arrives");
+  await headWait("head-warm-again-reading", LIKED, "preview", {
+    dek: /3 of 4 restaurants/, provenanceKind: "generated",
+  });
+  // Stale item, idle flight: Needs refresh with a Refresh button.
+  const patched = await pluginEval(`(plugin) => {
+    const item = plugin.albumReportState?.()?.report?.albums?.find?.((entry) => entry?.stem === "eat")
+      ?.tracks?.items?.find?.((candidate) => candidate?.path === ${JSON.stringify(LIKED)});
+    if (!item) return { ok: false, reason: "liked item missing" };
+    item.state = "stale";
+    plugin.scheduleTrackCardRefresh();
+    return { ok: true };
+  }`);
+  assertCheck("head-stale-patched", patched?.ok === true, brief(patched));
+  await headWait("head-stale-needs-refresh", LIKED, "preview", {
+    dek: /restaurants/, provenanceKind: "needs-refresh",
+    provenanceText: /Needs refresh/, provenanceButton: "Refresh",
+  });
+  await shot("card-head-stale");
+  // Simulated running flight: Refreshing with no button; back to idle after.
+  await pluginEval(`(plugin) => { plugin.albumSyncBusy = true; plugin.scheduleTrackCardRefresh?.(); return { ok: true }; }`);
+  await headWait("head-running-refreshing", LIKED, "preview", {
+    provenanceKind: "refreshing", provenanceText: /Refreshing/, provenanceButton: "",
+  });
+  await pluginEval(`(plugin) => { plugin.albumSyncBusy = false; plugin.scheduleTrackCardRefresh?.(); return { ok: true }; }`);
+  await headWait("head-idle-again", LIKED, "preview", {
+    provenanceKind: "needs-refresh", provenanceButton: "Refresh",
+  });
+  // The real Refresh button runs one sync and the card settles Generated.
+  const refreshClicked = await client.evaluate(`(() => {
+    const card = document.querySelector(".bob-track-card");
+    const button = card?.querySelector(".bob-track-card-provenance-action");
+    if (!button || (button.textContent || "").trim() !== "Refresh") return { ok: false };
+    button.click();
+    return { ok: true };
+  })()`);
+  assertCheck("head-refresh-clicked", refreshClicked?.ok === true, brief(refreshClicked));
+  await headWait("head-refresh-completes", LIKED, "preview", {
+    dek: /3 of 4 restaurants/, provenanceKind: "generated",
+  }, 90_000);
+  // A failed last attempt: Couldn't refresh with Retry; a real sync clears.
+  // The Refresh above healed the item back to current, so stale it again —
+  // the failed row only applies to stale or missing items.
+  await pluginEval(`(plugin) => {
+    const item = plugin.albumReportState?.()?.report?.albums?.find?.((entry) => entry?.stem === "eat")
+      ?.tracks?.items?.find?.((candidate) => candidate?.path === ${JSON.stringify(LIKED)});
+    if (!item) return { ok: false, reason: "liked item missing" };
+    item.state = "stale";
+    plugin.albumSyncError = { code: "failed", message: "e2e simulated failure" };
+    plugin.scheduleTrackCardRefresh?.();
+    return { ok: true };
+  }`);
+  await headWait("head-failed-retry", LIKED, "preview", {
+    provenanceKind: "couldnt-refresh", provenanceText: /Couldn't refresh/, provenanceButton: "Retry",
+  });
+  await pluginEval(`(plugin) => plugin.apiAlbumSync({ automatic: true })`, 120_000);
+  await headWait("head-retry-clears", LIKED, "preview", {
+    dek: /3 of 4 restaurants/, provenanceKind: "generated",
+  }, 90_000);
+  // An edited body keeps its header absorbed and shows the red pill.
+  await open(TO_TRY, "preview", "head-edited-open");
+  await headWait("head-edited-pill", TO_TRY, "preview", {
+    tileForm: "divider", pillText: /Edited by hand/, noRecordAction: true,
+  });
+  const restoreButton = await client.evaluate(`(() => {
+    const card = document.querySelector(".bob-track-card");
+    const button = Array.from(card?.querySelectorAll("button") || [])
+      .find((node) => (node.textContent || "").trim() === "Restore");
+    return { ok: !!button };
+  })()`);
+  assertCheck("head-edited-restore-present", restoreButton?.ok === true, brief(restoreButton));
+  // The ＋ action copies the seeded capture draft; the Notice names it.
+  await open(LIKED, "preview", "head-clipboard-open");
+  await headWait("head-clipboard-ready", LIKED, "preview", {
+    actions: [/^＋ Restaurant$/],
+  });
+  await client.call("Emulation.setFocusEmulationEnabled", { enabled: true });
+  const captureClicked = await client.evaluate(`(() => {
+    const card = document.querySelector(".bob-track-card");
+    const button = Array.from(card?.querySelectorAll(".bob-property-card-actions button") || [])
+      .find((node) => /^＋ /.test((node.textContent || "").trim()));
+    if (!button) return { ok: false, reason: "capture button missing" };
+    button.click();
+    return { ok: true };
+  })()`);
+  assertCheck("head-capture-clicked", captureClicked?.ok === true, brief(captureClicked));
+  await h.sleep(900);
+  const draft = "Name @eat/\n- status:: liked";
+  const captureNotices = await client.evaluate(`Array.from(document.querySelectorAll(".notice")).map((node) => node.textContent || "").slice(-3)`);
+  assertCheck("head-capture-names-draft", captureNotices.some((text) => text.includes("Name @eat/") && text.includes("status:: liked")),
+    `notices=${brief(captureNotices)}`);
+  const clipboard = await client.evaluate(`(async () => {
+    try { return { text: await navigator.clipboard.readText() }; }
+    catch (error) { return { error: String(error?.message || error) }; }
+  })()`);
+  report.probes["head-capture-clipboard"] = clipboard;
+  if (typeof clipboard?.text === "string") {
+    assertCheck("head-capture-clipboard-text", clipboard.text === draft, `clipboard=${JSON.stringify(clipboard.text)}`);
+  }
+  await client.call("Emulation.setFocusEmulationEnabled", { enabled: false });
+  // ⊞ Schema opens the Schema Card at this track's field.
+  const schemaClicked = await client.evaluate(`(() => {
+    const card = document.querySelector(".bob-track-card");
+    const button = Array.from(card?.querySelectorAll(".bob-property-card-actions button") || [])
+      .find((node) => (node.textContent || "").trim() === "⊞ Schema");
+    if (!button) return { ok: false, reason: "schema button missing" };
+    button.click();
+    return { ok: true };
+  })()`);
+  assertCheck("head-schema-clicked", schemaClicked?.ok === true, brief(schemaClicked));
+  const schemaModal = await h.waitFor(client, `(() => {
+    const modal = document.querySelector(".bob-album-schema-modal");
+    if (!modal) return null;
+    return { open: true, label: modal.getAttribute("aria-label") || "", text: (modal.textContent || "").slice(0, 600) };
+  })()`, (value) => Boolean(value && value.open), "schema card opens", 30_000)
+    .catch(async (error) => ({ error: String(error?.message || error) }));
+  report.probes["head-schema-modal"] = schemaModal;
+  assertCheck("head-schema-at-field", schemaModal?.open === true && /Status/.test(schemaModal.text || ""),
+    brief(schemaModal));
+  await shot("card-head-schema");
+  await pluginEval(`(plugin) => { try { plugin.albumSchemaCardModal?.close?.(); } catch (_) {} return { ok: true }; }`);
+  // Empty tracks teach instead of erroring, in both views, with no cabinet.
+  const emptyExpected = {
+    tileForm: "divider", provenanceKind: "generated", empty: /No restaurants in this Status yet/,
+    noRecordsCabinet: true, actions: ["＋ Restaurant", "⊞ Schema"], noRecordAction: true,
+  };
+  await open(ARCHIVED, "preview", "head-empty-reading-open");
+  await headWait("head-empty-strip-reading", ARCHIVED, "preview", emptyExpected);
+  await shot("card-head-empty-reading");
+  await open(ARCHIVED, "live", "head-empty-live-open");
+  await headWait("head-empty-strip-live", ARCHIVED, "live", emptyExpected);
+  // Hand the report back clean: no forced busy, error, or patched item state.
+  await pluginEval(`(plugin) => { plugin.albumSyncBusy = false; plugin.albumSyncError = null; return { ok: true }; }`);
+  await client.evaluate(`(async () => {
+    const plugin = window.app?.plugins?.plugins?.["bob-ledger-tools"];
+    await plugin.apiAlbumReport({ force: true, wait: true });
+    return true;
+  })()`, 90_000);
+  await h.sleep(600);
+
+  // 10. Painting never wrote the vault.
   const afterHashes = h.hashNotes(vaultDir);
   const changed = Object.keys(beforeHashes).filter((key) => beforeHashes[key] !== afterHashes[key]);
   const added = Object.keys(afterHashes).filter((key) => !(key in beforeHashes));

@@ -183,6 +183,22 @@ function trackCardEntryPlural(entry) {
   }
 }
 
+// The noun uses entry.singular, never a plural with its trailing s removed:
+// some plurals ("glass", "zines") do not round-trip through that rule.
+function trackCardEntrySingular(entry, plural) {
+  try {
+    const singular = entry && typeof entry.singular === "string" ? entry.singular.trim() : "";
+    if (singular) return singular.toLowerCase();
+    const noun = entry && typeof entry.noun === "string" ? entry.noun.trim() : "";
+    if (noun) return noun.toLowerCase();
+  } catch (_) {}
+  try {
+    const word = String(plural || "").trim().toLowerCase();
+    if (word) return word.replace(/s$/, "") || "record";
+  } catch (_) {}
+  return "record";
+}
+
 function trackCardItemFor(entry, field, value) {
   try {
     const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
@@ -273,15 +289,169 @@ function trackCardTallyText(count, plural) {
   }
 }
 
-// Only a report-confirmed hand edit shows a pill: Edited by hand (red) with
-// Restore. Unknown, current, stale, and missing states keep the title row
-// quiet (`null`) until truthful sync status lands; never a false label.
-function trackCardStatePill(state) {
+// One provenance slot at the right of the dek row. Exactly one message at a
+// time, wired to the report item state and the single-flight sync state:
+// `sync` is "running" (queued or running flight), "idle", or "failed" (the
+// last attempt failed with no flight running). Unknown and cold items read
+// Generated; only a report-confirmed hand edit shows the red Edited pill
+// with Restore. Never a Refreshing or Missing label with no operation input.
+function trackCardProvenanceSlot(input = {}) {
   try {
-    if (state === "edited") return Object.freeze({ text: "Edited by hand", tone: "solid" });
-    return null;
+    const state = typeof input.state === "string" ? input.state : "unknown";
+    const sync = typeof input.sync === "string" ? input.sync : "idle";
+    if (state === "edited") {
+      return Object.freeze({
+        kind: "edited",
+        text: "Edited by hand",
+        tone: "solid",
+        action: "restore",
+        description: "This page was edited by hand. Restore moves it to system trash and regenerates it from its records.",
+      });
+    }
+    if (state === "current" || state === "unknown") {
+      const plural = String(input.plural || "records").trim() || "records";
+      const fieldLabel = String(input.fieldLabel || "field").trim() || "field";
+      const choice = String(input.choice || "").trim();
+      return Object.freeze({
+        kind: "generated",
+        text: "Generated",
+        tone: "quiet",
+        action: null,
+        description: `Assembled by bob from the ${plural} whose ${fieldLabel} is ${choice || "this value"}; edit the ${plural}, not this page.`,
+      });
+    }
+    if (sync === "running") {
+      return Object.freeze({
+        kind: "refreshing",
+        text: "Refreshing…",
+        tone: "live",
+        action: null,
+        description: "A sync is refreshing this track.",
+      });
+    }
+    if (sync === "failed") {
+      return Object.freeze({
+        kind: "couldnt-refresh",
+        text: "Couldn't refresh",
+        tone: "attention",
+        action: "retry",
+        description: "The last sync attempt failed. Retry the sync.",
+      });
+    }
+    return Object.freeze({
+      kind: "needs-refresh",
+      text: "Needs refresh",
+      tone: "attention",
+      action: "refresh",
+      description: "This track is out of date. Refresh runs one albums sync.",
+    });
+  } catch (_) {
+    return Object.freeze({ kind: "generated", text: "Generated", tone: "quiet", action: null, description: "" });
+  }
+}
+
+// `latest` is YYYY-MM-DD; the dek reads "newest Dec 3". Parsed by hand so a
+// timezone never shifts the day.
+function trackCardNewestText(latest) {
+  try {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(latest || "").trim());
+    if (!match) return "";
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (!Number.isInteger(month) || month < 1 || month > 12
+      || !Number.isInteger(day) || day < 1 || day > 31) return "";
+    const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return `newest ${names[month - 1]} ${day}`;
+  } catch (_) {
+    return "";
+  }
+}
+
+// The album's record total — the number the Album Card shows — for `of N`.
+// Only a report-confirmed entry carries it; otherwise the dek stays silent.
+function trackCardOfTotal(entry) {
+  try {
+    const total = entry && Number(entry.records);
+    return Number.isInteger(total) && total >= 0 ? total : null;
   } catch (_) {
     return null;
+  }
+}
+
+// The stored [!track] head split into chips: the primary tally first, then
+// the stored group fragments. Both byte shapes carry the tally; only the
+// whole-head line is the tally in the new shape (the parser already strips
+// `Every …` for the old shape).
+function trackCardStoredChips(head) {
+  try {
+    const text = String(head || "").trim();
+    if (!text) return Object.freeze([]);
+    const parts = text.split(/\s*·\s*/).map((part) => part.trim()).filter(Boolean);
+    return Object.freeze(parts.map((part) => Object.freeze({ text: part, target: null })));
+  } catch (_) {
+    return Object.freeze([]);
+  }
+}
+
+// Group chips from the report breakdown, linking to the sibling track for
+// each group value when that field is tracked. Static stored text otherwise:
+// a report value never mixes with a stored snapshot.
+function trackCardBreakdownChips(entry, item) {
+  try {
+    const breakdown = item && typeof item === "object" ? item.breakdown : null;
+    const groups = breakdown && Array.isArray(breakdown.groups) ? breakdown.groups : [];
+    if (!breakdown || !groups.length) return null;
+    const field = typeof breakdown.field === "string" ? breakdown.field.trim() : "";
+    if (!field) return null;
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    const items = tracks && Array.isArray(tracks.items) ? tracks.items : [];
+    const chips = [];
+    for (const group of groups) {
+      const value = group && typeof group.value === "string" ? group.value : "";
+      const label = group && typeof group.label === "string" ? group.label.trim() : "";
+      const count = group && Number(group.count);
+      if (!value || !label || !Number.isInteger(count) || count < 0) continue;
+      const sibling = items.find((candidate) => candidate
+        && candidate.field === field && candidate.value === value
+        && typeof candidate.path === "string" && candidate.path);
+      chips.push(Object.freeze({
+        text: `${count} ${label}`,
+        target: sibling ? sibling.path : null,
+      }));
+    }
+    return Object.freeze(chips);
+  } catch (_) {
+    return null;
+  }
+}
+
+// The capture draft seeded with this choice: a Name route plus one field
+// bullet using the canonical field key and choice key, so `bob capture
+// --dry-run` plans a record carrying the track's field value for scalar and
+// list Choices fields alike.
+function trackCardCaptureDraft(stem, field, value) {
+  try {
+    const stemText = String(stem || "").trim();
+    const fieldKey = String(field || "").trim();
+    const choiceKey = String(value || "").trim();
+    if (!stemText || !fieldKey || !choiceKey) return "";
+    if (!/^[A-Za-z0-9_-]+$/.test(fieldKey)) return "";
+    return `Name @${stemText}/\n- ${fieldKey}:: ${choiceKey}`;
+  } catch (_) {
+    return "";
+  }
+}
+
+// Quantized divider tab stop from the choice ring position: five stops, and
+// the left stop (0) when the position is unknown.
+function trackCardTabStop(ring) {
+  try {
+    const position = Number(ring && ring.position);
+    const size = Number(ring && ring.size);
+    if (!Number.isInteger(position) || !Number.isInteger(size) || size <= 0) return 0;
+    return Math.max(0, Math.min(4, Math.floor(((position - 1) / size) * 5)));
+  } catch (_) {
+    return 0;
   }
 }
 
@@ -397,15 +567,42 @@ function trackCardModel(input = {}) {
       ? record.plural.trim()
       : typeof record.noun === "string" && record.noun.trim() ? `${record.noun.trim()}s` : "records";
     const plural = validPatch ? trackCardEntryPlural(entry) : pluralLocal;
-    let dek = "";
-    try {
-      const head = typeof trackCardDekFromSource === "function"
-        ? trackCardDekFromSource(input.sourceText)
-        : "";
-      if (head) dek = head;
-    } catch (_) {}
+    const singular = trackCardEntrySingular(validPatch ? entry : null, plural);
+    const storedHead = (() => {
+      try {
+        return typeof trackCardDekFromSource === "function" ? trackCardDekFromSource(input.sourceText) : "";
+      } catch (_) {
+        return "";
+      }
+    })();
+    let dek = storedHead;
     if (!dek && validPatch) dek = trackCardTallyText(count, plural);
     const state = validPatch ? trackCardReportState(entry, item) : "unknown";
+    const isCurrent = validPatch && state === "current";
+    // Dek chips are data, never scraped prose beyond the stored head: the
+    // primary tally is the stored title line (the same snapshot the reader
+    // sees), and report numbers join only for a current item, so two
+    // snapshots never mix.
+    const storedChips = trackCardStoredChips(dek);
+    let chips = storedChips;
+    if (isCurrent) {
+      const tallyWord = count === 1 ? singular : plural;
+      const ofTotal = trackCardOfTotal(entry);
+      const tallyText = ofTotal == null
+        ? `${count} ${tallyWord}`
+        : `${count} of ${ofTotal} ${tallyWord}`;
+      const groupChips = trackCardBreakdownChips(entry, item) || storedChips.slice(1);
+      const newestText = trackCardNewestText(item.latest);
+      const next = [Object.freeze({ text: tallyText, target: null }), ...groupChips];
+      if (newestText) next.push(Object.freeze({ text: newestText, target: null }));
+      chips = Object.freeze(next);
+    }
+    // An empty track is a valid page, never an error: no member records.
+    const isEmpty = validPatch ? count === 0 : /^No\s/i.test(dek);
+    const noun = singular.charAt(0).toUpperCase() + singular.slice(1);
+    const emptyStrip = isEmpty
+      ? `No ${plural} in this ${fieldLabel} yet. Set ${fieldLabel} to ${rawLabel} on a ${singular}, or press ＋ ${noun}.`
+      : "";
     const ringItems = validPatch ? trackCardFieldItems(entry, field) : [];
     const ring = validPatch ? trackCardRing(ringItems, path) : null;
     const model = {
@@ -422,10 +619,16 @@ function trackCardModel(input = {}) {
       emoji,
       title,
       dek,
+      chips,
       count,
       plural,
+      singular,
+      noun,
       state,
-      pill: trackCardStatePill(state),
+      isEmpty,
+      emptyStrip,
+      captureDraft: trackCardCaptureDraft(stem, field, value),
+      tabStop: trackCardTabStop(ring),
       ring,
       heads: trackCardGroupHeads(entry),
       managed: TRACK_CARD_MANAGED_KEYS,
