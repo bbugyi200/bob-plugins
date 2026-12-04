@@ -2,6 +2,7 @@
 // state; painting never mutates the note or hides rows after cleanup.
 const ALBUM_RECORDS_FOLD = "bob-records-fold";
 const ALBUM_RECORDS_AGES = "bob-records-ages";
+const ALBUM_RECORDS_TRACK = "bob-records-track";
 
 function albumFindRecordCallouts(root) {
   const selector = '[data-callout="records"]';
@@ -85,6 +86,25 @@ function albumPaintRecordAges(li, chips) {
   });
 }
 
+// The quiet hover jump to a group heading's track. A real button, never
+// an `internal-link`: group parsing (`albumRecordsParseGroupHeading`)
+// treats any own link as a record row and would lose the fold.
+function albumPaintRecordsTrack(li, model, handlers) {
+  const key = model.path ? JSON.stringify({ track: model.path }) : "";
+  albumRecordsPlaceChrome(li, ALBUM_RECORDS_TRACK, key, (host, doc) => {
+    if (!model.path) return;
+    const jump = albumAppendText(doc, host, "button", "bob-records-track-jump",
+      "↗", `Open ${model.label} track`);
+    if (!jump) return;
+    jump.setAttribute("data-focus-key", "track");
+    notebookBindAction(jump, (event) => {
+      try {
+        if (handlers && typeof handlers.openTrack === "function") handlers.openTrack(model.path, event);
+      } catch (_) {}
+    });
+  });
+}
+
 function albumPaintRecordsCallout(callout, options) {
   albumSetAttr(callout, "data-bob-records-card", "true");
   albumSetAttr(callout, "data-root-hue", options.hue);
@@ -98,6 +118,10 @@ function albumPaintRecordsCallout(callout, options) {
       folded,
       label: group.label,
       count: group.count,
+    }, options.handlers);
+    albumPaintRecordsTrack(group.li, {
+      path: albumRecordsTrackPathFor(options.album, group.label),
+      label: group.label,
     }, options.handlers);
   });
   for (const row of albumRecordsRecordRows(callout)) {
@@ -114,6 +138,7 @@ function albumCleanRecordsDom(root) {
   albumCleanSubscriptionRecords(root);
   notebookRemovePainted(root, ALBUM_RECORDS_FOLD);
   notebookRemovePainted(root, ALBUM_RECORDS_AGES);
+  notebookRemovePainted(root, ALBUM_RECORDS_TRACK);
   for (const callout of albumFindRecordCallouts(root)) {
     if (notebookDomAttr(callout, "data-bob-records-card")) {
       for (const name of ["data-bob-records-card", "data-root-hue"]) callout.removeAttribute(name);

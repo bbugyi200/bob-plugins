@@ -42,8 +42,24 @@ function albumRecordsChromeNode(node) {
   return notebookDomHasClass(node, "bob-records-fold")
     || notebookDomHasClass(node, "bob-records-ages")
     || notebookDomHasClass(node, "bob-records-age")
+    || notebookDomHasClass(node, "bob-records-track")
     || notebookDomHasClass(node, "bob-records-pretty")
     || notebookDomHasClass(node, "bob-records-next");
+}
+
+// A group heading's track path, or "": the index headings field
+// (`index_group_by` over `group_field`) matched by display label. A "Needs
+// …" group never matches a track.
+function albumRecordsTrackPathFor(album, label) {
+  try {
+    if (!album || typeof album !== "object") return "";
+    const field = typeof albumTracksHeadingField === "function" ? albumTracksHeadingField(album) : "";
+    if (!field) return "";
+    const item = typeof albumTrackItemForLabel === "function" ? albumTrackItemForLabel(album, field, label) : null;
+    return item && typeof item.path === "string" ? item.path : "";
+  } catch (_) {
+    return "";
+  }
 }
 
 function albumRecordsHeadingText(li) {

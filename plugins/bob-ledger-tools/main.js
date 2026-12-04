@@ -108041,6 +108041,7 @@ const PROPERTY_CARD_CABINET_KINDS = Object.freeze({
   albums: Object.freeze({ noun: "Albums", role: "content", rank: 40, defaultOpen: false }),
   prose: Object.freeze({ noun: "Prose", role: "content", rank: 45, defaultOpen: false }),
   records: Object.freeze({ noun: "Records", role: "content", rank: 50, defaultOpen: false }),
+  tracks: Object.freeze({ noun: "Tracks", role: "content", rank: 55, defaultOpen: false }),
   outline: Object.freeze({ noun: "Outline", role: "content", rank: 60, defaultOpen: false }),
   branches: Object.freeze({ noun: "Branches", role: "content", rank: 65, defaultOpen: false }),
   schema: Object.freeze({ noun: "Schema", role: "config", rank: 70, defaultOpen: false }),
@@ -140407,8 +140408,24 @@ function albumRecordsChromeNode(node) {
   return notebookDomHasClass(node, "bob-records-fold")
     || notebookDomHasClass(node, "bob-records-ages")
     || notebookDomHasClass(node, "bob-records-age")
+    || notebookDomHasClass(node, "bob-records-track")
     || notebookDomHasClass(node, "bob-records-pretty")
     || notebookDomHasClass(node, "bob-records-next");
+}
+
+// A group heading's track path, or "": the index headings field
+// (`index_group_by` over `group_field`) matched by display label. A "Needs
+// …" group never matches a track.
+function albumRecordsTrackPathFor(album, label) {
+  try {
+    if (!album || typeof album !== "object") return "";
+    const field = typeof albumTracksHeadingField === "function" ? albumTracksHeadingField(album) : "";
+    if (!field) return "";
+    const item = typeof albumTrackItemForLabel === "function" ? albumTrackItemForLabel(album, field, label) : null;
+    return item && typeof item.path === "string" ? item.path : "";
+  } catch (_) {
+    return "";
+  }
 }
 
 function albumRecordsHeadingText(li) {
@@ -140487,6 +140504,7 @@ function albumRecordCachedFrontmatter(file, metadataCache) {
 // state; painting never mutates the note or hides rows after cleanup.
 const ALBUM_RECORDS_FOLD = "bob-records-fold";
 const ALBUM_RECORDS_AGES = "bob-records-ages";
+const ALBUM_RECORDS_TRACK = "bob-records-track";
 
 function albumFindRecordCallouts(root) {
   const selector = '[data-callout="records"]';
@@ -140570,6 +140588,25 @@ function albumPaintRecordAges(li, chips) {
   });
 }
 
+// The quiet hover jump to a group heading's track. A real button, never
+// an `internal-link`: group parsing (`albumRecordsParseGroupHeading`)
+// treats any own link as a record row and would lose the fold.
+function albumPaintRecordsTrack(li, model, handlers) {
+  const key = model.path ? JSON.stringify({ track: model.path }) : "";
+  albumRecordsPlaceChrome(li, ALBUM_RECORDS_TRACK, key, (host, doc) => {
+    if (!model.path) return;
+    const jump = albumAppendText(doc, host, "button", "bob-records-track-jump",
+      "↗", `Open ${model.label} track`);
+    if (!jump) return;
+    jump.setAttribute("data-focus-key", "track");
+    notebookBindAction(jump, (event) => {
+      try {
+        if (handlers && typeof handlers.openTrack === "function") handlers.openTrack(model.path, event);
+      } catch (_) {}
+    });
+  });
+}
+
 function albumPaintRecordsCallout(callout, options) {
   albumSetAttr(callout, "data-bob-records-card", "true");
   albumSetAttr(callout, "data-root-hue", options.hue);
@@ -140583,6 +140620,10 @@ function albumPaintRecordsCallout(callout, options) {
       folded,
       label: group.label,
       count: group.count,
+    }, options.handlers);
+    albumPaintRecordsTrack(group.li, {
+      path: albumRecordsTrackPathFor(options.album, group.label),
+      label: group.label,
     }, options.handlers);
   });
   for (const row of albumRecordsRecordRows(callout)) {
@@ -140599,6 +140640,7 @@ function albumCleanRecordsDom(root) {
   albumCleanSubscriptionRecords(root);
   notebookRemovePainted(root, ALBUM_RECORDS_FOLD);
   notebookRemovePainted(root, ALBUM_RECORDS_AGES);
+  notebookRemovePainted(root, ALBUM_RECORDS_TRACK);
   for (const callout of albumFindRecordCallouts(root)) {
     if (notebookDomAttr(callout, "data-bob-records-card")) {
       for (const name of ["data-bob-records-card", "data-root-hue"]) callout.removeAttribute(name);
@@ -140633,6 +140675,9 @@ class BobLedgerToolsAlbumRecordsMixin {
     try {
       if (typeof cabinetRecordsRegisterProvider === "function") cabinetRecordsRegisterProvider(this);
     } catch (_) {}
+    try {
+      if (typeof cabinetTracksRegisterProvider === "function") cabinetTracksRegisterProvider(this);
+    } catch (_) {}
   }
 
   teardownAlbumRecords() {
@@ -140644,6 +140689,9 @@ class BobLedgerToolsAlbumRecordsMixin {
     this.albumRecordsPendingExpand = null;
     try {
       if (typeof cabinetRecordsTeardownPlugin === "function") cabinetRecordsTeardownPlugin(this);
+    } catch (_) {}
+    try {
+      if (typeof cabinetTracksTeardownPlugin === "function") cabinetTracksTeardownPlugin(this);
     } catch (_) {}
     for (const widget of this.albumRecordsReading || []) albumCleanRecordsDom(widget.el);
     for (const view of this.albumRecordsEditors || []) albumCleanRecordsDom(view.dom);
@@ -140705,7 +140753,21 @@ class BobLedgerToolsAlbumRecordsMixin {
         if (surface && surface.view) this.paintAlbumRecordsEditor(surface.view);
         else if (surface && surface.el) this.paintAlbumRecordsReading(surface.el, sourcePath, folds);
       },
+      openTrack: (target, event) => { void this.albumRecordsOpenTrack(target, sourcePath, event); },
     };
+  }
+
+  async albumRecordsOpenTrack(target, sourcePath, event) {
+    const path = recordSheetPath(target);
+    if (!path) return { ok: false };
+    try {
+      const workspace = this.app?.workspace;
+      if (workspace && typeof workspace.openLinkText === "function") {
+        await workspace.openLinkText(path.replace(/\.md$/i, ""), sourcePath || "", albumHeaderLinkPane(event));
+        return { ok: true };
+      }
+    } catch (_) {}
+    return { ok: false };
   }
 
   paintAlbumRecordsReading(el, sourcePath, folds) {
@@ -143119,6 +143181,348 @@ function trackRecordsReleasePlugin(plugin) {
   } catch (_) {}
   return count;
 }
+// ---- src/241tf-plugin-cabinet-tracks.js ----
+// Album Tracks cabinet (bob-cli-tz track_entry_points): the open-by-default
+// content provider for album cards that lists every stored track grouped by
+// tracked field. Rows are fields; chips are track values with member counts
+// in declared order. Empty values render muted; clicking a chip opens the
+// track. The header summary is `N tracks · M fields`; the attention chip
+// counts missing, stale, and edited tracks and wires the existing Sync
+// action. A disabled album (`tracks: false`) shows a teaching line naming
+// the key. Reads the cached album report only; never writes, never spawns.
+const CABINET_TRACKS_KIND = "tracks";
+
+// The heading field the records index groups by: `index_group_by` swaps
+// only the headings, so it wins over the tally's `group_field`.
+function albumTracksHeadingField(entry) {
+  try {
+    const headings = entry && typeof entry.index_group_by === "string" ? entry.index_group_by.trim() : "";
+    if (headings) return headings;
+    const grouped = entry && typeof entry.group_field === "string" ? entry.group_field.trim() : "";
+    return grouped || "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function albumTracksNormalizeLabel(label) {
+  try {
+    if (typeof albumRecordsNormalizeLabel === "function") return albumRecordsNormalizeLabel(label);
+  } catch (_) {}
+  return String(label || "").replace(/\s+/g, " ").trim();
+}
+
+// One track item by choice key, or null. Reuses the Track Card lookup so
+// chips, schema, headings, and the cabinet agree on identity.
+function albumTrackItemForKey(entry, fieldKey, valueKey) {
+  try {
+    if (typeof trackCardItemFor === "function") return trackCardItemFor(entry, fieldKey, valueKey) || null;
+  } catch (_) {}
+  return null;
+}
+
+// One track item by display label within one field, or null. Group headings
+// carry labels, not keys, so the Records heading jump matches here.
+function albumTrackItemForLabel(entry, fieldKey, label) {
+  try {
+    const field = String(fieldKey || "").trim();
+    const wanted = albumTracksNormalizeLabel(label);
+    if (!field || !wanted) return null;
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    const items = tracks && Array.isArray(tracks.items) ? tracks.items : [];
+    for (const item of items) {
+      if (!item || String(item.field || "") !== field) continue;
+      if (albumTracksNormalizeLabel(item.label || item.value) === wanted) return item;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetTracksReportEntry(plugin, path) {
+  try {
+    const state = typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
+    const report = state && state.report ? state.report : null;
+    const byPath = report && report.albumsByPath;
+    if (byPath && typeof byPath.get === "function") {
+      const entry = byPath.get(typeof albumReportPath === "function" ? albumReportPath(path) : path);
+      if (entry && typeof entry === "object") return entry;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function cabinetTracksReportMeta(plugin) {
+  try {
+    const state = typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
+    return {
+      stale: state ? state.stale === true : false,
+      generation: state && state.reportGeneration != null ? String(state.reportGeneration) : "",
+    };
+  } catch (_) {
+    return { stale: false, generation: "" };
+  }
+}
+
+function cabinetTracksCounts(tracks) {
+  try {
+    const counts = tracks && tracks.counts && typeof tracks.counts === "object" ? tracks.counts : {};
+    const number = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
+    return {
+      missing: number(counts.missing),
+      stale: number(counts.stale),
+      edited: number(counts.edited),
+    };
+  } catch (_) {
+    return { missing: 0, stale: 0, edited: 0 };
+  }
+}
+
+function cabinetTracksPendingWords(counts) {
+  const pending = counts.missing + counts.stale + counts.edited;
+  if (pending <= 0) return "";
+  return pending === 1 ? "1 to sync" : `${pending} to sync`;
+}
+
+function cabinetTracksPendingTitle(counts) {
+  const bits = [];
+  if (counts.missing > 0) bits.push(counts.missing === 1 ? "1 missing" : `${counts.missing} missing`);
+  if (counts.stale > 0) bits.push(counts.stale === 1 ? "1 stale" : `${counts.stale} stale`);
+  if (counts.edited > 0) bits.push(counts.edited === 1 ? "1 edited by hand" : `${counts.edited} edited by hand`);
+  return bits.length ? `Tracks need a sync: ${bits.join(", ")}` : "";
+}
+
+// The provider applies result for one album card, or null when no cabinet
+// applies. Synchronous over the cached album report only.
+function cabinetTracksAppliesFor(plugin, context = {}) {
+  try {
+    const path = typeof context.path === "string" ? context.path : "";
+    if (!path) return null;
+    if (String(context.species || "") !== "album") return null;
+    const entry = cabinetTracksReportEntry(plugin, path);
+    if (!entry) return null;
+    const tracks = entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    if (!tracks) return null;
+    const selection = typeof tracks.selection === "string" ? tracks.selection : "";
+    if (selection === "off") {
+      return {
+        summary: "Tracks off",
+        count: 0,
+        tracksDisabled: true,
+      };
+    }
+    const fields = Array.isArray(tracks.fields) ? tracks.fields : [];
+    const items = Array.isArray(tracks.items) ? tracks.items : [];
+    const total = Number.isInteger(tracks.total) && tracks.total >= 0 ? tracks.total : items.length;
+    const fieldWord = fields.length === 1 ? "field" : "fields";
+    const summary = `${total} ${total === 1 ? "track" : "tracks"} · ${fields.length} ${fieldWord}`;
+    const result = { summary, count: total };
+    if (String(tracks.state || "") === "held") {
+      result.attention = {
+        icon: "⚠",
+        word: "held",
+        title: "The tracks: value is invalid — fix it to sync tracks",
+      };
+      return result;
+    }
+    const counts = cabinetTracksCounts(tracks);
+    const word = cabinetTracksPendingWords(counts);
+    if (word) {
+      result.attention = { icon: "⚠", word, title: cabinetTracksPendingTitle(counts) };
+      result.actions = [{
+        label: "↻ Sync",
+        title: "Sync albums now",
+        ariaLabel: "Sync albums now",
+        onClick: () => {
+          try { plugin?.apiAlbumSync?.({ automatic: false }); } catch (_) {}
+        },
+      }];
+    }
+    return result;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetTracksPaintKeyFor(plugin, path) {
+  try {
+    const key = typeof path === "string" ? path : "";
+    if (!key) return "tracks-empty";
+    const entry = cabinetTracksReportEntry(plugin, key);
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    if (!tracks) return "tracks-empty";
+    const meta = cabinetTracksReportMeta(plugin);
+    const counts = tracks.counts && typeof tracks.counts === "object" ? tracks.counts : {};
+    const items = Array.isArray(tracks.items) ? tracks.items : [];
+    const digest = items
+      .map((item) => `${item && item.field ? item.field : ""}\u0000${item && item.value ? item.value : ""}\u0000${item && item.state ? item.state : ""}\u0000${Number.isInteger(item && item.count) ? item.count : "-"}`)
+      .join(",");
+    return `tracks:${tracks.selection || ""}|${tracks.state || ""}|${items.length}|${counts.missing || 0},${counts.stale || 0},${counts.edited || 0},${counts.orphan || 0}|${digest.length}:${digest} r${meta.generation || "-"} ${meta.stale ? "stale" : "fresh"}`;
+  } catch (_) {
+    return "tracks-empty";
+  }
+}
+
+function cabinetTracksEl(doc, tag, className) {
+  try {
+    if (typeof propertyCardCabinetCreateEl === "function") return propertyCardCabinetCreateEl(doc, tag, className);
+  } catch (_) {}
+  try {
+    if (doc && typeof doc.createElement === "function") {
+      const node = doc.createElement(tag);
+      if (className && typeof node.setAttribute === "function") node.setAttribute("class", className);
+      return node;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function cabinetTracksSetText(node, text) {
+  try {
+    if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(node, text);
+    else if (node) node.textContent = String(text == null ? "" : text);
+  } catch (_) {}
+}
+
+// One teaching line for albums with no listable tracks: disabled, held, or
+// no Choices fields. Names the `tracks:` key so the fix is obvious.
+function cabinetTracksTeachingBody(container, doc, message) {
+  const note = cabinetTracksEl(doc, "p", "bob-cabinet-tracks-off");
+  if (!note) return;
+  cabinetTracksSetText(note, message);
+  try { container.appendChild(note); } catch (_) {}
+}
+
+// The lazy provider body: one row per tracked field from the cached report,
+// value chips with member counts in declared order. Empty values render
+// muted; clicks open through the shared cabinet link binder (hover preview
+// included), so the body stays synchronous and chunk-free.
+function cabinetTracksBuildBody(plugin, options = {}) {
+  try {
+    const doc = options.doc || null;
+    const container = options.container || null;
+    const path = typeof options.path === "string" ? options.path : "";
+    if (!plugin || !doc || !container || !path) return;
+    while (container.firstChild) {
+      try { container.removeChild(container.firstChild); } catch (_) { break; }
+    }
+    const entry = cabinetTracksReportEntry(plugin, path);
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    if (!tracks) return;
+    if (tracks.selection === "off") {
+      cabinetTracksTeachingBody(container, doc, "Tracks are off for this album — set tracks: beside walk_by to list them here.");
+      return;
+    }
+    if (String(tracks.state || "") === "held") {
+      cabinetTracksTeachingBody(container, doc, "The tracks: value is invalid — fix it to sync tracks.");
+      return;
+    }
+    const fields = Array.isArray(tracks.fields) ? tracks.fields : [];
+    const items = Array.isArray(tracks.items) ? tracks.items : [];
+    if (fields.length === 0) {
+      cabinetTracksTeachingBody(container, doc, "No Choices fields to track — add one to the schema to list tracks here.");
+      return;
+    }
+    const list = cabinetTracksEl(doc, "ul", "bob-cabinet-tracks-list");
+    if (!list) return;
+    for (const field of fields) {
+      try {
+        const fieldKey = field && typeof field.key === "string" ? field.key : "";
+        if (!fieldKey) continue;
+        const fieldLabel = field && typeof field.label === "string" && field.label.trim()
+          ? field.label.trim()
+          : fieldKey;
+        const row = cabinetTracksEl(doc, "li", "bob-cabinet-tracks-row");
+        if (!row) continue;
+        const name = cabinetTracksEl(doc, "span", "bob-cabinet-tracks-field");
+        if (name) {
+          cabinetTracksSetText(name, fieldLabel);
+          try { row.appendChild(name); } catch (_) {}
+        }
+        for (const item of items) {
+          try {
+            if (!item || String(item.field || "") !== fieldKey) continue;
+            const itemPath = typeof item.path === "string" ? item.path : "";
+            if (!itemPath) continue;
+            const label = typeof item.label === "string" && item.label ? item.label : String(item.value || "");
+            const count = Number.isInteger(item.count) && item.count >= 0 ? item.count : 0;
+            const chip = cabinetTracksEl(
+              doc, "a",
+              count === 0 ? "internal-link bob-cabinet-tracks-chip is-empty" : "internal-link bob-cabinet-tracks-chip",
+            );
+            if (!chip) continue;
+            try {
+              chip.setAttribute("data-href", itemPath);
+              chip.setAttribute("href", itemPath);
+              chip.setAttribute("title", count === 1 ? `${label} · 1 record` : `${label} · ${count} records`);
+              chip.setAttribute("aria-label", `Open ${label} track, ${count} ${count === 1 ? "record" : "records"}`);
+            } catch (_) {}
+            cabinetTracksSetText(chip, label);
+            try { row.appendChild(chip); } catch (_) {}
+            const tally = cabinetTracksEl(doc, "span", "bob-cabinet-tracks-count");
+            if (tally) {
+              cabinetTracksSetText(tally, ` ${count}`);
+              try { row.appendChild(tally); } catch (_) {}
+            }
+          } catch (_) {}
+        }
+        try { list.appendChild(row); } catch (_) {}
+      } catch (_) {}
+    }
+    try { container.appendChild(list); } catch (_) {}
+    try {
+      if (typeof propertyCardCabinetBindBodyLinks === "function") {
+        propertyCardCabinetBindBodyLinks(container, path, plugin);
+      }
+    } catch (_) {}
+  } catch (_) {}
+}
+
+// Register the tracks provider for one plugin instance. Idempotent per
+// plugin; the unregister releases the provider slot.
+function cabinetTracksRegisterProvider(plugin) {
+  try {
+    if (!plugin || typeof plugin !== "object") return () => false;
+    if (typeof propertyCardRegisterCabinetProvider !== "function") return () => false;
+    if (typeof plugin.cabinetTracksUnregister === "function") return plugin.cabinetTracksUnregister;
+    const provider = {
+      applies: (context) => cabinetTracksAppliesFor(plugin, context || {}),
+      paintKey: (path) => cabinetTracksPaintKeyFor(plugin, path),
+      buildBody: ({ doc, path, view, component, container, readingScope }) => {
+        cabinetTracksBuildBody(plugin, { doc, path, view, component, container, readingScope });
+      },
+    };
+    const unregister = propertyCardRegisterCabinetProvider(plugin, CABINET_TRACKS_KIND, provider);
+    if (typeof unregister !== "function") return () => false;
+    const release = () => {
+      let ok = false;
+      try { ok = unregister() === true; } catch (_) {}
+      try {
+        if (plugin.cabinetTracksUnregister === release) plugin.cabinetTracksUnregister = null;
+      } catch (_) {}
+      return ok;
+    };
+    try {
+      plugin.cabinetTracksUnregister = release;
+    } catch (_) {}
+    return release;
+  } catch (_) {
+    return () => false;
+  }
+}
+
+function cabinetTracksTeardownPlugin(plugin) {
+  try {
+    if (plugin) {
+      if (typeof plugin.cabinetTracksUnregister === "function") {
+        const release = plugin.cabinetTracksUnregister;
+        plugin.cabinetTracksUnregister = null;
+        try { release(); } catch (_) {}
+      }
+    }
+  } catch (_) {}
+}
 // ---- src/241u-plugin-album-header-model.js ----
 // Album header identity and presentation models. Album report labels are never
 // link targets; ancestry is resolved through each owner's real parent link.
@@ -143706,7 +144110,49 @@ function albumSchemaBindYaml(node, line, options) {
   });
 }
 
-function albumSchemaPaintChoice(doc, choice) {
+// A choice chip for a tracked field links to its track. The editable
+// Schema Card modal paints through its own regions (241yc), so this
+// cabinet fold is the only surface that links.
+function albumSchemaTrackPath(fieldKey, valueKey, options) {
+  try {
+    const report = options && options.state && options.state.report ? options.state.report : null;
+    if (!report || !fieldKey || valueKey == null || valueKey === "") return "";
+    const sourcePath = options && typeof options.sourcePath === "string" ? options.sourcePath : "";
+    const entry = typeof albumHeaderEntry === "function" ? albumHeaderEntry(report, sourcePath) : null;
+    if (!entry) return "";
+    const item = albumTrackItemForKey(entry, String(fieldKey), String(valueKey));
+    return item && typeof item.path === "string" ? item.path : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function albumSchemaPaintChoice(doc, fieldKey, choice, options) {
+  const trackPath = albumSchemaTrackPath(fieldKey, choice && choice.value, options);
+  const openPath = options && options.handlers && typeof options.handlers.openPath === "function"
+    ? options.handlers.openPath
+    : null;
+  if (trackPath && openPath) {
+    const chip = notebookCreateEl(doc, "a", "bob-album-schema-choice is-track internal-link");
+    if (!chip) return null;
+    chip.setAttribute("href", trackPath);
+    chip.setAttribute("data-href", trackPath);
+    chip.setAttribute("title", `Open ${choice.display || choice.label || ""} track`);
+    notebookSetText(chip, choice.display || choice.label || "");
+    chip.addEventListener("click", (event) => {
+      try { event?.preventDefault?.(); } catch (_) {}
+      try { openPath(trackPath, event); } catch (_) {}
+    });
+    const hoverLink = options && options.handlers && typeof options.handlers.hoverLink === "function"
+      ? options.handlers.hoverLink
+      : null;
+    if (hoverLink) {
+      chip.addEventListener("mouseover", (event) => {
+        try { hoverLink(event, chip, trackPath); } catch (_) {}
+      });
+    }
+    return chip;
+  }
   const chip = notebookCreateEl(doc, "span", "bob-album-schema-choice");
   notebookSetText(chip, choice.display || choice.label || "");
   return chip;
@@ -143736,7 +144182,7 @@ function albumSchemaPaintField(doc, field, options) {
   }
   for (const choice of field.choices || []) {
     if (!choice.display && !choice.label) continue;
-    detail.appendChild(albumSchemaPaintChoice(doc, choice));
+    detail.appendChild(albumSchemaPaintChoice(doc, field.key, choice, options));
   }
   if (field.filledText) {
     const filled = notebookCreateEl(doc, "span", "bob-album-schema-filled");
@@ -151810,11 +152256,34 @@ function recordSheetValid(field, parts) {
   };
 }
 
+// A choice chip for a tracked field links to its track, landing on this
+// record's H2. The link rides the chip alongside the edit affordance: the
+// chip row keeps its stage binding, and only the link text opens the track.
+function recordSheetTrackLink(fieldKey, valueKey, options) {
+  try {
+    const entry = options && options.tracksEntry && typeof options.tracksEntry === "object"
+      ? options.tracksEntry
+      : null;
+    if (!entry || !fieldKey || valueKey == null || valueKey === "") return null;
+    const item = albumTrackItemForKey(entry, fieldKey, String(valueKey));
+    const itemPath = item && typeof item.path === "string" ? item.path : "";
+    if (!itemPath) return null;
+    const anchor = options && options.recordTitle != null ? String(options.recordTitle).trim() : "";
+    if (!anchor) return { target: itemPath, href: itemPath };
+    return { target: itemPath, href: `${itemPath}#${anchor}` };
+  } catch (_) {
+    return null;
+  }
+}
+
 function recordSheetItemChip(item, field, options) {
   if (recordSheetIsChoiceField(field)) {
     const choice = recordSheetChoiceByValue(field, item);
     if (choice) {
-      return { text: String(choice.label || choice.value), valid: true, value: String(choice.value) };
+      const chip = { text: String(choice.label || choice.value), valid: true, value: String(choice.value) };
+      const link = recordSheetTrackLink(field.key, choice.value, options);
+      if (link) chip.link = link;
+      return chip;
     }
     return { text: recordSheetRawText(item), valid: false, value: recordSheetRawText(item) };
   }
@@ -151863,10 +152332,13 @@ function recordSheetValueModel(field, raw, options = {}) {
       return recordSheetInvalid(field, raw, `not a ${label} choice`);
     }
     const text = String(choice.label || choice.value);
+    const single = { text, valid: true, value: String(choice.value) };
+    const singleLink = recordSheetTrackLink(field.key, choice.value, options);
+    if (singleLink) single.link = singleLink;
     return recordSheetValid(field, {
       raw: String(choice.value),
       text,
-      chips: [{ text, valid: true, value: String(choice.value) }],
+      chips: [single],
       spans: [{ kind: "chip", text }],
     });
   }
@@ -152077,6 +152549,13 @@ function recordSheetModel(input = {}) {
   const rows = [];
   const ghosts = [];
   const choiceChips = [];
+  // The track anchor is the record's own H2: the plain title the track
+  // renderer prints, falling back exactly as the sheet title does below.
+  const recordStem = typeof notebookHeaderStem === "function"
+    ? notebookHeaderStem(gate.filePath)
+    : String(gate.filePath || "").split("/").pop().replace(/\.md$/i, "");
+  const recordTitle = titleText || String(heading || "").trim() || String(recordStem || "").trim();
+  const trackOptions = { tracksEntry: album, recordTitle };
   for (const field of fields) {
     if (!field || !field.key) continue;
     const value = Object.prototype.hasOwnProperty.call(frontmatter || {}, field.key)
@@ -152088,6 +152567,7 @@ function recordSheetModel(input = {}) {
       metadataCache: input.metadataCache,
       vault: input.vault,
       money: money && field.key === "amount" && String(field.kind || "") === "number",
+      ...trackOptions,
     });
     if (model.state === "empty") {
       const ghost = { key: field.key, label: field.label || field.key };
@@ -242530,6 +243010,8 @@ try {
       albumRecordsIsFolded,
       albumRecordsGroupIdentity,
       albumRecordsParseGroupHeading,
+      albumRecordsTrackPathFor,
+      albumPaintRecordsTrack,
       albumRecordsCalendarDate,
       albumRecordsAgeChips,
       albumRecordFile,
@@ -242555,6 +243037,8 @@ try {
       albumHeaderStatsText,
       albumHeaderKindText,
       albumHeaderPresentField,
+      albumSchemaTrackPath,
+      albumSchemaPaintChoice,
       albumHeaderYamlLine,
       albumHeaderFoldProblems,
       albumHeaderFoldAttention,
@@ -243317,6 +243801,7 @@ try {
       recordSheetSafeUrl,
       recordSheetMiddleTruncate,
       recordSheetValueModel,
+      recordSheetTrackLink,
       recordSheetMergeFrontmatter,
       recordSheetFirstHeading,
       recordSheetHeadingFromCache,
@@ -244200,6 +244685,23 @@ try {
       cabinetRecordsRegisterProvider,
       cabinetRecordsTeardownPlugin,
       albumRecordsCabinetStandDown,
+    });
+  }
+} catch (_) {}
+// ---- src/374k-exports-cabinet-tracks.js ----
+// Test-facing exports for the album Tracks cabinet (bob-cli-tz entry points).
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      CABINET_TRACKS_KIND,
+      albumTracksHeadingField,
+      albumTrackItemForKey,
+      albumTrackItemForLabel,
+      cabinetTracksAppliesFor,
+      cabinetTracksPaintKeyFor,
+      cabinetTracksBuildBody,
+      cabinetTracksRegisterProvider,
+      cabinetTracksTeardownPlugin,
     });
   }
 } catch (_) {}

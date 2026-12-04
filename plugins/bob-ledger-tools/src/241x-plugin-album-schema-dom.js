@@ -11,7 +11,49 @@ function albumSchemaBindYaml(node, line, options) {
   });
 }
 
-function albumSchemaPaintChoice(doc, choice) {
+// A choice chip for a tracked field links to its track. The editable
+// Schema Card modal paints through its own regions (241yc), so this
+// cabinet fold is the only surface that links.
+function albumSchemaTrackPath(fieldKey, valueKey, options) {
+  try {
+    const report = options && options.state && options.state.report ? options.state.report : null;
+    if (!report || !fieldKey || valueKey == null || valueKey === "") return "";
+    const sourcePath = options && typeof options.sourcePath === "string" ? options.sourcePath : "";
+    const entry = typeof albumHeaderEntry === "function" ? albumHeaderEntry(report, sourcePath) : null;
+    if (!entry) return "";
+    const item = albumTrackItemForKey(entry, String(fieldKey), String(valueKey));
+    return item && typeof item.path === "string" ? item.path : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function albumSchemaPaintChoice(doc, fieldKey, choice, options) {
+  const trackPath = albumSchemaTrackPath(fieldKey, choice && choice.value, options);
+  const openPath = options && options.handlers && typeof options.handlers.openPath === "function"
+    ? options.handlers.openPath
+    : null;
+  if (trackPath && openPath) {
+    const chip = notebookCreateEl(doc, "a", "bob-album-schema-choice is-track internal-link");
+    if (!chip) return null;
+    chip.setAttribute("href", trackPath);
+    chip.setAttribute("data-href", trackPath);
+    chip.setAttribute("title", `Open ${choice.display || choice.label || ""} track`);
+    notebookSetText(chip, choice.display || choice.label || "");
+    chip.addEventListener("click", (event) => {
+      try { event?.preventDefault?.(); } catch (_) {}
+      try { openPath(trackPath, event); } catch (_) {}
+    });
+    const hoverLink = options && options.handlers && typeof options.handlers.hoverLink === "function"
+      ? options.handlers.hoverLink
+      : null;
+    if (hoverLink) {
+      chip.addEventListener("mouseover", (event) => {
+        try { hoverLink(event, chip, trackPath); } catch (_) {}
+      });
+    }
+    return chip;
+  }
   const chip = notebookCreateEl(doc, "span", "bob-album-schema-choice");
   notebookSetText(chip, choice.display || choice.label || "");
   return chip;
@@ -41,7 +83,7 @@ function albumSchemaPaintField(doc, field, options) {
   }
   for (const choice of field.choices || []) {
     if (!choice.display && !choice.label) continue;
-    detail.appendChild(albumSchemaPaintChoice(doc, choice));
+    detail.appendChild(albumSchemaPaintChoice(doc, field.key, choice, options));
   }
   if (field.filledText) {
     const filled = notebookCreateEl(doc, "span", "bob-album-schema-filled");

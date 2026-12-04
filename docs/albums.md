@@ -323,6 +323,15 @@ page with the choice emoji, the tally, a state pill, a Records cabinet of
 the member sections, and the walk rail; `=` opens the album Schema Card at
 the track's field.
 
+Tracks are reachable where Bryan already looks. The Album Card gains a
+Tracks cabinet between Records and Outline: one row per tracked field with
+value chips and member counts in declared order, a `N tracks · M fields`
+header, and an attention chip with the Sync action while pages need a sync.
+A disabled album (`tracks: false`) shows a teaching line naming the key.
+Schema cabinet choice chips link to their tracks; the editable Schema Card
+modal stays unlinked. Records cabinet group headings for a tracked field
+gain a quiet hover `↗` to the track.
+
 ## Verification
 
 The offline wrappers `scripts/test-obsidian-album-ui-e2e.cjs` and

@@ -8,6 +8,7 @@ const PROPERTY_CARD_CABINET_KINDS = Object.freeze({
   albums: Object.freeze({ noun: "Albums", role: "content", rank: 40, defaultOpen: false }),
   prose: Object.freeze({ noun: "Prose", role: "content", rank: 45, defaultOpen: false }),
   records: Object.freeze({ noun: "Records", role: "content", rank: 50, defaultOpen: false }),
+  tracks: Object.freeze({ noun: "Tracks", role: "content", rank: 55, defaultOpen: false }),
   outline: Object.freeze({ noun: "Outline", role: "content", rank: 60, defaultOpen: false }),
   branches: Object.freeze({ noun: "Branches", role: "content", rank: 65, defaultOpen: false }),
   schema: Object.freeze({ noun: "Schema", role: "config", rank: 70, defaultOpen: false }),

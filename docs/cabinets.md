@@ -31,6 +31,7 @@ uses `--` as its rest keycap.
 | Albums | Albums | content | Area and Project cards |
 | Prose | Prose | content | Area, Project, and Prose cards |
 | Records | Records | content | Album cards, Track Card |
+| Tracks | Tracks | content | Album cards |
 | Outline | Outline | content | Prose cards |
 | Branches | Branches | content | Root Card |
 | Schema | Schema | config | Album cards |

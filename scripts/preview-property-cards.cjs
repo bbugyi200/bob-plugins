@@ -451,7 +451,7 @@ function buildCabinetPreview(kind, H, doc, armed) {
   });
   if (armed && stack) {
     const extras = kind === "area" ? contentKinds
-      : kind === "album" ? ["records", "schema"]
+      : kind === "album" ? ["records", "tracks", "schema"]
         : configFold ? [({ bank: "setup", prose: "outline" })[kind]] : [];
     H.propertyCardCabinetPaintPick(stack, H.propertyCardCabinetNumbering(extras));
   }

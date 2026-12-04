@@ -1,0 +1,16 @@
+// Test-facing exports for the album Tracks cabinet (bob-cli-tz entry points).
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      CABINET_TRACKS_KIND,
+      albumTracksHeadingField,
+      albumTrackItemForKey,
+      albumTrackItemForLabel,
+      cabinetTracksAppliesFor,
+      cabinetTracksPaintKeyFor,
+      cabinetTracksBuildBody,
+      cabinetTracksRegisterProvider,
+      cabinetTracksTeardownPlugin,
+    });
+  }
+} catch (_) {}

@@ -415,11 +415,34 @@ function recordSheetValid(field, parts) {
   };
 }
 
+// A choice chip for a tracked field links to its track, landing on this
+// record's H2. The link rides the chip alongside the edit affordance: the
+// chip row keeps its stage binding, and only the link text opens the track.
+function recordSheetTrackLink(fieldKey, valueKey, options) {
+  try {
+    const entry = options && options.tracksEntry && typeof options.tracksEntry === "object"
+      ? options.tracksEntry
+      : null;
+    if (!entry || !fieldKey || valueKey == null || valueKey === "") return null;
+    const item = albumTrackItemForKey(entry, fieldKey, String(valueKey));
+    const itemPath = item && typeof item.path === "string" ? item.path : "";
+    if (!itemPath) return null;
+    const anchor = options && options.recordTitle != null ? String(options.recordTitle).trim() : "";
+    if (!anchor) return { target: itemPath, href: itemPath };
+    return { target: itemPath, href: `${itemPath}#${anchor}` };
+  } catch (_) {
+    return null;
+  }
+}
+
 function recordSheetItemChip(item, field, options) {
   if (recordSheetIsChoiceField(field)) {
     const choice = recordSheetChoiceByValue(field, item);
     if (choice) {
-      return { text: String(choice.label || choice.value), valid: true, value: String(choice.value) };
+      const chip = { text: String(choice.label || choice.value), valid: true, value: String(choice.value) };
+      const link = recordSheetTrackLink(field.key, choice.value, options);
+      if (link) chip.link = link;
+      return chip;
     }
     return { text: recordSheetRawText(item), valid: false, value: recordSheetRawText(item) };
   }
@@ -468,10 +491,13 @@ function recordSheetValueModel(field, raw, options = {}) {
       return recordSheetInvalid(field, raw, `not a ${label} choice`);
     }
     const text = String(choice.label || choice.value);
+    const single = { text, valid: true, value: String(choice.value) };
+    const singleLink = recordSheetTrackLink(field.key, choice.value, options);
+    if (singleLink) single.link = singleLink;
     return recordSheetValid(field, {
       raw: String(choice.value),
       text,
-      chips: [{ text, valid: true, value: String(choice.value) }],
+      chips: [single],
       spans: [{ kind: "chip", text }],
     });
   }
@@ -682,6 +708,13 @@ function recordSheetModel(input = {}) {
   const rows = [];
   const ghosts = [];
   const choiceChips = [];
+  // The track anchor is the record's own H2: the plain title the track
+  // renderer prints, falling back exactly as the sheet title does below.
+  const recordStem = typeof notebookHeaderStem === "function"
+    ? notebookHeaderStem(gate.filePath)
+    : String(gate.filePath || "").split("/").pop().replace(/\.md$/i, "");
+  const recordTitle = titleText || String(heading || "").trim() || String(recordStem || "").trim();
+  const trackOptions = { tracksEntry: album, recordTitle };
   for (const field of fields) {
     if (!field || !field.key) continue;
     const value = Object.prototype.hasOwnProperty.call(frontmatter || {}, field.key)
@@ -693,6 +726,7 @@ function recordSheetModel(input = {}) {
       metadataCache: input.metadataCache,
       vault: input.vault,
       money: money && field.key === "amount" && String(field.kind || "") === "number",
+      ...trackOptions,
     });
     if (model.state === "empty") {
       const ghost = { key: field.key, label: field.label || field.key };

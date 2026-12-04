@@ -21,6 +21,9 @@ class BobLedgerToolsAlbumRecordsMixin {
     try {
       if (typeof cabinetRecordsRegisterProvider === "function") cabinetRecordsRegisterProvider(this);
     } catch (_) {}
+    try {
+      if (typeof cabinetTracksRegisterProvider === "function") cabinetTracksRegisterProvider(this);
+    } catch (_) {}
   }
 
   teardownAlbumRecords() {
@@ -32,6 +35,9 @@ class BobLedgerToolsAlbumRecordsMixin {
     this.albumRecordsPendingExpand = null;
     try {
       if (typeof cabinetRecordsTeardownPlugin === "function") cabinetRecordsTeardownPlugin(this);
+    } catch (_) {}
+    try {
+      if (typeof cabinetTracksTeardownPlugin === "function") cabinetTracksTeardownPlugin(this);
     } catch (_) {}
     for (const widget of this.albumRecordsReading || []) albumCleanRecordsDom(widget.el);
     for (const view of this.albumRecordsEditors || []) albumCleanRecordsDom(view.dom);
@@ -93,7 +99,21 @@ class BobLedgerToolsAlbumRecordsMixin {
         if (surface && surface.view) this.paintAlbumRecordsEditor(surface.view);
         else if (surface && surface.el) this.paintAlbumRecordsReading(surface.el, sourcePath, folds);
       },
+      openTrack: (target, event) => { void this.albumRecordsOpenTrack(target, sourcePath, event); },
     };
+  }
+
+  async albumRecordsOpenTrack(target, sourcePath, event) {
+    const path = recordSheetPath(target);
+    if (!path) return { ok: false };
+    try {
+      const workspace = this.app?.workspace;
+      if (workspace && typeof workspace.openLinkText === "function") {
+        await workspace.openLinkText(path.replace(/\.md$/i, ""), sourcePath || "", albumHeaderLinkPane(event));
+        return { ok: true };
+      }
+    } catch (_) {}
+    return { ok: false };
   }
 
   paintAlbumRecordsReading(el, sourcePath, folds) {

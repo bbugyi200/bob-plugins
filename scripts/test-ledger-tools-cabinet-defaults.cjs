@@ -61,7 +61,7 @@ test("missing file, mobile, non-mapping block, and parse error all give closed e
 
   H.resetPropertyCardCabinetDefaultsCache();
   const absent = optsFor({ parsed: {}, configPath: "/tmp/bob-test/absent.yml" });
-  for (const kind of ["areas", "projects", "notebooks", "albums", "prose", "records", "outline", "branches", "schema", "setup", "properties"]) {
+  for (const kind of ["areas", "projects", "notebooks", "albums", "prose", "records", "tracks", "outline", "branches", "schema", "setup", "properties"]) {
     assert.equal(H.propertyCardCabinetDefaultOpen(kind, { ...absent }), false, `${kind} closed with no config`);
   }
 });

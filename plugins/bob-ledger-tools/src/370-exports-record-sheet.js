@@ -28,6 +28,7 @@ try {
       recordSheetSafeUrl,
       recordSheetMiddleTruncate,
       recordSheetValueModel,
+      recordSheetTrackLink,
       recordSheetMergeFrontmatter,
       recordSheetFirstHeading,
       recordSheetHeadingFromCache,

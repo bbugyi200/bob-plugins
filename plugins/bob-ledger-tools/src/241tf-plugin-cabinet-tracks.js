@@ -1,0 +1,341 @@
+// Album Tracks cabinet (bob-cli-tz track_entry_points): the open-by-default
+// content provider for album cards that lists every stored track grouped by
+// tracked field. Rows are fields; chips are track values with member counts
+// in declared order. Empty values render muted; clicking a chip opens the
+// track. The header summary is `N tracks · M fields`; the attention chip
+// counts missing, stale, and edited tracks and wires the existing Sync
+// action. A disabled album (`tracks: false`) shows a teaching line naming
+// the key. Reads the cached album report only; never writes, never spawns.
+const CABINET_TRACKS_KIND = "tracks";
+
+// The heading field the records index groups by: `index_group_by` swaps
+// only the headings, so it wins over the tally's `group_field`.
+function albumTracksHeadingField(entry) {
+  try {
+    const headings = entry && typeof entry.index_group_by === "string" ? entry.index_group_by.trim() : "";
+    if (headings) return headings;
+    const grouped = entry && typeof entry.group_field === "string" ? entry.group_field.trim() : "";
+    return grouped || "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function albumTracksNormalizeLabel(label) {
+  try {
+    if (typeof albumRecordsNormalizeLabel === "function") return albumRecordsNormalizeLabel(label);
+  } catch (_) {}
+  return String(label || "").replace(/\s+/g, " ").trim();
+}
+
+// One track item by choice key, or null. Reuses the Track Card lookup so
+// chips, schema, headings, and the cabinet agree on identity.
+function albumTrackItemForKey(entry, fieldKey, valueKey) {
+  try {
+    if (typeof trackCardItemFor === "function") return trackCardItemFor(entry, fieldKey, valueKey) || null;
+  } catch (_) {}
+  return null;
+}
+
+// One track item by display label within one field, or null. Group headings
+// carry labels, not keys, so the Records heading jump matches here.
+function albumTrackItemForLabel(entry, fieldKey, label) {
+  try {
+    const field = String(fieldKey || "").trim();
+    const wanted = albumTracksNormalizeLabel(label);
+    if (!field || !wanted) return null;
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    const items = tracks && Array.isArray(tracks.items) ? tracks.items : [];
+    for (const item of items) {
+      if (!item || String(item.field || "") !== field) continue;
+      if (albumTracksNormalizeLabel(item.label || item.value) === wanted) return item;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetTracksReportEntry(plugin, path) {
+  try {
+    const state = typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
+    const report = state && state.report ? state.report : null;
+    const byPath = report && report.albumsByPath;
+    if (byPath && typeof byPath.get === "function") {
+      const entry = byPath.get(typeof albumReportPath === "function" ? albumReportPath(path) : path);
+      if (entry && typeof entry === "object") return entry;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function cabinetTracksReportMeta(plugin) {
+  try {
+    const state = typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
+    return {
+      stale: state ? state.stale === true : false,
+      generation: state && state.reportGeneration != null ? String(state.reportGeneration) : "",
+    };
+  } catch (_) {
+    return { stale: false, generation: "" };
+  }
+}
+
+function cabinetTracksCounts(tracks) {
+  try {
+    const counts = tracks && tracks.counts && typeof tracks.counts === "object" ? tracks.counts : {};
+    const number = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
+    return {
+      missing: number(counts.missing),
+      stale: number(counts.stale),
+      edited: number(counts.edited),
+    };
+  } catch (_) {
+    return { missing: 0, stale: 0, edited: 0 };
+  }
+}
+
+function cabinetTracksPendingWords(counts) {
+  const pending = counts.missing + counts.stale + counts.edited;
+  if (pending <= 0) return "";
+  return pending === 1 ? "1 to sync" : `${pending} to sync`;
+}
+
+function cabinetTracksPendingTitle(counts) {
+  const bits = [];
+  if (counts.missing > 0) bits.push(counts.missing === 1 ? "1 missing" : `${counts.missing} missing`);
+  if (counts.stale > 0) bits.push(counts.stale === 1 ? "1 stale" : `${counts.stale} stale`);
+  if (counts.edited > 0) bits.push(counts.edited === 1 ? "1 edited by hand" : `${counts.edited} edited by hand`);
+  return bits.length ? `Tracks need a sync: ${bits.join(", ")}` : "";
+}
+
+// The provider applies result for one album card, or null when no cabinet
+// applies. Synchronous over the cached album report only.
+function cabinetTracksAppliesFor(plugin, context = {}) {
+  try {
+    const path = typeof context.path === "string" ? context.path : "";
+    if (!path) return null;
+    if (String(context.species || "") !== "album") return null;
+    const entry = cabinetTracksReportEntry(plugin, path);
+    if (!entry) return null;
+    const tracks = entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    if (!tracks) return null;
+    const selection = typeof tracks.selection === "string" ? tracks.selection : "";
+    if (selection === "off") {
+      return {
+        summary: "Tracks off",
+        count: 0,
+        tracksDisabled: true,
+      };
+    }
+    const fields = Array.isArray(tracks.fields) ? tracks.fields : [];
+    const items = Array.isArray(tracks.items) ? tracks.items : [];
+    const total = Number.isInteger(tracks.total) && tracks.total >= 0 ? tracks.total : items.length;
+    const fieldWord = fields.length === 1 ? "field" : "fields";
+    const summary = `${total} ${total === 1 ? "track" : "tracks"} · ${fields.length} ${fieldWord}`;
+    const result = { summary, count: total };
+    if (String(tracks.state || "") === "held") {
+      result.attention = {
+        icon: "⚠",
+        word: "held",
+        title: "The tracks: value is invalid — fix it to sync tracks",
+      };
+      return result;
+    }
+    const counts = cabinetTracksCounts(tracks);
+    const word = cabinetTracksPendingWords(counts);
+    if (word) {
+      result.attention = { icon: "⚠", word, title: cabinetTracksPendingTitle(counts) };
+      result.actions = [{
+        label: "↻ Sync",
+        title: "Sync albums now",
+        ariaLabel: "Sync albums now",
+        onClick: () => {
+          try { plugin?.apiAlbumSync?.({ automatic: false }); } catch (_) {}
+        },
+      }];
+    }
+    return result;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetTracksPaintKeyFor(plugin, path) {
+  try {
+    const key = typeof path === "string" ? path : "";
+    if (!key) return "tracks-empty";
+    const entry = cabinetTracksReportEntry(plugin, key);
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    if (!tracks) return "tracks-empty";
+    const meta = cabinetTracksReportMeta(plugin);
+    const counts = tracks.counts && typeof tracks.counts === "object" ? tracks.counts : {};
+    const items = Array.isArray(tracks.items) ? tracks.items : [];
+    const digest = items
+      .map((item) => `${item && item.field ? item.field : ""}\u0000${item && item.value ? item.value : ""}\u0000${item && item.state ? item.state : ""}\u0000${Number.isInteger(item && item.count) ? item.count : "-"}`)
+      .join(",");
+    return `tracks:${tracks.selection || ""}|${tracks.state || ""}|${items.length}|${counts.missing || 0},${counts.stale || 0},${counts.edited || 0},${counts.orphan || 0}|${digest.length}:${digest} r${meta.generation || "-"} ${meta.stale ? "stale" : "fresh"}`;
+  } catch (_) {
+    return "tracks-empty";
+  }
+}
+
+function cabinetTracksEl(doc, tag, className) {
+  try {
+    if (typeof propertyCardCabinetCreateEl === "function") return propertyCardCabinetCreateEl(doc, tag, className);
+  } catch (_) {}
+  try {
+    if (doc && typeof doc.createElement === "function") {
+      const node = doc.createElement(tag);
+      if (className && typeof node.setAttribute === "function") node.setAttribute("class", className);
+      return node;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function cabinetTracksSetText(node, text) {
+  try {
+    if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(node, text);
+    else if (node) node.textContent = String(text == null ? "" : text);
+  } catch (_) {}
+}
+
+// One teaching line for albums with no listable tracks: disabled, held, or
+// no Choices fields. Names the `tracks:` key so the fix is obvious.
+function cabinetTracksTeachingBody(container, doc, message) {
+  const note = cabinetTracksEl(doc, "p", "bob-cabinet-tracks-off");
+  if (!note) return;
+  cabinetTracksSetText(note, message);
+  try { container.appendChild(note); } catch (_) {}
+}
+
+// The lazy provider body: one row per tracked field from the cached report,
+// value chips with member counts in declared order. Empty values render
+// muted; clicks open through the shared cabinet link binder (hover preview
+// included), so the body stays synchronous and chunk-free.
+function cabinetTracksBuildBody(plugin, options = {}) {
+  try {
+    const doc = options.doc || null;
+    const container = options.container || null;
+    const path = typeof options.path === "string" ? options.path : "";
+    if (!plugin || !doc || !container || !path) return;
+    while (container.firstChild) {
+      try { container.removeChild(container.firstChild); } catch (_) { break; }
+    }
+    const entry = cabinetTracksReportEntry(plugin, path);
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    if (!tracks) return;
+    if (tracks.selection === "off") {
+      cabinetTracksTeachingBody(container, doc, "Tracks are off for this album — set tracks: beside walk_by to list them here.");
+      return;
+    }
+    if (String(tracks.state || "") === "held") {
+      cabinetTracksTeachingBody(container, doc, "The tracks: value is invalid — fix it to sync tracks.");
+      return;
+    }
+    const fields = Array.isArray(tracks.fields) ? tracks.fields : [];
+    const items = Array.isArray(tracks.items) ? tracks.items : [];
+    if (fields.length === 0) {
+      cabinetTracksTeachingBody(container, doc, "No Choices fields to track — add one to the schema to list tracks here.");
+      return;
+    }
+    const list = cabinetTracksEl(doc, "ul", "bob-cabinet-tracks-list");
+    if (!list) return;
+    for (const field of fields) {
+      try {
+        const fieldKey = field && typeof field.key === "string" ? field.key : "";
+        if (!fieldKey) continue;
+        const fieldLabel = field && typeof field.label === "string" && field.label.trim()
+          ? field.label.trim()
+          : fieldKey;
+        const row = cabinetTracksEl(doc, "li", "bob-cabinet-tracks-row");
+        if (!row) continue;
+        const name = cabinetTracksEl(doc, "span", "bob-cabinet-tracks-field");
+        if (name) {
+          cabinetTracksSetText(name, fieldLabel);
+          try { row.appendChild(name); } catch (_) {}
+        }
+        for (const item of items) {
+          try {
+            if (!item || String(item.field || "") !== fieldKey) continue;
+            const itemPath = typeof item.path === "string" ? item.path : "";
+            if (!itemPath) continue;
+            const label = typeof item.label === "string" && item.label ? item.label : String(item.value || "");
+            const count = Number.isInteger(item.count) && item.count >= 0 ? item.count : 0;
+            const chip = cabinetTracksEl(
+              doc, "a",
+              count === 0 ? "internal-link bob-cabinet-tracks-chip is-empty" : "internal-link bob-cabinet-tracks-chip",
+            );
+            if (!chip) continue;
+            try {
+              chip.setAttribute("data-href", itemPath);
+              chip.setAttribute("href", itemPath);
+              chip.setAttribute("title", count === 1 ? `${label} · 1 record` : `${label} · ${count} records`);
+              chip.setAttribute("aria-label", `Open ${label} track, ${count} ${count === 1 ? "record" : "records"}`);
+            } catch (_) {}
+            cabinetTracksSetText(chip, label);
+            try { row.appendChild(chip); } catch (_) {}
+            const tally = cabinetTracksEl(doc, "span", "bob-cabinet-tracks-count");
+            if (tally) {
+              cabinetTracksSetText(tally, ` ${count}`);
+              try { row.appendChild(tally); } catch (_) {}
+            }
+          } catch (_) {}
+        }
+        try { list.appendChild(row); } catch (_) {}
+      } catch (_) {}
+    }
+    try { container.appendChild(list); } catch (_) {}
+    try {
+      if (typeof propertyCardCabinetBindBodyLinks === "function") {
+        propertyCardCabinetBindBodyLinks(container, path, plugin);
+      }
+    } catch (_) {}
+  } catch (_) {}
+}
+
+// Register the tracks provider for one plugin instance. Idempotent per
+// plugin; the unregister releases the provider slot.
+function cabinetTracksRegisterProvider(plugin) {
+  try {
+    if (!plugin || typeof plugin !== "object") return () => false;
+    if (typeof propertyCardRegisterCabinetProvider !== "function") return () => false;
+    if (typeof plugin.cabinetTracksUnregister === "function") return plugin.cabinetTracksUnregister;
+    const provider = {
+      applies: (context) => cabinetTracksAppliesFor(plugin, context || {}),
+      paintKey: (path) => cabinetTracksPaintKeyFor(plugin, path),
+      buildBody: ({ doc, path, view, component, container, readingScope }) => {
+        cabinetTracksBuildBody(plugin, { doc, path, view, component, container, readingScope });
+      },
+    };
+    const unregister = propertyCardRegisterCabinetProvider(plugin, CABINET_TRACKS_KIND, provider);
+    if (typeof unregister !== "function") return () => false;
+    const release = () => {
+      let ok = false;
+      try { ok = unregister() === true; } catch (_) {}
+      try {
+        if (plugin.cabinetTracksUnregister === release) plugin.cabinetTracksUnregister = null;
+      } catch (_) {}
+      return ok;
+    };
+    try {
+      plugin.cabinetTracksUnregister = release;
+    } catch (_) {}
+    return release;
+  } catch (_) {
+    return () => false;
+  }
+}
+
+function cabinetTracksTeardownPlugin(plugin) {
+  try {
+    if (plugin) {
+      if (typeof plugin.cabinetTracksUnregister === "function") {
+        const release = plugin.cabinetTracksUnregister;
+        plugin.cabinetTracksUnregister = null;
+        try { release(); } catch (_) {}
+      }
+    }
+  } catch (_) {}
+}
