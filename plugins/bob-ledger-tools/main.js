@@ -136414,7 +136414,12 @@ class BobLedgerToolsTrackCardMixin {
       return false;
     }
   }
-
+}
+// ---- src/249zf1-track-card-build.js ----
+// Track Card build fragment (bob-cli-tz track_card): rail, card element,
+// foot adapter, claim-region wiring, and mount/signature helpers. Same script
+// scope as the host core; installed as BobLedgerToolsTrackCardBuildMixin.
+class BobLedgerToolsTrackCardBuildMixin {
   trackCardRailStepItem(stop) {
     if (!stop || typeof stop.path !== "string" || !stop.path) return null;
     return {
@@ -136768,7 +136773,12 @@ class BobLedgerToolsTrackCardMixin {
       node.querySelector(`[aria-label="${escaped}"]`)?.focus?.();
     } catch (_) {}
   }
-
+}
+// ---- src/249zf2-track-card-reading.js ----
+// Track Card Reading fragment (bob-cli-tz track_card): title-slot adoption,
+// Reading mount/removal, source-text access, and stray cleanup. Same script
+// scope as the host core; installed as BobLedgerToolsTrackCardReadingMixin.
+class BobLedgerToolsTrackCardReadingMixin {
   trackCardReadingAnchor(root) {
     try {
       return Array.from(root?.querySelectorAll?.("h1") || []).find((node) => {
@@ -136966,6 +136976,12 @@ class BobLedgerToolsTrackCardMixin {
     } catch (_) {}
   }
 
+}
+// ---- src/249zf3-track-card-editor.js ----
+// Track Card editor fragment (bob-cli-tz track_card): Live Preview scope,
+// cleanup, fallback anchor, and CodeMirror decorations. Same script scope
+// as the host core; installed as BobLedgerToolsTrackCardEditorMixin.
+class BobLedgerToolsTrackCardEditorMixin {
   trackCardSetEditorScope(view, enabled) {
     try {
       return this.trackCardPropertyHost().setEditorScope(view, enabled, {
@@ -137078,7 +137094,12 @@ class BobLedgerToolsTrackCardMixin {
     } catch (_) {}
     return Decoration.none;
   }
-
+}
+// ---- src/249zf4-track-card-lifecycle.js ----
+// Track Card lifecycle fragment (bob-cli-tz track_card): setup/teardown and
+// refresh scheduling. Same script scope as the host core; installed as
+// BobLedgerToolsTrackCardLifecycleMixin.
+class BobLedgerToolsTrackCardLifecycleMixin {
   trackCardOnSetup() {
     this.trackCardActive = true;
     this.trackCardEpoch = (this.trackCardEpoch || 0) + 1;
@@ -239573,6 +239594,10 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsRefNoteCardFootMixin,
   BobLedgerToolsRefNoteCardReadoutsMixin,
   BobLedgerToolsTrackCardMixin,
+  BobLedgerToolsTrackCardBuildMixin,
+  BobLedgerToolsTrackCardReadingMixin,
+  BobLedgerToolsTrackCardEditorMixin,
+  BobLedgerToolsTrackCardLifecycleMixin,
   BobLedgerToolsTrackCardUxMixin,
   BobLedgerToolsRecordSheetMixin,
   BobLedgerToolsRecordSheetTitleMixin,
@@ -244672,6 +244697,10 @@ try {
       TRACK_CARD_MOUNT_ATTR,
       TRACK_CARD_HOST_SURFACE_CLASS,
       BobLedgerToolsTrackCardMixin,
+      BobLedgerToolsTrackCardBuildMixin,
+      BobLedgerToolsTrackCardReadingMixin,
+      BobLedgerToolsTrackCardEditorMixin,
+      BobLedgerToolsTrackCardLifecycleMixin,
       BobLedgerToolsTrackCardUxMixin,
       TRACK_RECORDS_CABINET_KIND,
       trackRecordsAppliesFor,

@@ -6,6 +6,13 @@
 
 const FIXTURE_TODAY = "2026-11-12";
 
+// Only the baseline suite is implemented in harness-and-split. Later phases
+// add `mounts` and `ownership`; the runner default will then execute every
+// suite. Reports always name the suite actually run.
+const BASELINE_SUITE = "baseline";
+const KNOWN_SUITES = [BASELINE_SUITE, "mounts", "ownership"];
+const IMPLEMENTED_SUITES = [BASELINE_SUITE];
+
 const HELP_TEXT = [
   "Usage: node scripts/obsidian-track-ui-e2e.cjs [OPTIONS]",
   "",
@@ -18,10 +25,12 @@ const HELP_TEXT = [
   "  -o, --out DIRECTORY     Screenshot output directory",
   "  -r, --report PATH       Write the structured JSON report to PATH",
   "  -s, --self-test         Run offline self-tests (no Obsidian needed)",
+  "  --suite NAME            E2E suite to run (default: baseline; only baseline",
+  "                          is implemented in this phase)",
 ].join("\n");
 
 function parseArgs(argv) {
-  const args = { executable: null, help: false, out: null, report: null, selfTest: false };
+  const args = { executable: null, help: false, out: null, report: null, selfTest: false, suite: BASELINE_SUITE };
   const list = Array.isArray(argv) ? argv.slice() : [];
   for (let index = 0; index < list.length; index += 1) {
     const token = list[index];
@@ -41,11 +50,32 @@ function parseArgs(argv) {
       args.report = value;
     } else if (token === "-s" || token === "--self-test") {
       args.selfTest = true;
+    } else if (token === "--suite") {
+      const value = list[++index];
+      if (!value || value.startsWith("-")) throw new Error("--suite requires a suite NAME value");
+      args.suite = value;
     } else {
       throw new Error(`Unknown argument: ${token}`);
     }
   }
   return args;
+}
+
+function isImplementedSuite(suite) {
+  return IMPLEMENTED_SUITES.includes(suite);
+}
+
+// Resolve the real bob binary: an explicit BOB_BIN override wins when set,
+// otherwise fall back to the installed executable. An unset override is not
+// a missing dependency. Callers treat "" as genuinely absent (UNRUN); a set
+// but non-executable BOB_BIN is a hard failure, not UNRUN.
+function resolveBobBin(env) {
+  const scope = env || {};
+  const override = typeof scope.BOB_BIN === "string" ? scope.BOB_BIN.trim() : "";
+  if (override) return override;
+  const cliOverride = typeof scope.BOB_CLI_BIN === "string" ? scope.BOB_CLI_BIN.trim() : "";
+  if (cliOverride) return cliOverride;
+  return "bob";
 }
 
 function albumNote({ parent, title, summary, noun, emoji, tracks, fields }) {
@@ -63,13 +93,26 @@ function albumNote({ parent, title, summary, noun, emoji, tracks, fields }) {
   return lines.join("\n");
 }
 
-function recordNote({ album, title, status, category }) {
+function recordNote({ album, title, status, category, extra, body }) {
   const lines = ["---", `parent: "[[${album}]]"`, 'type: "[[restaurant]]"'];
   if (title !== null && title !== undefined) lines.push(`title: ${JSON.stringify(title)}`);
-  lines.push(`status: ${status}`);
-  lines.push(`category: ${category}`);
+  if (status !== null && status !== undefined) lines.push(`status: ${status}`);
+  if (category !== null && category !== undefined) lines.push(`category: ${category}`);
+  if (extra) for (const line of extra) lines.push(line);
   lines.push(`created: ${FIXTURE_TODAY}`);
   lines.push("---", "", title ? `# ${title}` : "", "");
+  if (body) lines.push(body, "");
+  return lines.join("\n");
+}
+
+function playRecordNote({ title, turn, mode, body }) {
+  const lines = ["---", 'parent: "[[play]]"', 'type: "[[game]]"'];
+  if (title !== null && title !== undefined) lines.push(`title: ${JSON.stringify(title)}`);
+  lines.push(`turn: ${turn}`);
+  lines.push(`mode: ${mode}`);
+  lines.push(`created: ${FIXTURE_TODAY}`);
+  lines.push("---", "", title ? `# ${title}` : "", "");
+  if (body) lines.push(body, "");
   return lines.join("\n");
 }
 
@@ -86,25 +129,64 @@ function fixtureNotes() {
       emoji: "🍽️",
       tracks: "[status, category]",
       fields: {
-        status: "{required: true, values: {to_try: 🔖 To try, liked: 💚 Liked}}",
+        // `archived` has no records: it exercises the empty-track instruction.
+        status: "{required: true, values: {to_try: 🔖 To try, liked: 💚 Liked, archived: Archived}}",
         category: "{required: true, values: {ramen: Ramen, pizza: Pizza}}",
       },
     }),
-    "eat/a-one.md": recordNote({ album: "eat", title: "A One", status: "liked", category: "ramen" }),
+    // Escaped-title record with authored quote content.
+    "eat/a-one.md": recordNote({
+      album: "eat",
+      title: "A One",
+      status: "liked",
+      category: "ramen",
+      body: "> Remember the broth.",
+    }),
     "eat/a-two.md": recordNote({ album: "eat", title: "A [bracket] title", status: "liked", category: "ramen" }),
+    // Untitled record: stem fallback must survive.
     "eat/a-three.md": recordNote({ album: "eat", title: undefined, status: "liked", category: "pizza" }),
     "eat/b-one.md": recordNote({ album: "eat", title: "B One", status: "to_try", category: "pizza" }),
+    // Multi-field zettel album carrying the `turn` choice plus the
+    // single-value `mode` field (hub-only walk line).
+    "play.md": albumNote({
+      parent: "body",
+      title: "Play",
+      summary: "Quick games.",
+      noun: "game",
+      tracks: "[turn, mode]",
+      fields: {
+        turn: "{required: true, values: {first: First, second: Second}}",
+        mode: "{required: true, values: {solo: Solo}}",
+      },
+    }),
+    "play/g-one.md": playRecordNote({ title: "G One", turn: "first", mode: "solo" }),
+    "play/g-two.md": playRecordNote({ title: "G Two", turn: "second", mode: "solo" }),
   };
   return notes;
 }
 
 function requiredNoteNames() {
-  return ["area.md", "type.md", "body.md", "eat.md", "eat/a-one.md", "eat/a-two.md", "eat/a-three.md", "eat/b-one.md"];
+  return ["area.md", "type.md", "body.md", "eat.md", "eat/a-one.md", "eat/a-two.md", "eat/a-three.md", "eat/b-one.md", "play.md", "play/g-one.md", "play/g-two.md"];
 }
 
 function assertHasCallout(content, callout) {
   const text = String(content || "");
   if (!new RegExp(`> \\[!${callout}\\]`).test(text)) return { ok: false, reason: `missing [${callout}] callout` };
+  return { ok: true };
+}
+
+// Accept both stored header shapes: the tally sharing the title line with
+// `Every`, and the tally on its own callout line with `Every` continuing on
+// the next quote line. Never require `Every` on the title line itself.
+function assertTrackHead(content) {
+  const text = String(content || "");
+  if (!/> \[!track\]/.test(text)) return { ok: false, reason: "missing [!track] callout" };
+  const lines = text.split("\n");
+  const headIndex = lines.findIndex((line) => /> \[!track\]/.test(line));
+  if (headIndex < 0) return { ok: false, reason: "missing [!track] callout" };
+  const window = lines.slice(headIndex, headIndex + 3).join("\n");
+  if (!/Every/i.test(window)) return { ok: false, reason: "[!track] head never says Every" };
+  if (!/Generated by `bob albums sync`/.test(window)) return { ok: false, reason: "[!track] head misses the generated trailer sentence" };
   return { ok: true };
 }
 
@@ -118,6 +200,28 @@ function assertListShape(report) {
     return { ok: false, reason: "eat tracks missing or too few" };
   }
   return { ok: true };
+}
+
+// The writer's machine trailer. Variants must preserve it so later edit
+// classification can tell header/body edits apart from regeneration.
+function hasTrackTrailer(content) {
+  return /<!-- bob:track v1 [^>]+ -->/.test(String(content || ""));
+}
+
+// Derive variants only after generation: callers pass the synced bytes.
+function editedHeaderVariant(trackBody) {
+  const text = String(trackBody || "");
+  const edited = text.replace(/> \[!track\] ([^\n]*)/, (line) => (/99 bogus/.test(line) ? line : `${line.replace(/\s*$/, "")} 99 bogus`));
+  if (edited === text) return `${text.trimEnd()}\n\n99 bogus header edit.\n`;
+  return edited;
+}
+
+function editedBodyVariant(trackBody) {
+  const text = String(trackBody || "");
+  const trailer = "<!-- bob:track v1";
+  const at = text.indexOf(trailer);
+  if (at < 0) return `${text.trimEnd()}\n\nEdited body note.\n`;
+  return `${text.slice(0, at).trimEnd()}\n\nEdited body note.\n\n${text.slice(at)}`;
 }
 
 function trackUiProbe() {
@@ -146,11 +250,23 @@ function assertTrackProbe(result) {
 
 module.exports = {
   HELP_TEXT,
+  BASELINE_SUITE,
+  KNOWN_SUITES,
+  IMPLEMENTED_SUITES,
   parseArgs,
+  isImplementedSuite,
+  resolveBobBin,
+  albumNote,
+  recordNote,
+  playRecordNote,
   fixtureNotes,
   requiredNoteNames,
   assertHasCallout,
+  assertTrackHead,
   assertListShape,
+  hasTrackTrailer,
+  editedHeaderVariant,
+  editedBodyVariant,
   trackUiProbe,
   assertTrackProbe,
   FIXTURE_TODAY,
