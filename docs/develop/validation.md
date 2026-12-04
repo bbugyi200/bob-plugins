@@ -450,25 +450,55 @@ Enforcement uses best-of-batch CPU time: 3 warmups and 7 measured batches of 20
 operations, with `process.cpuUsage()` divided by batch size. The checked-in
 historical ceilings are calibrated on both athena runtimes, Node 22.14.0 and
 system Node 20.19.2, using three unchanged-tree runs each. Applying max run-best ×
-1.25, rounded up to 0.5 ms, sets the ceilings. Both legacy ceilings remain below
-14 ms. The [editor performance inventory](editor-performance.md#synthetic-cpu-calibration)
-records each runtime, source SHA, load, sample, and derived ceiling.
+1.25, rounded up to 0.5 ms, sets the checked-in legacy ceilings to 12.5 ms
+for typing and 6.5 ms for cursor plus scroll. Legacy typing remains below
+14 ms. The [editor performance inventory](editor-performance.md#current-cross-runtime-calibration-and-bundle-deltas)
+records the per-runtime A/B, candidate source and scratch SHAs, diff digest,
+accepted load windows, all six calibration samples, bundle sizes and SHA-256
+values, and the derived ceilings. Candidate typing means were lower on both
+runtimes; cursor plus scroll improved 66.13% on Node 22 and 64.82% on Node 20.
+
+The comparison used candidate source SHA
+`d8f17974fae271e9b055e9e29707125b33c1e08f`, an empty working-diff SHA-256
+`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`, and
+baseline-to-source diff SHA-256
+`d607d2684f73bfc2bd387ad7f348127d5d9e5a0f41c7d3b1ae10398f02a7e779`.
+The same-harness baseline and candidate scratch SHAs were
+`c651833a2697865f25887623d4233a8fd1fc8253` and
+`9314a096e989ff3cdd81884812229daf46ddc979`.
+
+| Runtime | Typing mean, baseline → candidate | Cursor + scroll mean, baseline → candidate | Improvement |
+| --- | ---: | ---: | ---: |
+| Node 22.14.0 | 10.433 → 9.270 ms | 12.103 → 4.100 ms | 66.13% |
+| Node 20.19.2 | 12.770 → 11.107 ms | 13.550 → 4.767 ms | 64.82% |
+
+All accepted comparison and calibration load windows were below 5 on athena's
+64 CPUs. One initial Node 22 baseline attempt exceeded the load guard and was
+discarded before retry. The inventory table records every accepted load window
+and all six calibration rows.
 
 The expanded workload has separate enforced best-of-batch ceilings: typing
-47 ms, cursor plus scroll 28 ms, pure selection 1.5 ms, and viewport-only
-movement 27 ms. They use the same max run-best × 1.25 rule and do not relax
-the historical limits. Expanded run bests were typing 37.27/35.94/33.98 ms,
-cursor plus scroll 21.66/22.04/21.53 ms, pure selection 0.96/0.87/0.83 ms,
-and viewport-only 21.38/20.97/21.52 ms. Min, median, p95, and first-use
+47.5 ms, cursor plus scroll 34.5 ms, pure selection 1.5 ms, and viewport-only
+movement 34 ms. Each uses the same max run-best × 1.25 rule across both
+runtimes and does not relax the legacy limits. Min, median, p95, and first-use
 remain diagnostics in the linked inventory. A deliberately expensive update
 must still fail the legacy gate.
 
+The five changed generated bundle deltas were: bob-chips +29,811 bytes,
+bob-command-mode +8,384, bob-ledger-tools +466,485, bob-navigation-hotkeys
++163,473, and task-status-cycler +66,256, for +734,409 bytes total. The
+inventory includes the exact baseline and candidate byte counts and SHA-256
+for each bundle.
+
 Change a ceiling only with reviewed measurements that record the SHA, host,
-fixture, load, and samples. The historical bob-ledger-tools ceiling increase from
-8,752,094 to 9,213,842 bytes followed a bundle whose size moved from 8,335,327 to
-8,775,087 bytes between `460476d8` and `33490e2e`. The per-commit split below
-shows +106,635 bytes from this editor epic and +333,125 bytes from concurrent work,
-for +439,760 bytes total. Epic commits carry `SASE_BEAD=bob-cli-s9.15.1.*`.
+fixture, load, and samples. The five generated bundles changed by a total of
+734,409 bytes from baseline to the candidate. At source SHA
+`d8f17974fae271e9b055e9e29707125b33c1e08f`, first-parent history attributes
+the bob-ledger-tools increase of 466,485 bytes as +124,796 bytes from commits
+tagged to this editor epic and +341,689 bytes from concurrent work. The
+[editor performance inventory](editor-performance.md#current-cross-runtime-calibration-and-bundle-deltas)
+records all five exact baseline/candidate sizes and SHA-256 values. Epic commits
+carry `SASE_BEAD=bob-cli-s9.15.1.*`.
 
 | Commit | Byte delta | Scope |
 | --- | ---: | --- |
@@ -503,6 +533,25 @@ for +439,760 bytes total. Epic commits carry `SASE_BEAD=bob-cli-s9.15.1.*`.
 | `e02ab2a0` | +947 | concurrent |
 | `5a425242` | +30,085 | concurrent |
 | `33490e2e` | +977 | concurrent |
+| `0b56e743` | +15,218 | concurrent |
+| `56117a70` | +13,682 | concurrent |
+| `e29f61e4` | +578 | concurrent |
+| `cc25d831` | +1,285 | concurrent |
+| `872f2fdd` | +51,077 | concurrent |
+| `a11850c0` | +55,230 | concurrent |
+| `861186f7` | +9,800 | concurrent |
+| `cfffc8b2` | +16,182 | concurrent |
+| `da3fc66b` | +70,344 | concurrent |
+| `d8456388` | +21,701 | concurrent |
+| `606b394c` | +211 | concurrent |
+| `c30348e4` | +2,849 | concurrent |
+| `27bd635c` | +167 | editor epic |
+| `62a19581` | +266 | concurrent |
+| `e1031d4c` | +163 | editor epic |
+| `86b12ac3` | +13,393 | editor epic |
+| `f6363af5` | +5,361 | concurrent |
+| `b2836326` | +551 | editor epic |
+| `4700a4dc` | +3,887 | editor epic |
 
 After this landing's source changes, run `scripts/test-plugin-bundle-budgets.cjs`.
 Only raise the bob-ledger-tools ceiling if this landing's own bytes require it;

@@ -171,7 +171,10 @@ candidate, interleaved, for at least three rounds on each runtime (`node` and
 `/usr/bin/node`). Record load, source SHA (or scratch SHA plus working-diff hash), and
 typing and cursor best/median values. Never commit the baseline tree or profiles.
 
-## Synthetic CPU calibration
+## Earlier single-runtime CPU calibration (superseded)
+
+The Node 22-only measurements in this section are retained as history. The
+current gate ceilings come from the cross-runtime samples below.
 
 Three unchanged-tree runs were collected on athena at plugin SHA
 `33490e2e64e2d69011af008809572895b8f1be5a`, Node `v22.14.0`, 64 CPUs, and
@@ -191,7 +194,8 @@ medians/p95 remain diagnostic. Values are milliseconds per operation.
 | 2 | 9.48 / 11.85 / 14.14 | 3.22 / 3.41 / 4.48 | 0.33 / 0.70 | 3.32 / 3.93 | 54.72 ms | 4.27; 4.1 / 5.3 / 4.7 |
 | 3 | 10.06 / 11.50 / 16.16 | 3.10 / 3.43 / 3.73 | 0.34 / 0.48 | 3.28 / 4.06 | 60.62 ms | 4.21; 4.2 / 5.2 / 4.7 |
 
-The historical ceilings use `max(run best) × 1.25`, rounded up to 0.5 ms:
+At that earlier calibration, the historical ceilings used `max(run best) ×
+1.25`, rounded up to 0.5 ms:
 typing is `10.06 × 1.25 = 12.575 → 13 ms`; cursor plus scroll is
 `3.22 × 1.25 = 4.025 → 4.5 ms`. Both remain below the previous 14 ms
 ceilings. The legacy workload passed, so this calibration did not trigger a
@@ -206,7 +210,7 @@ cell reports min / best / median / p95, in milliseconds per operation.
 | 2 | 35.94 / 35.94 / 39.30 / 42.22 | 22.04 / 22.04 / 22.77 / 24.88 | 0.87 / 0.87 / 0.96 / 1.03 | 20.97 / 20.97 / 22.68 / 23.90 | 112.89 / 53.84 / 74.44 / 73.88 ms |
 | 3 | 33.98 / 33.98 / 38.50 / 45.43 | 21.53 / 21.53 / 22.53 / 23.04 | 0.83 / 0.83 / 0.94 / 1.05 | 21.52 / 21.52 / 22.30 / 24.28 | 114.24 / 57.55 / 74.80 / 73.92 ms |
 
-The resulting expanded best-of-batch ceilings are typing 47 ms, cursor plus
+The earlier expanded best-of-batch ceilings were typing 47 ms, cursor plus
 scroll 28 ms, pure selection 1.5 ms, and viewport-only 27 ms. These are
 enforced separately from the historical 13 ms and 4.5 ms ceilings; first-use
 costs are reported but are not steady-state budgets.
@@ -218,3 +222,96 @@ and one reuse. Assertions compare movement counters with the initial snapshot:
 selection adds no materialization or common-line scan, viewport adds no
 materialization and stays within one scan per daily line, and
 selection-independent providers retain their decoration objects.
+
+## Current cross-runtime calibration and bundle deltas
+
+The final same-harness comparison and unchanged-tree calibration ran on athena
+with 64 CPUs, `process.cpuUsage()`, three warmups, and seven measured batches
+of 20 operations. Node 22.14.0 was `/home/bryan/.config/nvm/versions/node/v22.14.0/bin/node`;
+Node 20.19.2 was `/usr/bin/node`. Both use the same 2,000-line daily note
+(180 chips) and 127-line bank note. Expanded runs use 2,008 daily lines plus
+127 bank lines. All accepted run-start and run-end one-minute loads were below
+5. The first Node 22 baseline attempt (4.94 to 5.45) was rejected by the load
+guard and retried; it is not included below.
+
+The candidate source was clean at SHA
+`d8f17974fae271e9b055e9e29707125b33c1e08f`; its working-diff SHA-256 was the
+empty-diff digest `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+The complete baseline-to-source diff SHA-256 was
+`d607d2684f73bfc2bd387ad7f348127d5d9e5a0f41c7d3b1ae10398f02a7e779`.
+Baseline source SHA: `52934af1650fbb01060701047cf6e42ec8239ffd`;
+baseline scratch SHA: `c651833a2697865f25887623d4233a8fd1fc8253`;
+candidate scratch SHA: `9314a096e989ff3cdd81884812229daf46ddc979`.
+The scratch trees contained the copied CPU gate and helper under distinct
+filenames and a copied `node_modules` tree.
+
+| Runtime | Round | Baseline load start → end | Candidate load start → end | Typing best, baseline → candidate | Cursor + scroll best, baseline → candidate |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Node 22.14.0 | 1 | 4.70 → 4.68 | 4.68 → 4.71 | 9.83 → 8.38 ms | 12.26 → 4.03 ms |
+| Node 22.14.0 | 2 | 4.59 → 4.57 | 4.57 → 4.37 | 10.67 → 10.36 ms | 12.29 → 4.14 ms |
+| Node 22.14.0 | 3 | 4.55 → 4.06 | 4.06 → 3.97 | 10.80 → 9.07 ms | 11.76 → 4.13 ms |
+| Node 20.19.2 | 1 | 4.71 → 4.64 | 4.64 → 4.59 | 12.55 → 11.14 ms | 13.25 → 4.86 ms |
+| Node 20.19.2 | 2 | 4.37 → 4.60 | 4.60 → 4.55 | 12.67 → 11.18 ms | 13.65 → 4.80 ms |
+| Node 20.19.2 | 3 | 3.97 → 3.67 | 3.67 → 3.70 | 13.09 → 11.00 ms | 13.75 → 4.64 ms |
+
+| Runtime | Typing mean, baseline → candidate | Cursor + scroll mean, baseline → candidate | Cursor + scroll improvement |
+| --- | ---: | ---: | ---: |
+| Node 22.14.0 | 10.433 → 9.270 ms | 12.103 → 4.100 ms | 66.13% |
+| Node 20.19.2 | 12.770 → 11.107 ms | 13.550 → 4.767 ms | 64.82% |
+
+Candidate typing means are lower on both runtimes. Baseline rows report
+`GATE_FAILURE` because the then-current legacy typing and cursor ceilings
+rejected the baseline timings; candidate rows passed. The paired samples
+remain valid measurements. The accepted windows above all satisfy the load
+guard.
+
+| Runtime | Sample | Typing best | Cursor best | Expanded typing best | Expanded cursor + scroll best | Expanded selection best | Expanded viewport best | Load start → end | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Node 22.14.0 | 1 | 7.14 | 3.87 | 35.70 | 25.61 | 0.90 | 24.93 | 3.70 → 4.03 | PASS |
+| Node 22.14.0 | 2 | 7.38 | 3.89 | 34.81 | 24.38 | 0.87 | 24.49 | 4.03 → 3.87 | PASS |
+| Node 22.14.0 | 3 | 7.23 | 3.82 | 35.39 | 25.09 | 0.93 | 24.43 | 3.87 → 3.97 | PASS |
+| Node 20.19.2 | 1 | 9.18 | 4.59 | 36.79 | 26.38 | 1.07 | 27.14 | 3.97 → 4.27 | PASS |
+| Node 20.19.2 | 2 | 9.97 | 5.00 | 37.73 | 26.24 | 1.09 | 25.51 | 4.27 → 3.99 | PASS |
+| Node 20.19.2 | 3 | 9.71 | 4.87 | 37.09 | 27.31 | 1.06 | 26.44 | 3.99 → 3.74 | PASS |
+
+The final ceilings use the maximum run-best across all six samples for each
+workload, multiplied by 1.25 and rounded up to 0.5 ms. Legacy typing remains
+below 14 ms.
+
+| Workload | Maximum run-best | Calculation | Gate ceiling |
+| --- | ---: | ---: | ---: |
+| Legacy typing | 9.97 ms | 9.97 × 1.25 = 12.4625 | 12.5 ms |
+| Legacy cursor | 5.00 ms | 5.00 × 1.25 = 6.25 | 6.5 ms |
+| Expanded typing | 37.73 ms | 37.73 × 1.25 = 47.1625 | 47.5 ms |
+| Expanded cursor + scroll | 27.31 ms | 27.31 × 1.25 = 34.1375 | 34.5 ms |
+| Expanded selection | 1.09 ms | 1.09 × 1.25 = 1.3625 | 1.5 ms |
+| Expanded viewport | 27.14 ms | 27.14 × 1.25 = 33.925 | 34 ms |
+
+The five generated plugin bundles changed from baseline SHA
+`52934af1650fbb01060701047cf6e42ec8239ffd` to the candidate build below.
+The per-bundle deltas sum to 734,409 bytes. The ledger-tools increase is
+split by first-parent commits: +124,796 bytes from commits tagged to
+`bob-cli-s9.15.1` and +341,689 bytes from concurrent work, totaling +466,485
+bytes. This updates the earlier split at the prior audit cutoff.
+
+| Bundle | Baseline bytes | Candidate bytes | Delta |
+| --- | ---: | ---: | ---: |
+| `bob-chips/main.js` | 415,574 | 445,385 | +29,811 |
+| `bob-command-mode/main.js` | 409,816 | 418,200 | +8,384 |
+| `bob-ledger-tools/main.js` | 8,590,547 | 9,057,032 | +466,485 |
+| `bob-navigation-hotkeys/main.js` | 5,486,739 | 5,650,212 | +163,473 |
+| `task-status-cycler/main.js` | 1,589,421 | 1,655,677 | +66,256 |
+| **Total** | **16,492,097** | **17,226,506** | **+734,409** |
+
+| Bundle | Baseline SHA-256 | Candidate SHA-256 |
+| --- | --- | --- |
+| `bob-chips/main.js` | `5e2a8664f6129a929f8cebf0255c72cbc9c748c3323bde1f2ea24a64b753cd57` | `4448e144b25b32f1f73a178a923331e0a1586af111bf17be270f623087a91b7f` |
+| `bob-command-mode/main.js` | `83d5934e8c52a3bfcf4cc60ac4cfec73310557db1c2fb0b5227089cd3189247b` | `b498724817c3638d66b1734600b778cd9e5d07894c89f6975228e8eae299ae34` |
+| `bob-ledger-tools/main.js` | `8564ae5ce4c7d02de7c9e5b81e90d44159d9de466b524f41b0339b4535c9eefe` | `2b1b57cbf06544254f6c1475fc575cff610adbdc997b3dfcd3c27d174ffea5e0` |
+| `bob-navigation-hotkeys/main.js` | `e63fd02feded99358663c748a228253b1288d6b4d8cd02f6243843999c4876fd` | `e06eb0e015699297b66c31c8fc9cacab9a27e272bfd7cd81bd282df66d3c4c26` |
+| `task-status-cycler/main.js` | `c6674ea63dc4697dae6b488e701f11476272c60da7a57f99040cfdb4414f1d1a` | `524d2af472c3f43aed1bb5f1da5d7b43f106c58b60baeb1a3ee433cbc63db036` |
+
+The expanded movement counters remained bounded: one initial full-text
+materialization and 2,008 common-line scans; selection used 59 provider
+evaluations and one unaffected-decoration reuse; viewport used 82 provider
+evaluations and one reuse.

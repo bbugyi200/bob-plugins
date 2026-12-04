@@ -593,13 +593,14 @@ const EXPANDED_HOTSPOTS = [
   "createPomodoroHomeChipExtension",
 ];
 
-// Expanded ceilings use max run-best × 1.25, rounded up to 0.5 ms, from the
-// three unchanged-tree athena runs recorded in docs/develop/editor-performance.md.
+// Expanded ceilings use max run-best × 1.25, rounded up to 0.5 ms, from six
+// unchanged-tree athena runs (three each on Node 22.14.0 and 20.19.2) recorded
+// in docs/develop/editor-performance.md.
 const EXPANDED_BUDGETS_MS = Object.freeze({
-  typing: 48.5,
-  cursorAndScroll: 33,
+  typing: 47.5,
+  cursorAndScroll: 34.5,
   selection: 1.5,
-  viewport: 35.5,
+  viewport: 34,
 });
 
 const ALL_HOTSPOTS = [...HISTORICAL_HOTSPOTS, ...EXPANDED_HOTSPOTS];
@@ -1770,17 +1771,15 @@ function dispatchViewport(instances, updateListeners, view) {
   for (const { listener } of updateListeners) listener(update);
 }
 
-// Legacy ceilings: max run-best x 1.25, rounded UP to the next 0.5 ms.
-// Calibration (unchanged tree, athena, Node 22.14.0, SHA
-// 33490e2e64e2d69011af008809572895b8f1be5a, 64 CPUs; run-start load1
-// 4.43/4.27/4.21; 3 warmups and 7 batches of 20 ops each):
-//   typing run bests 9.83 / 9.48 / 10.06 -> 10.06*1.25=12.575 -> 13 ms
-//   cursor run bests 3.04 / 3.22 / 3.10 -> 3.22*1.25=4.025 -> 4.5 ms
-// These runs use production registration paths, persistent editor instances,
-// actual document transitions, and home/far viewport crossings. The previous
-// 2.5/13.5 ms budgets used a narrower synthetic workload and are not comparable.
+// Legacy ceilings: max run-best × 1.25, rounded UP to the next 0.5 ms, from
+// six unchanged-tree athena runs (three each on Node 22.14.0 and 20.19.2).
+// Run bests: typing max 9.97 -> 12.4625 -> 12.5 ms; cursor max 5.00 ->
+// 6.25 -> 6.5 ms. See the cross-runtime samples and load windows in
+// docs/develop/editor-performance.md. Both legacy ceilings stay below 14 ms.
+// The workloads use production registration paths, persistent editor
+// instances, actual document transitions, and home/far viewport crossings.
 const TYPING_BUDGET_MS = 12.5;
-const CURSOR_BUDGET_MS = 6;
+const CURSOR_BUDGET_MS = 6.5;
 
 test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => {
   const { lines: dailyLines, chips } = buildDailyLines();
