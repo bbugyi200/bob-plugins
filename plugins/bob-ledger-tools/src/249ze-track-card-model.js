@@ -7,6 +7,7 @@ const TRACK_CARD_KIND = "track";
 const TRACK_CARD_CAPABILITY = "album_tracks_v1";
 // Every stored frontmatter key on a track page is bob-owned and read-only.
 const TRACK_CARD_MANAGED_KEYS = Object.freeze({
+  parent: true,
   type: true,
   album: true,
   track_field: true,

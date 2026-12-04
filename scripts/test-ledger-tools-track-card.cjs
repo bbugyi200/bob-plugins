@@ -75,6 +75,7 @@ function trackReport(state = "current") {
 }
 
 const TRACK_FRONTMATTER = {
+  parent: "[[eat]]",
   type: "[[track]]",
   album: "[[eat]]",
   track_field: "status",
@@ -318,16 +319,17 @@ test("the Properties foot stamp is truthful and every generated key is managed",
   for (const [state, sync, expected] of states) {
     build.trackCardSyncSnapshot = () => sync;
     const frontmatter = {
-      type: "[[track]]", album: "[[eat]]", track_field: "status",
+      parent: "[[eat]]", type: "[[track]]", album: "[[eat]]", track_field: "status",
       track_value: "liked", title: "💚 Liked", aliases: ["Eat · Status · Liked"],
     };
     const spec = build.trackCardFootSpec("eat/tracks/status/liked.md", {
       state, plural: "restaurants", fieldLabel: "Status", label: "💚 Liked", frontmatter,
     });
     assert.equal(spec.stamp.text, expected, `${state}/${sync}`);
-    for (const key of ["type", "album", "track_field", "track_value", "title", "aliases"]) {
+    for (const key of ["parent", "type", "album", "track_field", "track_value", "title", "aliases"]) {
       const row = spec.inventory.rows.find((item) => item.key === key);
       assert.ok(row && ["card", "managed"].includes(row.group), `${key} is outside the editable Properties group`);
+      assert.notEqual(row.group, "loose", `${key} must not land in the loose group`);
       const action = H.propertyEditorActionForRow(row);
       assert.ok(action && !["edit", "toggle"].includes(action.action), `${key} cannot be edited from the generic Property Editor`);
     }

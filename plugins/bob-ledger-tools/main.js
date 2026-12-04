@@ -89210,8 +89210,8 @@ function albumResolveSchemaTargetForFile(filePath, context = {}) {
     return { ok: true, kind: "record-parent", albumPath: resolvedPath, filePath: normalized };
   }
   if (kind === "track") {
-    // Generated tracks carry no parent link; they name their album through
-    // the `album:` key. Resolve that album and open its Schema Card.
+    // Resolve the Bob-owned `album:` key, which every track carries,
+    // including pages written before `parent`. Then open that album's Schema Card.
     const rawAlbum = frontmatter && typeof frontmatter === "object" ? frontmatter.album : undefined;
     const target = albumSchemaEntryParentTarget(rawAlbum);
     if (!target) {
@@ -135877,6 +135877,7 @@ const TRACK_CARD_KIND = "track";
 const TRACK_CARD_CAPABILITY = "album_tracks_v1";
 // Every stored frontmatter key on a track page is bob-owned and read-only.
 const TRACK_CARD_MANAGED_KEYS = Object.freeze({
+  parent: true,
   type: true,
   album: true,
   track_field: true,

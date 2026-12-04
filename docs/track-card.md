@@ -89,13 +89,13 @@ section yet. Set Section to 🔁 Turn… on a zettel, or press ＋ Zettel."), th
 Records cabinet is omitted, and nothing implies a refresh would populate the
 page.
 
-Every stored frontmatter key (`type`, `album`, `track_field`,
+Every stored frontmatter key (`parent`, `type`, `album`, `track_field`,
 `track_value`, `title`, `aliases`) is bob-owned and read-only, so the
 Properties cabinet (`-0`) never invites an edit. Its footer stamp says
 `generated · current`, `generated · needs refresh`, `generated · refreshing`,
 `generated · couldn't refresh`, or `edited by hand`; when no matching report
 is available it says `generated · report unknown`. The `+` action still opens
-the generic Property Editor, with all six managed keys locked.
+the generic Property Editor, with all seven managed keys locked.
 
 ## Header ownership
 
