@@ -34,6 +34,10 @@ const FLOOR_PROBE = `(() => {
   const parent = card?.querySelector('.bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"]') || null;
   const trailer = live ? Array.from(live.querySelectorAll(".cm-line")).find((line) => /^<!-- bob:track v\\d+ sha256:[0-9a-f]{64} -->$/.test((line.textContent || "").trim())) : null;
   const stamp = card?.querySelector(".bob-property-card-foot-stamp") || null;
+  const plugin = window.app?.plugins?.plugins?.["bob-ledger-tools"] || null;
+  const frontmatter = plugin?.trackCardFrontmatterFor?.(path) || {};
+  const trackSource = plugin?.trackCardSourceCache?.get?.(path) || "";
+  const trackModel = plugin?.trackCardModelFor?.(path, trackSource) || null;
   const records = card?.querySelector('[data-cabinet-kind="records"]') || null;
   const tracks = card?.querySelector('[data-cabinet-kind="tracks"]') || null;
   const key = (panel) => panel?.querySelector("[data-cabinet-keycap]")?.getAttribute("data-cabinet-rest-key") || "";
@@ -54,6 +58,21 @@ const FLOOR_PROBE = `(() => {
     cardWidth: card?.clientWidth || 0,
     cardScrollWidth: card?.scrollWidth || 0,
     order: panels.map((panel) => panel.getAttribute("data-cabinet-kind")),
+    trackRuntime: {
+      cardKind: card?.getAttribute("data-card-kind") || "",
+      frontmatterType: frontmatter.type || null,
+      sourceLength: trackSource.length,
+      model: trackModel ? {
+        kind: trackModel.kind,
+        title: trackModel.title,
+        count: trackModel.count,
+        state: trackModel.state,
+        isEmpty: trackModel.isEmpty,
+        dek: trackModel.dek,
+      } : null,
+      recordsProviderRegistered: typeof plugin?.cabinetRecordsUnregister === "function",
+      tracksProviderRegistered: typeof plugin?.cabinetTracksUnregister === "function",
+    },
     open: { records: open(records), tracks: open(tracks) },
     keys: { records: key(records), tracks: key(tracks), properties: key(card?.querySelector('[data-cabinet-kind="properties"]')) },
     records: Array.from(records?.querySelectorAll(".bob-track-records-row") || []).map((row) => ({
