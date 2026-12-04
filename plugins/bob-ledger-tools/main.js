@@ -1057,6 +1057,7 @@ function editorDocumentFacts(doc) {
             }
             textMaterialized = true;
             editorFactsCounters.fullTextMaterializations += 1;
+            if (process.env.BOB_DEBUG_EDITOR_FACTS) console.error(new Error("editor facts text materialized").stack);
           }
           return text;
         } catch (error) {
@@ -1854,7 +1855,9 @@ function dailyContextDocState(doc) {
     // facts wrapper can infer their line count from that string without
     // providing line facts, so retain the same source as a fallback for lazy
     // row reads instead of returning empty strings for every requested line.
-    const hasLineAccess = typeof doc.line === "function" || typeof doc.lineAt === "function";
+    // `lineAt` alone is not enough: lightweight views sometimes expose it only
+    // to return a line number for cursor logic, without row text or offsets.
+    const hasLineAccess = typeof doc.line === "function";
     if ((!Number.isInteger(count) || !hasLineAccess) && typeof doc.toString === "function" && doc.toString !== Object.prototype.toString) {
       try {
         fallbackLines = String(doc.toString()).split("\n");

@@ -96,6 +96,13 @@ function dailyContextDocState(doc) {
           const line = doc.line(index + 1);
           if (line && typeof line.text === "string") text = line.text;
         }
+        if (typeof text !== "string" && typeof doc.toString === "function" && doc.toString !== Object.prototype.toString) {
+          if (!fallbackLines) {
+            const source = facts && typeof facts.text === "function" ? facts.text() : doc.toString();
+            fallbackLines = String(source).split("\n");
+          }
+          if (index < fallbackLines.length) text = fallbackLines[index];
+        }
       } catch (error) {
         text = null;
       }
