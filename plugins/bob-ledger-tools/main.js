@@ -1850,10 +1850,15 @@ function dailyContextDocState(doc) {
     let fallbackLines = null;
     let count = facts && Number.isInteger(facts.lineCount) ? facts.lineCount : null;
     if (!Number.isInteger(count) && Number.isInteger(doc.lines)) count = doc.lines;
-    if (!Number.isInteger(count) && typeof doc.toString === "function" && doc.toString !== Object.prototype.toString) {
+    // Lightweight editor/test documents may expose only toString(). The shared
+    // facts wrapper can infer their line count from that string without
+    // providing line facts, so retain the same source as a fallback for lazy
+    // row reads instead of returning empty strings for every requested line.
+    const hasLineAccess = typeof doc.line === "function" || typeof doc.lineAt === "function";
+    if ((!Number.isInteger(count) || !hasLineAccess) && typeof doc.toString === "function" && doc.toString !== Object.prototype.toString) {
       try {
         fallbackLines = String(doc.toString()).split("\n");
-        count = fallbackLines.length;
+        if (!Number.isInteger(count)) count = fallbackLines.length;
       } catch (error) {
         return null;
       }
