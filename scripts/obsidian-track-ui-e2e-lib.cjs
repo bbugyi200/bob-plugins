@@ -177,11 +177,11 @@ function fixtureNotes(options = {}) {
   if (floor) {
     notes["quiet.md"] = albumNote({
       parent: "body", title: "Quiet", summary: "One field for the compact rail check.",
-      noun: "game", emoji: "🎧", tracks: "[mood]",
+      noun: "mood", emoji: "🎧", tracks: "[mood]",
       fields: { mood: "{required: true, values: {calm: Calm}}" },
     });
     notes["quiet/q-one.md"] = [
-      "---", 'parent: "[[quiet]]"', 'type: "[[game]]"', "mood: calm", `created: ${FIXTURE_TODAY}`,
+      "---", 'parent: "[[quiet]]"', 'type: "[[mood]]"', "mood: calm", `created: ${FIXTURE_TODAY}`,
       "---", "", "# Quiet One", "",
     ].join("\n");
   }

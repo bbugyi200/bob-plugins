@@ -1042,13 +1042,39 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
   }
   const synced = runBobSync(bobBin, vaultDir);
   let syncReport = null;
+  let syncJson = String(synced.stdout || "");
   try {
-    syncReport = JSON.parse(String(synced.stdout || ""));
-    if (!syncReport || syncReport.command !== "sync" || syncReport.ok !== true) {
-      throw new Error("not an ok sync report");
-    }
+    syncReport = JSON.parse(syncJson);
   } catch {
-    throw new Error(`fixture sync failed: ${String(synced.stderr || "").slice(0, 300)}`);
+    syncReport = null;
+  }
+  if (!syncReport || syncReport.command !== "sync" || syncReport.ok !== true || synced.status !== 0) {
+    const fixtureSync = {
+      status: synced.status,
+      signal: synced.signal,
+      error: synced.error ? String(synced.error) : null,
+      stderr: String(synced.stderr || ""),
+      report: syncReport,
+      stdout: syncReport ? undefined : syncJson,
+    };
+    if (writeReport && args.report) {
+      fs.writeFileSync(args.report, JSON.stringify({
+        suite: suiteName,
+        pass: false,
+        executable,
+        realBob: bobBin,
+        plugin: pluginBuildIdentity(),
+        fixtureSync,
+        checks: [{ name: "fixture-sync-ok", ok: false, detail: JSON.stringify({ status: synced.status, findings: syncReport?.findings || [] }) }],
+        failures: ["fixture-sync-ok"],
+        screenshots: [],
+        probes: {},
+      }, null, 2));
+    }
+    const detail = syncReport
+      ? JSON.stringify({ status: synced.status, counts: syncReport.counts, findings: syncReport.findings })
+      : JSON.stringify(fixtureSync);
+    throw new Error(`fixture sync failed: ${detail.slice(0, 3000)}`);
   }
   const listed = runBobList(bobBin, vaultDir);
   if (listed.status !== 0) throw new Error(`fixture list failed: ${String(listed.stderr || "").slice(0, 300)}`);
