@@ -643,10 +643,11 @@ function trackCardModel(input = {}) {
 // H2 rows for the Records cabinet: the page's members from the metadata
 // cache, in document order. Level-2 headings only — demoted record bodies
 // start at H3, so H2s are exactly the member sections.
-function trackCardMemberRows(headings) {
+function trackCardMemberRows(headings, links = []) {
   try {
     const list = Array.isArray(headings) ? headings : [];
     const rows = [];
+    const occurrences = new Map();
     for (const heading of list) {
       const level = heading && Number(heading.level);
       const text = heading && typeof heading.heading === "string" ? heading.heading.trim() : "";
@@ -657,7 +658,19 @@ function trackCardMemberRows(headings) {
         const start = position && position.start;
         if (start && Number.isInteger(start.line)) line = start.line;
       } catch (_) {}
-      rows.push(Object.freeze({ title: text, line }));
+      const titleKey = text.toLocaleLowerCase();
+      const occurrence = (occurrences.get(titleKey) || 0) + 1;
+      occurrences.set(titleKey, occurrence);
+      const source = line !== null && typeof trackCardOpenRecordTarget === "function"
+        ? trackCardOpenRecordTarget(list, links, line)
+        : null;
+      rows.push(Object.freeze({
+        title: text,
+        line,
+        occurrence,
+        headingIndex: rows.length,
+        linkText: source && typeof source.linkText === "string" ? source.linkText : "",
+      }));
     }
     return Object.freeze(rows);
   } catch (_) {

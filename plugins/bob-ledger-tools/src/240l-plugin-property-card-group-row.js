@@ -108,6 +108,12 @@ function propertyCardKitStateMarks(doc, node, item, state, chip) {
 // jump mark. Documents without createElementNS (fake test DOMs) get the
 // empty span, so tests read data-icon. Never throws.
 function propertyCardGroupMark(doc, direction) {
+  if (direction === "both") {
+    const span = propertyCardKitHidden(propertyCardKitEl(doc, "span", "bob-property-card-group-glyph"));
+    span.setAttribute("data-icon", "repeat-2");
+    propertyCardKitAppendText(doc, span, "⇄");
+    return span;
+  }
   const mark = PROPERTY_CARD_GROUP_MARKS[direction === "prev" ? "prev" : "next"];
   const span = propertyCardKitHidden(propertyCardKitEl(doc, "span", "bob-property-card-group-glyph"));
   span.setAttribute("data-icon", mark.icon);
@@ -144,7 +150,7 @@ function propertyCardGroupArm(doc, direction, arm, onActivate) {
   const state = propertyCardTargetState(arm);
   const stated = propertyCardKitStatedItem(arm, state);
   const link = propertyCardKitEl(doc, "a", "bob-property-card-group-arm");
-  link.setAttribute("data-group", direction);
+  link.setAttribute("data-group", direction === "both" ? "single" : direction);
   link.setAttribute("data-state", state);
   if (state === "ghost") propertyCardKitGhostControl(link, "link");
   else {
@@ -167,7 +173,7 @@ function propertyCardGroupArm(doc, direction, arm, onActivate) {
   if (state === "creatable") parts.push(propertyCardKitHidden(propertyCardKitSpan(doc, "bob-property-card-group-plus", "+")));
   if (state === "ghost") parts.push(propertyCardKitSpan(doc, "bob-property-card-group-note", PROPERTY_CARD_GHOST_NOTE));
   const glyph = propertyCardGroupMark(doc, direction);
-  const ordered = direction === "prev" ? [glyph, ...parts] : [...parts, glyph];
+  const ordered = direction === "prev" || direction === "both" ? [glyph, ...parts] : [...parts, glyph];
   if (arm.wraps === true) ordered.push(propertyCardKitHidden(propertyCardKitSpan(doc, "bob-property-card-group-wrap", "↺")));
   for (const node of ordered) link.appendChild(node);
   propertyCardKitBindTarget(link, state, (event) => {
@@ -240,14 +246,21 @@ function propertyCardBuildGroupRow(doc, spec = {}) {
   try {
     if (!propertyCardKitDocOk(doc)) return null;
     const options = spec && typeof spec === "object" ? spec : {};
+    const single = propertyCardGroupArmOk(options.single) ? options.single : null;
     const present = PROPERTY_CARD_GROUP_DIRECTIONS.filter((direction) => propertyCardGroupArmOk(options[direction]));
     const center = options.center && typeof options.center === "object" && !(Number(options.center.size) <= 1)
       ? propertyCardGroupCenter(doc, options.center)
       : null;
-    if (!present.length && !center) return null;
+    if (!single && !present.length && !center) return null;
     const element = propertyCardKitEl(doc, "div", "bob-property-card-group-row");
     element.setAttribute("role", "group");
     element.setAttribute("aria-label", propertyCardKitText(options.label).trim() || "Group navigation");
+    if (single) {
+      element.classList?.add?.("is-single");
+      const arm = propertyCardGroupArm(doc, "both", single, options.onActivate);
+      element.appendChild(arm);
+      return { element, arms: { single: arm, prev: null, next: null }, center: null, track: null };
+    }
     const gap = (cell) => {
       const node = propertyCardKitEl(doc, "span", "bob-property-card-group-gap");
       node.setAttribute("data-group", cell);

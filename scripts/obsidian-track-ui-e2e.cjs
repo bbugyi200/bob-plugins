@@ -22,6 +22,7 @@ const path = require("node:path");
 const repoRoot = path.resolve(__dirname, "..");
 const lib = require("./obsidian-track-ui-e2e-lib.cjs");
 const ownership = require("./obsidian-track-ui-e2e-ownership.cjs");
+const floor = require("./obsidian-track-ui-e2e-floor.cjs");
 const smoke = require("./obsidian-startup-smoke-lib.cjs");
 
 const OVERALL_TIMEOUT_MS = 420_000;
@@ -132,8 +133,8 @@ function readExpectedPlugins() {
 
 // Inline titles and native Properties stay visible: later suites prove they
 // are hidden by ownership, never by these user settings.
-function buildTrackFixture(vaultDir) {
-  const notes = lib.fixtureNotes();
+function buildTrackFixture(vaultDir, options = {}) {
+  const notes = lib.fixtureNotes(options);
   for (const [name, body] of Object.entries(notes)) writeNote(path.join(vaultDir, name), body);
   const enabled = [];
   for (const plugin of readExpectedPlugins()) {
@@ -211,10 +212,10 @@ function selfTest() {
     throw new Error("parseArgs failed");
   }
   if (lib.parseArgs([]).suite !== lib.ALL_SUITE) throw new Error("default suite must run every suite");
-  if (!["baseline", "mounts", "ownership"].every((suite) => lib.isImplementedSuite(suite))) {
-    throw new Error("baseline, mounts, and ownership suites must all be implemented");
+  if (!["baseline", "mounts", "ownership", "floor"].every((suite) => lib.isImplementedSuite(suite))) {
+    throw new Error("baseline, mounts, ownership, and floor suites must all be implemented");
   }
-  if (lib.suitesFor("all").join(",") !== "baseline,mounts,ownership") throw new Error("all must expand to every suite in order");
+  if (lib.suitesFor("all").join(",") !== "baseline,mounts,ownership,floor") throw new Error("all must expand to every suite in order");
   if (lib.suitesFor("ownership").join(",") !== "ownership" || lib.suitesFor("nope").length !== 0) {
     throw new Error("a named suite runs alone and unknown suites run nothing");
   }
@@ -1028,7 +1029,17 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
   fs.mkdirSync(homeDir, { recursive: true });
   const bobConfigDir = path.join(configDir, "bob");
   fs.mkdirSync(bobConfigDir, { recursive: true });
-  buildTrackFixture(vaultDir);
+  buildTrackFixture(vaultDir, { floor: suiteName === "floor" });
+  const bobConfigPath = path.join(bobConfigDir, "config.yml");
+  if (suiteName === "floor") {
+    fs.writeFileSync(bobConfigPath, [
+      "cabinets:",
+      "  all:",
+      "    records: { open_up_to: 5 }",
+      "    tracks: { open_up_to: 5 }",
+      "",
+    ].join("\n"));
+  }
   const synced = runBobSync(bobBin, vaultDir);
   let syncReport = null;
   try {
@@ -1091,7 +1102,8 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
     realBob: bobBin,
     bobVersion: String(bobVersion.stdout || bobVersion.stderr || "").trim(),
     plugin: pluginBuildIdentity(),
-    generatedTracks: ["eat/tracks/status/liked.md", "eat/tracks/status/archived.md", "play/tracks/turn/first.md", "play/tracks/mode/solo.md"],
+    generatedTracks: ["eat/tracks/status/liked.md", "eat/tracks/status/archived.md", "play/tracks/turn/first.md", "play/tracks/mode/solo.md",
+      ...(suiteName === "floor" ? ["quiet/tracks/mood/calm.md", "play/tracks/difficulty/easy.md"] : [])],
     checks: [],
     screenshots: [],
     probes: {},
@@ -1170,6 +1182,11 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
       await ownership.runOwnershipScenario({
         client, record, report, vaultDir, beforeHashes, outDir, fixture: ownershipFixture,
         h: { openNote, waitFor, capturePage, sleep, hashNotes },
+      });
+    } else if (suiteName === "floor") {
+      await floor.runFloorScenario({
+        client, record, report, vaultDir, configPath: bobConfigPath, beforeHashes, outDir,
+        h: { openNote, waitFor, capturePage, setViewport, sleep, hashNotes },
       });
     } else {
     // View order one: Reading first, then Live Preview.

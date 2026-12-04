@@ -317,8 +317,14 @@ class BobLedgerToolsTrackCardUxMixin {
     }
     let line = 0;
     try {
-      const cursor = editor?.getCursor?.();
-      if (Number.isInteger(cursor?.line)) line = cursor.line;
+      const cm = view?.editor?.cm || editor?.cm || null;
+      const head = cm?.state?.selection?.main?.head;
+      if (Number.isInteger(head) && cm?.state?.doc?.lineAt) {
+        line = cm.state.doc.lineAt(Math.max(0, Math.min(head, cm.state.doc.length))).number - 1;
+      } else {
+        const cursor = editor?.getCursor?.();
+        if (Number.isInteger(cursor?.line)) line = cursor.line;
+      }
     } catch (_) {}
     try {
       const cache = this.app?.metadataCache?.getFileCache?.(view.file);

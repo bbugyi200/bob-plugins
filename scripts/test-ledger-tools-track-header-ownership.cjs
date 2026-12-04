@@ -558,8 +558,11 @@ test("host: split panes on one path hold independent Reading claims", () => {
   assert.equal(typeof releaseB, "function");
   assert.equal(tagged(a).length, 2);
   assert.equal(tagged(b).length, 2);
+  const headingA = a.h2.children[0];
+  assert.ok(headingA.classList.contains("bob-track-card-first-record"), "the owned Reading body styles its first member heading");
   releaseA();
   assert.equal(tagged(a).length, 0, "releasing one pane reveals only that pane");
+  assert.ok(!headingA.classList.contains("bob-track-card-first-record"), "releasing the claim removes its body style marker");
   assert.equal(tagged(b).length, 2);
   assert.ok(H.trackCardHeaderClaimFor(b.scope));
   assert.equal(H.trackCardHeaderClaimFor(a.scope), null);

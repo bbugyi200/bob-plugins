@@ -58,6 +58,55 @@ function trackHeaderLines(text) {
   return lines;
 }
 
+// Source lines that receive Track Card body styling. Track pages use H2s for
+// member records; the first member has no divider above it. A featured value
+// is only the plain blockquote immediately after that section's generated
+// metadata paragraph. This deliberately leaves authored quotes in the record
+// body alone. Fenced examples are never interpreted as headings or quotes.
+function trackHeaderBodyStyleLines(text) {
+  try {
+    const lines = trackHeaderLines(text);
+    const headings = [];
+    const metas = [];
+    const quotes = [];
+    let fence = null;
+    const inFence = (line) => {
+      const value = String(line || "");
+      const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(value);
+      if (!marker) return false;
+      const token = marker[1];
+      if (!fence) { fence = { char: token[0], size: token.length }; return true; }
+      if (token[0] === fence.char && token.length >= fence.size && /^\s*$/.test(value.slice(marker[0].length))) fence = null;
+      return true;
+    };
+    for (let index = 0; index < lines.length; index += 1) {
+      if (inFence(lines[index].text)) continue;
+      if (!/^##[ \t]+\S/.test(lines[index].text)) continue;
+      headings.push({ line: index, first: headings.length === 0 });
+      let meta = index + 1;
+      while (meta < lines.length && /^[ \t]*$/.test(lines[meta].text)) meta += 1;
+      if (meta >= lines.length || !/\[\[[^\]]+\]\]/.test(lines[meta].text) || /^\s*>/.test(lines[meta].text)) continue;
+      metas.push({ line: meta });
+      let quote = meta + 1;
+      while (quote < lines.length && /^[ \t]*$/.test(lines[quote].text)) quote += 1;
+      if (quote >= lines.length || !/^\s*>/.test(lines[quote].text) || /^\s*>\s*\[!/.test(lines[quote].text)) continue;
+      let end = quote;
+      while (end + 1 < lines.length && /^\s*>/.test(lines[end + 1].text)) end += 1;
+      quotes.push({ from: quote, to: end });
+    }
+    let trailerLine = null;
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      const value = String(lines[index].text || "").trim();
+      if (!value) continue;
+      if (TRACK_HEADER_TRAILER.test(value)) trailerLine = index;
+      break;
+    }
+    return { headings, metas, quotes, trailerLine };
+  } catch (_) {
+    return { headings: [], metas: [], quotes: [], trailerLine: null };
+  }
+}
+
 function trackHeaderBlank(line) {
   return !line || /^[ \t]*$/.test(line.text);
 }
@@ -435,5 +484,59 @@ function trackHeaderTagReading(scope, plan, options = {}) {
     return [targets.walk, targets.callout];
   } catch (_) {
     return [];
+  }
+}
+
+// Add scoped Reading classes to renderer blocks only when the section map
+// agrees with exact source lines from this Track Card page.
+function trackHeaderTagBodyReading(scope, sourceText, options = {}) {
+  const tagged = [];
+  try {
+    if (!scope || !scope.classList?.contains?.("markdown-preview-view") || scope.closest?.(TRACK_HEADER_READING_DENIED)) return tagged;
+    const renderer = options.renderer;
+    if (!renderer || typeof renderer.getSectionInfo !== "function") return tagged;
+    const styles = trackHeaderBodyStyleLines(sourceText);
+    const wanted = new Map(styles.headings.map((item) => [item.line, item.first]));
+    const metaLines = new Set(styles.metas.map((item) => item.line));
+    const quotes = new Map(styles.quotes.map((item) => [`${item.from}:${item.to}`, true]));
+    const sizer = trackHeaderReadingChildren(scope).find((node) => node.classList?.contains?.("markdown-preview-sizer"));
+    if (!sizer) return tagged;
+    for (const section of trackHeaderReadingChildren(sizer)) {
+      if (["mod-header", "mod-frontmatter", "markdown-preview-pusher", "mod-footer"].some((name) => section.classList?.contains?.(name))) continue;
+      if (section.classList?.contains?.("bob-property-card") || section.querySelector?.(".bob-property-card, .markdown-embed, .internal-embed")) continue;
+      let info = null;
+      try { info = renderer.getSectionInfo(section); } catch (_) {}
+      if (!info || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd)) continue;
+      const sourceLine = info.lineStart;
+      if (wanted.has(sourceLine) && info.lineEnd === sourceLine) {
+        const heading = String(section.tagName || "").toUpperCase() === "H2" ? section
+          : section.querySelector?.("h2") || null;
+        if (heading) {
+          heading.classList?.add?.("bob-track-card-record-heading");
+          heading.classList?.remove?.("bob-track-card-first-record");
+          if (wanted.get(sourceLine)) heading.classList?.add?.("bob-track-card-first-record");
+          tagged.push(heading);
+        }
+      }
+      if (metaLines.has(sourceLine) && info.lineEnd === sourceLine) {
+        const paragraph = String(section.tagName || "").toUpperCase() === "P" ? section
+          : section.querySelector?.("p") || null;
+        if (paragraph) {
+          paragraph.classList?.add?.("bob-track-card-record-meta");
+          tagged.push(paragraph);
+        }
+      }
+      if (quotes.has(`${info.lineStart}:${info.lineEnd}`)) {
+        const quote = String(section.tagName || "").toUpperCase() === "BLOCKQUOTE" ? section
+          : section.querySelector?.("blockquote") || null;
+        if (quote) {
+          quote.classList?.add?.("bob-track-card-featured-quote");
+          tagged.push(quote);
+        }
+      }
+    }
+    return tagged;
+  } catch (_) {
+    return tagged;
   }
 }

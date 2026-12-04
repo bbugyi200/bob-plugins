@@ -31,7 +31,7 @@ uses `--` as its rest keycap.
 | Albums | Albums | content | Area and Project cards |
 | Prose | Prose | content | Area, Project, and Prose cards |
 | Records | Records | content | Album cards, Track Card |
-| Tracks | Tracks | content | Album cards |
+| Tracks | Tracks | content | Album cards and Track Card |
 | Outline | Outline | content | Prose cards |
 | Branches | Branches | content | Root Card |
 | Schema | Schema | config | Album cards |
@@ -113,10 +113,10 @@ cabinets:
     areas: open
 ```
 
-Card-type keys are the property-card kinds (`album`, `record`, `day`,
+Card-type keys are the property-card kinds (`album`, `record`, `track`, `day`,
 `week`, `quarter`, `year`, `bank`, `root`, `area`, `project`, `notebook`,
 `prose`, `ref`) plus `all`, with `article` as an alias of `prose`. Cabinet
-keys are `areas`, `projects`, `notebooks`, `albums`, `prose`, `records`,
+keys are `areas`, `projects`, `notebooks`, `albums`, `prose`, `records`, `tracks`,
 `outline`, `branches`, `schema`, `setup`, `properties`, plus `all`.
 `cabinets.prose.prose` means
 the Prose cabinet on prose cards. Values are `open`, `closed`, or a mapping
@@ -133,6 +133,12 @@ Schema, Setup, and Properties have no count and therefore stay closed under a
 threshold rule. Branches has no `all:` default in Bryan's config, so it starts
 closed. Avoid a broad `all: { all: { open_up_to: N } }` rule: it
 applies to every cabinet and can open every counted collection at once.
+
+On Track Cards, Records and Tracks ignore the `all` and other broad defaults;
+they remain closed even under a broad `open_up_to` rule. Opt in with an
+explicit `cabinets.track.records` or `cabinets.track.tracks` rule. Records is
+only present when the track contains at least one member section. The Tracks
+cabinet lists the album's tracked fields and marks the current choice.
 
 If `cabinets` is not a mapping, the whole block is ignored; a bad key or value
 ignores only that entry and keeps the rest, logging one warning per config.

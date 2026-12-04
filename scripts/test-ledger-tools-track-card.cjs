@@ -305,6 +305,35 @@ test("the provenance slot tells the truth about item state and sync flight", () 
   assert.deepEqual(H.trackCardProvenanceSlot({ state: stale.state, sync: "idle" }).kind, "edited");
 });
 
+test("the Properties foot stamp is truthful and every generated key is managed", () => {
+  const build = Object.create(H.BobLedgerToolsTrackCardBuildMixin.prototype);
+  const states = [
+    ["current", "idle", "generated · current"],
+    ["unknown", "idle", "generated · report unknown"],
+    ["stale", "idle", "generated · needs refresh"],
+    ["stale", "running", "generated · refreshing"],
+    ["stale", "failed", "generated · couldn't refresh"],
+    ["edited", "idle", "edited by hand"],
+  ];
+  for (const [state, sync, expected] of states) {
+    build.trackCardSyncSnapshot = () => sync;
+    const frontmatter = {
+      type: "[[track]]", album: "[[eat]]", track_field: "status",
+      track_value: "liked", title: "💚 Liked", aliases: ["Eat · Status · Liked"],
+    };
+    const spec = build.trackCardFootSpec("eat/tracks/status/liked.md", {
+      state, plural: "restaurants", fieldLabel: "Status", label: "💚 Liked", frontmatter,
+    });
+    assert.equal(spec.stamp.text, expected, `${state}/${sync}`);
+    for (const key of ["type", "album", "track_field", "track_value", "title", "aliases"]) {
+      const row = spec.inventory.rows.find((item) => item.key === key);
+      assert.ok(row && ["card", "managed"].includes(row.group), `${key} is outside the editable Properties group`);
+      const action = H.propertyEditorActionForRow(row);
+      assert.ok(action && !["edit", "toggle"].includes(action.action), `${key} cannot be edited from the generic Property Editor`);
+    }
+  }
+});
+
 test("the noun uses entry.singular and the newest date never shifts", () => {
   assert.equal(H.trackCardEntrySingular({ singular: "Zettel" }, "Zettel"), "zettel");
   assert.equal(H.trackCardEntrySingular({ noun: "Zettel" }, "Zettels"), "zettel");
@@ -447,11 +476,42 @@ test("cabinet rows keep only the member H2s in order", () => {
     { heading: "  ", level: 2 },
   ]);
   assert.deepEqual(rows, [
-    { title: "AGENTS.md Files are Not Enough", line: 12 },
-    { title: "Glossary and Decisions Memory Webs", line: 20 },
+    { title: "AGENTS.md Files are Not Enough", line: 12, occurrence: 1, headingIndex: 0, linkText: "" },
+    { title: "Glossary and Decisions Memory Webs", line: 20, occurrence: 1, headingIndex: 1, linkText: "" },
   ]);
   assert.deepEqual(H.trackCardMemberRows([]), []);
   assert.deepEqual(H.trackCardMemberRows(null), []);
+});
+
+test("duplicate member titles keep exact occurrence and source link mapping", () => {
+  const headings = [
+    { heading: "Same", level: 2, position: { start: { line: 4 } } },
+    { heading: "Same", level: 2, position: { start: { line: 10 } } },
+  ];
+  const links = [
+    { link: "eat/first", position: { start: { line: 5, col: 0 } } },
+    { link: "eat/second", position: { start: { line: 11, col: 0 } } },
+  ];
+  assert.deepEqual(H.trackCardMemberRows(headings, links), [
+    { title: "Same", line: 4, occurrence: 1, headingIndex: 0, linkText: "eat/first#Same" },
+    { title: "Same", line: 10, occurrence: 2, headingIndex: 1, linkText: "eat/second#Same" },
+  ]);
+});
+
+test("body style ranges mark only the first record, its direct featured quote, and the exact trailer", () => {
+  const source = [
+    "## A One", "", "[[eat/a-one|↗ Restaurant]] · Added 2026-11-12", "",
+    "> a featured value", "> continued", "", "record prose", "",
+    "> [!quote] Recipe note", "> an authored quote", "", "## A Two", "",
+    "[[eat/a-two|↗ Restaurant]] · Added 2026-11-12", "",
+    "record prose", `<!-- bob:track v1 sha256:${"0".repeat(64)} -->`, "",
+  ].join("\n");
+  assert.deepEqual(H.trackHeaderBodyStyleLines(source), {
+    headings: [{ line: 0, first: true }, { line: 12, first: false }],
+    metas: [{ line: 2 }, { line: 14 }],
+    quotes: [{ from: 4, to: 5 }],
+    trailerLine: 17,
+  });
 });
 
 test("the [!track] callout absorbs through the track region", () => {
@@ -468,13 +528,15 @@ test("the tile forms and card regions ship in styles.css", () => {
     '.bob-property-card[data-card-kind="track"]',
     ".bob-track-card",
     ".bob-track-records-link",
+    ".bob-track-records-open",
     ".bob-track-card-surface h2",
-    ".bob-track-card-surface h2 + p",
-    ".bob-track-card-surface .el-h2",
-    ".bob-track-card-surface .el-h2 + .el-p",
+    ".bob-track-card-surface .el-h2 > h2",
+    ".bob-track-card-first-record",
+    ".bob-track-card-record-meta",
+    ".bob-track-card-featured-quote",
+    ".bob-track-card-writer-trailer",
     ".bob-track-card-surface .cm-line.HyperMD-header-2",
-    ".bob-track-card-surface .HyperMD-header-2 + .cm-line + .cm-line",
-    '.bob-track-card-surface .callout[data-callout="quote"]',
+    "--bob-area-aqua-rgb",
     '.callout[data-callout="track"]',
     "lucide-disc-3",
     "/* Track Card (bob-cli-tz track-card): start.",

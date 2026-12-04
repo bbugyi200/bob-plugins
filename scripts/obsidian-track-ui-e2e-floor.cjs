@@ -1,0 +1,228 @@
+#!/usr/bin/env node
+// Real-Obsidian acceptance for the Track Card cabinets, rail, and body styling.
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const lib = require("./obsidian-track-ui-e2e-lib.cjs");
+
+const LIKED = "eat/tracks/status/liked.md";
+const TO_TRY = "eat/tracks/status/to_try.md";
+const ARCHIVED = "eat/tracks/status/archived.md";
+const THREE_FIELDS = "play/tracks/turn/first.md";
+const ONE_FIELD = "quiet/tracks/mood/calm.md";
+
+const FLOOR_PROBE = `(() => {
+  const view = window.app?.workspace?.activeLeaf?.view || null;
+  const path = view?.file?.path || null;
+  const state = (typeof view?.getState === "function" ? view.getState() : {}) || {};
+  const mode = typeof view?.getMode === "function" ? view.getMode() : "";
+  const isReading = mode === "preview";
+  const isSource = mode === "source" && state.source === true;
+  const container = view?.containerEl || document;
+  const modeRoot = isReading ? container.querySelector(".markdown-reading-view") : container.querySelector(".markdown-source-view");
+  const root = modeRoot || container;
+  const reading = isReading ? root.querySelector(".markdown-preview-view") : null;
+  const live = !isReading && !isSource ? root.querySelector(".cm-editor") : null;
+  const card = root.querySelector(".bob-track-card-surface");
+  const stack = card?.querySelector(".bob-property-card-cabinets") || null;
+  const panels = Array.from(stack?.children || []).filter((node) => node.hasAttribute?.("data-cabinet-kind"));
+  const css = (node) => node ? getComputedStyle(node) : null;
+  const headings = reading ? Array.from(reading.querySelectorAll(".markdown-preview-sizer h2")).filter((node) => !card?.contains(node)) : [];
+  const quotes = reading ? Array.from(reading.querySelectorAll(".markdown-preview-sizer blockquote")) : [];
+  const authored = reading ? Array.from(reading.querySelectorAll('.markdown-preview-sizer .callout[data-callout="quote"]')) : [];
+  const parent = card?.querySelector('.bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"]') || null;
+  const trailer = live ? Array.from(live.querySelectorAll(".cm-line")).find((line) => /^<!-- bob:track v\\d+ sha256:[0-9a-f]{64} -->$/.test((line.textContent || "").trim())) : null;
+  const stamp = card?.querySelector(".bob-property-card-foot-stamp") || null;
+  const records = card?.querySelector('[data-cabinet-kind="records"]') || null;
+  const tracks = card?.querySelector('[data-cabinet-kind="tracks"]') || null;
+  const key = (panel) => panel?.querySelector("[data-cabinet-keycap]")?.getAttribute("data-cabinet-rest-key") || "";
+  const open = (panel) => panel?.querySelector(".bob-cabinet-drawer")?.getAttribute("data-open") === "true";
+  const current = card?.querySelector(".bob-cabinet-tracks-chip.is-current") || null;
+  const empty = card?.querySelector(".bob-cabinet-tracks-chip.is-empty") || null;
+  const group = card?.querySelector(".bob-property-card-group-row") || null;
+  const stepText = parent ? {
+    aria: parent.getAttribute("aria-label") || "",
+    wideDisplay: css(parent.querySelector(".bob-property-card-rail-label-wide"))?.display || "",
+    narrowDisplay: css(parent.querySelector(".bob-property-card-rail-label-narrow"))?.display || "",
+    narrow: parent.querySelector(".bob-property-card-rail-label-narrow")?.textContent?.trim() || "",
+  } : null;
+  return {
+    path,
+    mode: isReading ? "reading" : live ? "live" : isSource ? "source" : "unknown",
+    card: !!card,
+    cardWidth: card?.clientWidth || 0,
+    cardScrollWidth: card?.scrollWidth || 0,
+    order: panels.map((panel) => panel.getAttribute("data-cabinet-kind")),
+    open: { records: open(records), tracks: open(tracks) },
+    keys: { records: key(records), tracks: key(tracks), properties: key(card?.querySelector('[data-cabinet-kind="properties"]')) },
+    records: Array.from(records?.querySelectorAll(".bob-track-records-row") || []).map((row) => ({
+      occurrence: row.getAttribute("data-occurrence"),
+      line: row.getAttribute("data-source-line"),
+      text: row.querySelector(".bob-track-records-link")?.textContent?.trim() || "",
+      href: row.querySelector(".bob-track-records-open")?.getAttribute("data-href") || "",
+    })),
+    currentTrack: current ? { text: current.textContent.trim(), background: css(current)?.backgroundColor || "", ariaCurrent: current.getAttribute("aria-current") } : null,
+    emptyTrack: empty ? { text: empty.textContent.trim(), borderStyle: css(empty)?.borderTopStyle || "" } : null,
+    stamp: stamp?.textContent?.trim() || "",
+    headings: headings.map((node) => ({
+      text: node.textContent.trim(),
+      first: node.classList.contains("bob-track-card-first-record"),
+      border: css(node)?.borderBlockStartWidth || "",
+      wrapperBorder: css(node.parentElement)?.borderBlockStartWidth || "",
+    })),
+    featured: quotes.filter((node) => node.classList.contains("bob-track-card-featured-quote")).map((node) => ({
+      text: node.textContent.trim(), border: css(node)?.borderInlineStartWidth || "",
+    })),
+    authored: authored.map((node) => ({ text: node.textContent.trim(), border: css(node)?.borderInlineStartWidth || "" })),
+    stepText,
+    singleGroup: !!group?.classList?.contains("is-single"),
+    groupArms: Array.from(group?.querySelectorAll(".bob-property-card-group-arm") || []).map((node) => ({
+      direction: node.getAttribute("data-group"), text: node.textContent.trim(),
+    })),
+    trailer: trailer ? { display: css(trailer)?.display || "", text: trailer.textContent.trim() } : null,
+  };
+})()`;
+
+function brief(value) { return JSON.stringify(value).slice(0, 1200); }
+
+async function runFloorScenario({ client, record, report, vaultDir, configPath, beforeHashes, outDir, h }) {
+  const assertCheck = (name, ok, detail) => {
+    record(name, ok, detail);
+    if (!ok) throw new Error(name + ": " + detail);
+  };
+  const waitProbe = (pathValue, label, timeout) => h.waitFor(
+    client,
+    FLOOR_PROBE,
+    (value) => value?.path === pathValue && value.card === true,
+    label,
+    timeout || 30000,
+  );
+  const open = async (pathValue, mode, label) => {
+    const result = await h.openNote(client, pathValue, mode);
+    assertCheck(label + "-open", result?.ok === true, brief(result));
+    return waitProbe(pathValue, label);
+  };
+  const shot = async (name) => {
+    const file = path.join(outDir, "track-floor-" + name + ".png");
+    await h.capturePage(client, file);
+    report.screenshots.push(file);
+  };
+
+  // Broad thresholds do not open duplicate catalogs beside the record body.
+  let probe = await open(LIKED, "preview", "floor-broad-defaults");
+  assertCheck("floor-broad-defaults-stay-closed",
+    probe.open.records === false && probe.open.tracks === false,
+    "all.records/all.tracks open_up_to must leave both closed: " + brief(probe.open));
+  report.probes.broadDefaults = probe;
+
+  // Switch only the temporary XDG config to direct Track Card rules, then
+  // visit another page so the shared provider stack reads the changed file.
+  fs.writeFileSync(configPath, ["cabinets:", "  track:", "    records: open", "    tracks: open", ""].join("\n"));
+  const now = new Date();
+  fs.utimesSync(configPath, now, now);
+  await client.evaluate(`(() => { window.app?.plugins?.plugins?.["bob-ledger-tools"]?.scheduleTrackCardRefresh?.(); return true; })()`);
+  await open(TO_TRY, "preview", "floor-explicit-refresh");
+  probe = await open(LIKED, "preview", "floor-explicit-track-rules");
+  assertCheck("floor-cabinet-order-and-keycaps",
+    JSON.stringify(probe.order) === JSON.stringify(["records", "tracks", "properties"])
+      && probe.keys.records === "-2" && probe.keys.tracks === "-1" && probe.keys.properties === "-0",
+    "order=" + probe.order.join(",") + " keys=" + JSON.stringify(probe.keys));
+  assertCheck("floor-explicit-track-rules-open",
+    probe.open.records === true && probe.open.tracks === true,
+    "explicit cabinets.track rules open both: " + brief(probe.open));
+  await shot("cabinets-open");
+
+  const duplicateRows = probe.records.filter((row) => row.text === "A One");
+  assertCheck("floor-duplicate-titles-have-exact-occurrences",
+    duplicateRows.length === 2 && duplicateRows[0].occurrence === "1" && duplicateRows[1].occurrence === "2"
+      && duplicateRows[1].href.includes("eat/a-two"),
+    brief(duplicateRows));
+  const jump = await client.evaluate(`(() => {
+    const root = document.querySelector(".markdown-preview-view");
+    const heads = Array.from(root?.querySelectorAll(".markdown-preview-sizer h2") || []).filter((node) => !node.closest(".bob-track-card"));
+    window.__trackFloorScrollTarget = null;
+    heads.forEach((node, index) => { node.scrollIntoView = () => { window.__trackFloorScrollTarget = index; }; });
+    const rows = Array.from(document.querySelectorAll(".bob-track-records-row"));
+    const row = rows.find((node) => node.querySelector(".bob-track-records-link")?.textContent?.trim() === "A One"
+      && node.getAttribute("data-occurrence") === "2");
+    row?.querySelector(".bob-track-records-link")?.click();
+    return { count: heads.length, occurrence: row?.getAttribute("data-occurrence") || null };
+  })()`);
+  const target = await h.waitFor(client, "(() => window.__trackFloorScrollTarget)", Number.isInteger, "second duplicate heading jump");
+  assertCheck("floor-second-duplicate-row-jumps-to-second-heading", jump?.occurrence === "2" && target === 1,
+    "row=" + brief(jump) + " scroll target=" + target);
+
+  assertCheck("floor-tracks-current-and-empty-chips",
+    Boolean(probe.currentTrack && probe.currentTrack.ariaCurrent === "true" && probe.currentTrack.background !== "rgba(0, 0, 0, 0)")
+      && Boolean(probe.emptyTrack && probe.emptyTrack.borderStyle === "dashed"),
+    "current=" + brief(probe.currentTrack) + " empty=" + brief(probe.emptyTrack));
+  assertCheck("floor-properties-stamp-is-current", probe.stamp === "generated · current", probe.stamp);
+  assertCheck("floor-two-field-group-uses-one-both-arm",
+    probe.singleGroup && probe.groupArms.length === 1 && probe.groupArms[0].direction === "single"
+      && probe.groupArms[0].text.includes("⇄"),
+    "single=" + probe.singleGroup + " arms=" + brief(probe.groupArms));
+
+  const three = await open(THREE_FIELDS, "preview", "floor-three-fields");
+  assertCheck("floor-three-fields-have-two-arms",
+    !three.singleGroup && three.groupArms.length === 2
+      && three.groupArms.some((arm) => arm.direction === "prev")
+      && three.groupArms.some((arm) => arm.direction === "next"),
+    brief(three.groupArms));
+  const one = await open(ONE_FIELD, "preview", "floor-one-field");
+  assertCheck("floor-one-field-hides-group-row", one.groupArms.length === 0, brief(one.groupArms));
+
+  probe = await open(LIKED, "preview", "floor-body-style-reading");
+  assertCheck("floor-one-border-per-record-heading",
+    probe.headings.length >= 2 && probe.headings[0].first && probe.headings[0].border === "0px"
+      && probe.headings.slice(1).every((heading) => heading.border === "1px")
+      && probe.headings.every((heading) => heading.wrapperBorder === "0px"),
+    brief(probe.headings));
+  assertCheck("floor-featured-quote-is-scoped", probe.featured.length === 1 && probe.featured[0].border === "2px",
+    brief(probe.featured));
+  assertCheck("floor-authored-quote-keeps-native-style",
+    probe.authored.some((quote) => /Recipe note/.test(quote.text))
+      && probe.authored.every((quote) => !/Recipe note/.test(quote.text) || quote.border !== "2px"),
+    brief(probe.authored));
+  await shot("body-styles");
+
+  await h.setViewport(client, 360, 800);
+  await h.sleep(400);
+  probe = await waitProbe(LIKED, "floor-narrow-rail");
+  assertCheck("floor-narrow-rail-collapses-accessibly",
+    probe.stepText?.narrow === "1/3" && probe.stepText.narrowDisplay !== "none"
+      && probe.stepText.wideDisplay === "none" && /3/.test(probe.stepText.aria)
+      && probe.cardScrollWidth <= probe.cardWidth,
+    "rail=" + brief(probe.stepText) + " width=" + JSON.stringify([probe.cardWidth, probe.cardScrollWidth]));
+  await shot("narrow-rail");
+  await h.setViewport(client, 1280, 800);
+
+  const live = await open(LIKED, "live", "floor-live-trailer");
+  assertCheck("floor-live-preview-hides-writer-trailer", live.trailer?.display === "none", brief(live.trailer));
+  await shot("live-trailer");
+  const sourceOpen = await h.openNote(client, LIKED, "source");
+  assertCheck("floor-source-open", sourceOpen?.ok === true, brief(sourceOpen));
+  await h.sleep(300);
+  const sourceBytes = await client.evaluate(`(() => {
+    const view = window.app?.workspace?.activeLeaf?.view;
+    try { return view?.editor?.getValue?.() || ""; } catch (_) { return ""; }
+  })()`);
+  assertCheck("floor-source-keeps-writer-trailer",
+    /<!-- bob:track v1 sha256:[0-9a-f]{64} -->/.test(String(sourceBytes || "")),
+    "source chars=" + String(sourceBytes || "").length);
+
+  const empty = await open(ARCHIVED, "preview", "floor-empty-track");
+  const emptyOwnership = await client.evaluate(lib.trackOwnershipProbe());
+  assertCheck("floor-empty-track-keeps-header-ownership",
+    empty?.card === true && lib.assertOwnedHeaderProbe(emptyOwnership).ok,
+    brief({ empty, ownership: emptyOwnership }));
+  report.probes.emptyOwnership = emptyOwnership;
+
+  const afterHashes = h.hashNotes(vaultDir);
+  const changed = Object.keys(beforeHashes).filter((key) => beforeHashes[key] !== afterHashes[key]);
+  const added = Object.keys(afterHashes).filter((key) => !(key in beforeHashes));
+  assertCheck("floor-vault-bytes-unchanged", changed.length === 0 && added.length === 0,
+    changed.length || added.length ? "changed=" + changed.concat(added).join(",") : Object.keys(beforeHashes).length + " files identical");
+}
+
+module.exports = { runFloorScenario, FLOOR_PROBE };

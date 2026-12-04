@@ -26,10 +26,20 @@ class BobLedgerToolsTrackCardBuildMixin {
       const prev = ring.prev ? this.trackCardRailStepItem(ring.prev) : null;
       const next = ring.next ? this.trackCardRailStepItem(ring.next) : null;
       const parent = {
-        label: model.albumTitle || "Album",
-        shortLabel: model.albumTitle || "Album",
+        label: model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
+          ? `${model.albumTitle || "Album"} · ${model.ring.position} of ${model.ring.size}`
+          : (model.albumTitle || "Album"),
+        shortLabel: model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
+          ? `${model.ring.position}/${model.ring.size}`
+          : (model.albumTitle || "Album"),
         target: String(model.albumPath || "").replace(/\.md$/i, ""),
         state: "exists",
+        ariaLabel: model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
+          ? `Open ${model.albumTitle || "album"}; this track is ${model.ring.position} of ${model.ring.size} in ${model.fieldLabel || "its field"}`
+          : `Open ${model.albumTitle || "album"}`,
+        tooltip: model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
+          ? `${model.albumTitle || "Album"} · ${model.ring.position} of ${model.ring.size} in ${model.fieldLabel || "field"}`
+          : (model.albumTitle || "Album"),
       };
       let group = null;
       try {
@@ -37,7 +47,6 @@ class BobLedgerToolsTrackCardBuildMixin {
           ? navGroupsTrackResolve(this, { path: model.path })
           : null;
         if (answer && answer.ok === true && answer.group) {
-          const current = answer.group;
           const arm = (stop, side) => {
             if (!stop) return null;
             return {
@@ -56,27 +65,37 @@ class BobLedgerToolsTrackCardBuildMixin {
                 : `Next field group: ${stop.groupLabel || ""}`,
             };
           };
+          const prev = arm(answer.prevGroup, "prev");
+          const next = arm(answer.nextGroup, "next");
+          const sameStop = Boolean(prev && next && prev.target === next.target
+            && prev.groupLabel === next.groupLabel);
+          if (sameStop) {
             group = {
-              label: `${model.fieldLabel || "Track"} groups`,
-              prev: arm(answer.prevGroup, "prev"),
-              next: arm(answer.nextGroup, "next"),
-              center: Number(current.size) > 1 ? {
-                text: `${current.position} of ${current.size}`,
-                shortText: `${current.position}/${current.size}`,
-                ariaLabel: `${current.position} of ${current.size} in this ${model.fieldLabel || "field"}`,
-                tooltip: `${model.fieldLabel || ""} · ${current.position} of ${current.size}: ${model.label || ""}`,
-                position: current.position,
-                size: current.size,
-                members: Array.isArray(current.members)
-                  ? current.members.map((member) => ({ label: member.label, state: member.state }))
-                  : null,
-              } : null,
+              label: `Track fields for ${model.albumTitle || "album"}`,
+              single: {
+                ...next,
+                tooltip: `Jump to the ${next.groupLabel} tracklist`,
+                ariaLabel: `Open the ${next.groupLabel} tracklist`,
+                wraps: prev.wraps === true || next.wraps === true,
+              },
               onActivate: (direction, item, event) => {
                 try { event?.stopPropagation?.(); } catch (_) {}
                 try { event?.preventDefault?.(); } catch (_) {}
                 void this.trackCardOpenPath(item?.target ? `${item.target}.md` : "", model.path, event);
               },
             };
+          } else if (prev || next) {
+            group = {
+              label: `Track fields for ${model.albumTitle || "album"}`,
+              prev,
+              next,
+              onActivate: (direction, item, event) => {
+                try { event?.stopPropagation?.(); } catch (_) {}
+                try { event?.preventDefault?.(); } catch (_) {}
+                void this.trackCardOpenPath(item?.target ? `${item.target}.md` : "", model.path, event);
+              },
+            };
+          }
         }
       } catch (_) {
         group = null;
@@ -423,6 +442,7 @@ class BobLedgerToolsTrackCardBuildMixin {
         try {
           const rail = propertyCardBuildRail(doc, railSpec);
           if (rail && rail.element) {
+            rail.element.classList?.add?.("bob-track-card-rail");
             if (typeof propertyCardFloorDock === "function") propertyCardFloorDock(card, rail.element);
             else card.appendChild(rail.element);
           }
@@ -448,6 +468,18 @@ class BobLedgerToolsTrackCardBuildMixin {
       where: { title: "title" },
       managed: typeof TRACK_CARD_MANAGED_KEYS !== "undefined" ? TRACK_CARD_MANAGED_KEYS : {},
     });
+    const provenance = this.trackCardProvenanceFor(model) || { kind: "generated", description: "Track report state is unavailable." };
+    const state = model?.state === "edited" ? "edited by hand"
+      : model?.state === "current" ? "current"
+        : model?.state === "unknown" || !model?.state ? "report unknown"
+          : provenance.kind === "refreshing" ? "refreshing"
+            : provenance.kind === "couldnt-refresh" ? "couldn't refresh"
+              : provenance.kind === "needs-refresh" ? "needs refresh" : "report unknown";
+    spec.stamp = {
+      text: state === "edited by hand" ? state : `generated · ${state}`,
+      tooltip: provenance.description,
+      state: model?.state || "unknown",
+    };
     return spec;
   }
 
@@ -548,6 +580,7 @@ class BobLedgerToolsTrackCardBuildMixin {
         plan,
         lease: null,
         tagged: [],
+        bodyTagged: [],
         released: false,
         generation: ++trackCardHeaderGeneration,
       };
@@ -571,8 +604,16 @@ class BobLedgerToolsTrackCardBuildMixin {
         }
         for (const node of tagged) keep.add(node);
         entry.tagged = tagged;
+        const bodyTagged = typeof trackHeaderTagBodyReading === "function"
+          ? trackHeaderTagBodyReading(scope, source, { renderer: options.renderer || null, path: key })
+          : [];
+        entry.bodyTagged = bodyTagged;
         // Untag only what the new claim no longer covers.
-        if (previous && !previous.released) previous.tagged = (previous.tagged || []).filter((node) => !keep.has(node));
+        if (previous && !previous.released) {
+          previous.tagged = (previous.tagged || []).filter((node) => !keep.has(node));
+          const bodyKeep = new Set(bodyTagged);
+          previous.bodyTagged = (previous.bodyTagged || []).filter((node) => !bodyKeep.has(node));
+        }
       }
       trackCardHeaderClaims.set(scope, entry);
       // Acquire-then-release keeps a Live Preview lease count above zero, so

@@ -104333,6 +104333,12 @@ function propertyCardKitStateMarks(doc, node, item, state, chip) {
 // jump mark. Documents without createElementNS (fake test DOMs) get the
 // empty span, so tests read data-icon. Never throws.
 function propertyCardGroupMark(doc, direction) {
+  if (direction === "both") {
+    const span = propertyCardKitHidden(propertyCardKitEl(doc, "span", "bob-property-card-group-glyph"));
+    span.setAttribute("data-icon", "repeat-2");
+    propertyCardKitAppendText(doc, span, "⇄");
+    return span;
+  }
   const mark = PROPERTY_CARD_GROUP_MARKS[direction === "prev" ? "prev" : "next"];
   const span = propertyCardKitHidden(propertyCardKitEl(doc, "span", "bob-property-card-group-glyph"));
   span.setAttribute("data-icon", mark.icon);
@@ -104369,7 +104375,7 @@ function propertyCardGroupArm(doc, direction, arm, onActivate) {
   const state = propertyCardTargetState(arm);
   const stated = propertyCardKitStatedItem(arm, state);
   const link = propertyCardKitEl(doc, "a", "bob-property-card-group-arm");
-  link.setAttribute("data-group", direction);
+  link.setAttribute("data-group", direction === "both" ? "single" : direction);
   link.setAttribute("data-state", state);
   if (state === "ghost") propertyCardKitGhostControl(link, "link");
   else {
@@ -104392,7 +104398,7 @@ function propertyCardGroupArm(doc, direction, arm, onActivate) {
   if (state === "creatable") parts.push(propertyCardKitHidden(propertyCardKitSpan(doc, "bob-property-card-group-plus", "+")));
   if (state === "ghost") parts.push(propertyCardKitSpan(doc, "bob-property-card-group-note", PROPERTY_CARD_GHOST_NOTE));
   const glyph = propertyCardGroupMark(doc, direction);
-  const ordered = direction === "prev" ? [glyph, ...parts] : [...parts, glyph];
+  const ordered = direction === "prev" || direction === "both" ? [glyph, ...parts] : [...parts, glyph];
   if (arm.wraps === true) ordered.push(propertyCardKitHidden(propertyCardKitSpan(doc, "bob-property-card-group-wrap", "↺")));
   for (const node of ordered) link.appendChild(node);
   propertyCardKitBindTarget(link, state, (event) => {
@@ -104465,14 +104471,21 @@ function propertyCardBuildGroupRow(doc, spec = {}) {
   try {
     if (!propertyCardKitDocOk(doc)) return null;
     const options = spec && typeof spec === "object" ? spec : {};
+    const single = propertyCardGroupArmOk(options.single) ? options.single : null;
     const present = PROPERTY_CARD_GROUP_DIRECTIONS.filter((direction) => propertyCardGroupArmOk(options[direction]));
     const center = options.center && typeof options.center === "object" && !(Number(options.center.size) <= 1)
       ? propertyCardGroupCenter(doc, options.center)
       : null;
-    if (!present.length && !center) return null;
+    if (!single && !present.length && !center) return null;
     const element = propertyCardKitEl(doc, "div", "bob-property-card-group-row");
     element.setAttribute("role", "group");
     element.setAttribute("aria-label", propertyCardKitText(options.label).trim() || "Group navigation");
+    if (single) {
+      element.classList?.add?.("is-single");
+      const arm = propertyCardGroupArm(doc, "both", single, options.onActivate);
+      element.appendChild(arm);
+      return { element, arms: { single: arm, prev: null, next: null }, center: null, track: null };
+    }
     const gap = (cell) => {
       const node = propertyCardKitEl(doc, "span", "bob-property-card-group-gap");
       node.setAttribute("data-group", cell);
@@ -108520,6 +108533,27 @@ function propertyCardCabinetConfiguredRule(species, kind, options = {}) {
 }
 
 function propertyCardCabinetConfiguredOpen(species, kind, options = {}) {
+  const normalizedKind = typeof kind === "string" ? kind.trim().toLowerCase() : "";
+  let effective = "";
+  try {
+    const raw = species !== undefined && species !== null && species !== "" ? species : options.species;
+    effective = propertyCardCabinetDefaultsNormalizeType(typeof raw === "string" ? raw : "") || "";
+  } catch (_) {}
+  // The Track Card shows the same record sections directly below its floor.
+  // Its Records and Tracks cabinets therefore require an explicit track rule;
+  // broad `all` defaults (especially count thresholds) must not open duplicate
+  // catalogs by surprise.
+  if (effective === "track" && ["records", "tracks"].includes(normalizedKind)) {
+    let snapshot = null;
+    try { snapshot = loadPropertyCardCabinetDefaults(options); } catch (_) {}
+    const rule = snapshot?.rules?.track?.[normalizedKind] || null;
+    if (rule?.type === "fixed") return rule.open === true;
+    if (rule?.type === "upTo") {
+      const count = options && options.count;
+      return Number.isInteger(count) && count >= 1 && count <= rule.max;
+    }
+    return false;
+  }
   const rule = propertyCardCabinetConfiguredRule(species, kind, options);
   if (rule?.type === "fixed") return rule.open === true;
   if (rule?.type === "upTo") {
@@ -136479,10 +136513,11 @@ function trackCardModel(input = {}) {
 // H2 rows for the Records cabinet: the page's members from the metadata
 // cache, in document order. Level-2 headings only — demoted record bodies
 // start at H3, so H2s are exactly the member sections.
-function trackCardMemberRows(headings) {
+function trackCardMemberRows(headings, links = []) {
   try {
     const list = Array.isArray(headings) ? headings : [];
     const rows = [];
+    const occurrences = new Map();
     for (const heading of list) {
       const level = heading && Number(heading.level);
       const text = heading && typeof heading.heading === "string" ? heading.heading.trim() : "";
@@ -136493,7 +136528,19 @@ function trackCardMemberRows(headings) {
         const start = position && position.start;
         if (start && Number.isInteger(start.line)) line = start.line;
       } catch (_) {}
-      rows.push(Object.freeze({ title: text, line }));
+      const titleKey = text.toLocaleLowerCase();
+      const occurrence = (occurrences.get(titleKey) || 0) + 1;
+      occurrences.set(titleKey, occurrence);
+      const source = line !== null && typeof trackCardOpenRecordTarget === "function"
+        ? trackCardOpenRecordTarget(list, links, line)
+        : null;
+      rows.push(Object.freeze({
+        title: text,
+        line,
+        occurrence,
+        headingIndex: rows.length,
+        linkText: source && typeof source.linkText === "string" ? source.linkText : "",
+      }));
     }
     return Object.freeze(rows);
   } catch (_) {
@@ -136559,6 +136606,55 @@ function trackHeaderLines(text) {
   }
   lines.push({ text: source.slice(at), from: at, to: source.length });
   return lines;
+}
+
+// Source lines that receive Track Card body styling. Track pages use H2s for
+// member records; the first member has no divider above it. A featured value
+// is only the plain blockquote immediately after that section's generated
+// metadata paragraph. This deliberately leaves authored quotes in the record
+// body alone. Fenced examples are never interpreted as headings or quotes.
+function trackHeaderBodyStyleLines(text) {
+  try {
+    const lines = trackHeaderLines(text);
+    const headings = [];
+    const metas = [];
+    const quotes = [];
+    let fence = null;
+    const inFence = (line) => {
+      const value = String(line || "");
+      const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(value);
+      if (!marker) return false;
+      const token = marker[1];
+      if (!fence) { fence = { char: token[0], size: token.length }; return true; }
+      if (token[0] === fence.char && token.length >= fence.size && /^\s*$/.test(value.slice(marker[0].length))) fence = null;
+      return true;
+    };
+    for (let index = 0; index < lines.length; index += 1) {
+      if (inFence(lines[index].text)) continue;
+      if (!/^##[ \t]+\S/.test(lines[index].text)) continue;
+      headings.push({ line: index, first: headings.length === 0 });
+      let meta = index + 1;
+      while (meta < lines.length && /^[ \t]*$/.test(lines[meta].text)) meta += 1;
+      if (meta >= lines.length || !/\[\[[^\]]+\]\]/.test(lines[meta].text) || /^\s*>/.test(lines[meta].text)) continue;
+      metas.push({ line: meta });
+      let quote = meta + 1;
+      while (quote < lines.length && /^[ \t]*$/.test(lines[quote].text)) quote += 1;
+      if (quote >= lines.length || !/^\s*>/.test(lines[quote].text) || /^\s*>\s*\[!/.test(lines[quote].text)) continue;
+      let end = quote;
+      while (end + 1 < lines.length && /^\s*>/.test(lines[end + 1].text)) end += 1;
+      quotes.push({ from: quote, to: end });
+    }
+    let trailerLine = null;
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      const value = String(lines[index].text || "").trim();
+      if (!value) continue;
+      if (TRACK_HEADER_TRAILER.test(value)) trailerLine = index;
+      break;
+    }
+    return { headings, metas, quotes, trailerLine };
+  } catch (_) {
+    return { headings: [], metas: [], quotes: [], trailerLine: null };
+  }
 }
 
 function trackHeaderBlank(line) {
@@ -136940,6 +137036,60 @@ function trackHeaderTagReading(scope, plan, options = {}) {
     return [];
   }
 }
+
+// Add scoped Reading classes to renderer blocks only when the section map
+// agrees with exact source lines from this Track Card page.
+function trackHeaderTagBodyReading(scope, sourceText, options = {}) {
+  const tagged = [];
+  try {
+    if (!scope || !scope.classList?.contains?.("markdown-preview-view") || scope.closest?.(TRACK_HEADER_READING_DENIED)) return tagged;
+    const renderer = options.renderer;
+    if (!renderer || typeof renderer.getSectionInfo !== "function") return tagged;
+    const styles = trackHeaderBodyStyleLines(sourceText);
+    const wanted = new Map(styles.headings.map((item) => [item.line, item.first]));
+    const metaLines = new Set(styles.metas.map((item) => item.line));
+    const quotes = new Map(styles.quotes.map((item) => [`${item.from}:${item.to}`, true]));
+    const sizer = trackHeaderReadingChildren(scope).find((node) => node.classList?.contains?.("markdown-preview-sizer"));
+    if (!sizer) return tagged;
+    for (const section of trackHeaderReadingChildren(sizer)) {
+      if (["mod-header", "mod-frontmatter", "markdown-preview-pusher", "mod-footer"].some((name) => section.classList?.contains?.(name))) continue;
+      if (section.classList?.contains?.("bob-property-card") || section.querySelector?.(".bob-property-card, .markdown-embed, .internal-embed")) continue;
+      let info = null;
+      try { info = renderer.getSectionInfo(section); } catch (_) {}
+      if (!info || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd)) continue;
+      const sourceLine = info.lineStart;
+      if (wanted.has(sourceLine) && info.lineEnd === sourceLine) {
+        const heading = String(section.tagName || "").toUpperCase() === "H2" ? section
+          : section.querySelector?.("h2") || null;
+        if (heading) {
+          heading.classList?.add?.("bob-track-card-record-heading");
+          heading.classList?.remove?.("bob-track-card-first-record");
+          if (wanted.get(sourceLine)) heading.classList?.add?.("bob-track-card-first-record");
+          tagged.push(heading);
+        }
+      }
+      if (metaLines.has(sourceLine) && info.lineEnd === sourceLine) {
+        const paragraph = String(section.tagName || "").toUpperCase() === "P" ? section
+          : section.querySelector?.("p") || null;
+        if (paragraph) {
+          paragraph.classList?.add?.("bob-track-card-record-meta");
+          tagged.push(paragraph);
+        }
+      }
+      if (quotes.has(`${info.lineStart}:${info.lineEnd}`)) {
+        const quote = String(section.tagName || "").toUpperCase() === "BLOCKQUOTE" ? section
+          : section.querySelector?.("blockquote") || null;
+        if (quote) {
+          quote.classList?.add?.("bob-track-card-featured-quote");
+          tagged.push(quote);
+        }
+      }
+    }
+    return tagged;
+  } catch (_) {
+    return tagged;
+  }
+}
 // ---- src/249zf-track-card-host.js ----
 // Track Card host (bob-cli-tz track_card): a read-only property card for
 // stored track pages. The shared property-card host owns Reading/Live
@@ -136974,8 +137124,14 @@ function trackCardReleaseHeaderEntry(entry) {
   try {
     if (typeof propertyCardCabinetAbsorbUntagReading === "function") propertyCardCabinetAbsorbUntagReading(entry.tagged);
   } catch (_) {}
+  for (const node of entry.bodyTagged || []) {
+    for (const name of ["bob-track-card-record-heading", "bob-track-card-first-record", "bob-track-card-record-meta", "bob-track-card-featured-quote"]) {
+      try { node.classList?.remove?.(name); } catch (_) {}
+    }
+  }
   entry.lease = null;
   entry.tagged = [];
+  entry.bodyTagged = [];
 }
 
 // Release the header claim for one scope. `filters.path` and
@@ -137032,11 +137188,21 @@ function trackCardAlbumHue(plugin, model) {
 }
 
 function trackCardApplyHue(card, scope, hue) {
-  const value = typeof hue === "string" ? hue.trim() : "";
+  const candidate = typeof hue === "string" ? hue.trim() : "";
+  const value = /^(?:aqua|blue|green|magenta|orange|red|violet|yellow)$/.test(candidate) ? candidate : "";
   for (const node of [card, scope]) {
     if (!node?.setAttribute) continue;
     try { if (value) node.setAttribute("data-root-hue", value); else node.removeAttribute?.("data-root-hue"); } catch (_) {}
-    try { if (node.style?.setProperty) { if (value) node.style.setProperty("--bob-property-card-accent", `var(--bob-area-${value}, var(--interactive-accent))`); else node.style.removeProperty?.("--bob-property-card-accent"); } } catch (_) {}
+    try {
+      if (!node.style?.setProperty) continue;
+      if (value) {
+        node.style.setProperty("--bob-property-card-accent", `var(--bob-area-${value}, var(--interactive-accent))`);
+        node.style.setProperty("--bob-property-card-callout-color", `var(--bob-area-${value}-rgb, 128, 128, 128)`);
+      } else {
+        node.style.removeProperty?.("--bob-property-card-accent");
+        node.style.removeProperty?.("--bob-property-card-callout-color");
+      }
+    } catch (_) {}
   }
 }
 
@@ -137236,10 +137402,20 @@ class BobLedgerToolsTrackCardBuildMixin {
       const prev = ring.prev ? this.trackCardRailStepItem(ring.prev) : null;
       const next = ring.next ? this.trackCardRailStepItem(ring.next) : null;
       const parent = {
-        label: model.albumTitle || "Album",
-        shortLabel: model.albumTitle || "Album",
+        label: model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
+          ? `${model.albumTitle || "Album"} · ${model.ring.position} of ${model.ring.size}`
+          : (model.albumTitle || "Album"),
+        shortLabel: model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
+          ? `${model.ring.position}/${model.ring.size}`
+          : (model.albumTitle || "Album"),
         target: String(model.albumPath || "").replace(/\.md$/i, ""),
         state: "exists",
+        ariaLabel: model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
+          ? `Open ${model.albumTitle || "album"}; this track is ${model.ring.position} of ${model.ring.size} in ${model.fieldLabel || "its field"}`
+          : `Open ${model.albumTitle || "album"}`,
+        tooltip: model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
+          ? `${model.albumTitle || "Album"} · ${model.ring.position} of ${model.ring.size} in ${model.fieldLabel || "field"}`
+          : (model.albumTitle || "Album"),
       };
       let group = null;
       try {
@@ -137247,7 +137423,6 @@ class BobLedgerToolsTrackCardBuildMixin {
           ? navGroupsTrackResolve(this, { path: model.path })
           : null;
         if (answer && answer.ok === true && answer.group) {
-          const current = answer.group;
           const arm = (stop, side) => {
             if (!stop) return null;
             return {
@@ -137266,27 +137441,37 @@ class BobLedgerToolsTrackCardBuildMixin {
                 : `Next field group: ${stop.groupLabel || ""}`,
             };
           };
+          const prev = arm(answer.prevGroup, "prev");
+          const next = arm(answer.nextGroup, "next");
+          const sameStop = Boolean(prev && next && prev.target === next.target
+            && prev.groupLabel === next.groupLabel);
+          if (sameStop) {
             group = {
-              label: `${model.fieldLabel || "Track"} groups`,
-              prev: arm(answer.prevGroup, "prev"),
-              next: arm(answer.nextGroup, "next"),
-              center: Number(current.size) > 1 ? {
-                text: `${current.position} of ${current.size}`,
-                shortText: `${current.position}/${current.size}`,
-                ariaLabel: `${current.position} of ${current.size} in this ${model.fieldLabel || "field"}`,
-                tooltip: `${model.fieldLabel || ""} · ${current.position} of ${current.size}: ${model.label || ""}`,
-                position: current.position,
-                size: current.size,
-                members: Array.isArray(current.members)
-                  ? current.members.map((member) => ({ label: member.label, state: member.state }))
-                  : null,
-              } : null,
+              label: `Track fields for ${model.albumTitle || "album"}`,
+              single: {
+                ...next,
+                tooltip: `Jump to the ${next.groupLabel} tracklist`,
+                ariaLabel: `Open the ${next.groupLabel} tracklist`,
+                wraps: prev.wraps === true || next.wraps === true,
+              },
               onActivate: (direction, item, event) => {
                 try { event?.stopPropagation?.(); } catch (_) {}
                 try { event?.preventDefault?.(); } catch (_) {}
                 void this.trackCardOpenPath(item?.target ? `${item.target}.md` : "", model.path, event);
               },
             };
+          } else if (prev || next) {
+            group = {
+              label: `Track fields for ${model.albumTitle || "album"}`,
+              prev,
+              next,
+              onActivate: (direction, item, event) => {
+                try { event?.stopPropagation?.(); } catch (_) {}
+                try { event?.preventDefault?.(); } catch (_) {}
+                void this.trackCardOpenPath(item?.target ? `${item.target}.md` : "", model.path, event);
+              },
+            };
+          }
         }
       } catch (_) {
         group = null;
@@ -137633,6 +137818,7 @@ class BobLedgerToolsTrackCardBuildMixin {
         try {
           const rail = propertyCardBuildRail(doc, railSpec);
           if (rail && rail.element) {
+            rail.element.classList?.add?.("bob-track-card-rail");
             if (typeof propertyCardFloorDock === "function") propertyCardFloorDock(card, rail.element);
             else card.appendChild(rail.element);
           }
@@ -137658,6 +137844,18 @@ class BobLedgerToolsTrackCardBuildMixin {
       where: { title: "title" },
       managed: typeof TRACK_CARD_MANAGED_KEYS !== "undefined" ? TRACK_CARD_MANAGED_KEYS : {},
     });
+    const provenance = this.trackCardProvenanceFor(model) || { kind: "generated", description: "Track report state is unavailable." };
+    const state = model?.state === "edited" ? "edited by hand"
+      : model?.state === "current" ? "current"
+        : model?.state === "unknown" || !model?.state ? "report unknown"
+          : provenance.kind === "refreshing" ? "refreshing"
+            : provenance.kind === "couldnt-refresh" ? "couldn't refresh"
+              : provenance.kind === "needs-refresh" ? "needs refresh" : "report unknown";
+    spec.stamp = {
+      text: state === "edited by hand" ? state : `generated · ${state}`,
+      tooltip: provenance.description,
+      state: model?.state || "unknown",
+    };
     return spec;
   }
 
@@ -137758,6 +137956,7 @@ class BobLedgerToolsTrackCardBuildMixin {
         plan,
         lease: null,
         tagged: [],
+        bodyTagged: [],
         released: false,
         generation: ++trackCardHeaderGeneration,
       };
@@ -137781,8 +137980,16 @@ class BobLedgerToolsTrackCardBuildMixin {
         }
         for (const node of tagged) keep.add(node);
         entry.tagged = tagged;
+        const bodyTagged = typeof trackHeaderTagBodyReading === "function"
+          ? trackHeaderTagBodyReading(scope, source, { renderer: options.renderer || null, path: key })
+          : [];
+        entry.bodyTagged = bodyTagged;
         // Untag only what the new claim no longer covers.
-        if (previous && !previous.released) previous.tagged = (previous.tagged || []).filter((node) => !keep.has(node));
+        if (previous && !previous.released) {
+          previous.tagged = (previous.tagged || []).filter((node) => !keep.has(node));
+          const bodyKeep = new Set(bodyTagged);
+          previous.bodyTagged = (previous.bodyTagged || []).filter((node) => !bodyKeep.has(node));
+        }
       }
       trackCardHeaderClaims.set(scope, entry);
       // Acquire-then-release keeps a Live Preview lease count above zero, so
@@ -138113,6 +138320,60 @@ class BobLedgerToolsTrackCardEditorMixin {
     return { line: 0, after: false };
   }
 
+  trackCardBodyLineDecorations(view, sourceText, path) {
+    try {
+      if (!view?.state?.doc?.line || typeof trackHeaderBodyStyleLines !== "function"
+        || typeof Decoration === "undefined" || typeof RangeSetBuilder === "undefined") return null;
+      const styles = trackHeaderBodyStyleLines(sourceText);
+      const classes = new Map();
+      const add = (line, name) => {
+        if (!Number.isInteger(line) || line < 0) return;
+        const names = classes.get(line) || new Set();
+        names.add(name);
+        classes.set(line, names);
+      };
+      for (const heading of styles.headings || []) {
+        add(heading.line, "bob-track-card-record-heading");
+        if (heading.first) add(heading.line, "bob-track-card-first-record");
+      }
+      for (const meta of styles.metas || []) add(meta.line, "bob-track-card-record-meta");
+      for (const quote of styles.quotes || []) {
+        for (let line = quote.from; line <= quote.to; line += 1) add(line, "bob-track-card-featured-quote");
+      }
+      const headerPlan = typeof trackCardRegionPlanFor === "function"
+        ? trackCardRegionPlanFor(sourceText, path)
+        : null;
+      // Empty tracks already fold this exact trailer into the owned callout
+      // replacement. Leave that line to the existing header owner.
+      if (styles.trailerLine != null && headerPlan?.trailerLine !== styles.trailerLine) {
+        add(styles.trailerLine, "bob-track-card-writer-trailer");
+      }
+      return Array.from(classes, ([number, names]) => {
+        try {
+          const line = view.state.doc.line(number + 1);
+          const decoration = Decoration.line({ attributes: { class: Array.from(names).join(" ") } });
+          return { from: line.from, to: line.from, decoration };
+        } catch (_) { return null; }
+      }).filter(Boolean).sort((a, b) => a.from - b.from || a.to - b.to);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardDecorationSet(marks, widget = null) {
+    try {
+      if (typeof RangeSetBuilder === "undefined") return Decoration?.none || null;
+      const builder = new RangeSetBuilder();
+      const entries = Array.isArray(marks) ? marks.slice() : [];
+      if (widget) entries.push(widget);
+      entries.sort((a, b) => a.from - b.from || a.to - b.to);
+      for (const entry of entries) builder.add(entry.from, entry.to, entry.decoration);
+      return builder.finish();
+    } catch (_) {
+      return Decoration?.none || null;
+    }
+  }
+
   buildTrackCardDecorations(view, update) {
     const path = this.trackCardLivePath(view);
     try { this.trackCardCacheEditorSpecies?.(view, path ? TRACK_CARD_HOST_KIND : null); } catch (_) {}
@@ -138146,6 +138407,7 @@ class BobLedgerToolsTrackCardEditorMixin {
     if (typeof Decoration === "undefined" || !Decoration || typeof WidgetType === "undefined" || typeof RangeSetBuilder === "undefined") {
       return (typeof Decoration !== "undefined" ? Decoration?.none : null) || null;
     }
+    const bodyMarks = this.trackCardBodyLineDecorations(view, sourceText, path) || [];
     const doc = view.dom?.ownerDocument || (typeof document !== "undefined" ? document : null);
     const extra = this.trackCardFootExtra(path, model);
     const options = this.trackCardReadOptions(path, model, true);
@@ -138188,7 +138450,7 @@ class BobLedgerToolsTrackCardEditorMixin {
     this.trackCardTrackFoot?.(view.dom, path, card);
     if (adoption?.mode === "slot") {
       void this.trackCardOwnMounted(view.dom, view, path, card, sourceText, currentPath);
-      return Decoration.none;
+      return this.trackCardDecorationSet(bodyMarks);
     }
     // A fallback widget never owns the page: native Properties and the stored
     // header stay visible below it.
@@ -138216,9 +138478,11 @@ class BobLedgerToolsTrackCardEditorMixin {
         try { trackCardReleaseHeaderClaim(view.dom, { path }); } catch (_) {}
       }
     }();
-    const builder = new RangeSetBuilder();
-    builder.add(at, at, Decoration.widget({ widget, side: -1 }));
-    return builder.finish();
+    return this.trackCardDecorationSet(bodyMarks, {
+      from: at,
+      to: at,
+      decoration: Decoration.widget({ widget, side: -1 }),
+    });
   }
 }
 // ---- src/249zf4-track-card-lifecycle.js ----
@@ -138693,8 +138957,14 @@ class BobLedgerToolsTrackCardUxMixin {
     }
     let line = 0;
     try {
-      const cursor = editor?.getCursor?.();
-      if (Number.isInteger(cursor?.line)) line = cursor.line;
+      const cm = view?.editor?.cm || editor?.cm || null;
+      const head = cm?.state?.selection?.main?.head;
+      if (Number.isInteger(head) && cm?.state?.doc?.lineAt) {
+        line = cm.state.doc.lineAt(Math.max(0, Math.min(head, cm.state.doc.length))).number - 1;
+      } else {
+        const cursor = editor?.getCursor?.();
+        if (Number.isInteger(cursor?.line)) line = cursor.line;
+      }
     } catch (_) {}
     try {
       const cache = this.app?.metadataCache?.getFileCache?.(view.file);
@@ -144392,7 +144662,8 @@ function trackRecordsHeadings(plugin, path) {
     if (!file || typeof cache.getFileCache !== "function") return [];
     const entry = cache.getFileCache(file);
     const headings = entry && Array.isArray(entry.headings) ? entry.headings : [];
-    return typeof trackCardMemberRows === "function" ? trackCardMemberRows(headings) : [];
+    const links = entry && Array.isArray(entry.links) ? entry.links : [];
+    return typeof trackCardMemberRows === "function" ? trackCardMemberRows(headings, links) : [];
   } catch (_) {
     return [];
   }
@@ -144484,13 +144755,26 @@ function trackRecordsRowEl(doc, row) {
     const item = doc.createElement("div");
     item.setAttribute("class", "bob-cabinet-row bob-track-records-row");
     item.setAttribute("role", "listitem");
+    if (Number.isInteger(row.line)) item.setAttribute("data-source-line", String(row.line));
+    if (Number.isInteger(row.occurrence)) item.setAttribute("data-occurrence", String(row.occurrence));
     const button = doc.createElement("button");
     button.setAttribute("type", "button");
     button.setAttribute("class", "bob-track-records-link");
     if (row.title) button.setAttribute("title", row.title);
     if (row.title) button.appendChild(doc.createTextNode(row.title));
     item.appendChild(button);
-    return { item, button };
+    let open = null;
+    if (typeof row.linkText === "string" && row.linkText.trim()) {
+      open = doc.createElement("a");
+      open.setAttribute("class", "bob-track-records-open internal-link");
+      open.setAttribute("data-href", row.linkText);
+      open.setAttribute("href", row.linkText);
+      open.setAttribute("aria-label", `Open ${row.title || "record"} in its source note`);
+      open.setAttribute("title", `Open ${row.title || "record"}`);
+      open.appendChild(doc.createTextNode("↗"));
+      item.appendChild(open);
+    }
+    return { item, button, open };
   } catch (_) {
     return null;
   }
@@ -144503,17 +144787,18 @@ function trackRecordsScrollReading(container, row) {
       : null;
     const root = scope || (typeof document !== "undefined" ? document : null);
     if (!root || typeof root.querySelectorAll !== "function") return false;
-    const want = String(row.title || "").trim().toLowerCase();
+    const want = String(row.title || "").trim().toLocaleLowerCase();
     if (!want) return false;
-    const headings = root.querySelectorAll("h2");
-    for (const heading of Array.from(headings || [])) {
-      try {
-        const text = String(heading.textContent || "").trim().toLowerCase();
-        if (text !== want) continue;
-        if (typeof heading.scrollIntoView === "function") heading.scrollIntoView({ block: "start" });
-        return true;
-      } catch (_) {}
+    const headings = Array.from(root.querySelectorAll("h2") || []);
+    const matches = headings.filter((heading) => String(heading.textContent || "").trim().toLocaleLowerCase() === want);
+    let heading = Number.isInteger(row.headingIndex) ? headings[row.headingIndex] : null;
+    if (!heading || String(heading.textContent || "").trim().toLocaleLowerCase() !== want) {
+      const occurrence = Number.isInteger(row.occurrence) && row.occurrence > 0 ? row.occurrence : 1;
+      heading = matches[occurrence - 1] || null;
     }
+    if (!heading) return false;
+    if (typeof heading.scrollIntoView === "function") heading.scrollIntoView({ block: "start" });
+    return true;
   } catch (_) {}
   return false;
 }
@@ -144565,6 +144850,11 @@ function trackRecordsBuildBody(plugin, options = {}) {
           }
         } catch (_) {}
         trackRecordsScrollReading(container, row);
+      });
+      built.open?.addEventListener?.("click", (event) => {
+        try { event?.preventDefault?.(); } catch (_) {}
+        try { event?.stopPropagation?.(); } catch (_) {}
+        try { void plugin.trackCardOpenTarget?.({ linkText: row.linkText }, path, event); } catch (_) {}
       });
       list.appendChild(built.item);
     }
@@ -144673,6 +144963,14 @@ function cabinetTracksReportEntry(plugin, path) {
   return null;
 }
 
+function cabinetTracksReportContext(plugin, path) {
+  const identity = typeof trackCardParsePath === "function" ? trackCardParsePath(path) : null;
+  return {
+    entry: cabinetTracksReportEntry(plugin, identity ? `${identity.stem}.md` : path),
+    current: identity,
+  };
+}
+
 function cabinetTracksReportMeta(plugin) {
   try {
     const state = typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
@@ -144719,8 +145017,11 @@ function cabinetTracksAppliesFor(plugin, context = {}) {
   try {
     const path = typeof context.path === "string" ? context.path : "";
     if (!path) return null;
-    if (String(context.species || "") !== "album") return null;
-    const entry = cabinetTracksReportEntry(plugin, path);
+    const species = String(context.species || "");
+    if (species !== "album" && species !== "track") return null;
+    const resolved = cabinetTracksReportContext(plugin, path);
+    if (species === "track" && !resolved.current) return null;
+    const entry = resolved.entry;
     if (!entry) return null;
     const tracks = entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
     if (!tracks) return null;
@@ -144769,7 +145070,8 @@ function cabinetTracksPaintKeyFor(plugin, path) {
   try {
     const key = typeof path === "string" ? path : "";
     if (!key) return "tracks-empty";
-    const entry = cabinetTracksReportEntry(plugin, key);
+    const resolved = cabinetTracksReportContext(plugin, key);
+    const entry = resolved.entry;
     const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
     if (!tracks) return "tracks-empty";
     const meta = cabinetTracksReportMeta(plugin);
@@ -144778,7 +145080,8 @@ function cabinetTracksPaintKeyFor(plugin, path) {
     const digest = items
       .map((item) => `${item && item.field ? item.field : ""}\u0000${item && item.value ? item.value : ""}\u0000${item && item.state ? item.state : ""}\u0000${Number.isInteger(item && item.count) ? item.count : "-"}`)
       .join(",");
-    return `tracks:${tracks.selection || ""}|${tracks.state || ""}|${items.length}|${counts.missing || 0},${counts.stale || 0},${counts.edited || 0},${counts.orphan || 0}|${digest.length}:${digest} r${meta.generation || "-"} ${meta.stale ? "stale" : "fresh"}`;
+    const current = resolved.current ? `${resolved.current.field}:${resolved.current.value}` : "";
+    return `tracks:${tracks.selection || ""}|${tracks.state || ""}|${items.length}|${counts.missing || 0},${counts.stale || 0},${counts.edited || 0},${counts.orphan || 0}|${current}|${digest.length}:${digest} r${meta.generation || "-"} ${meta.stale ? "stale" : "fresh"}`;
   } catch (_) {
     return "tracks-empty";
   }
@@ -144827,7 +145130,9 @@ function cabinetTracksBuildBody(plugin, options = {}) {
     while (container.firstChild) {
       try { container.removeChild(container.firstChild); } catch (_) { break; }
     }
-    const entry = cabinetTracksReportEntry(plugin, path);
+    const resolved = cabinetTracksReportContext(plugin, path);
+    const entry = resolved.entry;
+    const current = resolved.current;
     const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
     if (!tracks) return;
     if (tracks.selection === "off") {
@@ -144867,9 +145172,15 @@ function cabinetTracksBuildBody(plugin, options = {}) {
             if (!itemPath) continue;
             const label = typeof item.label === "string" && item.label ? item.label : String(item.value || "");
             const count = Number.isInteger(item.count) && item.count >= 0 ? item.count : 0;
+            const isCurrent = Boolean(current
+              && String(item.field || "") === current.field
+              && String(item.value || "") === current.value);
+            const classes = ["internal-link", "bob-cabinet-tracks-chip"];
+            if (count === 0) classes.push("is-empty");
+            if (isCurrent) classes.push("is-current");
             const chip = cabinetTracksEl(
               doc, "a",
-              count === 0 ? "internal-link bob-cabinet-tracks-chip is-empty" : "internal-link bob-cabinet-tracks-chip",
+              classes.join(" "),
             );
             if (!chip) continue;
             try {
@@ -144877,6 +145188,10 @@ function cabinetTracksBuildBody(plugin, options = {}) {
               chip.setAttribute("href", itemPath);
               chip.setAttribute("title", count === 1 ? `${label} · 1 record` : `${label} · ${count} records`);
               chip.setAttribute("aria-label", `Open ${label} track, ${count} ${count === 1 ? "record" : "records"}`);
+              if (isCurrent) {
+                chip.setAttribute("aria-current", "true");
+                chip.setAttribute("data-current", "true");
+              }
             } catch (_) {}
             cabinetTracksSetText(chip, label);
             try { row.appendChild(chip); } catch (_) {}
@@ -245922,8 +246237,10 @@ try {
       trackHeaderParseWalk,
       trackHeaderParseTally,
       trackHeaderRegionPlan,
+      trackHeaderBodyStyleLines,
       trackHeaderReadingTargets,
       trackHeaderTagReading,
+      trackHeaderTagBodyReading,
       trackCardHeaderClaimFor,
       trackCardReleaseHeaderClaim,
       trackCardReleaseHeaderClaims,

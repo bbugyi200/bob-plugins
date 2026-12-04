@@ -6330,13 +6330,21 @@ body:not(.bob-block-marks) .bob-dep-chip-box > .bob-block-mark {
    plain and every lane tint (14% task-status tint minimum: 5.07 light, 4.86 dark). */
 .theme-light {
   --bob-area-blue: #2a78d6;
+  --bob-area-blue-rgb: 42, 120, 214;
   --bob-area-orange: #eb6834;
+  --bob-area-orange-rgb: 235, 104, 52;
   --bob-area-aqua: #1baf7a;
+  --bob-area-aqua-rgb: 27, 175, 122;
   --bob-area-yellow: #eda100;
+  --bob-area-yellow-rgb: 237, 161, 0;
   --bob-area-magenta: #e87ba4;
+  --bob-area-magenta-rgb: 232, 123, 164;
   --bob-area-green: #008300;
+  --bob-area-green-rgb: 0, 131, 0;
   --bob-area-violet: #6250d6;
+  --bob-area-violet-rgb: 98, 80, 214;
   --bob-area-red: #e34948;
+  --bob-area-red-rgb: 227, 73, 72;
   --bob-hue-blue: var(--bob-area-blue);
   --bob-hue-orange: var(--bob-area-orange);
   --bob-hue-aqua: var(--bob-area-aqua);
@@ -6358,13 +6366,21 @@ body:not(.bob-block-marks) .bob-dep-chip-box > .bob-block-mark {
 
 .theme-dark {
   --bob-area-blue: #3987e5;
+  --bob-area-blue-rgb: 57, 135, 229;
   --bob-area-orange: #d95926;
+  --bob-area-orange-rgb: 217, 89, 38;
   --bob-area-aqua: #199e70;
+  --bob-area-aqua-rgb: 25, 158, 112;
   --bob-area-yellow: #c98500;
+  --bob-area-yellow-rgb: 201, 133, 0;
   --bob-area-magenta: #d55181;
+  --bob-area-magenta-rgb: 213, 81, 129;
   --bob-area-green: #008300;
+  --bob-area-green-rgb: 0, 131, 0;
   --bob-area-violet: #9085e9;
+  --bob-area-violet-rgb: 144, 133, 233;
   --bob-area-red: #e66767;
+  --bob-area-red-rgb: 230, 103, 103;
   --bob-hue-blue: var(--bob-area-blue);
   --bob-hue-orange: var(--bob-area-orange);
   --bob-hue-aqua: var(--bob-area-aqua);
@@ -15387,6 +15403,11 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   font-size: var(--font-ui-smaller, 0.92em);
   line-height: 1.3;
 }
+.bob-property-card-group-row.is-single {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+}
+.bob-property-card-group-row.is-single .bob-property-card-group-arm[data-group="single"] { justify-self: center; }
 .bob-property-card-rail-row + .bob-property-card-group-row { padding-block-start: 0.1em; }
 .bob-property-card-group-gap { min-width: 0; }
 /* Arms: the skip mark and the group name; no box in any state. */
@@ -15408,6 +15429,7 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   transition: color 120ms ease, background-color 120ms ease;
 }
 .bob-property-card-group-arm[data-group="prev"] { justify-self: start; }
+.bob-property-card-group-arm[data-group="single"] { justify-self: center; }
 .bob-property-card-group-arm[data-group="next"] { justify-self: end; }
 .bob-property-card-group-arm:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
 .bob-property-card-group-arm:focus-visible {
@@ -16859,7 +16881,7 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   outline-offset: 2px;
 }
 .bob-track-records-list { display: block; min-inline-size: 0; }
-.bob-track-records-row { padding-block: 0.1em; }
+.bob-track-records-row { display: flex; align-items: baseline; gap: 0.4em; padding-block: 0.1em; }
 .bob-track-records-link {
   display: inline;
   padding: 0;
@@ -16874,6 +16896,19 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
 .bob-track-records-link:hover,
 .bob-track-records-link:focus-visible { color: var(--text-accent, var(--text-normal)); text-decoration: underline; }
 .bob-track-records-link:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.bob-track-records-open {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.5em;
+  min-block-size: 1.5em;
+  border-radius: 4px;
+  color: var(--text-faint);
+  text-decoration: none;
+}
+.bob-track-records-open:hover { color: var(--text-accent, var(--text-normal)); }
+.bob-track-records-open:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
 .bob-track-records-empty { color: var(--text-muted); font-size: 0.88em; }
 /* Record sections on a track page: a hairline above each member H2, a
    muted small meta line (the paragraph directly under each H2), and the
@@ -16881,29 +16916,38 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
    wraps each block in its own div.el-h2 / div.el-p so h2 + p never matches;
    Live Preview headings are .cm-line.HyperMD-header-2 with the meta line two
    lines down (heading, blank, meta). CSS-only: no per-H2 widgets. */
+.bob-track-card-surface .el-h2 > h2,
 .bob-track-card-surface h2,
-.bob-track-card-surface .el-h2,
 .bob-track-card-surface .cm-line.HyperMD-header-2 {
   border-block-start: 1px solid var(--background-modifier-border);
   padding-block-start: 0.55em;
 }
-.bob-track-card-surface h2 + p,
-.bob-track-card-surface .el-h2 + .el-p,
-.bob-track-card-surface .HyperMD-header-2 + .cm-line + .cm-line {
+.bob-track-card-surface .el-h2 > h2.bob-track-card-first-record,
+.bob-track-card-surface h2.bob-track-card-first-record,
+.bob-track-card-surface .cm-line.HyperMD-header-2.bob-track-card-first-record {
+  border-block-start: 0;
+  padding-block-start: 0;
+}
+.bob-track-card-surface .bob-track-card-record-meta,
+.bob-track-card-surface .cm-line.bob-track-card-record-meta {
   color: var(--text-muted);
   font-size: 0.88em;
   line-height: 1.35;
 }
-.bob-track-card-surface .callout[data-callout="quote"] {
+.bob-track-card-surface blockquote.bob-track-card-featured-quote,
+.bob-track-card-surface .cm-line.bob-track-card-featured-quote {
   border-inline-start: 2px solid var(--bob-property-card-accent, var(--text-accent));
   padding-inline-start: 0.8em;
   font-size: 1.02em;
 }
+.bob-track-card-surface .cm-line.bob-track-card-writer-trailer { display: none !important; }
 @media (forced-colors: active) {
   .bob-track-card { border-color: CanvasText; border-inline-start-color: CanvasText; }
+  .bob-track-card-surface .el-h2 > h2,
   .bob-track-card-surface h2,
-  .bob-track-card-surface .el-h2,
   .bob-track-card-surface .cm-line.HyperMD-header-2 { border-block-start-color: CanvasText; }
+  .bob-track-card-surface blockquote.bob-track-card-featured-quote,
+  .bob-track-card-surface .cm-line.bob-track-card-featured-quote { border-inline-start-color: CanvasText; }
   .bob-track-card .bob-property-card-pill[data-pill-tone="solid"] { border-color: CanvasText; color: CanvasText; }
   .bob-track-card-restore { color: LinkText; }
   .bob-property-card-tile[data-tile-form="divider"] { border-color: CanvasText; }
@@ -16922,16 +16966,32 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
     margin-inline-start: 0;
   }
 }
+@container bob-property-card (max-width: 375px) {
+  .bob-track-card-rail .bob-property-card-rail-row { grid-template-columns: minmax(0, 1fr); }
+  .bob-track-card-rail .bob-property-card-rail-row > [data-rail="prev"],
+  .bob-track-card-rail .bob-property-card-rail-row > [data-rail="next"] { display: none; }
+  .bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"] {
+    grid-column: 1;
+    justify-self: center;
+    gap: 0.25em;
+  }
+  .bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"] .bob-property-card-rail-glyph,
+  .bob-track-card-rail .bob-property-card-rail-label-wide { display: none; }
+  .bob-track-card-rail .bob-property-card-rail-label-narrow { display: inline; }
+  .bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"]::before { content: "‹"; color: var(--text-faint); }
+  .bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"]::after { content: "›"; color: var(--text-faint); }
+  .bob-track-card-rail .bob-property-card-group-row.is-single { justify-items: center; }
+}
 /* Track Card (bob-cli-tz track-card): end. */
 
 /* Track callout (bob-cli-tz track-card): start. Unscoped so the `[!track]`
    head keeps its disc icon and colour with the card off. */
 .callout[data-callout="track"] {
   --callout-icon: lucide-disc-3;
-  --callout-color: var(--bob-property-card-accent, var(--text-accent));
-  border-inline-start: 2px solid var(--callout-color);
+  --callout-color: var(--bob-property-card-callout-color, 128, 128, 128);
+  border-inline-start: 2px solid rgb(var(--callout-color));
 }
-.callout[data-callout="track"] > .callout-title { color: var(--callout-color); }
+.callout[data-callout="track"] > .callout-title { color: rgb(var(--callout-color)); }
 /* Track callout (bob-cli-tz track-card): end. */
 /* Track entry points (bob-cli-tz track_entry_points): start. The Album
    Card Tracks cabinet, track-linked choice chips, and the quiet Records
@@ -16953,7 +17013,20 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   font-size: 0.85em;
 }
 .bob-cabinet-tracks-chip { overflow-wrap: anywhere; }
-.bob-cabinet-tracks-chip.is-empty { opacity: 0.55; }
+.bob-cabinet-tracks-chip.is-empty {
+  border: 1px dashed var(--text-faint);
+  border-radius: 999px;
+  padding-inline: 0.35em;
+  opacity: 0.72;
+}
+.bob-cabinet-tracks-chip.is-current {
+  border-radius: 999px;
+  padding-inline: 0.35em;
+  background: color-mix(in srgb, var(--bob-property-card-accent, var(--interactive-accent)) 18%, transparent);
+  color: var(--text-normal);
+  font-weight: 650;
+}
+.bob-cabinet-tracks-chip.is-current.is-empty { border-style: dashed; }
 .bob-cabinet-tracks-count {
   color: var(--text-faint);
   font-size: 0.8em;

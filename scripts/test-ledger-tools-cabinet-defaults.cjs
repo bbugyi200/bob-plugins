@@ -147,6 +147,29 @@ test("a matched threshold is final and wins by the existing precedence", () => {
     "the broader rule still applies when no more-specific rule matches");
 });
 
+test("Track Card Records and Tracks ignore broad rules and open only by a direct track rule", () => {
+  H.resetPropertyCardCabinetDefaultsCache();
+  const broad = optsFor({
+    parsed: { cabinets: { all: { records: { open_up_to: 5 }, tracks: "open", all: "open" } } },
+    configPath: "/tmp/track-broad/config.yml",
+  });
+  for (const kind of ["records", "tracks"]) {
+    assert.equal(H.propertyCardCabinetConfiguredOpen("track", kind, { ...broad, count: 3 }), false,
+      `${kind} ignores broad all rules on Track Card`);
+    assert.equal(H.propertyCardCabinetConfiguredOpen("album", kind, { ...broad, count: 3 }), true,
+      `${kind} keeps broad rules on other card kinds`);
+  }
+
+  H.resetPropertyCardCabinetDefaultsCache();
+  const direct = optsFor({
+    parsed: { cabinets: { track: { records: "open", tracks: { open_up_to: 5 } } } },
+    configPath: "/tmp/track-direct/config.yml",
+  });
+  assert.equal(H.propertyCardCabinetConfiguredOpen("track", "records", direct), true);
+  assert.equal(H.propertyCardCabinetConfiguredOpen("track", "tracks", { ...direct, count: 5 }), true);
+  assert.equal(H.propertyCardCabinetConfiguredOpen("track", "tracks", { ...direct, count: 6 }), false);
+});
+
 test("thresholds on fold-owned and foot kinds stay closed without a count", () => {
   H.resetPropertyCardCabinetDefaultsCache();
   const injected = optsFor({

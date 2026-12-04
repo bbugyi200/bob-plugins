@@ -198,6 +198,30 @@ test("tracks cabinet ignores non-album cards and trackless albums", () => {
   assert.equal(H.cabinetTracksAppliesFor(trackPlugin(bare), { path: "eat.md", species: "album", source: "x" }), null);
 });
 
+test("tracks cabinet applies to a track and marks its exact choice current", () => {
+  const entry = trackEntry();
+  entry.tracks.items.push({ field: "cuisine", value: "burgers", label: "Burgers", count: 0, path: "eat/tracks/cuisine/burgers.md", state: "current" });
+  const plugin = trackPlugin(entry);
+  const applied = H.cabinetTracksAppliesFor(plugin, {
+    path: "eat/tracks/status/loved.md", species: "track", source: "x",
+  });
+  assert.equal(applied.summary, "3 tracks · 2 fields");
+  const doc = new Document();
+  const container = doc.createElement("div");
+  H.cabinetTracksBuildBody(plugin, { doc, path: "eat/tracks/status/loved.md", container });
+  const current = container.querySelectorAll("a.bob-cabinet-tracks-chip")
+    .find((chip) => chip.getAttribute("data-href") === "eat/tracks/status/loved.md");
+  assert.ok(current);
+  assert.ok(current.classList.contains("is-current"));
+  assert.equal(current.getAttribute("aria-current"), "true");
+  assert.ok(current.getAttribute("aria-label").includes("2 records"));
+
+  const empty = container.querySelectorAll("a.bob-cabinet-tracks-chip")
+    .find((chip) => chip.getAttribute("data-href") === "eat/tracks/cuisine/burgers.md");
+  assert.ok(empty.classList.contains("is-empty"));
+  assert.ok(!empty.classList.contains("is-current"));
+});
+
 test("tracks cabinet flags stale tracks with a sync action", () => {
   const stale = trackEntry();
   stale.tracks.items[1] = { ...stale.tracks.items[1], state: "stale" };

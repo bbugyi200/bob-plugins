@@ -37,6 +37,16 @@ test("track fixture covers empty, turn, single-choice, and authored quote conten
   for (const name of lib.requiredNoteNames()) assert.ok(notes[name], name);
 });
 
+test("floor fixture adds duplicate titles, a featured value, and one/two/three-field rails", () => {
+  const notes = lib.fixtureNotes({ floor: true });
+  assert.match(notes["eat/a-two.md"], /title: "A One"/);
+  assert.match(notes["eat/a-one.md"], /review: "/);
+  assert.match(notes["eat.md"], /review: \{\}/);
+  assert.match(notes["play.md"], /tracks: \[turn, mode, difficulty\]/);
+  assert.match(notes["quiet.md"], /tracks: \[mood\]/);
+  for (const name of lib.requiredNoteNames({ floor: true })) assert.ok(notes[name], name);
+});
+
 test("track probe covers mount, absorption, rail, head actions, hue, and visible quote title", () => {
   const probe = lib.trackUiProbe();
   for (const token of [".bob-track-card", ".bob-track-card-capture", ".bob-track-card-schema", "data-tile-form",
@@ -101,9 +111,10 @@ test("track list shape requires the tracks capability", () => {
 
 test("every suite is implemented and the default run executes all of them in order", () => {
   assert.equal(lib.parseArgs([]).suite, "all");
-  for (const suite of ["baseline", "mounts", "ownership"]) assert.equal(lib.isImplementedSuite(suite), true, suite);
-  assert.deepEqual(lib.suitesFor("all"), ["baseline", "mounts", "ownership"]);
+  for (const suite of ["baseline", "mounts", "ownership", "floor"]) assert.equal(lib.isImplementedSuite(suite), true, suite);
+  assert.deepEqual(lib.suitesFor("all"), ["baseline", "mounts", "ownership", "floor"]);
   assert.deepEqual(lib.suitesFor("ownership"), ["ownership"]);
+  assert.deepEqual(lib.suitesFor("floor"), ["floor"]);
   assert.deepEqual(lib.suitesFor("nope"), []);
   assert.match(lib.HELP_TEXT, /default: all/);
   assert.equal(lib.resolveBobBin({}), "bob");

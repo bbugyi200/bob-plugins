@@ -7,12 +7,12 @@
 const FIXTURE_TODAY = "2026-11-12";
 
 // Every evidence suite is implemented. The default `all` runs baseline,
-// mounts, and ownership in order, each in its own scratch vault and owned
+// mounts, ownership, and floor in order, each in its own scratch vault and owned
 // Obsidian process; reports always name the suites actually run.
 const BASELINE_SUITE = "baseline";
 const ALL_SUITE = "all";
-const KNOWN_SUITES = [BASELINE_SUITE, "mounts", "ownership"];
-const IMPLEMENTED_SUITES = [BASELINE_SUITE, "mounts", "ownership"];
+const KNOWN_SUITES = [BASELINE_SUITE, "mounts", "ownership", "floor"];
+const IMPLEMENTED_SUITES = [BASELINE_SUITE, "mounts", "ownership", "floor"];
 
 const HELP_TEXT = [
   "Usage: node scripts/obsidian-track-ui-e2e.cjs [OPTIONS]",
@@ -26,7 +26,7 @@ const HELP_TEXT = [
   "  -o, --out DIRECTORY     Screenshot output directory",
   "  -r, --report PATH       Write the structured JSON report to PATH",
   "  -s, --self-test         Run offline self-tests (no Obsidian needed)",
-  "  --suite NAME            E2E suite to run: baseline, mounts, ownership, or all (default: all)",
+  "  --suite NAME            E2E suite to run: baseline, mounts, ownership, floor, or all (default: all)",
 ].join("\n");
 
 function parseArgs(argv) {
@@ -111,18 +111,21 @@ function recordNote({ album, title, status, category, extra, body }) {
   return lines.join("\n");
 }
 
-function playRecordNote({ title, turn, mode, body }) {
+function playRecordNote({ title, turn, mode, difficulty, body }) {
   const lines = ["---", 'parent: "[[play]]"', 'type: "[[game]]"'];
   if (title !== null && title !== undefined) lines.push(`title: ${JSON.stringify(title)}`);
   lines.push(`turn: ${turn}`);
   lines.push(`mode: ${mode}`);
+  if (difficulty) lines.push(`difficulty: ${difficulty}`);
   lines.push(`created: ${FIXTURE_TODAY}`);
   lines.push("---", "", title ? `# ${title}` : "", "");
   if (body) lines.push(body, "");
   return lines.join("\n");
 }
 
-function fixtureNotes() {
+function fixtureNotes(options = {}) {
+  const floor = options?.floor === true;
+  const featured = "A long, carefully chosen featured value that is rendered as a quote directly beneath this record's generated metadata line for Track Card styling acceptance.";
   const notes = {
     "area.md": '---\nparent: "[[type]]"\n---\n\n# Area\n',
     "type.md": "# Type\n",
@@ -138,6 +141,7 @@ function fixtureNotes() {
         // `archived` has no records: it exercises the empty-track instruction.
         status: "{required: true, values: {to_try: 🔖 To try, liked: 💚 Liked, archived: Archived}}",
         category: "{required: true, values: {ramen: Ramen, pizza: Pizza}}",
+        ...(floor ? { review: "{}" } : {}),
       },
     }),
     // Escaped-title record with authored quote content.
@@ -146,9 +150,10 @@ function fixtureNotes() {
       title: "A One",
       status: "liked",
       category: "ramen",
+      ...(floor ? { extra: [`review: ${JSON.stringify(featured)}`] } : {}),
       body: "> [!quote] Recipe note\n> Remember the broth.",
     }),
-    "eat/a-two.md": recordNote({ album: "eat", title: "A [bracket] title", status: "liked", category: "ramen" }),
+    "eat/a-two.md": recordNote({ album: "eat", title: floor ? "A One" : "A [bracket] title", status: "liked", category: "ramen" }),
     // Untitled record: stem fallback must survive.
     "eat/a-three.md": recordNote({ album: "eat", title: undefined, status: "liked", category: "pizza" }),
     "eat/b-one.md": recordNote({ album: "eat", title: "B One", status: "to_try", category: "pizza" }),
@@ -159,20 +164,34 @@ function fixtureNotes() {
       title: "Play",
       summary: "Quick games.",
       noun: "game",
-      tracks: "[turn, mode]",
+      tracks: floor ? "[turn, mode, difficulty]" : "[turn, mode]",
       fields: {
         turn: "{required: true, values: {first: First, second: Second}}",
         mode: "{required: true, values: {solo: Solo}}",
+        ...(floor ? { difficulty: "{required: true, values: {easy: Easy, hard: Hard}}" } : {}),
       },
     }),
-    "play/g-one.md": playRecordNote({ title: "G One", turn: "first", mode: "solo" }),
-    "play/g-two.md": playRecordNote({ title: "G Two", turn: "second", mode: "solo" }),
+    "play/g-one.md": playRecordNote({ title: "G One", turn: "first", mode: "solo", ...(floor ? { difficulty: "easy" } : {}) }),
+    "play/g-two.md": playRecordNote({ title: "G Two", turn: "second", mode: "solo", ...(floor ? { difficulty: "hard" } : {}) }),
   };
+  if (floor) {
+    notes["quiet.md"] = albumNote({
+      parent: "body", title: "Quiet", summary: "One field for the compact rail check.",
+      noun: "game", emoji: "🎧", tracks: "[mood]",
+      fields: { mood: "{required: true, values: {calm: Calm}}" },
+    });
+    notes["quiet/q-one.md"] = [
+      "---", 'parent: "[[quiet]]"', 'type: "[[game]]"', "mood: calm", `created: ${FIXTURE_TODAY}`,
+      "---", "", "# Quiet One", "",
+    ].join("\n");
+  }
   return notes;
 }
 
-function requiredNoteNames() {
-  return ["area.md", "type.md", "body.md", "eat.md", "eat/a-one.md", "eat/a-two.md", "eat/a-three.md", "eat/b-one.md", "play.md", "play/g-one.md", "play/g-two.md"];
+function requiredNoteNames(options = {}) {
+  const names = ["area.md", "type.md", "body.md", "eat.md", "eat/a-one.md", "eat/a-two.md", "eat/a-three.md", "eat/b-one.md", "play.md", "play/g-one.md", "play/g-two.md"];
+  if (options?.floor === true) names.push("quiet.md", "quiet/q-one.md");
+  return names;
 }
 
 function assertHasCallout(content, callout) {

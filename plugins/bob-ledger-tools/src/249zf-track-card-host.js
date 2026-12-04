@@ -31,8 +31,14 @@ function trackCardReleaseHeaderEntry(entry) {
   try {
     if (typeof propertyCardCabinetAbsorbUntagReading === "function") propertyCardCabinetAbsorbUntagReading(entry.tagged);
   } catch (_) {}
+  for (const node of entry.bodyTagged || []) {
+    for (const name of ["bob-track-card-record-heading", "bob-track-card-first-record", "bob-track-card-record-meta", "bob-track-card-featured-quote"]) {
+      try { node.classList?.remove?.(name); } catch (_) {}
+    }
+  }
   entry.lease = null;
   entry.tagged = [];
+  entry.bodyTagged = [];
 }
 
 // Release the header claim for one scope. `filters.path` and
@@ -89,11 +95,21 @@ function trackCardAlbumHue(plugin, model) {
 }
 
 function trackCardApplyHue(card, scope, hue) {
-  const value = typeof hue === "string" ? hue.trim() : "";
+  const candidate = typeof hue === "string" ? hue.trim() : "";
+  const value = /^(?:aqua|blue|green|magenta|orange|red|violet|yellow)$/.test(candidate) ? candidate : "";
   for (const node of [card, scope]) {
     if (!node?.setAttribute) continue;
     try { if (value) node.setAttribute("data-root-hue", value); else node.removeAttribute?.("data-root-hue"); } catch (_) {}
-    try { if (node.style?.setProperty) { if (value) node.style.setProperty("--bob-property-card-accent", `var(--bob-area-${value}, var(--interactive-accent))`); else node.style.removeProperty?.("--bob-property-card-accent"); } } catch (_) {}
+    try {
+      if (!node.style?.setProperty) continue;
+      if (value) {
+        node.style.setProperty("--bob-property-card-accent", `var(--bob-area-${value}, var(--interactive-accent))`);
+        node.style.setProperty("--bob-property-card-callout-color", `var(--bob-area-${value}-rgb, 128, 128, 128)`);
+      } else {
+        node.style.removeProperty?.("--bob-property-card-accent");
+        node.style.removeProperty?.("--bob-property-card-callout-color");
+      }
+    } catch (_) {}
   }
 }
 

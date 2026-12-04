@@ -130,7 +130,13 @@ test("the open-record command uses the current pane and Mod opens a new tab", as
   };
   plugin.trackCardEligible = () => true;
   plugin.trackCardFrontmatter = () => ({ type: "[[track]]" });
-  const editor = { getCursor: () => ({ line: 9, ch: 0 }) };
+  const editor = { getCursor: () => ({ line: 2, ch: 0 }) };
+  view.editor = { cm: {
+    state: {
+      selection: { main: { head: 90 } },
+      doc: { length: 200, lineAt: () => ({ number: 10 }) },
+    },
+  } };
   assert.equal(await plugin.trackCardOpenRecordAtCursor(editor, view), true);
   assert.deepEqual(opened, [["records/zettel#Reason", TRACK_PATH, false]]);
   await plugin.trackCardOpenTarget({ linkText: "records/zettel#Reason" }, TRACK_PATH, { metaKey: true });

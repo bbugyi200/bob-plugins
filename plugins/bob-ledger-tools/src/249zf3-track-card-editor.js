@@ -35,6 +35,60 @@ class BobLedgerToolsTrackCardEditorMixin {
     return { line: 0, after: false };
   }
 
+  trackCardBodyLineDecorations(view, sourceText, path) {
+    try {
+      if (!view?.state?.doc?.line || typeof trackHeaderBodyStyleLines !== "function"
+        || typeof Decoration === "undefined" || typeof RangeSetBuilder === "undefined") return null;
+      const styles = trackHeaderBodyStyleLines(sourceText);
+      const classes = new Map();
+      const add = (line, name) => {
+        if (!Number.isInteger(line) || line < 0) return;
+        const names = classes.get(line) || new Set();
+        names.add(name);
+        classes.set(line, names);
+      };
+      for (const heading of styles.headings || []) {
+        add(heading.line, "bob-track-card-record-heading");
+        if (heading.first) add(heading.line, "bob-track-card-first-record");
+      }
+      for (const meta of styles.metas || []) add(meta.line, "bob-track-card-record-meta");
+      for (const quote of styles.quotes || []) {
+        for (let line = quote.from; line <= quote.to; line += 1) add(line, "bob-track-card-featured-quote");
+      }
+      const headerPlan = typeof trackCardRegionPlanFor === "function"
+        ? trackCardRegionPlanFor(sourceText, path)
+        : null;
+      // Empty tracks already fold this exact trailer into the owned callout
+      // replacement. Leave that line to the existing header owner.
+      if (styles.trailerLine != null && headerPlan?.trailerLine !== styles.trailerLine) {
+        add(styles.trailerLine, "bob-track-card-writer-trailer");
+      }
+      return Array.from(classes, ([number, names]) => {
+        try {
+          const line = view.state.doc.line(number + 1);
+          const decoration = Decoration.line({ attributes: { class: Array.from(names).join(" ") } });
+          return { from: line.from, to: line.from, decoration };
+        } catch (_) { return null; }
+      }).filter(Boolean).sort((a, b) => a.from - b.from || a.to - b.to);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardDecorationSet(marks, widget = null) {
+    try {
+      if (typeof RangeSetBuilder === "undefined") return Decoration?.none || null;
+      const builder = new RangeSetBuilder();
+      const entries = Array.isArray(marks) ? marks.slice() : [];
+      if (widget) entries.push(widget);
+      entries.sort((a, b) => a.from - b.from || a.to - b.to);
+      for (const entry of entries) builder.add(entry.from, entry.to, entry.decoration);
+      return builder.finish();
+    } catch (_) {
+      return Decoration?.none || null;
+    }
+  }
+
   buildTrackCardDecorations(view, update) {
     const path = this.trackCardLivePath(view);
     try { this.trackCardCacheEditorSpecies?.(view, path ? TRACK_CARD_HOST_KIND : null); } catch (_) {}
@@ -68,6 +122,7 @@ class BobLedgerToolsTrackCardEditorMixin {
     if (typeof Decoration === "undefined" || !Decoration || typeof WidgetType === "undefined" || typeof RangeSetBuilder === "undefined") {
       return (typeof Decoration !== "undefined" ? Decoration?.none : null) || null;
     }
+    const bodyMarks = this.trackCardBodyLineDecorations(view, sourceText, path) || [];
     const doc = view.dom?.ownerDocument || (typeof document !== "undefined" ? document : null);
     const extra = this.trackCardFootExtra(path, model);
     const options = this.trackCardReadOptions(path, model, true);
@@ -110,7 +165,7 @@ class BobLedgerToolsTrackCardEditorMixin {
     this.trackCardTrackFoot?.(view.dom, path, card);
     if (adoption?.mode === "slot") {
       void this.trackCardOwnMounted(view.dom, view, path, card, sourceText, currentPath);
-      return Decoration.none;
+      return this.trackCardDecorationSet(bodyMarks);
     }
     // A fallback widget never owns the page: native Properties and the stored
     // header stay visible below it.
@@ -138,8 +193,10 @@ class BobLedgerToolsTrackCardEditorMixin {
         try { trackCardReleaseHeaderClaim(view.dom, { path }); } catch (_) {}
       }
     }();
-    const builder = new RangeSetBuilder();
-    builder.add(at, at, Decoration.widget({ widget, side: -1 }));
-    return builder.finish();
+    return this.trackCardDecorationSet(bodyMarks, {
+      from: at,
+      to: at,
+      decoration: Decoration.widget({ widget, side: -1 }),
+    });
   }
 }

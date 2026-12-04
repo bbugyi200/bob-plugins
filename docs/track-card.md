@@ -91,7 +91,11 @@ page.
 
 Every stored frontmatter key (`type`, `album`, `track_field`,
 `track_value`, `title`, `aliases`) is bob-owned and read-only, so the
-Properties cabinet (`-0`) never invites an edit.
+Properties cabinet (`-0`) never invites an edit. Its footer stamp says
+`generated · current`, `generated · needs refresh`, `generated · refreshing`,
+`generated · couldn't refresh`, or `edited by hand`; when no matching report
+is available it says `generated · report unknown`. The `+` action still opens
+the generic Property Editor, with all six managed keys locked.
 
 ## Header ownership
 
@@ -162,17 +166,36 @@ The callout type keeps its disc icon and colour even with the card off.
 
 ## Records cabinet
 
-A **Records** content cabinet lists the page's member sections — the file's
-H2 headings from the metadata cache, in document order — under the tally
-summary. Clicking a row scrolls to the section; in Live Preview the cursor
-moves there. The cabinet header carries the same sync attention as other
-generated cabinets when the album report is stale.
+A **Records** content cabinet (`-2`) lists the page's member sections — the
+file's H2 headings from the metadata cache, in document order — under the
+tally summary. It appears only when the track has at least one record and is
+closed by default. Clicking a row scrolls to that exact H2 occurrence; in Live
+Preview the cursor moves to its source line. The `↗` beside a row opens the
+matching source record, including when two records have the same title. The
+cabinet header carries the same sync attention as other generated cabinets
+when the album report is stale.
+
+## Tracks cabinet
+
+The **Tracks** cabinet (`-1`) lists every tracked field and all of its choice
+tracks, with member counts. The current choice has a filled album-hue chip;
+choices with no records have dashed chips. It is closed by default on a Track
+Card. Track Cards ignore broad `cabinets.all.records`, `cabinets.all.tracks`,
+and `open_up_to` rules so the cabinet catalog stays closed beside the page's
+record sections. Set `cabinets.track.records: open` or
+`cabinets.track.tracks: open` to opt in explicitly. The Tracks cabinet also
+shows on Album Cards.
 
 ## The rail
 
 When a matching report is available, the walk rail docks as the card floor:
-`‹ prev · ↑ album · next ›` from the stored walk line, plus a `k of n` group
-row from the track route. `]n` / `[n` step to the neighbouring track in the
+`‹ prev · ↑ album · next ›` from the stored walk line. Its center reads
+`<album> · k of n` and keeps the complete album, position, and field in its
+accessible name. With at least three tracked fields, the group row has a
+previous and next arm around the field position. With two fields it has one
+centered `⇄ <Field>` arm because both directions lead to the same other field;
+with one field the group row is hidden. In a narrow card, the step row reduces
+to `‹ k/n ›` while retaining the full accessible name. `]n` / `[n` step to the neighbouring track in the
 field's ring (declared choice order, wrapping); `]N` / `[N` jump to the first
 track of the neighbouring tracked field, wrapping across the album's fields
 in schema order. Without the report patch, the card has no report-derived
@@ -184,14 +207,19 @@ instead of creating a note.
 ## Record sections
 
 Record sections keep scoped styling only — no per-H2 widgets and no work
-while scrolling or typing. A hairline rules each member H2 in both views
-(Reading `.el-h2`, Live Preview `.cm-line.HyperMD-header-2`); the meta line
-directly under each H2 is muted and small (Reading `.el-h2 + .el-p`, Live
-Preview `.HyperMD-header-2 + .cm-line + .cm-line`, from bob's `## title`,
-blank, meta bytes). `[!quote]` callouts render as a pull-quote with a 2px bar
-in the album hue, and their authored titles remain visible. The meta line's `↗ Zettel` link opens the source record;
-there is no click-to-open on the heading itself, so cursor placement in Live
-Preview Vim stays clean.
+while scrolling or typing. One hairline rules each member H2 in Reading and
+Live Preview; the first member H2 has no line above it. The generated meta
+paragraph under each H2 is small and muted. Only a plain featured-value quote
+immediately below that metadata gets the 2px album-hue bar; authored quotes
+elsewhere stay unchanged. The `[!track]` callout color uses an RGB triple so
+Obsidian's callout styles remain valid in both themes. The writer's exact
+`<!-- bob:track … -->` trailer remains in the file and digest, but Live Preview
+hides its rendered line while the Track Card is active; Source mode continues
+to show the stored document.
+
+The meta line's `↗ <Noun>` link opens that section's source record; there is no
+click-to-open on the heading itself, so cursor placement in Live Preview Vim
+stays clean.
 
 The card is absent in Source mode, where the stored page already reads as a
 clean document.
@@ -220,6 +248,11 @@ writes one combined report:
   vimrc, through a ring step, a wrap, field jumps, the empty track, and the
   single-choice ring. The suite also checks Source mode, a denied embed, print
   media, title-slot fallback, unload and re-enable, and unchanged bytes.
+- `floor`: closed cabinet defaults despite broad thresholds, cabinet order and
+  `-2/-1/-0` keycaps, duplicate-title source jumps, current and empty track
+  chips, one/two/three-field rail forms, the truthful footer stamp, one border
+  per H2, featured versus authored quotes, the narrow rail, and a hidden Live
+  Preview trailer with unchanged stored bytes.
 
 ```sh
 BOB_BIN="$(command -v bob)" xvfb-run -a node --experimental-websocket \
@@ -229,7 +262,7 @@ BOB_BIN="$(command -v bob)" xvfb-run -a node --experimental-websocket \
   -o /tmp/track-card-shots
 ```
 
-Add `--suite ownership` (or `baseline`, `mounts`) to run one suite. Reports
+Add `--suite floor` (or `baseline`, `mounts`, `ownership`) to run one suite. Reports
 record each check, the plugin commit and built `main.js` hash, the bob
 version, and the tested header shapes. Screenshots land in the `-o`
 directory.

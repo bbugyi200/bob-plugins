@@ -43,7 +43,8 @@ function trackRecordsHeadings(plugin, path) {
     if (!file || typeof cache.getFileCache !== "function") return [];
     const entry = cache.getFileCache(file);
     const headings = entry && Array.isArray(entry.headings) ? entry.headings : [];
-    return typeof trackCardMemberRows === "function" ? trackCardMemberRows(headings) : [];
+    const links = entry && Array.isArray(entry.links) ? entry.links : [];
+    return typeof trackCardMemberRows === "function" ? trackCardMemberRows(headings, links) : [];
   } catch (_) {
     return [];
   }
@@ -135,13 +136,26 @@ function trackRecordsRowEl(doc, row) {
     const item = doc.createElement("div");
     item.setAttribute("class", "bob-cabinet-row bob-track-records-row");
     item.setAttribute("role", "listitem");
+    if (Number.isInteger(row.line)) item.setAttribute("data-source-line", String(row.line));
+    if (Number.isInteger(row.occurrence)) item.setAttribute("data-occurrence", String(row.occurrence));
     const button = doc.createElement("button");
     button.setAttribute("type", "button");
     button.setAttribute("class", "bob-track-records-link");
     if (row.title) button.setAttribute("title", row.title);
     if (row.title) button.appendChild(doc.createTextNode(row.title));
     item.appendChild(button);
-    return { item, button };
+    let open = null;
+    if (typeof row.linkText === "string" && row.linkText.trim()) {
+      open = doc.createElement("a");
+      open.setAttribute("class", "bob-track-records-open internal-link");
+      open.setAttribute("data-href", row.linkText);
+      open.setAttribute("href", row.linkText);
+      open.setAttribute("aria-label", `Open ${row.title || "record"} in its source note`);
+      open.setAttribute("title", `Open ${row.title || "record"}`);
+      open.appendChild(doc.createTextNode("↗"));
+      item.appendChild(open);
+    }
+    return { item, button, open };
   } catch (_) {
     return null;
   }
@@ -154,17 +168,18 @@ function trackRecordsScrollReading(container, row) {
       : null;
     const root = scope || (typeof document !== "undefined" ? document : null);
     if (!root || typeof root.querySelectorAll !== "function") return false;
-    const want = String(row.title || "").trim().toLowerCase();
+    const want = String(row.title || "").trim().toLocaleLowerCase();
     if (!want) return false;
-    const headings = root.querySelectorAll("h2");
-    for (const heading of Array.from(headings || [])) {
-      try {
-        const text = String(heading.textContent || "").trim().toLowerCase();
-        if (text !== want) continue;
-        if (typeof heading.scrollIntoView === "function") heading.scrollIntoView({ block: "start" });
-        return true;
-      } catch (_) {}
+    const headings = Array.from(root.querySelectorAll("h2") || []);
+    const matches = headings.filter((heading) => String(heading.textContent || "").trim().toLocaleLowerCase() === want);
+    let heading = Number.isInteger(row.headingIndex) ? headings[row.headingIndex] : null;
+    if (!heading || String(heading.textContent || "").trim().toLocaleLowerCase() !== want) {
+      const occurrence = Number.isInteger(row.occurrence) && row.occurrence > 0 ? row.occurrence : 1;
+      heading = matches[occurrence - 1] || null;
     }
+    if (!heading) return false;
+    if (typeof heading.scrollIntoView === "function") heading.scrollIntoView({ block: "start" });
+    return true;
   } catch (_) {}
   return false;
 }
@@ -216,6 +231,11 @@ function trackRecordsBuildBody(plugin, options = {}) {
           }
         } catch (_) {}
         trackRecordsScrollReading(container, row);
+      });
+      built.open?.addEventListener?.("click", (event) => {
+        try { event?.preventDefault?.(); } catch (_) {}
+        try { event?.stopPropagation?.(); } catch (_) {}
+        try { void plugin.trackCardOpenTarget?.({ linkText: row.linkText }, path, event); } catch (_) {}
       });
       list.appendChild(built.item);
     }

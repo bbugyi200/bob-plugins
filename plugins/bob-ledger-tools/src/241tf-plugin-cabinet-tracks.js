@@ -69,6 +69,14 @@ function cabinetTracksReportEntry(plugin, path) {
   return null;
 }
 
+function cabinetTracksReportContext(plugin, path) {
+  const identity = typeof trackCardParsePath === "function" ? trackCardParsePath(path) : null;
+  return {
+    entry: cabinetTracksReportEntry(plugin, identity ? `${identity.stem}.md` : path),
+    current: identity,
+  };
+}
+
 function cabinetTracksReportMeta(plugin) {
   try {
     const state = typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
@@ -115,8 +123,11 @@ function cabinetTracksAppliesFor(plugin, context = {}) {
   try {
     const path = typeof context.path === "string" ? context.path : "";
     if (!path) return null;
-    if (String(context.species || "") !== "album") return null;
-    const entry = cabinetTracksReportEntry(plugin, path);
+    const species = String(context.species || "");
+    if (species !== "album" && species !== "track") return null;
+    const resolved = cabinetTracksReportContext(plugin, path);
+    if (species === "track" && !resolved.current) return null;
+    const entry = resolved.entry;
     if (!entry) return null;
     const tracks = entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
     if (!tracks) return null;
@@ -165,7 +176,8 @@ function cabinetTracksPaintKeyFor(plugin, path) {
   try {
     const key = typeof path === "string" ? path : "";
     if (!key) return "tracks-empty";
-    const entry = cabinetTracksReportEntry(plugin, key);
+    const resolved = cabinetTracksReportContext(plugin, key);
+    const entry = resolved.entry;
     const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
     if (!tracks) return "tracks-empty";
     const meta = cabinetTracksReportMeta(plugin);
@@ -174,7 +186,8 @@ function cabinetTracksPaintKeyFor(plugin, path) {
     const digest = items
       .map((item) => `${item && item.field ? item.field : ""}\u0000${item && item.value ? item.value : ""}\u0000${item && item.state ? item.state : ""}\u0000${Number.isInteger(item && item.count) ? item.count : "-"}`)
       .join(",");
-    return `tracks:${tracks.selection || ""}|${tracks.state || ""}|${items.length}|${counts.missing || 0},${counts.stale || 0},${counts.edited || 0},${counts.orphan || 0}|${digest.length}:${digest} r${meta.generation || "-"} ${meta.stale ? "stale" : "fresh"}`;
+    const current = resolved.current ? `${resolved.current.field}:${resolved.current.value}` : "";
+    return `tracks:${tracks.selection || ""}|${tracks.state || ""}|${items.length}|${counts.missing || 0},${counts.stale || 0},${counts.edited || 0},${counts.orphan || 0}|${current}|${digest.length}:${digest} r${meta.generation || "-"} ${meta.stale ? "stale" : "fresh"}`;
   } catch (_) {
     return "tracks-empty";
   }
@@ -223,7 +236,9 @@ function cabinetTracksBuildBody(plugin, options = {}) {
     while (container.firstChild) {
       try { container.removeChild(container.firstChild); } catch (_) { break; }
     }
-    const entry = cabinetTracksReportEntry(plugin, path);
+    const resolved = cabinetTracksReportContext(plugin, path);
+    const entry = resolved.entry;
+    const current = resolved.current;
     const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
     if (!tracks) return;
     if (tracks.selection === "off") {
@@ -263,9 +278,15 @@ function cabinetTracksBuildBody(plugin, options = {}) {
             if (!itemPath) continue;
             const label = typeof item.label === "string" && item.label ? item.label : String(item.value || "");
             const count = Number.isInteger(item.count) && item.count >= 0 ? item.count : 0;
+            const isCurrent = Boolean(current
+              && String(item.field || "") === current.field
+              && String(item.value || "") === current.value);
+            const classes = ["internal-link", "bob-cabinet-tracks-chip"];
+            if (count === 0) classes.push("is-empty");
+            if (isCurrent) classes.push("is-current");
             const chip = cabinetTracksEl(
               doc, "a",
-              count === 0 ? "internal-link bob-cabinet-tracks-chip is-empty" : "internal-link bob-cabinet-tracks-chip",
+              classes.join(" "),
             );
             if (!chip) continue;
             try {
@@ -273,6 +294,10 @@ function cabinetTracksBuildBody(plugin, options = {}) {
               chip.setAttribute("href", itemPath);
               chip.setAttribute("title", count === 1 ? `${label} · 1 record` : `${label} · ${count} records`);
               chip.setAttribute("aria-label", `Open ${label} track, ${count} ${count === 1 ? "record" : "records"}`);
+              if (isCurrent) {
+                chip.setAttribute("aria-current", "true");
+                chip.setAttribute("data-current", "true");
+              }
             } catch (_) {}
             cabinetTracksSetText(chip, label);
             try { row.appendChild(chip); } catch (_) {}
