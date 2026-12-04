@@ -16940,6 +16940,11 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   padding-inline-start: 0.8em;
   font-size: 1.02em;
 }
+.bob-track-card-surface .callout.bob-track-card-featured-quote {
+  border-inline-start: 2px solid var(--bob-property-card-accent, var(--text-accent));
+  padding-inline-start: 0.8em;
+  font-size: 1.02em;
+}
 .bob-track-card-surface .cm-line.bob-track-card-writer-trailer { display: none !important; }
 @media (forced-colors: active) {
   .bob-track-card { border-color: CanvasText; border-inline-start-color: CanvasText; }
@@ -16947,7 +16952,8 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   .bob-track-card-surface h2,
   .bob-track-card-surface .cm-line.HyperMD-header-2 { border-block-start-color: CanvasText; }
   .bob-track-card-surface blockquote.bob-track-card-featured-quote,
-  .bob-track-card-surface .cm-line.bob-track-card-featured-quote { border-inline-start-color: CanvasText; }
+  .bob-track-card-surface .cm-line.bob-track-card-featured-quote,
+  .bob-track-card-surface .callout.bob-track-card-featured-quote { border-inline-start-color: CanvasText; }
   .bob-track-card .bob-property-card-pill[data-pill-tone="solid"] { border-color: CanvasText; color: CanvasText; }
   .bob-track-card-restore { color: LinkText; }
   .bob-property-card-tile[data-tile-form="divider"] { border-color: CanvasText; }

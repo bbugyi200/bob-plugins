@@ -57,8 +57,14 @@ function trackRecordsAppliesFor(plugin, context = {}) {
     const path = typeof context.path === "string" ? context.path : "";
     if (!path) return null;
     if (String(context.species || "") !== "track") return null;
-    const frontmatter = context.frontmatter && typeof context.frontmatter === "object" && !Array.isArray(context.frontmatter)
+    const suppliedFrontmatter = context.frontmatter && typeof context.frontmatter === "object" && !Array.isArray(context.frontmatter)
       ? context.frontmatter
+      : null;
+    // The shared cabinet stack supplies `{}` when a card adapter has not
+    // forwarded frontmatter. Treat that placeholder as absent so Track Card
+    // identity comes from the metadata cache instead of rejecting the page.
+    const frontmatter = suppliedFrontmatter && Object.keys(suppliedFrontmatter).length > 0
+      ? suppliedFrontmatter
       : trackRecordsFrontmatter(plugin, path);
     const state = trackRecordsReportState(plugin);
     const report = state && state.report ? state.report : null;
@@ -161,11 +167,16 @@ function trackRecordsRowEl(doc, row) {
   }
 }
 
-function trackRecordsScrollReading(container, row) {
+function trackRecordsScrollReading(container, row, readingScope = null) {
   try {
-    const scope = container && typeof container.closest === "function"
+    const mountedScope = container && typeof container.closest === "function"
       ? container.closest(".markdown-preview-view")
       : null;
+    const explicitScope = readingScope && typeof readingScope.querySelectorAll === "function"
+      && readingScope.isConnected !== false
+      ? readingScope
+      : null;
+    const scope = mountedScope && mountedScope.isConnected !== false ? mountedScope : explicitScope;
     const root = scope || (typeof document !== "undefined" ? document : null);
     if (!root || typeof root.querySelectorAll !== "function") return false;
     const want = String(row.title || "").trim().toLocaleLowerCase();
@@ -206,6 +217,7 @@ function trackRecordsBuildBody(plugin, options = {}) {
   const container = options.container || null;
   const path = typeof options.path === "string" ? options.path : "";
   const view = options.view || null;
+  const readingScope = options.readingScope || null;
   try {
     if (!plugin || !doc || !container || !path) return;
     const record = trackRecordsLastApplies.get(path);
@@ -225,12 +237,22 @@ function trackRecordsBuildBody(plugin, options = {}) {
       if (!built) continue;
       built.button.addEventListener?.("click", (event) => {
         try { event?.preventDefault?.(); } catch (_) {}
+        let reading = false;
+        try { reading = view?.getMode?.() === "preview"; } catch (_) {}
+        const previewScope = readingScope || (reading ? view?.previewMode?.containerEl : null);
+        const inReading = Boolean(
+          reading
+          || previewScope?.matches?.(".markdown-preview-view")
+          || previewScope?.closest?.(".markdown-preview-view")
+          || container?.closest?.(".markdown-preview-view"),
+        );
         try {
-          if (view && typeof view.dispatch === "function") {
-            if (trackRecordsJumpLive(view, row)) return;
+          if (!inReading && view && typeof view.dispatch === "function"
+            && trackRecordsJumpLive(view, row)) {
+            return;
           }
         } catch (_) {}
-        trackRecordsScrollReading(container, row);
+        trackRecordsScrollReading(container, row, previewScope);
       });
       built.open?.addEventListener?.("click", (event) => {
         try { event?.preventDefault?.(); } catch (_) {}

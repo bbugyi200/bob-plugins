@@ -60,9 +60,9 @@ function trackHeaderLines(text) {
 
 // Source lines that receive Track Card body styling. Track pages use H2s for
 // member records; the first member has no divider above it. A featured value
-// is only the plain blockquote immediately after that section's generated
-// metadata paragraph. This deliberately leaves authored quotes in the record
-// body alone. Fenced examples are never interpreted as headings or quotes.
+// is the direct blockquote after generated metadata, either plain text or the
+// generated Review quote callout. Authored quotes later in the record remain
+// alone. Fenced examples are never interpreted as headings or quotes.
 function trackHeaderBodyStyleLines(text) {
   try {
     const lines = trackHeaderLines(text);
@@ -89,7 +89,9 @@ function trackHeaderBodyStyleLines(text) {
       metas.push({ line: meta });
       let quote = meta + 1;
       while (quote < lines.length && /^[ \t]*$/.test(lines[quote].text)) quote += 1;
-      if (quote >= lines.length || !/^\s*>/.test(lines[quote].text) || /^\s*>\s*\[!/.test(lines[quote].text)) continue;
+      if (quote >= lines.length || !/^\s*>/.test(lines[quote].text)) continue;
+      const generatedReview = /^\s*>\s*\[!quote\]\s+Review\s*$/i.test(lines[quote].text);
+      if (/^\s*>\s*\[!/.test(lines[quote].text) && !generatedReview) continue;
       let end = quote;
       while (end + 1 < lines.length && /^\s*>/.test(lines[end + 1].text)) end += 1;
       quotes.push({ from: quote, to: end });
@@ -528,7 +530,9 @@ function trackHeaderTagBodyReading(scope, sourceText, options = {}) {
       }
       if (quotes.has(`${info.lineStart}:${info.lineEnd}`)) {
         const quote = String(section.tagName || "").toUpperCase() === "BLOCKQUOTE" ? section
-          : section.querySelector?.("blockquote") || null;
+          : section.querySelector?.("blockquote")
+            || (section.matches?.('.callout[data-callout="quote"]') ? section : section.querySelector?.('.callout[data-callout="quote"]'))
+            || null;
         if (quote) {
           quote.classList?.add?.("bob-track-card-featured-quote");
           tagged.push(quote);

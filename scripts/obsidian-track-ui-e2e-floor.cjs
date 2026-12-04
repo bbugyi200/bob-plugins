@@ -20,16 +20,19 @@ const FLOOR_PROBE = `(() => {
   const isReading = mode === "preview";
   const isSource = mode === "source" && state.source === true;
   const container = view?.containerEl || document;
-  const modeRoot = isReading ? container.querySelector(".markdown-reading-view") : container.querySelector(".markdown-source-view");
+  const preview = isReading
+    ? (container.matches?.(".markdown-preview-view") ? container : container.querySelector(".markdown-preview-view"))
+    : null;
+  const modeRoot = isReading ? preview || container.querySelector(".markdown-reading-view") : container.querySelector(".markdown-source-view");
   const root = modeRoot || container;
-  const reading = isReading ? root.querySelector(".markdown-preview-view") : null;
+  const reading = isReading ? preview : null;
   const live = !isReading && !isSource ? root.querySelector(".cm-editor") : null;
   const card = root.querySelector(".bob-track-card-surface");
   const stack = card?.querySelector(".bob-property-card-cabinets") || null;
   const panels = Array.from(stack?.children || []).filter((node) => node.hasAttribute?.("data-cabinet-kind"));
   const css = (node) => node ? getComputedStyle(node) : null;
   const headings = reading ? Array.from(reading.querySelectorAll(".markdown-preview-sizer h2")).filter((node) => !card?.contains(node)) : [];
-  const quotes = reading ? Array.from(reading.querySelectorAll(".markdown-preview-sizer blockquote")) : [];
+  const featured = reading ? Array.from(reading.querySelectorAll(".markdown-preview-sizer .bob-track-card-featured-quote")) : [];
   const authored = reading ? Array.from(reading.querySelectorAll('.markdown-preview-sizer .callout[data-callout="quote"]')) : [];
   const parent = card?.querySelector('.bob-track-card-rail .bob-property-card-rail-item[data-rail="parent"]') || null;
   const trailer = live ? Array.from(live.querySelectorAll(".cm-line")).find((line) => /^<!-- bob:track v\\d+ sha256:[0-9a-f]{64} -->$/.test((line.textContent || "").trim())) : null;
@@ -90,7 +93,7 @@ const FLOOR_PROBE = `(() => {
       border: css(node)?.borderBlockStartWidth || "",
       wrapperBorder: css(node.parentElement)?.borderBlockStartWidth || "",
     })),
-    featured: quotes.filter((node) => node.classList.contains("bob-track-card-featured-quote")).map((node) => ({
+    featured: featured.map((node) => ({
       text: node.textContent.trim(), border: css(node)?.borderInlineStartWidth || "",
     })),
     authored: authored.map((node) => ({ text: node.textContent.trim(), border: css(node)?.borderInlineStartWidth || "" })),
@@ -158,19 +161,34 @@ async function runFloorScenario({ client, record, report, vaultDir, configPath, 
       && duplicateRows[1].href.includes("eat/a-two"),
     brief(duplicateRows));
   const jump = await client.evaluate(`(() => {
-    const root = document.querySelector(".markdown-preview-view");
+    const view = window.app?.workspace?.activeLeaf?.view || null;
+    const container = view?.containerEl || document;
+    const root = container.matches?.(".markdown-preview-view")
+      ? container
+      : container.querySelector?.(".markdown-preview-view") || document.querySelector(".markdown-preview-view");
     const heads = Array.from(root?.querySelectorAll(".markdown-preview-sizer h2") || []).filter((node) => !node.closest(".bob-track-card"));
     window.__trackFloorScrollTarget = null;
     heads.forEach((node, index) => { node.scrollIntoView = () => { window.__trackFloorScrollTarget = index; }; });
-    const rows = Array.from(document.querySelectorAll(".bob-track-records-row"));
+    const rows = Array.from(root?.querySelectorAll(".bob-track-records-row") || []);
     const row = rows.find((node) => node.querySelector(".bob-track-records-link")?.textContent?.trim() === "A One"
       && node.getAttribute("data-occurrence") === "2");
-    row?.querySelector(".bob-track-records-link")?.click();
-    return { count: heads.length, occurrence: row?.getAttribute("data-occurrence") || null };
+    const button = row?.querySelector(".bob-track-records-link") || null;
+    button?.click();
+    return {
+      count: heads.length,
+      occurrence: row?.getAttribute("data-occurrence") || null,
+      scrollTarget: window.__trackFloorScrollTarget,
+      mode: typeof view?.getMode === "function" ? view.getMode() : "",
+      rootConnected: root?.isConnected === true,
+      buttonConnected: button?.isConnected === true,
+      buttonInRoot: root?.contains?.(button) === true,
+      headings: heads.map((node) => node.textContent?.trim() || ""),
+    };
   })()`);
-  const target = await h.waitFor(client, "(() => window.__trackFloorScrollTarget)", Number.isInteger, "second duplicate heading jump");
-  assertCheck("floor-second-duplicate-row-jumps-to-second-heading", jump?.occurrence === "2" && target === 1,
-    "row=" + brief(jump) + " scroll target=" + target);
+  report.probes.duplicateJump = jump;
+  assertCheck("floor-second-duplicate-row-jumps-to-second-heading",
+    jump?.occurrence === "2" && jump?.buttonInRoot && jump?.scrollTarget === 1,
+    "row=" + brief(jump));
 
   assertCheck("floor-tracks-current-and-empty-chips",
     Boolean(probe.currentTrack && probe.currentTrack.ariaCurrent === "true" && probe.currentTrack.background !== "rgba(0, 0, 0, 0)")
@@ -205,18 +223,51 @@ async function runFloorScenario({ client, record, report, vaultDir, configPath, 
     brief(probe.authored));
   await shot("body-styles");
 
+  const sidebarState = await client.evaluate(`(() => {
+    const workspace = window.app?.workspace;
+    const state = {
+      leftCollapsed: Boolean(workspace?.leftSplit?.collapsed),
+      rightCollapsed: Boolean(workspace?.rightSplit?.collapsed),
+    };
+    if (typeof workspace?.leftSplit?.collapse !== "function" || typeof workspace?.rightSplit?.collapse !== "function") {
+      return { ok: false, state };
+    }
+    workspace.leftSplit.collapse();
+    workspace.rightSplit.collapse();
+    window.__trackFloorSidebarState = state;
+    return { ok: true, state };
+  })()`);
+  assertCheck("floor-narrow-viewport-collapses-sidebars", sidebarState?.ok === true, brief(sidebarState));
   await h.setViewport(client, 360, 800);
   await h.sleep(400);
   probe = await waitProbe(LIKED, "floor-narrow-rail");
   assertCheck("floor-narrow-rail-collapses-accessibly",
-    probe.stepText?.narrow === "1/3" && probe.stepText.narrowDisplay !== "none"
-      && probe.stepText.wideDisplay === "none" && /3/.test(probe.stepText.aria)
+    probe.stepText?.narrow === "2/3" && probe.stepText.narrowDisplay !== "none"
+      && probe.stepText.wideDisplay === "none" && /2 of 3/.test(probe.stepText.aria)
       && probe.cardScrollWidth <= probe.cardWidth,
     "rail=" + brief(probe.stepText) + " width=" + JSON.stringify([probe.cardWidth, probe.cardScrollWidth]));
   await shot("narrow-rail");
   await h.setViewport(client, 1280, 800);
+  await client.evaluate(`(() => {
+    const workspace = window.app?.workspace;
+    const state = window.__trackFloorSidebarState || { leftCollapsed: false, rightCollapsed: false };
+    if (!state.leftCollapsed) workspace?.leftSplit?.expand?.();
+    if (!state.rightCollapsed) workspace?.rightSplit?.expand?.();
+    delete window.__trackFloorSidebarState;
+    return true;
+  })()`);
 
-  const live = await open(LIKED, "live", "floor-live-trailer");
+  let live = await open(LIKED, "live", "floor-live-trailer");
+  const scrolledToTrailer = await client.evaluate(`(() => {
+    const view = window.app?.workspace?.activeLeaf?.view;
+    const scrollDOM = view?.editor?.cm?.scrollDOM || null;
+    if (!scrollDOM) return false;
+    scrollDOM.scrollTop = scrollDOM.scrollHeight;
+    return true;
+  })()`);
+  assertCheck("floor-live-trailer-scrolls-into-editor-viewport", scrolledToTrailer === true, String(scrolledToTrailer));
+  await h.sleep(350);
+  live = await waitProbe(LIKED, "floor-live-trailer-visible");
   assertCheck("floor-live-preview-hides-writer-trailer", live.trailer?.display === "none", brief(live.trailer));
   await shot("live-trailer");
   const sourceOpen = await h.openNote(client, LIKED, "source");

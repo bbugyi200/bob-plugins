@@ -89,6 +89,7 @@ try {
       trackRecordsAppliesFor,
       trackRecordsPaintKeyFor,
       trackRecordsBuildBody,
+      trackRecordsScrollReading,
     });
   }
 } catch (_) {}

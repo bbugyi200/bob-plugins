@@ -461,6 +461,21 @@ test("the Records cabinet applies to track species with the tally", () => {
   assert.ok(H.trackRecordsPaintKeyFor(plugin, "eat/tracks/status/liked.md").includes("2 restaurants"));
 });
 
+test("the Records cabinet loads cached track frontmatter when the cabinet stack supplies an empty placeholder", () => {
+  const plugin = {
+    ...navPlugin(trackReport()),
+    trackCardFrontmatterFor: () => TRACK_FRONTMATTER,
+    trackCardSourceCache: new Map([["eat/tracks/status/liked.md", TRACK_SOURCE]]),
+  };
+  const applied = H.trackRecordsAppliesFor(plugin, {
+    path: "eat/tracks/status/liked.md",
+    species: "track",
+    frontmatter: {},
+  });
+  assert.equal(applied.summary, "2 restaurants · 🌱 2 seed");
+  assert.equal(applied.count, 2);
+});
+
 test("the Records cabinet ignores other species", () => {
   const plugin = navPlugin(trackReport());
   assert.equal(H.trackRecordsAppliesFor(plugin, {
@@ -500,6 +515,50 @@ test("duplicate member titles keep exact occurrence and source link mapping", ()
   ]);
 });
 
+test("Reading row jumps use the supplied preview scope for duplicate member headings", () => {
+  const calls = [];
+  const headings = ["A One", "A One", "a three"].map((text, index) => ({
+    textContent: text,
+    scrollIntoView: (options) => calls.push({ index, options }),
+  }));
+  const readingScope = {
+    isConnected: true,
+    querySelectorAll: (selector) => selector === "h2" ? headings : [],
+  };
+  const container = { closest: () => null };
+  assert.equal(H.trackRecordsScrollReading(container, {
+    title: "A One",
+    occurrence: 2,
+    headingIndex: 1,
+  }, readingScope), true);
+  assert.deepEqual(calls, [{ index: 1, options: { block: "start" } }]);
+});
+
+test("Reading row jumps prefer the cabinet's mounted preview over a stale supplied scope", () => {
+  const calls = [];
+  const makeHeadings = (prefix) => ["A One", "A One"].map((text, index) => ({
+    textContent: text,
+    scrollIntoView: () => calls.push(`${prefix}:${index}`),
+  }));
+  const mountedHeadings = makeHeadings("mounted");
+  const staleHeadings = makeHeadings("stale");
+  const mountedScope = {
+    isConnected: true,
+    querySelectorAll: (selector) => selector === "h2" ? mountedHeadings : [],
+  };
+  const staleScope = {
+    isConnected: true,
+    querySelectorAll: (selector) => selector === "h2" ? staleHeadings : [],
+  };
+  const container = { closest: () => mountedScope };
+  assert.equal(H.trackRecordsScrollReading(container, {
+    title: "A One",
+    occurrence: 2,
+    headingIndex: 1,
+  }, staleScope), true);
+  assert.deepEqual(calls, ["mounted:1"]);
+});
+
 test("body style ranges mark only the first record, its direct featured quote, and the exact trailer", () => {
   const source = [
     "## A One", "", "[[eat/a-one|↗ Restaurant]] · Added 2026-11-12", "",
@@ -513,6 +572,20 @@ test("body style ranges mark only the first record, its direct featured quote, a
     metas: [{ line: 2 }, { line: 14 }],
     quotes: [{ from: 4, to: 5 }],
     trailerLine: 17,
+  });
+});
+
+test("body style ranges mark the generated Review callout but leave later authored callouts alone", () => {
+  const source = [
+    "## A One", "", "[[eat/a-one|↗ Restaurant]] · Added 2026-11-12", "",
+    "> [!quote] Review", "> a generated featured value", "",
+    "> [!quote] Recipe note", "> an authored callout", "",
+  ].join("\n");
+  assert.deepEqual(H.trackHeaderBodyStyleLines(source), {
+    headings: [{ line: 0, first: true }],
+    metas: [{ line: 2 }],
+    quotes: [{ from: 4, to: 5 }],
+    trailerLine: null,
   });
 });
 
