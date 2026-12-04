@@ -193,7 +193,7 @@ test("one notice appears per edit burst with Open and Undo actions", () => {
   plugin.albumClearTimeout = (id) => timers.delete(id);
 
   const update = { docChanged: true, view: cm, state: { selection: { main: { head: 40 } } } };
-  plugin.trackCardModelFor = () => ({ label: "💚 Liked", plural: "restaurants" });
+  plugin.trackCardModelFor = () => ({ label: "💚 Liked", plural: "restaurants", singular: "restaurant" });
   assert.equal(plugin.trackCardHandleEditorUpdate(update), true);
   assert.equal(plugin.trackCardHandleEditorUpdate(update), false);
   assert.equal(FakeNotice.instances.length, 1);

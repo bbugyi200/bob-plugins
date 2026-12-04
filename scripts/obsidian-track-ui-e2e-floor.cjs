@@ -57,7 +57,7 @@ const FLOOR_PROBE = `(() => {
   const kickerLineHeight = Number.parseFloat(kickerStyle?.lineHeight || "0") || 0;
   const kickerHeight = kicker?.getBoundingClientRect?.().height || 0;
   const step = (direction) => {
-    const node = card?.querySelector(`.bob-track-card-rail .bob-property-card-rail-item[data-rail="${direction}"]`) || null;
+    const node = card?.querySelector('.bob-track-card-rail .bob-property-card-rail-item[data-rail="' + direction + '"]') || null;
     const rect = node?.getBoundingClientRect?.();
     return node ? {
       aria: node.getAttribute("aria-label") || "",
