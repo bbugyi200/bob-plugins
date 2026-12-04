@@ -24,25 +24,35 @@ test("obsidian-track-ui-e2e --self-test", (t) => {
 
 const lib = require("./obsidian-track-ui-e2e-lib.cjs");
 
-test("track fixture covers empty, turn, single-choice, and quote members", () => {
+test("track fixture covers empty, turn, single-choice, and authored quote content", () => {
   const notes = lib.fixtureNotes();
   assert.match(notes["eat.md"], /tracks: \[status, category\]/);
   assert.match(notes["eat.md"], /archived: Archived/);
   assert.match(notes["eat/a-two.md"], /A \[bracket\] title/);
   assert.ok(!notes["eat/a-three.md"].includes("title:"));
   assert.match(notes["eat/a-one.md"], /> Remember the broth\./);
+  assert.match(notes["eat/a-one.md"], /> \[!quote\] Recipe note/);
   assert.match(notes["play.md"], /tracks: \[turn, mode\]/);
   assert.match(notes["play/g-one.md"], /turn: first/);
   for (const name of lib.requiredNoteNames()) assert.ok(notes[name], name);
 });
 
-test("track probe covers card, absorption, rail, action, and hue", () => {
+test("track probe covers mount, absorption, rail, action, hue, and visible quote title", () => {
   const probe = lib.trackUiProbe();
-  for (const token of [".bob-track-card", ".bob-track-card-open-record", "absorbed", "railText"]) {
+  for (const token of [".bob-track-card", ".bob-track-card-open-record", "absorbed", "railText", "cabinetStacks", "quoteTitleVisible"]) {
     assert.ok(probe.includes(token), token);
   }
   assert.equal(lib.assertTrackProbe({ card: true, absorbed: true, railText: "2 of 3", action: true }).ok, true);
   assert.equal(lib.assertTrackProbe({ card: true, absorbed: true, railText: "2 of 3", action: false }).ok, false);
+});
+
+test("mount probe requires one local card and retains authored quote titles", () => {
+  assert.equal(lib.assertTrackMountProbe({
+    card: true, cardCount: 1, cabinetStacks: 1, quoteTitle: "Recipe note", quoteTitleVisible: true, noCreatedDate: false,
+  }).ok, true);
+  assert.equal(lib.assertTrackMountProbe({ card: true, cardCount: 2, cabinetStacks: 1 }).ok, false);
+  assert.equal(lib.assertTrackMountProbe({ card: true, cardCount: 1, cabinetStacks: 1, quoteTitle: "", quoteTitleVisible: false }).ok, false);
+  assert.equal(lib.assertTrackMountProbe({ card: true, cardCount: 1, cabinetStacks: 2 }).ok, false);
 });
 
 test("track head accepts both generated callout shapes", () => {
@@ -72,10 +82,10 @@ test("track list shape requires the tracks capability", () => {
   assert.equal(lib.assertListShape({ capabilities: [], albums: [] }).ok, false);
 });
 
-test("only the baseline suite is implemented in this phase", () => {
+test("baseline and mounts suites are implemented while ownership remains pending", () => {
   assert.equal(lib.parseArgs([]).suite, "baseline");
   assert.equal(lib.isImplementedSuite("baseline"), true);
-  assert.equal(lib.isImplementedSuite("mounts"), false);
+  assert.equal(lib.isImplementedSuite("mounts"), true);
   assert.equal(lib.isImplementedSuite("ownership"), false);
   assert.equal(lib.resolveBobBin({}), "bob");
   assert.equal(lib.resolveBobBin({ BOB_BIN: " /x/bob " }), "/x/bob");

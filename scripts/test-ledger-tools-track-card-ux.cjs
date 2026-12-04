@@ -355,3 +355,43 @@ test("the Track Card action opens the record under the cursor or the first recor
   assert.equal(await plugin.trackCardOpenRecordFromCard(TRACK_PATH, {}), true);
   assert.deepEqual(opened, ["records/zettel#Liked"]);
 });
+
+test("cold source reads deduplicate, preserve newer editor text, and drop stale completions", async () => {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  plugin.trackCardActive = true;
+  plugin.trackCardSourceCache = new Map();
+  plugin.trackCardSourceFlights = new Map();
+  let releaseRead;
+  let reads = 0;
+  let refreshes = 0;
+  plugin.app = { vault: {
+    getAbstractFileByPath: (path) => ({ path }),
+    read: () => { reads += 1; return new Promise((resolve) => { releaseRead = resolve; }); },
+  } };
+  plugin.scheduleTrackCardRefresh = () => { refreshes += 1; };
+  const path = "eat/tracks/status/liked.md";
+  const first = plugin.trackCardEnsureSource(path);
+  const duplicate = plugin.trackCardEnsureSource(path);
+  assert.equal(first, duplicate, "same-path Reading opens share one read flight");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reads, 1);
+  plugin.trackCardRememberSource(path, "newer editor source");
+  releaseRead("older vault source");
+  assert.equal(await first, "", "stale flight does not report accepted data");
+  assert.equal(plugin.trackCardSourceCache.get(path), "newer editor source");
+  assert.equal(refreshes, 0, "a stale read does not schedule a replacement paint");
+
+  let releaseStale;
+  plugin.app.vault.read = () => new Promise((resolve) => { releaseStale = resolve; });
+  plugin.trackCardSourceCache.clear();
+  const stale = plugin.trackCardEnsureSource(path);
+  await new Promise((resolve) => setImmediate(resolve));
+  plugin.trackCardInvalidateSource(path);
+  releaseStale("deleted file bytes");
+  assert.equal(await stale, "");
+  assert.equal(plugin.trackCardSourceCache.has(path), false, "delete/rename invalidation fences an old read");
+
+  plugin.app.vault.read = async () => { throw new Error("read denied"); };
+  assert.equal(await plugin.trackCardEnsureSource(path), "");
+  assert.equal(plugin.trackCardSourceCache.has(path), false, "failed reads never create false source evidence");
+});

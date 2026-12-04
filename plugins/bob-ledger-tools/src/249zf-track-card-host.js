@@ -216,7 +216,16 @@ class BobLedgerToolsTrackCardMixin {
     try {
       let cachedSource = typeof sourceText === "string" ? sourceText : "";
       try { if (!cachedSource) cachedSource = this.trackCardSourceTextFor?.(key, null) || ""; } catch (_) {}
-      return trackCardModel({ path: key, frontmatter: this.trackCardFrontmatter(key), report: this.trackCardReport(), sourceText: cachedSource });
+      const metadataCache = typeof propertyCardSettledMetadataCache === "function"
+        ? propertyCardSettledMetadataCache(this.app) : this.app?.metadataCache;
+      return trackCardModel({
+        path: key,
+        frontmatter: this.trackCardFrontmatter(key),
+        report: this.trackCardReport(),
+        sourceText: cachedSource,
+        metadataCache,
+        vault: this.app?.vault,
+      });
     } catch (_) { return null; }
   }
 

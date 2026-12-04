@@ -39,6 +39,7 @@ try {
       trackCardParsePath,
       trackCardLinkStem,
       trackCardModel,
+      trackCardTitleRecognizer,
       trackCardMemberRows,
       trackCardKickerParts,
       trackCardTallyText,

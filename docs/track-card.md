@@ -6,29 +6,35 @@ description: "Reference for the track title card: identity, tally, state pill, R
 Bob Ledger Tools paints a **Track Card** at the top of a stored album track
 (`<album>/tracks/<field>/<value>.md`) in desktop Live Preview and Reading
 view. Tracks are bob-owned, read-only projections: `bob albums sync` is the
-only writer, and the card mounts only when the album report carries the
-`album_tracks_v1` capability alongside the shared `props_v1` evidence.
-Otherwise the note keeps native Properties. The card never spawns bob and
-never writes the vault.
+only writer. Track identity comes from the canonical path and stored
+frontmatter, so the card can mount before the album report loads. The report's
+`album_tracks_v1` capability is an optional patch for report-backed counts,
+state, and navigation. The card never spawns bob and never writes the vault.
+
+Native Properties are hidden only while the mounted card has confirmed
+`props_v1` evidence and the current source bytes match Obsidian's cached
+frontmatter. If the source read, metadata, capability, or title-slot mount is
+missing or uncertain, native Properties and stored Markdown stay visible.
+Live Preview uses a card widget at the frontmatter boundary when it cannot
+adopt Obsidian's title slot. Reading starts its own source read, so it does
+not need an earlier editor visit.
 
 ## Identity
 
-The tile wears the choice emoji in the album hue, falling back to 💿. The
-**TRACK · 📇 Album · Field** kicker names the album (linked) and the tracked
-field; the album entry supplies the title and the report item supplies the
-choice label without its emoji. The dek reuses the stored `[!track]` head
-(`3 zettels · 🌱 3 Seed`), falling back to the count-only tally when the head
-is unavailable. The hue resolves like the Album Card from cached data, so the
-tile, the `[!quote]` bar, and the `[!track]` callout share the album accent in
-both Reading and Live Preview without spawning bob.
+The tile uses the stored choice emoji when present; otherwise the Track
+species icon remains. The **TRACK · Album · Field** kicker uses the album
+page and schema from Obsidian's cached metadata, with path-derived labels as
+the local fallback. The dek reuses the stored `[!track]` tally (for example,
+`3 zettels · 🌱 3 Seed`). A matching report item may patch the local label,
+tally, and album details. Missing or mismatched report data leaves the local
+card intact with `unknown` state, no pill, and no invented member count or
+`1 of 1` ring. The card adds no bob process or vault mutation.
 
-The state pill shows only when the page is not current: **Refreshing…**
-while a sync runs, **Missing — syncing…** for a planned-but-absent page,
-and a red **Edited by hand** for a hand edit (bob never overwrites it).
-**Restore** asks for confirmation, moves the edited file to system trash,
-syncs the album, and reopens the generated track when it returns. Opening a
-stale or missing track requests one sync for that report generation; repeated
-opens while it is waiting do not queue duplicate refreshes.
+Only a matching report can show the red **Edited by hand** pill and enable
+**Restore**. Restore asks for confirmation, moves the edited file to system
+trash, syncs the album, and reopens the generated track when it returns.
+Unknown, stale, and missing report data do not show a misleading operation
+label.
 
 The `=` key opens the album Schema Card at this track's field. `Ctrl+Shift+P`
 on a track does the same, reading the track's field from cached frontmatter and
@@ -41,10 +47,10 @@ Properties cabinet (`-0`) never invites an edit.
 
 ## The `[!track]` callout
 
-The stored `[!track]` callout stays untouched in the file bytes and is
-absorbed by the card while mounted in editing and reading views. Uncertain
-contexts show the stored callout. The callout type keeps its disc icon and
-colour even with the card off.
+The stored `[!track]` callout stays untouched in the file bytes and remains
+visible while region ownership is unverified. Source mode and uncertain
+contexts always show the stored callout. The callout type keeps its disc icon
+and colour even with the card off.
 
 ## Records cabinet
 
@@ -56,11 +62,13 @@ generated cabinets when the album report is stale.
 
 ## The rail
 
-The walk rail docks as the card floor: `‹ prev · ↑ album · next ›` from the
-stored walk line, plus a `k of n` group row from the track route. `]n` /
-`[n` step to the neighbouring track in the field's ring (declared choice
-order, wrapping); `]N` / `[N` jump to the first track of the neighbouring
-tracked field, wrapping across the album's fields in schema order. See
+When a matching report is available, the walk rail docks as the card floor:
+`‹ prev · ↑ album · next ›` from the stored walk line, plus a `k of n` group
+row from the track route. `]n` / `[n` step to the neighbouring track in the
+field's ring (declared choice order, wrapping); `]N` / `[N` jump to the first
+track of the neighbouring tracked field, wrapping across the album's fields
+in schema order. Without the report patch, the card has no report-derived
+rail. See
 [Link walk](bob-navigation-hotkeys.md#link-walk). Missing siblings read as
 ghosts with a sync hint; opening a missing canonical track syncs the album
 instead of creating a note.
@@ -73,12 +81,22 @@ while scrolling or typing. A hairline rules each member H2 in both views
 directly under each H2 is muted and small (Reading `.el-h2 + .el-p`, Live
 Preview `.HyperMD-header-2 + .cm-line + .cm-line`, from bob's `## title`,
 blank, meta bytes). `[!quote]` callouts render as a pull-quote with a 2px bar
-in the album hue. The meta line's `↗ Zettel` link opens the source record;
+in the album hue, and their authored titles remain visible. The meta line's `↗ Zettel` link opens the source record;
 there is no click-to-open on the heading itself, so cursor placement in Live
 Preview Vim stays clean.
 
 The card is absent in Source mode, where the stored page already reads as a
-clean document.
+clean document. The `mounts` real-Obsidian suite exercises cold Reading-first
+and Live-Preview-first opens, delayed source reads, report capability arrival,
+title-slot fallback, Source restoration, unload cleanup, and byte preservation:
+
+```sh
+BOB_BIN="$(command -v bob)" xvfb-run -a node --experimental-websocket \
+  scripts/obsidian-track-ui-e2e.cjs --suite mounts \
+  -e /snap/obsidian/current/app/obsidian \
+  -r /tmp/track-card-mounts-report.json \
+  -o /tmp/track-card-mounts-shots
+```
 
 ## Edit guard and source record
 

@@ -30,11 +30,11 @@ class BobLedgerToolsTrackCardReadingMixin {
         try {
           if (view?.state?.doc && typeof view.state.doc.toString === "function") return view.state.doc.toString();
         } catch (_) {}
-        return sourceText;
+        try { return plugin.trackCardSourceCache?.get?.(key) ?? sourceText; } catch (_) { return sourceText; }
       },
       currentPath,
       isCurrent: () => Boolean(plugin.trackCardActive === true
-        && plugin.trackCardModelFor(key, typeof sourceText === "string" ? sourceText : "")),
+        && plugin.trackCardModelFor(key, typeof sourceText === "string" ? sourceText : plugin.trackCardSourceCache?.get?.(key) || "")),
       active: () => plugin.trackCardActive === true,
     });
   }
@@ -51,18 +51,6 @@ class BobLedgerToolsTrackCardReadingMixin {
     });
     if (!card) return null;
     card.setAttribute(TRACK_CARD_MOUNT_ATTR, model.path);
-    try {
-      const footEl = card.querySelector?.(".bob-property-card-foot");
-      if (footEl && typeof propertyCardCabinetsAssemble === "function") {
-        propertyCardCabinetsAssemble(card, model.path, footEl, {
-          frontmatter: this.trackCardFrontmatter(model.path),
-          readingScope: options.readingScope || null,
-          view: options.view || null,
-          component: this,
-          plugin: this,
-        });
-      }
-    } catch (_) {}
     return card;
   }
 
@@ -79,7 +67,9 @@ class BobLedgerToolsTrackCardReadingMixin {
       ? this.trackCardReadingView(scope)
       : null;
     const currentPath = reading?.currentPath?.() || "";
-    const model = this.trackCardModelFor(path);
+    void this.trackCardEnsureSource?.(path);
+    const sourceText = this.trackCardSourceTextFor(path, scope);
+    const model = this.trackCardModelFor(path, sourceText);
     if (!model || (currentPath && trackCardPath(currentPath) !== path)) {
       this.trackCardRemoveReading(root, scope, path);
       return null;
@@ -115,14 +105,14 @@ class BobLedgerToolsTrackCardReadingMixin {
       kind: TRACK_CARD_HOST_KIND,
       view: reading?.view || null,
       currentPath: current,
-      recognizer: typeof propertyCardHomeTitleRecognizer === "function"
-        ? propertyCardHomeTitleRecognizer(model.title)
+      recognizer: typeof trackCardTitleRecognizer === "function"
+        ? trackCardTitleRecognizer(path, model.title)
         : null,
       onLost: () => this.scheduleTrackCardRefresh(),
-      onMount: (mount) => plugin.trackCardOwnMounted(scope, reading?.view || null, path, mount, "", current),
+      onMount: () => plugin.trackCardOwnMounted(scope, reading?.view || null, path, card, sourceText, current),
     }) : { mode: "insert" };
     if (!adoption || adoption.mode === "slot") {
-      void this.trackCardOwnMounted(scope, reading?.view || null, path, card, "", current);
+      void this.trackCardOwnMounted(scope, reading?.view || null, path, card, sourceText, current);
     } else {
       try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
       try { propertyCardDemoteTitleHeading?.(card); } catch (_) {}
@@ -143,12 +133,6 @@ class BobLedgerToolsTrackCardReadingMixin {
     } catch (_) {}
     try { this.trackCardSurfaceScopes?.add?.(scope); } catch (_) {}
     try { this.trackCardTrackFoot?.(scope, path, card); } catch (_) {}
-    try {
-      const sourceText = typeof this.trackCardSourceTextFor === "function"
-        ? this.trackCardSourceTextFor(path, scope)
-        : "";
-      if (sourceText) this.trackCardClaimRegion(null, card, scope, path, sourceText);
-    } catch (_) {}
     this.trackCardRestoreFocus(card, focus);
     return card;
   }
@@ -160,7 +144,8 @@ class BobLedgerToolsTrackCardReadingMixin {
         if (typeof cached === "string" && cached) return cached;
       }
     } catch (_) {}
-    return "";
+    try { return typeof this.trackCardSourceCache?.get === "function" ? this.trackCardSourceCache.get(trackCardPath(path)) || "" : ""; }
+    catch (_) { return ""; }
   }
 
   trackCardReadingView(scope) {

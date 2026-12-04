@@ -527,6 +527,37 @@ function albumMount(fx, path = "note.md") {
   return mount;
 }
 
+function trackMount(fx, path = "note.md") {
+  const mount = el(fx.doc, "section", "bob-track-card bob-property-card");
+  mount.setAttribute("data-track-source", path);
+  mount.appendChild(el(fx.doc, "footer", "bob-property-card-foot"));
+  fx.scope.appendChild(mount);
+  return mount;
+}
+
+test("Track frontmatter ownership requires the mounted card itself and its connected foot", () => {
+  const frontmatter = { type: "[[track]]", album: "[[eat]]", track_field: "status", track_value: "liked", title: "Liked" };
+  const world = coordinatorWorld(frontmatter);
+  const fx = readingFixture();
+  const card = trackMount(fx);
+  const foot = card.querySelector(".bob-property-card-foot");
+  const view = { file: { path: "note.md" }, getMode: () => "preview" };
+  const sourceText = "---\ntype: [[track]]\nalbum: [[eat]]\ntrack_field: status\ntrack_value: liked\ntitle: Liked\n---\n> [!track] 2 restaurants\n";
+  H.propertyCardFrontmatterCoordinatorBind(world.plugin, "track");
+  const release = H.propertyCardFrontmatterOwnMounted(world.plugin, {
+    scope: fx.scope, view, path: "note.md", kind: "track", mount: card, sourceText,
+    currentPath: () => view.file.path, active: () => true, parseYaml: world.parse,
+  });
+  assert.equal(typeof release, "function");
+  assert.ok(owned(fx.container));
+  assert.equal(H.propertyCardFrontmatterOwnMounted(world.plugin, {
+    scope: fx.scope, view, path: "note.md", kind: "track", mount: foot, sourceText,
+    currentPath: () => view.file.path, active: () => true, parseYaml: world.parse,
+  }), null, "the foot alone cannot claim Properties for the card");
+  release();
+  assert.ok(native(fx.container));
+});
+
 test("mounted card ownership is capability and source gated, then a matching cache change keeps it", () => {
   const world = coordinatorWorld();
   const fx = readingFixture();

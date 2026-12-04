@@ -4,7 +4,6 @@
 // and never spawns bob or writes the vault. The host makes species and
 // capability decisions; the model only shapes an eligible track.
 const TRACK_CARD_KIND = "track";
-const TRACK_CARD_FALLBACK_TILE_EMOJI = "💿";
 const TRACK_CARD_CAPABILITY = "album_tracks_v1";
 // Every stored frontmatter key on a track page is bob-owned and read-only.
 const TRACK_CARD_MANAGED_KEYS = Object.freeze({
@@ -99,6 +98,76 @@ function trackCardFieldLabel(entry, field) {
   } catch (_) {
     return field;
   }
+}
+
+function trackCardHumanize(value) {
+  try {
+    if (typeof notebookHeaderHumanizeStem === "function") return notebookHeaderHumanizeStem(String(value || ""));
+  } catch (_) {}
+  return String(value || "").replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()).trim();
+}
+
+function trackCardAlbumFrontmatter(input, stem) {
+  try {
+    const supplied = input && input.albumFrontmatter;
+    if (supplied && typeof supplied === "object" && !Array.isArray(supplied)) return supplied;
+    const cache = input && input.metadataCache;
+    const vault = input && input.vault;
+    const file = vault && typeof vault.getAbstractFileByPath === "function"
+      ? vault.getAbstractFileByPath(`${stem}.md`)
+      : null;
+    const entry = file && cache && typeof cache.getFileCache === "function" ? cache.getFileCache(file) : null;
+    const frontmatter = entry && entry.frontmatter;
+    return frontmatter && typeof frontmatter === "object" && !Array.isArray(frontmatter) ? frontmatter : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function trackCardLocalAlbumTitle(stem, frontmatter, metadataCache, vault) {
+  try {
+    const explicit = typeof frontmatter?.title === "string" ? frontmatter.title.trim() : "";
+    if (explicit) return explicit;
+    const file = vault && typeof vault.getAbstractFileByPath === "function" ? vault.getAbstractFileByPath(`${stem}.md`) : null;
+    const cache = file && metadataCache && typeof metadataCache.getFileCache === "function" ? metadataCache.getFileCache(file) : null;
+    const heading = Array.isArray(cache?.headings) ? cache.headings.find((item) => Number(item?.level) === 1) : null;
+    if (typeof heading?.heading === "string" && heading.heading.trim()) return heading.heading.trim();
+  } catch (_) {}
+  return trackCardHumanize(stem) || stem;
+}
+
+function trackCardLocalFieldLabel(frontmatter, field) {
+  try {
+    const fields = frontmatter?.record?.fields;
+    const definition = fields && typeof fields === "object" ? fields[field] : null;
+    const label = typeof definition?.label === "string" ? definition.label.trim() : "";
+    if (label) return label;
+  } catch (_) {}
+  return trackCardHumanize(field) || field;
+}
+
+function trackCardLocalValueLabel(frontmatter, field, value) {
+  try {
+    const definition = frontmatter?.record?.fields?.[field];
+    const values = definition && typeof definition === "object" ? definition.values : null;
+    const candidate = values && typeof values === "object" ? values[value] : null;
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+    if (typeof candidate?.label === "string" && candidate.label.trim()) return candidate.label.trim();
+  } catch (_) {}
+  return trackCardHumanize(value) || value;
+}
+
+// Track pages have no generated H1. The shared identity kit still owns the
+// inline title slot, but this recognizer intentionally matches no body line;
+// generated walk absorption waits for the complete source validator.
+function trackCardTitleRecognizer(path, title) {
+  const key = `${trackCardPath(path)}:${trackCardFrontmatterText(title)}`;
+  return Object.freeze({
+    key: `track:${key}`,
+    requireHeading: false,
+    heading: () => false,
+    follower: () => false,
+  });
 }
 
 function trackCardEntryPlural(entry) {
@@ -207,8 +276,6 @@ function trackCardTallyText(count, plural) {
 // Restore for a hand edit. `null` keeps the title row quiet when current.
 function trackCardStatePill(state) {
   try {
-    if (state === "stale") return Object.freeze({ text: "Refreshing…", tone: "outline" });
-    if (state === "missing") return Object.freeze({ text: "Missing — syncing…", tone: "outline" });
     if (state === "edited") return Object.freeze({ text: "Edited by hand", tone: "solid" });
     return null;
   } catch (_) {
@@ -277,22 +344,41 @@ function trackCardModel(input = {}) {
       : {};
     if (typeof noteCardIsTrackKind === "function" && !noteCardIsTrackKind(frontmatter)) return null;
     const report = input.report && typeof input.report === "object" ? input.report : null;
-    if (!trackCardCapabilityOk(report)) return null;
-    const stem = trackCardLinkStem(frontmatter.album) || parsed.stem;
-    const field = trackCardFrontmatterText(frontmatter.track_field) || parsed.field;
-    const value = trackCardFrontmatterText(frontmatter.track_value) || parsed.value;
+    // A track's stored path is canonical identity. Stale or contradictory
+    // frontmatter may make the Properties drawer fail open, but cannot point
+    // the card at another album or authorize hiding another page's content.
+    const stem = parsed.stem;
+    const field = parsed.field;
+    const value = parsed.value;
     if (!stem || !field || !value) return null;
-    const entry = trackCardAlbumEntry(report, stem);
-    if (!entry) return null;
-    const item = trackCardItemFor(entry, field, value);
-    const albumTitle = typeof entry.title === "string" && entry.title.trim()
-      ? entry.title.trim()
-      : stem;
-    const albumEmoji = entry && typeof entry.emoji === "string" ? entry.emoji.trim() : "";
-    const fieldLabel = trackCardFieldLabel(entry, field);
-    const rawLabel = item && typeof item.label === "string" && item.label.trim()
-      ? item.label.trim()
-      : trackCardFrontmatterText(frontmatter.title) || value;
+    const albumFrontmatter = trackCardAlbumFrontmatter(input, stem);
+    const metadataCache = input.metadataCache;
+    const vault = input.vault;
+    const albumTitleLocal = trackCardLocalAlbumTitle(stem, albumFrontmatter, metadataCache, vault);
+    const albumEmojiLocal = typeof albumFrontmatter.emoji === "string" ? albumFrontmatter.emoji.trim() : "";
+    const fieldLabelLocal = trackCardLocalFieldLabel(albumFrontmatter, field);
+    const rawLabelLocal = trackCardFrontmatterText(frontmatter.title) || trackCardLocalValueLabel(albumFrontmatter, field, value);
+    let entry = null;
+    let item = null;
+    let validPatch = false;
+    if (trackCardCapabilityOk(report)) {
+      const candidateEntry = trackCardAlbumEntry(report, stem);
+      const candidateItem = trackCardItemFor(candidateEntry, field, value);
+      const itemPath = trackCardPath(candidateItem?.path);
+      if (candidateEntry?.stem === stem && candidateItem && itemPath === path
+        && Number.isInteger(candidateItem.count) && candidateItem.count >= 0) {
+        entry = candidateEntry;
+        item = candidateItem;
+        validPatch = true;
+      }
+    }
+    const albumTitle = validPatch && typeof entry.title === "string" && entry.title.trim()
+      ? entry.title.trim() : albumTitleLocal;
+    const albumEmoji = validPatch && typeof entry.emoji === "string" && entry.emoji.trim()
+      ? entry.emoji.trim() : albumEmojiLocal;
+    const fieldLabel = validPatch ? trackCardFieldLabel(entry, field) : fieldLabelLocal;
+    const rawLabel = validPatch && typeof item.label === "string" && item.label.trim()
+      ? item.label.trim() : rawLabelLocal;
     let emoji = "";
     let title = rawLabel;
     try {
@@ -303,32 +389,35 @@ function trackCardModel(input = {}) {
       }
     } catch (_) {}
     if (!title) return null;
-    const count = item && Number.isInteger(item.count) ? item.count : 0;
-    const plural = trackCardEntryPlural(entry);
-    const fallbackDek = trackCardTallyText(count, plural);
-    let dek = fallbackDek;
+    const count = validPatch ? item.count : null;
+    const record = albumFrontmatter.record && typeof albumFrontmatter.record === "object" ? albumFrontmatter.record : {};
+    const pluralLocal = typeof record.plural === "string" && record.plural.trim()
+      ? record.plural.trim()
+      : typeof record.noun === "string" && record.noun.trim() ? `${record.noun.trim()}s` : "records";
+    const plural = validPatch ? trackCardEntryPlural(entry) : pluralLocal;
+    let dek = "";
     try {
       const head = typeof trackCardDekFromSource === "function"
         ? trackCardDekFromSource(input.sourceText)
         : "";
       if (head) dek = head;
     } catch (_) {}
-    const state = trackCardReportState(entry, item);
-    const ringItems = trackCardFieldItems(entry, field);
-    const ring = trackCardRing(ringItems.length ? ringItems : (item ? [item] : []), path)
-      || trackCardRing([{ path, label: rawLabel, value }], path);
+    if (!dek && validPatch) dek = trackCardTallyText(count, plural);
+    const state = validPatch ? trackCardReportState(entry, item) : "unknown";
+    const ringItems = validPatch ? trackCardFieldItems(entry, field) : [];
+    const ring = validPatch ? trackCardRing(ringItems, path) : null;
     const model = {
       kind: TRACK_CARD_KIND,
       path,
       stem,
-      albumPath: typeof entry.path === "string" ? entry.path : `${stem}.md`,
+      albumPath: `${stem}.md`,
       albumTitle,
       albumEmoji,
       field,
       fieldLabel,
       value,
       label: rawLabel,
-      emoji: emoji || TRACK_CARD_FALLBACK_TILE_EMOJI,
+      emoji,
       title,
       dek,
       count,

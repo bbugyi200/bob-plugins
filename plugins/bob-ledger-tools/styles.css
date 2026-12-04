@@ -16767,7 +16767,6 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   padding-inline-start: 0.8em;
   font-size: 1.02em;
 }
-.bob-track-card-surface .callout[data-callout="quote"] > .callout-title { display: none; }
 @media (forced-colors: active) {
   .bob-track-card { border-color: CanvasText; border-inline-start-color: CanvasText; }
   .bob-track-card-surface h2,

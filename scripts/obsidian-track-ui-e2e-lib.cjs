@@ -11,7 +11,7 @@ const FIXTURE_TODAY = "2026-11-12";
 // suite. Reports always name the suite actually run.
 const BASELINE_SUITE = "baseline";
 const KNOWN_SUITES = [BASELINE_SUITE, "mounts", "ownership"];
-const IMPLEMENTED_SUITES = [BASELINE_SUITE];
+const IMPLEMENTED_SUITES = [BASELINE_SUITE, "mounts"];
 
 const HELP_TEXT = [
   "Usage: node scripts/obsidian-track-ui-e2e.cjs [OPTIONS]",
@@ -25,8 +25,7 @@ const HELP_TEXT = [
   "  -o, --out DIRECTORY     Screenshot output directory",
   "  -r, --report PATH       Write the structured JSON report to PATH",
   "  -s, --self-test         Run offline self-tests (no Obsidian needed)",
-  "  --suite NAME            E2E suite to run (default: baseline; only baseline",
-  "                          is implemented in this phase)",
+  "  --suite NAME            E2E suite to run (baseline or mounts; default: baseline)",
 ].join("\n");
 
 function parseArgs(argv) {
@@ -140,7 +139,7 @@ function fixtureNotes() {
       title: "A One",
       status: "liked",
       category: "ramen",
-      body: "> Remember the broth.",
+      body: "> [!quote] Recipe note\n> Remember the broth.",
     }),
     "eat/a-two.md": recordNote({ album: "eat", title: "A [bracket] title", status: "liked", category: "ramen" }),
     // Untitled record: stem fallback must survive.
@@ -227,15 +226,27 @@ function editedBodyVariant(trackBody) {
 function trackUiProbe() {
   return [
     "(() => {",
-    '  const card = document.querySelector(".bob-track-card");',
-    '  const absorbed = !document.querySelector(\'.callout[data-callout="track"]\');',
-    '  const rail = document.querySelector(".bob-property-card-rail");',
+    '  const view = window.app?.workspace?.activeLeaf?.view;',
+    '  const root = view?.containerEl || document;',
+    '  const visible = (node) => { if (!node) return false; const style = getComputedStyle(node); const rect = node.getBoundingClientRect(); return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0; };',
+    '  const cards = Array.from(root.querySelectorAll(".bob-track-card")).filter(visible);',
+    '  const card = cards[0] || null;',
+    '  const trackCallout = root.querySelector(\'.callout[data-callout="track"]\');',
+    '  const absorbed = !visible(trackCallout);',
+    '  const rail = root.querySelector(".bob-property-card-rail");',
     '  const railText = rail ? rail.textContent || "" : "";',
-    '  const h2s = Array.from(document.querySelectorAll(".bob-track-card-surface .el-h2, .bob-track-card-surface h2")).length;',
-    '  const action = document.querySelector(".bob-track-card-open-record");',
-    '  const hue = document.querySelector(".bob-track-card")?.getAttribute("data-root-hue") || "";',
-    '  const quoteBar = getComputedStyle(document.querySelector(".bob-track-card-surface .callout[data-callout=\\"quote\\"]") || document.body).borderInlineStartWidth || "";',
-    "  return { card: !!card, absorbed, railText, h2s, action: !!action, hue, quoteBar };",
+    '  const h2s = card ? card.querySelectorAll(".el-h2, h2").length : 0;',
+    '  const action = card?.querySelector(".bob-track-card-open-record") || null;',
+    '  const hue = card?.getAttribute("data-root-hue") || "";',
+    '  const quote = root.querySelector(".bob-track-card-surface .callout[data-callout=\\"quote\\"]");',
+    '  const quoteBar = quote ? getComputedStyle(quote).borderInlineStartWidth || "" : "";',
+    '  const quoteTitle = quote?.querySelector(".callout-title") || null;',
+    '  const title = root.querySelector(".inline-title");',
+    '  const nativeProperties = root.querySelector(".metadata-container");',
+    '  const scope = root.querySelector(".cm-editor, .markdown-preview-view");',
+    '  const sourceText = root.querySelector(".markdown-preview-view")?.innerText || root.querySelector(".cm-content")?.innerText || "";',
+    '  const cabinetStacks = card?.querySelectorAll(".bob-property-card-cabinets").length || 0;',
+    "  return { card: !!card, cardCount: cards.length, cabinetStacks, absorbed, trackCalloutVisible: visible(trackCallout), railText, h2s, action: !!action, hue, quoteBar, quoteTitle: quoteTitle?.textContent?.trim() || \"\", quoteTitleVisible: visible(quoteTitle), inlineTitleVisible: visible(title), nativePropertiesVisible: visible(nativeProperties), frontmatterOwned: !!scope?.classList?.contains(\"bob-property-card-owns-frontmatter\"), noCreatedDate: /no created date/i.test(card?.textContent || \"\"), sourceText };",
     "})()",
   ].join("\n");
 }
@@ -245,6 +256,17 @@ function assertTrackProbe(result) {
   if (result.absorbed !== true) return { ok: false, reason: "[!track] was not absorbed" };
   if (!/\d+ of \d+/.test(String(result.railText || ""))) return { ok: false, reason: "rail does not read k of n" };
   if (!result.action) return { ok: false, reason: "Track Card action is missing" };
+  return { ok: true };
+}
+
+function assertTrackMountProbe(result) {
+  if (!result || result.card !== true) return { ok: false, reason: "Track Card did not mount" };
+  if (result.cardCount !== 1) return { ok: false, reason: `expected one Track Card, found ${result.cardCount}` };
+  if (result.cabinetStacks !== 1) return { ok: false, reason: `expected one cabinet stack, found ${result.cabinetStacks}` };
+  if (result.noCreatedDate) return { ok: false, reason: "Track Card shows a false no created date stamp" };
+  if (result.quoteTitle !== "Recipe note" || result.quoteTitleVisible !== true) {
+    return { ok: false, reason: "authored quote title is missing or hidden" };
+  }
   return { ok: true };
 }
 
@@ -269,5 +291,6 @@ module.exports = {
   editedBodyVariant,
   trackUiProbe,
   assertTrackProbe,
+  assertTrackMountProbe,
   FIXTURE_TODAY,
 };

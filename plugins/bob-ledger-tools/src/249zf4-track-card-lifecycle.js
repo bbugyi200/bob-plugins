@@ -6,6 +6,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
     this.trackCardActive = true;
     this.trackCardEpoch = (this.trackCardEpoch || 0) + 1;
     if (!(this.trackCardSourceCache instanceof Map)) this.trackCardSourceCache = new Map();
+    if (!(this.trackCardSourceFlights instanceof Map)) this.trackCardSourceFlights = new Map();
     if (!(this.trackCardSurfaceScopes instanceof Set)) this.trackCardSurfaceScopes = new Set();
     if (!(this.trackCardFootTracked instanceof Set)) this.trackCardFootTracked = new Set();
     try { this.setupTrackCardUx?.(); } catch (_) {}
@@ -35,14 +36,33 @@ class BobLedgerToolsTrackCardLifecycleMixin {
       if (cache && typeof cache.on === "function" && typeof this.registerEvent === "function" && !this.trackCardMetaBound) {
         this.trackCardMetaBound = true;
         this.registerEvent(cache.on("resolved", () => this.scheduleTrackCardRefresh()));
-        this.registerEvent(cache.on("changed", () => this.scheduleTrackCardRefresh()));
+        this.registerEvent(cache.on("changed", (file) => {
+          this.trackCardInvalidateSource(file?.path);
+          this.scheduleTrackCardRefresh();
+        }));
       }
       const vault = this.app?.vault;
       if (vault && typeof vault.on === "function" && typeof this.registerEvent === "function" && !this.trackCardVaultBound) {
         this.trackCardVaultBound = true;
-        for (const event of ["create", "modify", "delete", "rename"]) {
-          this.registerEvent(vault.on(event, () => this.scheduleTrackCardRefresh()));
-        }
+        this.registerEvent(vault.on("create", (file) => {
+          this.trackCardInvalidateSource(file?.path);
+          this.scheduleTrackCardRefresh();
+        }));
+        this.registerEvent(vault.on("modify", (file) => {
+          this.trackCardInvalidateSource(file?.path);
+          this.scheduleTrackCardRefresh();
+        }));
+        this.registerEvent(vault.on("rename", (file, oldPath) => {
+          try { propertyCardFootRenamePath?.(oldPath, file?.path); } catch (_) {}
+          this.trackCardInvalidateSource(oldPath);
+          this.trackCardInvalidateSource(file?.path);
+          this.scheduleTrackCardRefresh();
+        }));
+        this.registerEvent(vault.on("delete", (file) => {
+          try { propertyCardFootReleasePath?.(file?.path); } catch (_) {}
+          this.trackCardInvalidateSource(file?.path);
+          this.scheduleTrackCardRefresh();
+        }));
       }
     } catch (_) {}
   }
@@ -50,6 +70,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
   trackCardOnDisposeStart() {
     this.trackCardActive = false;
     this.trackCardEpoch = (this.trackCardEpoch || 0) + 1;
+    try { this.trackCardSourceFlights?.clear?.(); } catch (_) {}
     try { this.teardownTrackCardUx?.(); } catch (_) {}
     try { propertyCardFrontmatterCoordinatorReleaseKind?.(this, TRACK_CARD_HOST_KIND); } catch (_) {}
     try {
@@ -68,6 +89,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
 
   trackCardOnDisposeEnd() {
     try { this.trackCardSourceCache?.clear?.(); } catch (_) {}
+    try { this.trackCardSourceFlights?.clear?.(); } catch (_) {}
     try { this.trackCardSurfaceScopes?.clear?.(); } catch (_) {}
     try { this.trackCardFootTracked?.clear?.(); } catch (_) {}
     try {
@@ -80,5 +102,40 @@ class BobLedgerToolsTrackCardLifecycleMixin {
 
   scheduleTrackCardRefresh() {
     try { this.trackCardPropertyHost()?.scheduleRefresh?.(); } catch (_) {}
+  }
+
+  trackCardInvalidateSource(path) {
+    const key = trackCardPath(path);
+    if (!key) return false;
+    try { this.trackCardSourceCache?.delete?.(key); } catch (_) {}
+    try { this.trackCardSourceFlights?.delete?.(key); } catch (_) {}
+    return true;
+  }
+
+  trackCardRememberSource(path, text) {
+    const key = trackCardPath(path);
+    if (!key || typeof text !== "string") return text;
+    if (!(this.trackCardSourceCache instanceof Map)) this.trackCardSourceCache = new Map();
+    if (!(this.trackCardSourceFlights instanceof Map)) this.trackCardSourceFlights = new Map();
+    // Mark a pending vault read stale before recording editor bytes; its
+    // completion checks the flight identity and cannot overwrite this text.
+    this.trackCardSourceFlights.delete(key);
+    if (typeof propertyCardFootAdapterRememberSource === "function") {
+      return propertyCardFootAdapterRememberSource(this.trackCardSourceCache, key, text);
+    }
+    this.trackCardSourceCache.set(key, text);
+    return text;
+  }
+
+  trackCardEnsureSource(path) {
+    if (!(this.trackCardSourceCache instanceof Map)) this.trackCardSourceCache = new Map();
+    if (!(this.trackCardSourceFlights instanceof Map)) this.trackCardSourceFlights = new Map();
+    if (typeof propertyCardFootAdapterEnsureSource !== "function") return null;
+    return propertyCardFootAdapterEnsureSource(this, path, {
+      cache: this.trackCardSourceCache,
+      flights: this.trackCardSourceFlights,
+      active: () => this.trackCardActive === true,
+      refresh: () => this.scheduleTrackCardRefresh?.(),
+    });
   }
 }

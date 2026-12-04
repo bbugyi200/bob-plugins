@@ -25,19 +25,14 @@ class BobLedgerToolsTrackCardEditorMixin {
   }
 
   trackCardFallbackAnchor(text) {
-    try {
-      if (typeof notebookHeaderLiveAnchor === "function") {
-        const anchor = notebookHeaderLiveAnchor(text);
-        if (Number.isInteger(anchor) && anchor >= 0) return { line: anchor, after: false };
-      }
-    } catch (_) {}
-    try {
-      if (typeof notebookHeaderFrontmatterEnd === "function") {
-        const end = notebookHeaderFrontmatterEnd(text);
-        if (Number.isInteger(end) && end >= 0) return { line: end + 1, after: false };
-      }
-    } catch (_) {}
-    return null;
+    const source = String(text || "");
+    const lines = source.split(/\r\n|\r|\n/);
+    if (String(lines[0] || "").replace(/^\uFEFF/, "").trim() !== "---") return { line: 0, after: false };
+    for (let index = 1; index < lines.length; index += 1) {
+      const value = String(lines[index] || "").trim();
+      if (value === "---" || value === "...") return { line: index, after: true };
+    }
+    return { line: 0, after: false };
   }
 
   buildTrackCardDecorations(view, update) {
@@ -53,10 +48,7 @@ class BobLedgerToolsTrackCardEditorMixin {
       this.trackCardCleanEditor(view);
       return (typeof Decoration !== "undefined" ? Decoration?.none : null) || null;
     }
-    try {
-      if (!(this.trackCardSourceCache instanceof Map)) this.trackCardSourceCache = new Map();
-      this.trackCardSourceCache.set(path, sourceText);
-    } catch (_) {}
+    try { this.trackCardRememberSource(path, sourceText); } catch (_) {}
     const model = this.trackCardModelFor(path, sourceText);
     this.trackCardSetEditorScope(view, Boolean(model));
     try {
@@ -94,9 +86,6 @@ class BobLedgerToolsTrackCardEditorMixin {
         try {
           card = propertyCardAdoptPatch(card, fresh);
           trackCardNodeSignatures.set(card, signature);
-          const effect = this.trackCardPropertyHost().ensureRefreshEffect?.();
-          if (effect && typeof view.dispatch === "function") view.dispatch({ effects: effect.of({ refresh: true }) });
-          else this.scheduleTrackCardRefresh();
         } catch (_) {
           return Decoration.none;
         }
@@ -105,13 +94,48 @@ class BobLedgerToolsTrackCardEditorMixin {
         trackCardNodeSignatures.set(card, signature);
       }
     }
-    try { this.trackCardClaimRegion(view, card, null, path, sourceText); } catch (_) {}
-    try {
-      const mount = card.querySelector?.(".bob-property-card-foot");
-      if (mount) {
-        void this.trackCardOwnMounted(view.dom, view, path, mount, sourceText, () => path);
+    const plugin = this;
+    const currentPath = () => plugin.trackCardLivePath(view) || "";
+    const adoption = typeof propertyCardAdoptTitle === "function"
+      ? propertyCardAdoptTitle(view.dom, card, {
+        path,
+        kind: TRACK_CARD_HOST_KIND,
+        view,
+        currentPath,
+        recognizer: trackCardTitleRecognizer(path, model.title),
+        onLost: () => plugin.scheduleTrackCardRefresh(),
+        onMount: () => plugin.trackCardOwnMounted(view.dom, view, path, card, view?.state?.doc?.toString?.() || sourceText, currentPath),
+      })
+      : { mode: "fallback" };
+    this.trackCardTrackFoot?.(view.dom, path, card);
+    if (adoption?.mode === "slot") {
+      void this.trackCardOwnMounted(view.dom, view, path, card, sourceText, currentPath);
+      return Decoration.none;
+    }
+    try { propertyCardFrontmatterReleaseMounted?.(view.dom, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
+    try { propertyCardDemoteTitleHeading?.(card); } catch (_) {}
+    let at = 0;
+    const anchor = this.trackCardFallbackAnchor(sourceText);
+    if (anchor && view.state.doc?.line) {
+      try {
+        const line = view.state.doc.line(anchor.line + 1);
+        at = anchor.after ? line.to : line.from;
+      } catch (_) {}
+    }
+    const widget = new class extends WidgetType {
+      constructor() { super(); this.path = path; this.signature = signature; }
+      eq(other) { return Boolean(other && other.path === this.path && other.signature === this.signature); }
+      toDOM() {
+        card.setAttribute?.("data-cm-widget", "true");
+        card.setAttribute?.(TRACK_CARD_MOUNT_ATTR, path);
+        return card;
       }
-    } catch (_) {}
-    return Decoration.none;
+      destroy() {
+        try { propertyCardFrontmatterReleaseMounted?.(view.dom, { plugin, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
+      }
+    }();
+    const builder = new RangeSetBuilder();
+    builder.add(at, at, Decoration.widget({ widget, side: -1 }));
+    return builder.finish();
   }
 }

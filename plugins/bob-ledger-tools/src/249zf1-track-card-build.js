@@ -215,7 +215,13 @@ class BobLedgerToolsTrackCardBuildMixin {
         options.keyLive === true ? { ...spec, keyLive: true } : spec,
         this.trackCardFootHandlers(key),
         this.trackCardFootPendingScroll,
-        { species: "track" },
+        {
+          plugin: this,
+          component: this,
+          readingScope: options.readingScope || null,
+          view: options.view || null,
+          species: "track",
+        },
       );
     } catch (_) {
       return null;
