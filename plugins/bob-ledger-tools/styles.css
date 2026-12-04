@@ -16679,3 +16679,90 @@ button.bob-prose-note-card-finding:focus-visible { color: var(--text-normal); }
   }
   .bob-property-card .bob-cabinet-next-key { border-color: Highlight; color: CanvasText; }
 }
+
+/* Track Card (bob-cli-tz track-card): start. Identity, tally dek, state pill, Records rows, and record sections. */
+.bob-property-card[data-card-kind="track"] { --bob-property-card-tint: 3%; }
+.bob-track-card {
+  display: block;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin-block: 0.65em;
+  padding: 0.75em 0.9em;
+  border: 1px solid color-mix(in srgb, var(--bob-property-card-accent, var(--background-modifier-border)) 16%, var(--background-modifier-border));
+  border-inline-start: 2px solid var(--bob-property-card-accent, var(--background-modifier-border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bob-property-card-accent, var(--background-primary)) var(--bob-property-card-tint, 0%), var(--background-primary));
+  color: var(--text-normal);
+}
+.bob-track-card .bob-property-card-title-block { margin: 0; }
+.bob-track-card .bob-property-card-subtitle { margin-block-start: 0.35em; }
+.bob-track-card-dek {
+  max-inline-size: 76ch;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.bob-track-card .bob-property-card-pill[data-pill-tone="outline"] { animation: bob-track-card-shimmer 1.6s ease-in-out infinite; }
+.bob-track-card .bob-property-card-pill[data-pill-tone="solid"] {
+  background: color-mix(in srgb, var(--text-error) 14%, var(--background-primary));
+  border-color: var(--text-error);
+  color: var(--text-error);
+}
+@keyframes bob-track-card-shimmer {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.bob-track-records-list { display: block; min-inline-size: 0; }
+.bob-track-records-row { padding-block: 0.1em; }
+.bob-track-records-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-normal);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.bob-track-records-link:hover,
+.bob-track-records-link:focus-visible { color: var(--text-accent, var(--text-normal)); text-decoration: underline; }
+.bob-track-records-link:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.bob-track-records-empty { color: var(--text-muted); font-size: 0.88em; }
+/* Record sections on a track page: a hairline above each member H2, a
+   muted small meta line (the paragraph directly under each H2), and the
+   featured claim as a pull-quote with a 2px bar in the album hue. */
+.bob-track-card-surface h2 {
+  border-block-start: 1px solid var(--background-modifier-border);
+  padding-block-start: 0.55em;
+}
+.bob-track-card-surface h2 + p {
+  color: var(--text-muted);
+  font-size: 0.88em;
+  line-height: 1.35;
+}
+.bob-track-card-surface .callout[data-callout="quote"] {
+  border-inline-start: 2px solid var(--bob-property-card-accent, var(--text-accent));
+  padding-inline-start: 0.8em;
+  font-size: 1.02em;
+}
+.bob-track-card-surface .callout[data-callout="quote"] > .callout-title { display: none; }
+@media (forced-colors: active) {
+  .bob-track-card { border-color: CanvasText; border-inline-start-color: CanvasText; }
+  .bob-track-card-surface h2 { border-block-start-color: CanvasText; }
+  .bob-track-card .bob-property-card-pill[data-pill-tone="solid"] { border-color: CanvasText; color: CanvasText; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bob-track-card .bob-property-card-pill[data-pill-tone="outline"] { animation: none; }
+}
+/* Track Card (bob-cli-tz track-card): end. */
+
+/* Track callout (bob-cli-tz track-card): start. Unscoped so the `[!track]`
+   head keeps its disc icon and colour with the card off. */
+.callout[data-callout="track"] {
+  --callout-icon: lucide-disc-3;
+  --callout-color: var(--bob-property-card-accent, var(--text-accent));
+  border-inline-start: 2px solid var(--callout-color);
+}
+.callout[data-callout="track"] > .callout-title { color: var(--callout-color); }
+/* Track callout (bob-cli-tz track-card): end. */

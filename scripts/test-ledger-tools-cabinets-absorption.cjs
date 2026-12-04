@@ -280,9 +280,10 @@ const AREAS_NOTE = [
   "",
 ].join("\n");
 
-test("recognizer: table covers all five catalog kinds", () => {
-  assert.deepEqual(PROPERTY_CARD_CABINET_REGION_SPECS.map((spec) => spec.kind), ["areas", "projects", "notebooks", "albums", "records"]);
+test("recognizer: table covers all six catalog kinds", () => {
+  assert.deepEqual(PROPERTY_CARD_CABINET_REGION_SPECS.map((spec) => spec.kind), ["areas", "projects", "notebooks", "albums", "records", "track"]);
   assert.ok(propertyCardCabinetRegionSpec("records"));
+  assert.equal(propertyCardCabinetRegionSpec("track").callout, "track");
   assert.equal(propertyCardCabinetRegionSpec("nope"), null);
 });
 
@@ -402,7 +403,7 @@ test("recognizer: records heads carry the tally title", () => {
 
 test("recognizer: regions() scans every kind at once", () => {
   const all = propertyCardCatalogRegions(AREAS_NOTE);
-  assert.deepEqual(Object.keys(all).sort(), ["albums", "areas", "notebooks", "projects", "records"]);
+  assert.deepEqual(Object.keys(all).sort(), ["albums", "areas", "notebooks", "projects", "records", "track"]);
   assert.equal(all.areas.regions.length, 1);
   assert.equal(all.projects.regions.length, 0);
   assert.equal(all.projects.damage, null);

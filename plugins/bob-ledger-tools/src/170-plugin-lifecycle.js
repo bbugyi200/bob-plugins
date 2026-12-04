@@ -711,6 +711,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupNotebookCard?.();
     this.setupRootCard?.();
     this.setupRefNoteCard?.();
+    this.setupTrackCard?.();
     this.setupReadingBoardBlock();
     this.taskSettleWrapRegisteredCommands();
   }

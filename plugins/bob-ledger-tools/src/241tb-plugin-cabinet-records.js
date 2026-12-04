@@ -82,6 +82,9 @@ function cabinetRecordsReleaseEntry(entry) {
 
 function cabinetRecordsReleaseBody(view, path) {
   try {
+    try {
+      if (typeof trackRecordsReleaseBody === "function") trackRecordsReleaseBody(view, path);
+    } catch (_) {}
     const scoped = cabinetRecordsBodiesFor(path, false);
     if (!scoped) return false;
     const key = cabinetRecordsBodyKey(view);
@@ -226,6 +229,12 @@ function cabinetRecordsAppliesFor(plugin, context = {}) {
   try {
     const path = typeof context.path === "string" ? context.path : "";
     if (!path) return null;
+    if (String(context.species || "") === "track") {
+      try {
+        if (typeof trackRecordsAppliesFor === "function") return trackRecordsAppliesFor(plugin, context);
+      } catch (_) {}
+      return null;
+    }
     if (String(context.species || "") !== "album") return null;
     const source = typeof context.source === "string" ? context.source : "";
     if (!source) return null;
@@ -273,6 +282,12 @@ function cabinetRecordsAppliesFor(plugin, context = {}) {
 
 function cabinetRecordsPaintKeyFor(plugin, path) {
   try {
+    try {
+      if (typeof trackRecordsLastApplies !== "undefined" && trackRecordsLastApplies.has(path)
+        && typeof trackRecordsPaintKeyFor === "function") {
+        return trackRecordsPaintKeyFor(plugin, path);
+      }
+    } catch (_) {}
     const record = cabinetRecordsLastApplies.get(path);
     const meta = cabinetRecordsReportMeta(plugin);
     const fingerprint = record && record.fingerprint ? record.fingerprint : "pending";
@@ -496,6 +511,13 @@ function cabinetRecordsBuildBody(plugin, options = {}) {
   const readingScope = options.readingScope || null;
   try {
     if (!plugin || !doc || !container || !path) return;
+    try {
+      if (typeof trackCardParsePath === "function" && trackCardParsePath(path)
+        && typeof trackRecordsBuildBody === "function") {
+        trackRecordsBuildBody(plugin, options);
+        return;
+      }
+    } catch (_) {}
     let source = "";
     try {
       if (typeof propertyCardCabinetContextSource === "function") {

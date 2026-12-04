@@ -554,7 +554,9 @@ nav-line links win (`‹`/`›` or `prev`/`next` for steps, `«`/`»` for
 groups); otherwise Ledger Tools derives the stop and writes nothing.
 
 Daily notes and periods walk the calendar. Records walk the album ring
-(`walk_by` groups when set). Area, project, notebook, and prose notes
+(`walk_by` groups when set). Tracks walk the field ring, wrapping;
+`]N`/`[N` jump fields ([Track Card](track-card.md)). Area, project,
+notebook, and prose notes
 (including legacy `[[article]]`) walk **tree** rings: same-type siblings
 under one resolved `parent`, wrapping, in catalog order, with open and
 closed projects in separate lanes (`^prj` `x`/`X`/`-` is closed). `]N`

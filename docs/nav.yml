@@ -46,6 +46,8 @@
   path: prose-card.md
 - title: Ref Card
   path: ref-card.md
+- title: Track Card
+  path: track-card.md
 - title: Property Card Cabinets
   path: cabinets.md
 - title: Property Editor

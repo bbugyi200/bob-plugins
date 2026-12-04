@@ -534,7 +534,8 @@ function propertyCardFrontmatterMountPath(mount, kind) {
           : kind === "area" || kind === "project" ? "data-home-source"
             : kind === "notebook" ? "data-notebook-source"
               : kind === "prose" ? "data-prose-source"
-                : kind === "ref" ? "data-ref-source" : "data-intention-source";
+                : kind === "ref" ? "data-ref-source"
+                  : kind === "track" ? "data-track-source" : "data-intention-source";
   try { return String(mount?.getAttribute?.(attr) || "").replace(/\\/g, "/"); } catch (_) { return ""; }
 }
 
@@ -545,7 +546,7 @@ function propertyCardFrontmatterRecordEligible(plugin, options = {}) {
     const path = String(options.path || "").replace(/\\/g, "/");
     const kind = options.kind;
     const mount = options.mount;
-    if (!scope || !path || !["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "ref"].includes(kind)) return false;
+    if (!scope || !path || !["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "ref", "track"].includes(kind)) return false;
     if (options.active && options.active() !== true) return false;
     if (typeof propertyCardDesktop === "function" && propertyCardDesktop() !== true) return false;
     if (propertyCardFrontmatterScopeDenied(scope)) return false;

@@ -315,6 +315,14 @@ malformed, cycles, or exceeds the depth cap.
 For stored album/record structure and capture routes, see
 [Records](https://bobs-org.github.io/records/).
 
+## Track pages
+
+Stored track pages (`<album>/tracks/<field>/<value>.md`) gather every record
+of one choice value in walk order. The [Track Card](track-card.md) frames the
+page with the choice emoji, the tally, a state pill, a Records cabinet of
+the member sections, and the walk rail; `=` opens the album Schema Card at
+the track's field.
+
 ## Verification
 
 The offline wrappers `scripts/test-obsidian-album-ui-e2e.cjs` and

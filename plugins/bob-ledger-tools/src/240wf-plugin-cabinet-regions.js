@@ -14,6 +14,9 @@ const PROPERTY_CARD_CABINET_REGION_SPECS = Object.freeze([
   // Records heads carry a tally title (`> [!records] 24 restaurants ...`),
   // so recognition accepts any title after the callout name.
   { kind: "records", callout: "records", heading: "Records", strictBare: false, legacy: null },
+  // Track heads carry a tally title (`> [!track] 3 zettels ...`), so
+  // recognition accepts any title after the callout name, like records.
+  { kind: "track", callout: "track", heading: "", strictBare: false, legacy: null },
 ]);
 
 function propertyCardCabinetRegionSpec(kind) {

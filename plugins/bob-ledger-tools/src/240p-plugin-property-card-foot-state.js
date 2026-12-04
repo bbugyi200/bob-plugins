@@ -124,7 +124,7 @@ function propertyCardFootRegisterMount(node, path, disclosureId, species) {
   if (!mountSpecies && typeof disclosure === "string") {
     const trimmed = disclosure.trim();
     const lower = trimmed.toLowerCase();
-    const known = ["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "article", "ref", "all"];
+    const known = ["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "article", "ref", "track", "all"];
     if (trimmed && known.includes(lower) && !trimmed.startsWith("bob-property") && !trimmed.startsWith("foot-")) {
       mountSpecies = trimmed;
       disclosure = undefined;

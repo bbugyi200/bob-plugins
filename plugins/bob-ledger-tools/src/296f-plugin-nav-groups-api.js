@@ -141,6 +141,13 @@ class BobLedgerToolsNavGroupsMixin {
       if (invalid) return invalid;
       const record = navGroupsRecordResolve(this, request);
       if (record) return record;
+      let track = null;
+      try {
+        if (typeof navGroupsTrackResolve === "function") track = navGroupsTrackResolve(this, request);
+      } catch (_) {
+        track = null;
+      }
+      if (track) return track;
       let tree = null;
       try {
         if (typeof this.navGroupsTreeResolve === "function") tree = this.navGroupsTreeResolve(request);

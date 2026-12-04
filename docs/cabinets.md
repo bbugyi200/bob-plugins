@@ -30,7 +30,7 @@ uses `--` as its rest keycap.
 | Notebooks | Notebooks | content | Area and Project cards |
 | Albums | Albums | content | Area and Project cards |
 | Prose | Prose | content | Area, Project, and Prose cards |
-| Records | Records | content | Album cards |
+| Records | Records | content | Album cards, Track Card |
 | Outline | Outline | content | Prose cards |
 | Branches | Branches | content | Root Card |
 | Schema | Schema | config | Album cards |
@@ -273,10 +273,12 @@ In the walker footer, the overlay leads with the promise:
 ## Absorption and fail-open
 
 A content cabinet stands in for the bob-owned catalog callout in the note
-(`[!areas]`, `[!projects]`, `[!notebooks]`, `[!albums]`, `[!records]`). The
+(`[!areas]`, `[!projects]`, `[!notebooks]`, `[!albums]`, `[!records]`,
+`[!track]`). The
 callout stays in the Markdown, byte-for-byte bob's; only its rendered section
 — plus an H2 that labels nothing else — hides while a working cabinet is
-mounted. Recognition mirrors `region.rs`: a malformed, duplicated, or
+mounted. On a track page the Records cabinet instead lists the page's member
+H2 sections; see [Track Card](track-card.md). Recognition mirrors `region.rs`: a malformed, duplicated, or
 ambiguous region is never absorbed, and a row that no longer looks
 machine-owned keeps the source visible. Every claim is fingerprinted and
 released on unmount, file change, mode change, and unload. Prose is a derived

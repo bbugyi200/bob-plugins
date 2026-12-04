@@ -206,17 +206,17 @@ test("the track predicate claims exactly [[track]]", () => {
   assert.equal(H.noteCardIsTrackKind(null), false);
 });
 
-test("a track note mounts no species until the track card lands", () => {
+test("a track note mounts the track species (bob-cli-tz track_card)", () => {
   const track = { type: "[[track]]", album: "[[eat]]", track_field: "status", track_value: "liked" };
   assert.equal(
     H.propertyCardNoteSpecies({ path: "eat/tracks/status/liked.md", frontmatter: track, today: TODAY }),
-    null,
-    "a track keeps native Properties",
+    "track",
+    "a track mounts the Track Card",
   );
   assert.equal(
     H.propertyCardNoteSpecies({ path: PLAIN, frontmatter: { type: ["[[track]]", "[[record]]"] }, today: TODAY }),
     null,
-    "even a mixed track/record note never resolves to the record species",
+    "a mixed multi-item type still mounts nothing",
   );
   assert.equal(
     H.propertyCardNoteSpecies({ path: PLAIN, frontmatter: { type: ["[[track]]", "[[notebook]]"] }, today: TODAY }),

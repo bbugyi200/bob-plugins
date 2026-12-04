@@ -21,6 +21,8 @@ try {
       navGroupsRequestError,
       navGroupsPathIsPreAdoptionWith,
       navGroupsPreAdoptionMessageForPath,
+      navGroupsTrackParsePath,
+      navGroupsTrackResolve,
       BobLedgerToolsNavGroupsMixin,
     });
   }

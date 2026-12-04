@@ -193,7 +193,7 @@ function noteCardTemporalKind(path, today) {
 }
 
 // One kit function resolves a note's top species in bob's props order:
-// bank path; root path; album; record; track (no card yet); area/project;
+// bank path; root path; album; track; record; area/project;
 // temporal; notebook; prose; ref; none. The bank and vault-root hub paths
 // win before exclusions (they are themselves type notes); every other claim
 // needs a non-excluded path. Ref additionally needs its library coverage
@@ -211,8 +211,8 @@ function propertyCardNoteSpecies(input = {}) {
     if (typeof vaultRootIsPath === "function" ? vaultRootIsPath(path) : false) return "root";
     if (noteCardPathExcluded(path)) return null;
     if (noteCardAlbumKind(frontmatter)) return "album";
+    if (noteCardIsTrackKind(frontmatter)) return "track";
     if (noteCardRecordKind(frontmatter)) return "record";
-    if (noteCardIsTrackKind(frontmatter)) return null;
     const home = noteCardHomeKind(path, frontmatter);
     if (home) return home;
     const temporal = noteCardTemporalKind(path, today);

@@ -132,7 +132,7 @@ test("caller keys map onto their logical setting id", () => {
 test("area and project register after the builtins with bank precedence", () => {
   const harness = registryHarness();
   try {
-    assert.deepEqual(harness.propertyCardKinds(), ["bank", "album", "record", "area", "project"]);
+    assert.deepEqual(harness.propertyCardKinds(), ["bank", "album", "record", "track", "area", "project"]);
     assert.equal(harness.resolvePropertyCard({ path: "Areas/home.md", frontmatter: { type: "area" } }).kind, "area");
     assert.equal(harness.resolvePropertyCard({ path: "Projects/roadmap.md", frontmatter: { type: "project" } }).kind, "project");
     assert.equal(harness.resolvePropertyCard({ path: "bank.md", frontmatter: { type: "bank" } }).kind, "bank");
@@ -143,6 +143,10 @@ test("area and project register after the builtins with bank precedence", () => 
     );
     assert.equal(harness.resolvePropertyCard({ path: "eat.md", frontmatter: { type: "[[album]]" } }).kind, "album");
     assert.equal(harness.resolvePropertyCard({ path: "eat/nagi.md", frontmatter: { type: "[[record]]" } }).kind, "record");
+    assert.equal(harness.resolvePropertyCard({
+      path: "eat/tracks/status/liked.md",
+      frontmatter: { type: "[[track]]", track_field: "status" },
+    }).kind, "track");
     assert.equal(harness.resolvePropertyCard({ path: "inbox.md", frontmatter: {} }), null);
     assert.equal(harness.resolvePropertyCard({ path: "done/old.md", frontmatter: { type: "project" } }), null);
     assert.equal(harness.resolvePropertyCard({ path: "_templates/x.md", frontmatter: { type: "area" } }), null);
@@ -156,9 +160,9 @@ test("registry setup is idempotent and teardown removes only area and project", 
   const harness = registryHarness();
   try {
     harness.setupPropertyEditorSettingsEntrypoints();
-    assert.deepEqual(harness.propertyCardKinds(), ["bank", "album", "record", "area", "project"]);
+    assert.deepEqual(harness.propertyCardKinds(), ["bank", "album", "record", "track", "area", "project"]);
     harness.teardownPropertyEditorSettingsEntrypoints();
-    assert.deepEqual(harness.propertyCardKinds(), ["bank", "album", "record"]);
+    assert.deepEqual(harness.propertyCardKinds(), ["bank", "album", "record", "track"]);
     assert.equal(harness.resolvePropertyCard({ path: "Areas/home.md", frontmatter: { type: "area" } }), null);
     harness.setupPropertyEditorSettingsEntrypoints();
     assert.equal(harness.resolvePropertyCard({ path: "Areas/home.md", frontmatter: { type: "area" } }).kind, "area");
@@ -173,7 +177,7 @@ test("day notes keep the temporal extension while area and project coexist", () 
   try {
     assert.equal(harness.resolvePropertyCard({ path: "2026/20261125.md", frontmatter: {} }), null);
     harness.setupIntentionCardEditor();
-    assert.deepEqual(harness.propertyCardKinds(), ["bank", "album", "record", "area", "project", "intentions"]);
+    assert.deepEqual(harness.propertyCardKinds(), ["bank", "album", "record", "track", "area", "project", "intentions"]);
     assert.equal(harness.resolvePropertyCard({ path: "2026/20261125.md", frontmatter: {} }).kind, "intentions");
     assert.equal(harness.resolvePropertyCard({ path: "Projects/roadmap.md", frontmatter: { type: "project" } }).kind, "project");
     harness.teardownIntentionCardEditor();
@@ -189,9 +193,11 @@ test("day notes keep the temporal extension while area and project coexist", () 
 test("= and Settings open the editor on the first settings row", () => {
   const opened = [];
   const bankOpened = [];
+  const schemaOpened = [];
   const harness = registryHarness();
   harness.openPropertyEditor = (options) => { opened.push(options); return { ok: true }; };
   harness.openBankSetupCard = (options) => { bankOpened.push(options); return { ok: true }; };
+  harness.openAlbumSchemaEntry = (options) => { schemaOpened.push(options); return { ok: true }; };
   try {
     const area = harness.resolvePropertyCard({ path: "Areas/home.md", frontmatter: { type: "area" } });
     area.open({ path: "Areas/home.md" });
@@ -204,6 +210,11 @@ test("= and Settings open the editor on the first settings row", () => {
       { filePath: "Projects/roadmap.md", focusSettings: true },
     ], "bank keeps its own = opener and never reaches the property editor");
     assert.deepEqual(bankOpened, [{ sourcePath: "bank.md" }]);
+    const trackFm = { type: "[[track]]", track_field: "status" };
+    const track = harness.resolvePropertyCard({ path: "eat/tracks/status/liked.md", frontmatter: trackFm });
+    track.open({ path: "eat/tracks/status/liked.md", frontmatter: trackFm });
+    assert.deepEqual(schemaOpened, [{ filePath: "eat/tracks/status/liked.md", field: "status" }],
+      "= on a track opens the album Schema Card at its field");
   } finally {
     harness.teardownPropertyEditorSettingsEntrypoints();
     harness.teardownSchemaDoubleEquals();

@@ -1,0 +1,240 @@
+// Track Records cabinet (bob-cli-tz track_card): the content cabinet for
+// the track species. Rows are the page's H2 member sections from the
+// metadata cache, in document order; the header summary is the tally. Click
+// a row to scroll to the section (and in Live Preview, move the cursor
+// there). Never writes the vault, never spawns bob.
+const TRACK_RECORDS_CABINET_KIND = "track-records";
+
+// Last validated applies per track path: summary, count, and report
+// generation, so `paintKey` and `buildBody` agree on one snapshot.
+const trackRecordsLastApplies = new Map();
+
+function trackRecordsReportState(plugin) {
+  try {
+    return typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackRecordsFrontmatter(plugin, path) {
+  try {
+    if (typeof plugin?.trackCardFrontmatterFor === "function") return plugin.trackCardFrontmatterFor(path) || {};
+  } catch (_) {}
+  try {
+    const cache = plugin && plugin.app && plugin.app.metadataCache;
+    const file = cache && typeof cache.getFileCache === "function"
+      ? plugin.app.vault?.getAbstractFileByPath?.(path)
+      : null;
+    const entry = file && typeof cache.getFileCache === "function" ? cache.getFileCache(file) : null;
+    const frontmatter = entry && entry.frontmatter;
+    return frontmatter && typeof frontmatter === "object" && !Array.isArray(frontmatter) ? frontmatter : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function trackRecordsHeadings(plugin, path) {
+  try {
+    const cache = plugin && plugin.app && plugin.app.metadataCache;
+    const vault = plugin && plugin.app && plugin.app.vault;
+    if (!cache || !vault || typeof vault.getAbstractFileByPath !== "function") return [];
+    const file = vault.getAbstractFileByPath(path);
+    if (!file || typeof cache.getFileCache !== "function") return [];
+    const entry = cache.getFileCache(file);
+    const headings = entry && Array.isArray(entry.headings) ? entry.headings : [];
+    return typeof trackCardMemberRows === "function" ? trackCardMemberRows(headings) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+// The provider applies result for one track card, or null when no cabinet
+// applies. Synchronous over confirmed model and cached reports only.
+function trackRecordsAppliesFor(plugin, context = {}) {
+  try {
+    const path = typeof context.path === "string" ? context.path : "";
+    if (!path) return null;
+    if (String(context.species || "") !== "track") return null;
+    const frontmatter = context.frontmatter && typeof context.frontmatter === "object" && !Array.isArray(context.frontmatter)
+      ? context.frontmatter
+      : trackRecordsFrontmatter(plugin, path);
+    const state = trackRecordsReportState(plugin);
+    const report = state && state.report ? state.report : null;
+    const model = typeof trackCardModel === "function"
+      ? trackCardModel({ path, frontmatter, report })
+      : null;
+    if (!model) return null;
+    const rows = trackRecordsHeadings(plugin, path);
+    const record = {
+      summary: model.dek || "Records",
+      count: Number.isInteger(model.count) ? model.count : rows.length,
+      rows,
+      state: model.state || "unknown",
+      generation: state && state.reportGeneration != null ? String(state.reportGeneration) : "",
+      stale: Boolean(state && state.stale),
+    };
+    trackRecordsLastApplies.set(path, record);
+    const result = { summary: record.summary, count: record.count };
+    if (record.state === "edited") {
+      result.attention = {
+        icon: "✎",
+        word: "edited",
+        title: "Edited by hand — bob will not overwrite this page; delete it to regenerate",
+      };
+    } else if (record.stale || record.state === "stale" || record.state === "missing") {
+      result.attention = { icon: "↻", word: "syncing", title: "Albums report is stale; sync to refresh" };
+      result.actions = [{
+        label: "↻ Sync",
+        title: "Sync albums now",
+        ariaLabel: "Sync albums now",
+        onClick: () => {
+          try { plugin?.apiAlbumSync?.({ automatic: false }); } catch (_) {}
+        },
+      }];
+    }
+    return result;
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackRecordsPaintKeyFor(plugin, path) {
+  try {
+    const record = trackRecordsLastApplies.get(path);
+    const state = trackRecordsReportState(plugin);
+    const generation = (record && record.generation)
+      || (state && state.reportGeneration != null ? String(state.reportGeneration) : "-");
+    const stale = record ? record.stale === true : Boolean(state && state.stale);
+    const rows = record && Array.isArray(record.rows)
+      ? record.rows.map((row) => `${row.title}#${row.line == null ? "-" : row.line}`).join("|")
+      : "pending";
+    const digest = `s${record ? record.summary : "-"} c${record ? record.count : "-"} ${record ? record.state : "-"}`;
+    return `${digest} rows:${rows} r${generation} ${stale ? "stale" : "fresh"}`;
+  } catch (_) {
+    return "pending";
+  }
+}
+
+function trackRecordsRowEl(doc, row) {
+  try {
+    const item = doc.createElement("div");
+    item.setAttribute("class", "bob-cabinet-row bob-track-records-row");
+    item.setAttribute("role", "listitem");
+    const button = doc.createElement("button");
+    button.setAttribute("type", "button");
+    button.setAttribute("class", "bob-track-records-link");
+    if (row.title) button.setAttribute("title", row.title);
+    if (row.title) button.appendChild(doc.createTextNode(row.title));
+    item.appendChild(button);
+    return { item, button };
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackRecordsScrollReading(container, row) {
+  try {
+    const scope = container && typeof container.closest === "function"
+      ? container.closest(".markdown-preview-view")
+      : null;
+    const root = scope || (typeof document !== "undefined" ? document : null);
+    if (!root || typeof root.querySelectorAll !== "function") return false;
+    const want = String(row.title || "").trim().toLowerCase();
+    if (!want) return false;
+    const headings = root.querySelectorAll("h2");
+    for (const heading of Array.from(headings || [])) {
+      try {
+        const text = String(heading.textContent || "").trim().toLowerCase();
+        if (text !== want) continue;
+        if (typeof heading.scrollIntoView === "function") heading.scrollIntoView({ block: "start" });
+        return true;
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return false;
+}
+
+function trackRecordsJumpLive(view, row) {
+  try {
+    if (!view || typeof view.dispatch !== "function" || !view.state) return false;
+    if (!Number.isInteger(row.line) || row.line < 0) return false;
+    const doc = view.state.doc;
+    const line = doc && typeof doc.line === "function" ? doc.line(Math.min(row.line + 1, doc.lines)) : null;
+    if (!line) return false;
+    const pos = line.from;
+    view.dispatch({ selection: { anchor: pos, head: pos }, scrollIntoView: true });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// Build the H2 rows body. Clicking a row scrolls to the section in
+// Reading; in Live Preview it moves the cursor there.
+function trackRecordsBuildBody(plugin, options = {}) {
+  const doc = options.doc || null;
+  const container = options.container || null;
+  const path = typeof options.path === "string" ? options.path : "";
+  const view = options.view || null;
+  try {
+    if (!plugin || !doc || !container || !path) return;
+    const record = trackRecordsLastApplies.get(path);
+    const rows = (record && Array.isArray(record.rows) ? record.rows : null)
+      || trackRecordsHeadings(plugin, path);
+    const list = doc.createElement("div");
+    list.setAttribute("class", "bob-track-records-list");
+    list.setAttribute("role", "list");
+    if (!rows.length) {
+      const empty = doc.createElement("div");
+      empty.setAttribute("class", "bob-track-records-empty");
+      empty.appendChild(doc.createTextNode("No record sections yet — sync the album to fill this track."));
+      list.appendChild(empty);
+    }
+    for (const row of rows) {
+      const built = trackRecordsRowEl(doc, row);
+      if (!built) continue;
+      built.button.addEventListener?.("click", (event) => {
+        try { event?.preventDefault?.(); } catch (_) {}
+        try {
+          if (view && typeof view.dispatch === "function") {
+            if (trackRecordsJumpLive(view, row)) return;
+          }
+        } catch (_) {}
+        trackRecordsScrollReading(container, row);
+      });
+      list.appendChild(built.item);
+    }
+    container.appendChild(list);
+  } catch (_) {}
+}
+
+// Release one track body snapshot. The rows hold no claims: the card host
+// owns the `[!track]` absorption claim, so bodies release by dropping.
+function trackRecordsReleaseBody(view, path) {
+  try {
+    if (typeof view !== "undefined" && view !== null) void view;
+    return trackRecordsLastApplies.delete(path);
+  } catch (_) {
+    return false;
+  }
+}
+
+function trackRecordsReleasePlugin(plugin) {
+  let count = 0;
+  try {
+    for (const path of Array.from(trackRecordsLastApplies.keys())) {
+      if (trackRecordsLastApplies.delete(path)) count += 1;
+    }
+  } catch (_) {}
+  try {
+    if (plugin && plugin.trackRecordsUnregister) {
+      const unregister = plugin.trackRecordsUnregister;
+      plugin.trackRecordsUnregister = null;
+      if (typeof unregister === "function" && unregister() === true) count += 1;
+    } else if (typeof propertyCardCabinetProvidersReleasePlugin === "function" && plugin) {
+      count += propertyCardCabinetProvidersReleasePlugin(plugin);
+    }
+  } catch (_) {}
+  return count;
+}

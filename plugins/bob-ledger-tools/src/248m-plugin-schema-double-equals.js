@@ -55,7 +55,7 @@ function schemaDoubleEqualsVimSnapshot(cm) {
   };
 }
 
-const PROPERTY_CARD_BUILTIN_KINDS = ["bank", "album", "record"];
+const PROPERTY_CARD_BUILTIN_KINDS = ["bank", "album", "record", "track"];
 
 // Legacy gate default: built-ins only. Extension kinds live on each plugin
 // instance's registry; callers pass that registry's kinds as allowedKinds.
@@ -64,7 +64,7 @@ function propertyCardGateKinds() {
 }
 
 // Shared matcher behind both the registry entries and the compatibility
-// facade. One predicate per built-in kind, in bank → album → record order.
+// facade. One predicate per built-in kind, in bank → album → record → track order.
 function propertyCardBuiltinMatch(kind, { path, frontmatter } = {}) {
   try {
     if (kind === "bank") {
@@ -80,6 +80,10 @@ function propertyCardBuiltinMatch(kind, { path, frontmatter } = {}) {
       // keep their Vim reindent.
       return typeof recordSheetIsCanonicalRecordType === "function"
         && recordSheetIsCanonicalRecordType(frontmatter) === true;
+    }
+    if (kind === "track") {
+      return typeof noteCardIsTrackKind === "function"
+        && noteCardIsTrackKind(frontmatter) === true;
     }
   } catch (_) {
     return false;
@@ -331,6 +335,31 @@ function propertyCardBuiltinEntry(plugin, kind) {
       },
       open({ path } = {}) {
         void plugin.openAlbumSchemaEntry({ filePath: path });
+      },
+    };
+  }
+  if (kind === "track") {
+    return {
+      kind: "track",
+      match(input = {}) {
+        return propertyCardBuiltinMatch("track", input);
+      },
+      open({ path, frontmatter } = {}) {
+        let field = "";
+        try {
+          const fm = frontmatter && typeof frontmatter === "object" && !Array.isArray(frontmatter)
+            ? frontmatter
+            : null;
+          const direct = fm && typeof fm.track_field === "string" ? fm.track_field.trim() : "";
+          if (direct) {
+            field = direct;
+          } else if (typeof plugin?.trackCardFrontmatterFor === "function") {
+            const cached = plugin.trackCardFrontmatterFor(path) || {};
+            const fallback = typeof cached.track_field === "string" ? cached.track_field.trim() : "";
+            if (fallback) field = fallback;
+          }
+        } catch (_) {}
+        void plugin.openAlbumSchemaEntry(field ? { filePath: path, field } : { filePath: path });
       },
     };
   }

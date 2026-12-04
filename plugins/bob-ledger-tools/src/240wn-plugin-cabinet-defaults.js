@@ -19,6 +19,7 @@ const PROPERTY_CARD_CABINET_DEFAULT_TYPES = Object.freeze([
   "notebook",
   "prose",
   "ref",
+  "track",
 ]);
 
 function propertyCardCabinetDefaultsNormalizeType(raw) {

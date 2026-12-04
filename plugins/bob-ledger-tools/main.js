@@ -45559,6 +45559,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupNotebookCard?.();
     this.setupRootCard?.();
     this.setupRefNoteCard?.();
+    this.setupTrackCard?.();
     this.setupReadingBoardBlock();
     this.taskSettleWrapRegisteredCommands();
   }
@@ -45771,7 +45772,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
       // Reading Board data teardown is best-effort.
     }
     try { this.teardownRefLibraryReport?.(); } catch (error) {}
-    try { this.teardownRecordCard?.(); this.teardownPropertyEditorEntrypoints?.(); this.teardownPropertyEditorSettingsEntrypoints?.(); this.teardownRecordUpdate?.(); this.teardownPropertyCapabilityRouting?.(); this.teardownPropertyUpdate?.(); this.teardownRecordSheet?.(); this.teardownIntentionCardNavigation?.(); this.teardownIntentionCardEditor?.(); this.teardownIntentionUpdate?.(); this.teardownIntentionCard?.(); this.teardownSubscriptionSurfaces(); this.teardownNotebookCard?.(); this.teardownRootCard?.(); this.teardownRefNoteCard?.(); this.teardownProseNoteCard?.(); this.teardownHomeCard(); this.teardownAlbumHeader(); this.teardownNotebookHeader(); this.teardownAlbumYamlExcursion?.(); this.teardownAlbumSchemaEntrypoints?.(); } catch (error) {}
+    try { this.teardownRecordCard?.(); this.teardownPropertyEditorEntrypoints?.(); this.teardownPropertyEditorSettingsEntrypoints?.(); this.teardownRecordUpdate?.(); this.teardownPropertyCapabilityRouting?.(); this.teardownPropertyUpdate?.(); this.teardownRecordSheet?.(); this.teardownIntentionCardNavigation?.(); this.teardownIntentionCardEditor?.(); this.teardownIntentionUpdate?.(); this.teardownIntentionCard?.(); this.teardownSubscriptionSurfaces(); this.teardownNotebookCard?.(); this.teardownRootCard?.(); this.teardownRefNoteCard?.(); this.teardownTrackCard?.(); this.teardownProseNoteCard?.(); this.teardownHomeCard(); this.teardownAlbumHeader(); this.teardownNotebookHeader(); this.teardownAlbumYamlExcursion?.(); this.teardownAlbumSchemaEntrypoints?.(); } catch (error) {}
     try { propertyCardAdoptReleaseAll(); } catch (_) {}
     try { propertyCardTitleSlotReleaseAll(); } catch (_) {}
     try { propertyCardFrontmatterReleaseAll(); } catch (_) {}
@@ -74094,6 +74095,9 @@ const PROPERTY_CARD_CABINET_REGION_SPECS = Object.freeze([
   // Records heads carry a tally title (`> [!records] 24 restaurants ...`),
   // so recognition accepts any title after the callout name.
   { kind: "records", callout: "records", heading: "Records", strictBare: false, legacy: null },
+  // Track heads carry a tally title (`> [!track] 3 zettels ...`), so
+  // recognition accepts any title after the callout name, like records.
+  { kind: "track", callout: "track", heading: "", strictBare: false, legacy: null },
 ]);
 
 function propertyCardCabinetRegionSpec(kind) {
@@ -102409,7 +102413,7 @@ function propertyCardTitleSlotStats(scope) {
 const PROPERTY_CARD_KIND_ATTR = "data-card-kind";
 const PROPERTY_CARD_KINDS = Object.freeze([
   "album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project",
-  "notebook", "prose", "ref",
+  "notebook", "prose", "ref", "track",
 ]);
 
 const PROPERTY_CARD_SPECIES = Object.freeze({
@@ -102426,6 +102430,7 @@ const PROPERTY_CARD_SPECIES = Object.freeze({
   notebook: Object.freeze({ kind: "notebook", word: "Notebook", tile: "spine", icon: "notebook-tabs", band: "", temporal: false, foldDefault: true }),
   prose: Object.freeze({ kind: "prose", word: "Prose", tile: "folio", icon: "pilcrow", band: "", temporal: false }),
   ref: Object.freeze({ kind: "ref", word: "Ref", tile: "ribbon", icon: "bookmark", band: "", temporal: false, foldDefault: true }),
+  track: Object.freeze({ kind: "track", word: "Track", tile: "plain", icon: "disc-3", band: "", temporal: false }),
 });
 
 // Frozen descriptor { kind, word, tile, icon, band, temporal, foldDefault? }
@@ -105587,7 +105592,7 @@ function propertyCardFootRegisterMount(node, path, disclosureId, species) {
   if (!mountSpecies && typeof disclosure === "string") {
     const trimmed = disclosure.trim();
     const lower = trimmed.toLowerCase();
-    const known = ["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "article", "ref", "all"];
+    const known = ["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "article", "ref", "track", "all"];
     if (trimmed && known.includes(lower) && !trimmed.startsWith("bob-property") && !trimmed.startsWith("foot-")) {
       mountSpecies = trimmed;
       disclosure = undefined;
@@ -106415,7 +106420,8 @@ function propertyCardFrontmatterMountPath(mount, kind) {
           : kind === "area" || kind === "project" ? "data-home-source"
             : kind === "notebook" ? "data-notebook-source"
               : kind === "prose" ? "data-prose-source"
-                : kind === "ref" ? "data-ref-source" : "data-intention-source";
+                : kind === "ref" ? "data-ref-source"
+                  : kind === "track" ? "data-track-source" : "data-intention-source";
   try { return String(mount?.getAttribute?.(attr) || "").replace(/\\/g, "/"); } catch (_) { return ""; }
 }
 
@@ -106426,7 +106432,7 @@ function propertyCardFrontmatterRecordEligible(plugin, options = {}) {
     const path = String(options.path || "").replace(/\\/g, "/");
     const kind = options.kind;
     const mount = options.mount;
-    if (!scope || !path || !["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "ref"].includes(kind)) return false;
+    if (!scope || !path || !["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "ref", "track"].includes(kind)) return false;
     if (options.active && options.active() !== true) return false;
     if (typeof propertyCardDesktop === "function" && propertyCardDesktop() !== true) return false;
     if (propertyCardFrontmatterScopeDenied(scope)) return false;
@@ -107871,7 +107877,7 @@ function noteCardTemporalKind(path, today) {
 }
 
 // One kit function resolves a note's top species in bob's props order:
-// bank path; root path; album; record; track (no card yet); area/project;
+// bank path; root path; album; track; record; area/project;
 // temporal; notebook; prose; ref; none. The bank and vault-root hub paths
 // win before exclusions (they are themselves type notes); every other claim
 // needs a non-excluded path. Ref additionally needs its library coverage
@@ -107889,8 +107895,8 @@ function propertyCardNoteSpecies(input = {}) {
     if (typeof vaultRootIsPath === "function" ? vaultRootIsPath(path) : false) return "root";
     if (noteCardPathExcluded(path)) return null;
     if (noteCardAlbumKind(frontmatter)) return "album";
+    if (noteCardIsTrackKind(frontmatter)) return "track";
     if (noteCardRecordKind(frontmatter)) return "record";
-    if (noteCardIsTrackKind(frontmatter)) return null;
     const home = noteCardHomeKind(path, frontmatter);
     if (home) return home;
     const temporal = noteCardTemporalKind(path, today);
@@ -108100,6 +108106,7 @@ const PROPERTY_CARD_CABINET_DEFAULT_TYPES = Object.freeze([
   "notebook",
   "prose",
   "ref",
+  "track",
 ]);
 
 function propertyCardCabinetDefaultsNormalizeType(raw) {
@@ -121144,7 +121151,7 @@ function schemaDoubleEqualsVimSnapshot(cm) {
   };
 }
 
-const PROPERTY_CARD_BUILTIN_KINDS = ["bank", "album", "record"];
+const PROPERTY_CARD_BUILTIN_KINDS = ["bank", "album", "record", "track"];
 
 // Legacy gate default: built-ins only. Extension kinds live on each plugin
 // instance's registry; callers pass that registry's kinds as allowedKinds.
@@ -121153,7 +121160,7 @@ function propertyCardGateKinds() {
 }
 
 // Shared matcher behind both the registry entries and the compatibility
-// facade. One predicate per built-in kind, in bank → album → record order.
+// facade. One predicate per built-in kind, in bank → album → record → track order.
 function propertyCardBuiltinMatch(kind, { path, frontmatter } = {}) {
   try {
     if (kind === "bank") {
@@ -121169,6 +121176,10 @@ function propertyCardBuiltinMatch(kind, { path, frontmatter } = {}) {
       // keep their Vim reindent.
       return typeof recordSheetIsCanonicalRecordType === "function"
         && recordSheetIsCanonicalRecordType(frontmatter) === true;
+    }
+    if (kind === "track") {
+      return typeof noteCardIsTrackKind === "function"
+        && noteCardIsTrackKind(frontmatter) === true;
     }
   } catch (_) {
     return false;
@@ -121420,6 +121431,31 @@ function propertyCardBuiltinEntry(plugin, kind) {
       },
       open({ path } = {}) {
         void plugin.openAlbumSchemaEntry({ filePath: path });
+      },
+    };
+  }
+  if (kind === "track") {
+    return {
+      kind: "track",
+      match(input = {}) {
+        return propertyCardBuiltinMatch("track", input);
+      },
+      open({ path, frontmatter } = {}) {
+        let field = "";
+        try {
+          const fm = frontmatter && typeof frontmatter === "object" && !Array.isArray(frontmatter)
+            ? frontmatter
+            : null;
+          const direct = fm && typeof fm.track_field === "string" ? fm.track_field.trim() : "";
+          if (direct) {
+            field = direct;
+          } else if (typeof plugin?.trackCardFrontmatterFor === "function") {
+            const cached = plugin.trackCardFrontmatterFor(path) || {};
+            const fallback = typeof cached.track_field === "string" ? cached.track_field.trim() : "";
+            if (fallback) field = fallback;
+          }
+        } catch (_) {}
+        void plugin.openAlbumSchemaEntry(field ? { filePath: path, field } : { filePath: path });
       },
     };
   }
@@ -135678,6 +135714,1288 @@ class BobLedgerToolsRootCardFootMixin {
     );
   }
 }
+// ---- src/249ze-track-card-model.js ----
+// Track Card model (bob-cli-tz track_card): pure presentation input for one
+// stored track page. The shell is local-first — title, kicker, tally, and
+// rail come from the note frontmatter plus the cached album report item —
+// and never spawns bob or writes the vault. The host makes species and
+// capability decisions; the model only shapes an eligible track.
+const TRACK_CARD_KIND = "track";
+const TRACK_CARD_FALLBACK_TILE_EMOJI = "💿";
+const TRACK_CARD_CAPABILITY = "album_tracks_v1";
+// Every stored frontmatter key on a track page is bob-owned and read-only.
+const TRACK_CARD_MANAGED_KEYS = Object.freeze({
+  type: true,
+  album: true,
+  track_field: true,
+  track_value: true,
+  title: true,
+  aliases: true,
+});
+
+function trackCardPath(value) {
+  try {
+    const raw = value && typeof value === "object" && typeof value.path === "string" ? value.path : value;
+    return typeof raw === "string" ? raw.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "") : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+// `<stem>/tracks/<field>/<value>.md` with a root album stem: exactly four
+// segments, no empty parts, `.md` suffix. Stems never contain a slash (a
+// root `<stem>.md` note), so anything else is not a track path.
+function trackCardParsePath(path) {
+  try {
+    const normalized = trackCardPath(path);
+    if (!normalized || !/\.md$/i.test(normalized)) return null;
+    const parts = normalized.split("/");
+    if (parts.length !== 4) return null;
+    const [stem, tracks, field, file] = parts;
+    if (!stem || tracks !== "tracks" || !field || !file) return null;
+    const value = file.replace(/\.md$/i, "");
+    if (!value) return null;
+    return Object.freeze({ stem, field, value });
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackCardFrontmatterText(value) {
+  if (value === null || value === undefined) return "";
+  try {
+    return String(value).trim();
+  } catch (_) {
+    return "";
+  }
+}
+
+// `[[eat]]`, `[[eat|Restaurants]]`, and `eat` all reduce to the bare stem.
+function trackCardLinkStem(value) {
+  try {
+    let text = trackCardFrontmatterText(value);
+    if (!text) return "";
+    const wikilink = /^\[\[([^\]]+)\]\]$/.exec(text);
+    if (wikilink) text = wikilink[1].split("|")[0].split("#")[0].trim();
+    return text.replace(/\.md$/i, "").trim();
+  } catch (_) {
+    return "";
+  }
+}
+
+function trackCardAlbumEntry(report, stem) {
+  try {
+    if (!report || typeof report !== "object" || !stem) return null;
+    const byStem = report.albumsByStem;
+    if (byStem && typeof byStem.get === "function") {
+      const entry = byStem.get(stem);
+      if (entry && typeof entry === "object") return entry;
+    }
+    const albums = Array.isArray(report.albums) ? report.albums : [];
+    return albums.find((entry) => entry && entry.stem === stem) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackCardCapabilityOk(report) {
+  try {
+    const capabilities = report && Array.isArray(report.capabilities) ? report.capabilities : [];
+    return capabilities.includes(TRACK_CARD_CAPABILITY);
+  } catch (_) {
+    return false;
+  }
+}
+
+function trackCardFieldLabel(entry, field) {
+  try {
+    const fields = entry && Array.isArray(entry.fields) ? entry.fields : [];
+    const match = fields.find((item) => item && item.key === field);
+    const label = match && typeof match.label === "string" ? match.label.trim() : "";
+    return label || field;
+  } catch (_) {
+    return field;
+  }
+}
+
+function trackCardEntryPlural(entry) {
+  try {
+    const plural = entry && typeof entry.plural === "string" ? entry.plural.trim() : "";
+    if (plural) return plural;
+    const noun = entry && typeof entry.noun === "string" ? entry.noun.trim() : "";
+    return noun ? `${noun}s` : "records";
+  } catch (_) {
+    return "records";
+  }
+}
+
+function trackCardItemFor(entry, field, value) {
+  try {
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    const items = tracks && Array.isArray(tracks.items) ? tracks.items : [];
+    return items.find((item) => item && item.field === field && item.value === value) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackCardFieldItems(entry, field) {
+  try {
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    const items = tracks && Array.isArray(tracks.items) ? tracks.items : [];
+    return items.filter((item) => item && item.field === field);
+  } catch (_) {
+    return [];
+  }
+}
+
+function trackCardReportState(entry, item) {
+  try {
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    const state = item && typeof item.state === "string" ? item.state : "";
+    if (["current", "missing", "stale", "edited", "orphan"].includes(state)) return state;
+    if (tracks && typeof tracks.state === "string" && tracks.state) return tracks.state;
+    return "unknown";
+  } catch (_) {
+    return "unknown";
+  }
+}
+
+// The single `TRACK · 📇 <Album> · <Field>` kicker; the kit prepends the
+// TRACK species word. Album and field entries link to their notes.
+function trackCardKickerParts(model) {
+  try {
+    const parts = [];
+    if (model.albumTitle) {
+      parts.push({
+        text: `${model.albumEmoji ? `${model.albumEmoji} ` : ""}${model.albumTitle}`,
+        target: model.albumPath || "",
+        tooltip: model.albumPath || undefined,
+      });
+    }
+    if (model.fieldLabel) parts.push({ text: model.fieldLabel });
+    return parts;
+  } catch (_) {
+    return [];
+  }
+}
+
+// `3 zettels` — the tally chips the dek carries. The breakdown is omitted:
+// the stored `[!track]` head already holds it, and the dek stays one chip
+// row like every other card.
+function trackCardTallyText(count, plural) {
+  try {
+    const size = Number(count);
+    const noun = String(plural || "records").trim() || "records";
+    if (!Number.isInteger(size) || size < 0) return `· ${noun}`;
+    const word = size === 1 ? noun.replace(/s$/, "") : noun;
+    return `${size} ${word}`;
+  } catch (_) {
+    return "";
+  }
+}
+
+// Shown only when not current: Refreshing… while a sync runs, Missing —
+// syncing… for a planned-but-absent page, Edited by hand (red) with
+// Restore for a hand edit. `null` keeps the title row quiet when current.
+function trackCardStatePill(state) {
+  try {
+    if (state === "stale") return Object.freeze({ text: "Refreshing…", tone: "outline" });
+    if (state === "missing") return Object.freeze({ text: "Missing — syncing…", tone: "outline" });
+    if (state === "edited") return Object.freeze({ text: "Edited by hand", tone: "solid" });
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// The field ring in declared choice order: position, size, and per-track
+// stops for the rail step row. Registration order is the ring order —
+// `bob albums sync` reconciles `items` in schema, then choice, order.
+function trackCardRing(items, path) {
+  try {
+    const list = Array.isArray(items) ? items : [];
+    const index = list.findIndex((item) => item && item.path === path);
+    if (index < 0 || !list.length) return null;
+    const stops = list.map((item) => ({
+      path: String(item.path || ""),
+      label: String(item.label || item.value || ""),
+      value: String(item.value || ""),
+    }));
+    const prev = list.length > 1 ? stops[(index - 1 + list.length) % list.length] : null;
+    const next = list.length > 1 ? stops[(index + 1) % list.length] : null;
+    return Object.freeze({
+      items: Object.freeze(stops),
+      position: index + 1,
+      size: list.length,
+      wraps: list.length > 2,
+      prev,
+      next,
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+// One head per tracked field — the field's first declared track — for `]N`
+// / `[N`. Fields arrive in schema order through the report.
+function trackCardGroupHeads(entry) {
+  try {
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    const fields = tracks && Array.isArray(tracks.fields) ? tracks.fields : [];
+    const items = tracks && Array.isArray(tracks.items) ? tracks.items : [];
+    const heads = [];
+    for (const field of fields) {
+      const key = field && typeof field.key === "string" ? field.key : "";
+      if (!key) continue;
+      const head = items.find((item) => item && item.field === key);
+      if (head && head.path) heads.push(Object.freeze({ field: key, path: String(head.path) }));
+    }
+    return Object.freeze(heads);
+  } catch (_) {
+    return Object.freeze([]);
+  }
+}
+
+// Pure presentation input for one eligible track page, or null when the
+// path, type, or capability does not resolve. Never reads the vault.
+function trackCardModel(input = {}) {
+  try {
+    const path = trackCardPath(input.path);
+    if (!path) return null;
+    const parsed = trackCardParsePath(path);
+    if (!parsed) return null;
+    const frontmatter = input.frontmatter && typeof input.frontmatter === "object" && !Array.isArray(input.frontmatter)
+      ? input.frontmatter
+      : {};
+    if (typeof noteCardIsTrackKind === "function" && !noteCardIsTrackKind(frontmatter)) return null;
+    const report = input.report && typeof input.report === "object" ? input.report : null;
+    if (!trackCardCapabilityOk(report)) return null;
+    const stem = trackCardLinkStem(frontmatter.album) || parsed.stem;
+    const field = trackCardFrontmatterText(frontmatter.track_field) || parsed.field;
+    const value = trackCardFrontmatterText(frontmatter.track_value) || parsed.value;
+    if (!stem || !field || !value) return null;
+    const entry = trackCardAlbumEntry(report, stem);
+    if (!entry) return null;
+    const item = trackCardItemFor(entry, field, value);
+    const albumTitle = typeof entry.title === "string" && entry.title.trim()
+      ? entry.title.trim()
+      : stem;
+    const albumEmoji = entry && typeof entry.emoji === "string" ? entry.emoji.trim() : "";
+    const fieldLabel = trackCardFieldLabel(entry, field);
+    const rawLabel = item && typeof item.label === "string" && item.label.trim()
+      ? item.label.trim()
+      : trackCardFrontmatterText(frontmatter.title) || value;
+    let emoji = "";
+    let title = rawLabel;
+    try {
+      if (typeof propertyCardSplitLeadingEmoji === "function") {
+        const split = propertyCardSplitLeadingEmoji(rawLabel);
+        emoji = split.emoji || "";
+        title = split.rest || rawLabel;
+      }
+    } catch (_) {}
+    if (!title) return null;
+    const count = item && Number.isInteger(item.count) ? item.count : 0;
+    const plural = trackCardEntryPlural(entry);
+    const state = trackCardReportState(entry, item);
+    const ringItems = trackCardFieldItems(entry, field);
+    const ring = trackCardRing(ringItems.length ? ringItems : (item ? [item] : []), path)
+      || trackCardRing([{ path, label: rawLabel, value }], path);
+    const model = {
+      kind: TRACK_CARD_KIND,
+      path,
+      stem,
+      albumPath: typeof entry.path === "string" ? entry.path : `${stem}.md`,
+      albumTitle,
+      albumEmoji,
+      field,
+      fieldLabel,
+      value,
+      label: rawLabel,
+      emoji: emoji || TRACK_CARD_FALLBACK_TILE_EMOJI,
+      title,
+      dek: trackCardTallyText(count, plural),
+      count,
+      plural,
+      state,
+      pill: trackCardStatePill(state),
+      ring,
+      heads: trackCardGroupHeads(entry),
+      managed: TRACK_CARD_MANAGED_KEYS,
+    };
+    model.kicker = trackCardKickerParts(model);
+    return Object.freeze(model);
+  } catch (_) {
+    return null;
+  }
+}
+
+// H2 rows for the Records cabinet: the page's members from the metadata
+// cache, in document order. Level-2 headings only — demoted record bodies
+// start at H3, so H2s are exactly the member sections.
+function trackCardMemberRows(headings) {
+  try {
+    const list = Array.isArray(headings) ? headings : [];
+    const rows = [];
+    for (const heading of list) {
+      const level = heading && Number(heading.level);
+      const text = heading && typeof heading.heading === "string" ? heading.heading.trim() : "";
+      if (level !== 2 || !text) continue;
+      let line = null;
+      try {
+        const position = heading.position;
+        const start = position && position.start;
+        if (start && Number.isInteger(start.line)) line = start.line;
+      } catch (_) {}
+      rows.push(Object.freeze({ title: text, line }));
+    }
+    return Object.freeze(rows);
+  } catch (_) {
+    return Object.freeze([]);
+  }
+}
+// ---- src/249zf-track-card-host.js ----
+// Track Card host (bob-cli-tz track_card): a read-only property card for
+// stored track pages. The shared property-card host owns Reading/Live
+// Preview lifecycle and title adoption; this adapter paints local identity
+// only (tile, kicker, title, tally dek, state pill), assembles the Records
+// cabinet plus the read-only Properties foot through the shared stack, docks
+// the walk rail as the card floor, and absorbs the stored `[!track]`
+// callout while mounted. Never spawns bob, never writes the vault.
+const TRACK_CARD_HOST_KIND = "track";
+const TRACK_CARD_MOUNT_ATTR = "data-track-source";
+const TRACK_CARD_HOST_SURFACE_CLASS = "bob-track-card-surface";
+const TRACK_CARD_READING_PRIORITY = 46;
+const trackCardNodeSignatures = new WeakMap();
+// path -> Map(viewKey -> claim entry) for the absorbed `[!track]` region.
+const trackCardClaimBodies = new Map();
+
+function trackCardClaimBodyKey(view) {
+  try {
+    return view && typeof view.dispatch === "function" ? view : "__reading__";
+  } catch (_) {
+    return "__reading__";
+  }
+}
+
+function trackCardClaimScoped(path, create) {
+  let scoped = trackCardClaimBodies.get(path);
+  if (!scoped && create) {
+    scoped = new Map();
+    trackCardClaimBodies.set(path, scoped);
+  }
+  return scoped || null;
+}
+
+function trackCardReleaseClaimEntry(entry) {
+  if (!entry || entry.released) return;
+  entry.released = true;
+  try {
+    if (typeof entry.editorHandle === "function") entry.editorHandle();
+  } catch (_) {}
+  try {
+    if (typeof propertyCardCabinetAbsorbUntagReading === "function") {
+      propertyCardCabinetAbsorbUntagReading(entry.tagged);
+    }
+  } catch (_) {}
+  try {
+    if (typeof entry.releaseClaim === "function") entry.releaseClaim();
+  } catch (_) {}
+  entry.tagged = [];
+}
+
+function trackCardReleaseClaimBody(view, path) {
+  try {
+    const scoped = trackCardClaimScoped(path, false);
+    if (!scoped) return false;
+    const entry = scoped.get(trackCardClaimBodyKey(view));
+    if (!entry) return false;
+    trackCardReleaseClaimEntry(entry);
+    scoped.delete(trackCardClaimBodyKey(view));
+    if (!scoped.size) trackCardClaimBodies.delete(path);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function trackCardRegionPlanFor(sourceText) {
+  try {
+    if (typeof propertyCardCatalogRegionForHide !== "function") return null;
+    const plan = propertyCardCatalogRegionForHide(String(sourceText || ""), "track");
+    if (!plan || plan.startLine == null || plan.endLine == null || plan.damage) return null;
+    if (!plan.fingerprint) return null;
+    return plan;
+  } catch (_) {
+    return null;
+  }
+}
+
+class BobLedgerToolsTrackCardMixin {
+  trackCardPropertyHost() {
+    if (this._trackCardPropertyHost) return this._trackCardPropertyHost;
+    const plugin = this;
+    this._trackCardPropertyHost = createPropertyCardHost({
+      plugin,
+      kind: TRACK_CARD_HOST_KIND,
+      readingPriority: TRACK_CARD_READING_PRIORITY,
+      allowEmbedDisplay: false,
+      titleOwnership: true,
+      fields: {
+        active: "trackCardActive",
+        reading: "trackCardReading",
+        readingPending: "trackCardReadingPending",
+        readingTimers: "trackCardReadingTimers",
+        editors: "trackCardEditors",
+        editorScopes: "trackCardEditorScopes",
+        refreshTimer: "trackCardRefreshTimer",
+      },
+      setTimeout: (fn, ms) => plugin.albumSetTimeout?.(fn, ms),
+      clearTimeout: (id) => plugin.albumClearTimeout?.(id),
+      pathOf: trackCardPath,
+      readingRoot: (el) => plugin.trackCardReadingRoot(el),
+      readingScope: (root) => plugin.trackCardReadingScope(root),
+      acceptReading: (el, ctx) => {
+        const path = trackCardPath(ctx?.sourcePath);
+        return Boolean(el && path && plugin.trackCardEligible(path, plugin.trackCardFrontmatter(path)));
+      },
+      paintReading: (el, path) => plugin.paintTrackCardReading(el, path),
+      removeReading: (root, scope, path) => plugin.trackCardRemoveReading(root, scope, path),
+      onResolveSurface: (widget, root) => {
+        if (!root) plugin.trackCardRemoveStrays(widget.el, widget.path);
+      },
+      livePath: (view) => plugin.trackCardLivePath(view),
+      buildDecorations: (view, update) => plugin.buildTrackCardDecorations(view, update),
+      shouldRebuild: (update) => {
+        if (!editorLivePreviewField || !update?.startState || !update?.state) return false;
+        try { return update.startState.field(editorLivePreviewField) !== update.state.field(editorLivePreviewField); }
+        catch (_) { return false; }
+      },
+      cleanEditor: (view) => plugin.trackCardCleanEditor(view),
+      workspaceEvents: ["layout-change", "file-open", "active-leaf-change"],
+      onSetup: () => plugin.trackCardOnSetup(),
+      onDisposeStart: () => plugin.trackCardOnDisposeStart(),
+      onDisposeEnd: () => plugin.trackCardOnDisposeEnd(),
+    });
+    return this._trackCardPropertyHost;
+  }
+
+  setupTrackCard() { this.trackCardPropertyHost().setup(); }
+  teardownTrackCard() { this.trackCardPropertyHost().dispose(); }
+
+  trackCardDesktop() {
+    try { return typeof propertyCardDesktop === "function" && propertyCardDesktop() === true; }
+    catch (_) { return false; }
+  }
+
+  trackCardReadingRoot(el) {
+    try { return propertyCardReadingRoot(el); } catch (_) { return null; }
+  }
+
+  trackCardReadingScope(root) {
+    try { return propertyCardReadingScope(root); } catch (_) { return root; }
+  }
+
+  trackCardFrontmatter(path) {
+    try { return this.trackCardFrontmatterFor(path) || {}; } catch (_) { return {}; }
+  }
+
+  trackCardFrontmatterFor(path) {
+    const key = trackCardPath(path);
+    if (!key) return {};
+    try {
+      if (typeof this.homeCardFrontmatter === "function") {
+        const frontmatter = this.homeCardFrontmatter(key);
+        if (frontmatter && typeof frontmatter === "object") return frontmatter;
+      }
+    } catch (_) {}
+    try {
+      const cache = this.app?.metadataCache;
+      const vault = this.app?.vault;
+      const file = vault && typeof vault.getAbstractFileByPath === "function"
+        ? vault.getAbstractFileByPath(key)
+        : null;
+      const entry = file && cache && typeof cache.getFileCache === "function"
+        ? cache.getFileCache(file)
+        : null;
+      const frontmatter = entry && entry.frontmatter;
+      if (frontmatter && typeof frontmatter === "object" && !Array.isArray(frontmatter)) return frontmatter;
+    } catch (_) {}
+    return {};
+  }
+
+  trackCardReport() {
+    try {
+      const state = typeof this.albumReportState === "function" ? this.albumReportState() : null;
+      return state && state.report ? state.report : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardEligible(path, frontmatter) {
+    const key = trackCardPath(path);
+    if (!key || this.trackCardActive !== true) return false;
+    try {
+      return propertyCardNoteSpecies({
+        path: key,
+        frontmatter: frontmatter || this.trackCardFrontmatter(key),
+      }) === TRACK_CARD_HOST_KIND;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  trackCardModelFor(path, sourceText) {
+    const key = trackCardPath(path);
+    if (!this.trackCardEligible(key, this.trackCardFrontmatter(key))) return null;
+    try {
+      return trackCardModel({
+        path: key,
+        frontmatter: this.trackCardFrontmatter(key),
+        report: this.trackCardReport(),
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardLivePath(view) {
+    if (this.trackCardActive !== true || !this.trackCardDesktop()) return null;
+    try {
+      if (view?.dom?.closest?.(".markdown-embed, .internal-embed, .hover-popover, .canvas-node")) return null;
+    } catch (_) {}
+    let path = "";
+    try { path = trackCardPath(this.notebookCatalogLivePath?.(view) || ""); } catch (_) {}
+    if (!path || !this.trackCardEligible(path, this.trackCardFrontmatter(path))) return null;
+    return path;
+  }
+
+  trackCardVaultHas(path) {
+    try {
+      const vault = this.app && this.app.vault;
+      if (!vault || typeof vault.getAbstractFileByPath !== "function") return false;
+      return vault.getAbstractFileByPath(path) != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async trackCardOpenPath(target, sourcePath, event) {
+    const link = String(target || "").replace(/\.md$/i, "");
+    if (!link) return false;
+    try {
+      const modified = Boolean(event && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button === 1));
+      await this.app?.workspace?.openLinkText?.(link, sourcePath, modified);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  trackCardRailStepItem(stop) {
+    if (!stop || typeof stop.path !== "string" || !stop.path) return null;
+    return {
+      label: stop.label || stop.path,
+      shortLabel: stop.label || stop.path,
+      target: stop.path.replace(/\.md$/i, ""),
+      state: this.trackCardVaultHas(stop.path) ? "exists" : "ghost",
+      ghostReason: this.trackCardVaultHas(stop.path)
+        ? null
+        : `${stop.label || stop.path} is not in the vault — run Sync albums to generate it`,
+    };
+  }
+
+  trackCardRailSpec(model, doc) {
+    try {
+      if (!model || !model.ring) return null;
+      const ring = model.ring;
+      const onNavigate = (direction, item, event) => {
+        try { event?.preventDefault?.(); } catch (_) {}
+        void this.trackCardOpenPath(item?.target ? `${item.target}.md` : "", model.path, event);
+      };
+      const prev = ring.prev ? this.trackCardRailStepItem(ring.prev) : null;
+      const next = ring.next ? this.trackCardRailStepItem(ring.next) : null;
+      const parent = {
+        label: model.albumTitle || "Album",
+        shortLabel: model.albumTitle || "Album",
+        target: String(model.albumPath || "").replace(/\.md$/i, ""),
+        state: "exists",
+      };
+      let group = null;
+      try {
+        const answer = typeof navGroupsTrackResolve === "function"
+          ? navGroupsTrackResolve(this, { path: model.path })
+          : null;
+        if (answer && answer.ok === true && answer.group) {
+          const current = answer.group;
+          const arm = (stop, side) => {
+            if (!stop) return null;
+            return {
+              groupLabel: stop.groupLabel || "",
+              landingLabel: stop.landingLabel || "",
+              shortLabel: stop.shortLabel || stop.landingLabel || "",
+              target: String(stop.target || ""),
+              state: stop.state === "exists" ? "exists" : "ghost",
+              ghostReason: stop.ghostReason || null,
+              wraps: stop.wraps === true,
+              tooltip: side === "prev"
+                ? `[N · previous field: ${stop.groupLabel || ""}${stop.landingLabel ? ` → ${stop.landingLabel}` : ""}`
+                : `]N · next field: ${stop.groupLabel || ""}${stop.landingLabel ? ` → ${stop.landingLabel}` : ""}`,
+              ariaLabel: side === "prev"
+                ? `Previous field group: ${stop.groupLabel || ""}`
+                : `Next field group: ${stop.groupLabel || ""}`,
+            };
+          };
+            group = {
+              label: `${model.fieldLabel || "Track"} groups`,
+              prev: arm(answer.prevGroup, "prev"),
+              next: arm(answer.nextGroup, "next"),
+              center: Number(current.size) > 1 ? {
+                text: `${current.position} of ${current.size}`,
+                shortText: `${current.position}/${current.size}`,
+                ariaLabel: `${current.position} of ${current.size} in this ${model.fieldLabel || "field"}`,
+                tooltip: `${model.fieldLabel || ""} · ${current.position} of ${current.size}: ${model.label || ""}`,
+                position: current.position,
+                size: current.size,
+                members: Array.isArray(current.members)
+                  ? current.members.map((member) => ({ label: member.label, state: member.state }))
+                  : null,
+              } : null,
+              onActivate: (direction, item, event) => {
+                try { event?.stopPropagation?.(); } catch (_) {}
+                try { event?.preventDefault?.(); } catch (_) {}
+                void this.trackCardOpenPath(item?.target ? `${item.target}.md` : "", model.path, event);
+              },
+            };
+        }
+      } catch (_) {
+        group = null;
+      }
+      void doc;
+      const spec = { prev, parent, next, onNavigate };
+      if (group) spec.group = group;
+      if (!prev && !parent && !next && !group) return null;
+      return spec;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardBuildEl(doc, model, options = {}) {
+    try {
+      if (!doc || typeof doc.createElement !== "function" || typeof doc.createTextNode !== "function") return null;
+      if (!model || model.kind !== TRACK_CARD_HOST_KIND || !String(model.title || "").trim()) return null;
+      if (typeof propertyCardBuildTitleBlock !== "function") return null;
+      const card = doc.createElement("section");
+      card.setAttribute("class", "bob-track-card-surface bob-track-card bob-property-card");
+      card.setAttribute(TRACK_CARD_MOUNT_ATTR, model.path);
+      if (model.albumEmoji) card.setAttribute("data-root-hue", "");
+      try { propertyCardApplyIdentity?.(card, { kind: TRACK_CARD_HOST_KIND, title: model.title }); } catch (_) {}
+      const block = propertyCardBuildTitleBlock(doc, {
+        kind: TRACK_CARD_HOST_KIND,
+        title: model.title,
+        kicker: Array.isArray(model.kicker) ? model.kicker : [],
+        tile: { emoji: model.emoji },
+        subtitle: model.dek || "",
+        pill: model.pill || undefined,
+        onLink: (target, event) => { void this.trackCardOpenPath(target, model.path, event); },
+      });
+      if (!block) return null;
+      card.appendChild(block.element);
+      try {
+        options.appendFoot?.(card, model, doc);
+      } catch (_) {}
+      const railSpec = this.trackCardRailSpec(model, doc);
+      if (railSpec && typeof propertyCardBuildRail === "function") {
+        try {
+          const rail = propertyCardBuildRail(doc, railSpec);
+          if (rail && rail.element) {
+            if (typeof propertyCardFloorDock === "function") propertyCardFloorDock(card, rail.element);
+            else card.appendChild(rail.element);
+          }
+        } catch (_) {}
+      }
+      return card;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardFootSpec(path, model) {
+    const filePath = trackCardPath(path);
+    const frontmatter = model && model.frontmatter && typeof model.frontmatter === "object"
+      ? model.frontmatter
+      : this.trackCardFrontmatter(filePath);
+    const withFrontmatter = { ...frontmatter };
+    const spec = propertyCardFootAdapterSpec({
+      path: filePath,
+      kind: TRACK_CARD_HOST_KIND,
+      sourceText: undefined,
+      frontmatter: withFrontmatter,
+      where: { title: "title" },
+      managed: typeof TRACK_CARD_MANAGED_KEYS !== "undefined" ? TRACK_CARD_MANAGED_KEYS : {},
+    });
+    return spec;
+  }
+
+  trackCardFootExtra(path, model) {
+    try {
+      const spec = this.trackCardFootSpec(path, model)
+        || { path: trackCardPath(path), inventory: propertyCardFootAdapterPendingInventory(), stamp: null };
+      return propertyCardFootAdapterExtra(path, spec, "track");
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardFootHandlers(path) {
+    const filePath = trackCardPath(path);
+    return propertyCardFootAdapterHandlers(this, filePath, {
+      species: "track",
+      pendingScroll: this.trackCardFootPendingScroll,
+      refresh: () => this.scheduleTrackCardRefresh?.(),
+      hoverSource: "bob-track-card",
+      jumpYaml: (key, line) => { void this.homeCardJumpYaml?.(filePath, key, line); },
+      jumpRecovery: () => { void this.homeCardJumpYaml?.(filePath, "", 1); },
+      openPath: (target, event) => { void this.trackCardOpenPath?.(target, filePath, event); },
+    });
+  }
+
+  trackCardTrackFoot(container, path, card) {
+    try {
+      return propertyCardFootAdapterTrack(container, path, card, this.trackCardFootTracked, "track");
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardAppendFoot(card, path, model, doc, footSpec, options = {}) {
+    const key = trackCardPath(path);
+    if (!card || !key) return null;
+    try {
+      const spec = footSpec || this.trackCardFootSpec(key, model);
+      return propertyCardFootAdapterAppend(
+        card,
+        key,
+        doc,
+        options.keyLive === true ? { ...spec, keyLive: true } : spec,
+        this.trackCardFootHandlers(key),
+        this.trackCardFootPendingScroll,
+        { species: "track" },
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardClaimRegion(view, container, scope, path, sourceText) {
+    try {
+      const plan = trackCardRegionPlanFor(sourceText);
+      if (!plan) return null;
+      const scoped = trackCardClaimScoped(path, true);
+      const key = trackCardClaimBodyKey(view);
+      const previous = scoped.get(key);
+      if (previous) {
+        trackCardReleaseClaimEntry(previous);
+        scoped.delete(key);
+      }
+      const entry = {
+        plugin: this,
+        view: view && typeof view.dispatch === "function" ? view : null,
+        path,
+        fingerprint: plan.fingerprint,
+        plan,
+        tagged: [],
+        editorHandle: null,
+        releaseClaim: null,
+        released: false,
+      };
+      scoped.set(key, entry);
+      try {
+        if (typeof propertyCardCatalogClaim === "function") {
+          entry.releaseClaim = propertyCardCatalogClaim({
+            view: view || container,
+            path,
+            kind: "track",
+            fingerprint: plan.fingerprint,
+            reveal: () => {
+              try { this.scheduleTrackCardRefresh?.(); } catch (_) {}
+            },
+          }) || null;
+        }
+      } catch (_) {
+        entry.releaseClaim = null;
+      }
+      try {
+        if (entry.view && typeof propertyCardCabinetAbsorbInEditor === "function") {
+          const handle = propertyCardCabinetAbsorbInEditor(entry.view, {
+            path,
+            kind: "track",
+            fingerprint: plan.fingerprint,
+          });
+          entry.editorHandle = typeof handle === "function" ? handle : null;
+        }
+      } catch (_) {
+        entry.editorHandle = null;
+      }
+      try {
+        if (scope && typeof propertyCardCabinetAbsorbPaintReading === "function") {
+          entry.tagged = propertyCardCabinetAbsorbPaintReading(scope, plan, true) || [];
+        }
+      } catch (_) {
+        entry.tagged = [];
+      }
+      const release = () => trackCardReleaseClaimBody(view, path);
+      entry.release = release;
+      return release;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardMountedInSurface(root, sourcePath) {
+    const path = trackCardPath(sourcePath);
+    if (!root || !path) return false;
+    try {
+      for (const node of Array.from(root.querySelectorAll?.(`.${TRACK_CARD_HOST_SURFACE_CLASS}`) || [])) {
+        if (trackCardPath(node.getAttribute?.(TRACK_CARD_MOUNT_ATTR)) !== path) continue;
+        if (node.getAttribute?.("data-cm-widget") === "true") {
+          if (root.matches?.(".cm-editor") && root.contains?.(node)) return true;
+          continue;
+        }
+        if (typeof propertyCardNodeBelongs === "function" && propertyCardNodeBelongs(node, root)) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  trackCardReadingCards(root, path, exclude = null) {
+    const key = trackCardPath(path);
+    try {
+      return Array.from(root?.querySelectorAll?.(`.${TRACK_CARD_HOST_SURFACE_CLASS}`) || []).filter((node) => {
+        if (node === exclude || (typeof propertyCardNodeBelongs === "function" && !propertyCardNodeBelongs(node, root))) return false;
+        if (node.getAttribute?.("data-cm-widget") === "true") return false;
+        const owner = trackCardPath(node.getAttribute?.(TRACK_CARD_MOUNT_ATTR));
+        return !key || !owner || owner === key;
+      });
+    } catch (_) {
+      return [];
+    }
+  }
+
+  trackCardReadOptions(path, model, keyLive) {
+    return {
+      keyLive: keyLive === true,
+      onLink: (target, event) => { void this.trackCardOpenPath?.(target, path, event); },
+    };
+  }
+
+  trackCardSignature(model, extra, options) {
+    try {
+      return JSON.stringify([
+        model,
+        extra?.footDigest || "",
+        extra?.footOpen === true,
+        options?.keyLive === true,
+      ]);
+    } catch (_) {
+      return "";
+    }
+  }
+
+  trackCardFocusKey(node, doc) {
+    try {
+      const active = doc?.activeElement;
+      if (!active || !node?.contains?.(active)) return "";
+      return active.getAttribute?.("aria-label") || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  trackCardRestoreFocus(node, key) {
+    if (!key || !node?.querySelector) return;
+    try {
+      const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(key) : key.replace(/["\\]/g, "\\$&");
+      node.querySelector(`[aria-label="${escaped}"]`)?.focus?.();
+    } catch (_) {}
+  }
+
+  trackCardReadingAnchor(root) {
+    try {
+      return Array.from(root?.querySelectorAll?.("h1") || []).find((node) => {
+        try {
+          if (typeof notebookInsideCode === "function" && notebookInsideCode(node)) return false;
+        } catch (_) {}
+        return true;
+      }) || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardOwnMounted(scope, view, path, mount, sourceText, currentPath) {
+    if (typeof propertyCardFrontmatterOwnMounted !== "function") return null;
+    const plugin = this;
+    const key = trackCardPath(path);
+    return propertyCardFrontmatterOwnMounted(plugin, {
+      scope,
+      view: view && view.dom === scope ? view : null,
+      path: key,
+      kind: TRACK_CARD_HOST_KIND,
+      mount,
+      sourceText,
+      getSource: () => {
+        try {
+          if (view?.state?.doc && typeof view.state.doc.toString === "function") return view.state.doc.toString();
+        } catch (_) {}
+        return sourceText;
+      },
+      currentPath,
+      isCurrent: () => Boolean(plugin.trackCardActive === true
+        && plugin.trackCardModelFor(key, typeof sourceText === "string" ? sourceText : "")),
+      active: () => plugin.trackCardActive === true,
+    });
+  }
+
+  trackCardBuildMounted(model, options, doc, footSpec) {
+    const card = this.trackCardBuildEl(doc, {
+      ...model,
+      frontmatter: this.trackCardFrontmatter(model.path),
+    }, {
+      ...options,
+      appendFoot: (parent, currentModel, ownerDoc) => this.trackCardAppendFoot(
+        parent, model.path, currentModel, ownerDoc, footSpec, options,
+      ),
+    });
+    if (!card) return null;
+    card.setAttribute(TRACK_CARD_MOUNT_ATTR, model.path);
+    try {
+      const footEl = card.querySelector?.(".bob-property-card-foot");
+      if (footEl && typeof propertyCardCabinetsAssemble === "function") {
+        propertyCardCabinetsAssemble(card, model.path, footEl, {
+          frontmatter: this.trackCardFrontmatter(model.path),
+          readingScope: options.readingScope || null,
+          view: options.view || null,
+          component: this,
+          plugin: this,
+        });
+      }
+    } catch (_) {}
+    return card;
+  }
+
+  paintTrackCardReading(el, sourcePath) {
+    const path = trackCardPath(sourcePath);
+    const root = this.trackCardReadingRoot(el);
+    const scope = this.trackCardReadingScope(root);
+    if (!root || !scope || !path || !this.trackCardDesktop()
+      || !this.trackCardEligible(path, this.trackCardFrontmatter(path))) {
+      this.trackCardRemoveReading(root, scope, path);
+      return null;
+    }
+    const reading = scope.classList?.contains?.("markdown-preview-view")
+      ? this.trackCardReadingView(scope)
+      : null;
+    const currentPath = reading?.currentPath?.() || "";
+    const model = this.trackCardModelFor(path);
+    if (!model || (currentPath && trackCardPath(currentPath) !== path)) {
+      this.trackCardRemoveReading(root, scope, path);
+      return null;
+    }
+    const doc = root.ownerDocument || (typeof document !== "undefined" ? document : null);
+    if (!doc || typeof doc.createElement !== "function") {
+      this.trackCardRemoveReading(root, scope, path);
+      return null;
+    }
+    const extra = this.trackCardFootExtra(path, model);
+    const options = this.trackCardReadOptions(path, model, false);
+    const signature = this.trackCardSignature(model, extra, options);
+    const adopted = typeof propertyCardAdoptedEntry === "function" ? propertyCardAdoptedEntry(scope) : null;
+    const slotNode = adopted && adopted.path === path && adopted.kind === TRACK_CARD_HOST_KIND
+      && adopted.mode === "slot" ? adopted.node : null;
+    const bodyNodes = this.trackCardReadingCards(root, path, slotNode);
+    let card = slotNode || bodyNodes[0] || null;
+    const focus = this.trackCardFocusKey(card, doc);
+    if (!card || trackCardNodeSignatures.get(card) !== signature) {
+      const fresh = this.trackCardBuildMounted(model, { ...options, readingScope: scope }, doc, extra?.footSpec);
+      if (!fresh) {
+        this.trackCardRemoveReading(root, scope, path);
+        return null;
+      }
+      card = card && typeof propertyCardAdoptPatch === "function" ? propertyCardAdoptPatch(card, fresh) : fresh;
+      trackCardNodeSignatures.set(card, signature);
+    }
+    for (const node of bodyNodes) if (node !== card) { try { node.remove?.(); } catch (_) {} }
+    const plugin = this;
+    const current = reading?.currentPath || (() => "");
+    const adoption = typeof propertyCardAdoptTitle === "function" ? propertyCardAdoptTitle(scope, card, {
+      path,
+      kind: TRACK_CARD_HOST_KIND,
+      view: reading?.view || null,
+      currentPath: current,
+      recognizer: typeof propertyCardHomeTitleRecognizer === "function"
+        ? propertyCardHomeTitleRecognizer(model.title)
+        : null,
+      onLost: () => this.scheduleTrackCardRefresh(),
+      onMount: (mount) => plugin.trackCardOwnMounted(scope, reading?.view || null, path, mount, "", current),
+    }) : { mode: "insert" };
+    if (!adoption || adoption.mode === "slot") {
+      void this.trackCardOwnMounted(scope, reading?.view || null, path, card, "", current);
+    } else {
+      try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
+      try { propertyCardDemoteTitleHeading?.(card); } catch (_) {}
+      const anchor = this.trackCardReadingAnchor(root);
+      try {
+        if (anchor?.parentNode?.insertBefore) anchor.parentNode.insertBefore(card, anchor);
+        else if (root.insertBefore) root.insertBefore(card, root.firstChild || null);
+        else root.prepend?.(card);
+      } catch (_) {
+        this.trackCardRemoveReading(root, scope, path);
+        return null;
+      }
+    }
+    try { scope.classList?.add?.(TRACK_CARD_HOST_SURFACE_CLASS); } catch (_) {}
+    try { this.trackCardSurfaceScopes?.add?.(scope); } catch (_) {}
+    try { this.trackCardTrackFoot?.(scope, path, card); } catch (_) {}
+    try {
+      const sourceText = typeof this.trackCardSourceTextFor === "function"
+        ? this.trackCardSourceTextFor(path, scope)
+        : "";
+      if (sourceText) this.trackCardClaimRegion(null, card, scope, path, sourceText);
+    } catch (_) {}
+    this.trackCardRestoreFocus(card, focus);
+    return card;
+  }
+
+  trackCardSourceTextFor(path, scope) {
+    try {
+      if (typeof this.trackCardSourceCache?.get === "function") {
+        const cached = this.trackCardSourceCache.get(trackCardPath(path));
+        if (typeof cached === "string" && cached) return cached;
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  trackCardReadingView(scope) {
+    try { return propertyCardReadingViewFor(this.app, scope); } catch (_) { return null; }
+  }
+
+  trackCardRemoveReading(root, scope = root, sourcePath = "") {
+    const path = trackCardPath(sourcePath);
+    if (!root && !scope) return;
+    try { this.trackCardTrackFoot?.(scope, path, null); } catch (_) {}
+    try { propertyCardAdoptRelease?.(scope, path || undefined, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
+    try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
+    try { trackCardReleaseClaimBody(null, path); } catch (_) {}
+    try {
+      for (const node of this.trackCardReadingCards(root, path)) {
+        try { node.remove?.(); } catch (_) { try { node.parentNode?.removeChild?.(node); } catch (_) {} }
+      }
+    } catch (_) {}
+    try {
+      const anotherOwner = Array.from(this.trackCardReading || []).some((item) => item.surface === root && item.path !== path);
+      if (!anotherOwner) {
+        scope?.classList?.remove?.(TRACK_CARD_HOST_SURFACE_CLASS);
+        this.trackCardSurfaceScopes?.delete?.(scope);
+      }
+    } catch (_) {}
+  }
+
+  trackCardRemoveStrays(root, path) {
+    const key = trackCardPath(path);
+    try {
+      for (const node of Array.from(root?.querySelectorAll?.(`.${TRACK_CARD_HOST_SURFACE_CLASS}`) || [])) {
+        if (node.getAttribute?.("data-cm-widget") !== "true") continue;
+        if (trackCardPath(node.getAttribute?.(TRACK_CARD_MOUNT_ATTR)) !== key) continue;
+        try { node.remove?.(); } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  trackCardSetEditorScope(view, enabled) {
+    try {
+      return this.trackCardPropertyHost().setEditorScope(view, enabled, {
+        scopeOf: (root) => root?.closest?.(".markdown-source-view") || root,
+        mark: (scope) => scope?.classList?.add?.(TRACK_CARD_HOST_SURFACE_CLASS),
+        unmark: (scope) => scope?.classList?.remove?.(TRACK_CARD_HOST_SURFACE_CLASS),
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  trackCardCleanEditor(view) {
+    const scope = view?.dom || null;
+    const path = trackCardPath(this.trackCardLivePath(view) || "");
+    try { trackCardReleaseClaimBody(view, path); } catch (_) {}
+    try { this.trackCardTrackFoot?.(scope, path, null); } catch (_) {}
+    try { propertyCardAdoptRelease?.(scope, path || undefined, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
+    try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
+    try { this.trackCardPropertyHost().cleanEditor(view, { unmark: (root) => root?.classList?.remove?.(TRACK_CARD_HOST_SURFACE_CLASS) }); } catch (_) {}
+  }
+
+  trackCardFallbackAnchor(text) {
+    try {
+      if (typeof notebookHeaderLiveAnchor === "function") {
+        const anchor = notebookHeaderLiveAnchor(text);
+        if (Number.isInteger(anchor) && anchor >= 0) return { line: anchor, after: false };
+      }
+    } catch (_) {}
+    try {
+      if (typeof notebookHeaderFrontmatterEnd === "function") {
+        const end = notebookHeaderFrontmatterEnd(text);
+        if (Number.isInteger(end) && end >= 0) return { line: end + 1, after: false };
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  buildTrackCardDecorations(view, update) {
+    const path = this.trackCardLivePath(view);
+    if (!path) {
+      this.trackCardCleanEditor(view);
+      return (typeof Decoration !== "undefined" ? Decoration?.none : null) || null;
+    }
+    let sourceText = "";
+    try { sourceText = view.state.doc.toString(); } catch (_) {}
+    if (!sourceText) {
+      this.trackCardCleanEditor(view);
+      return (typeof Decoration !== "undefined" ? Decoration?.none : null) || null;
+    }
+    try {
+      if (!(this.trackCardSourceCache instanceof Map)) this.trackCardSourceCache = new Map();
+      this.trackCardSourceCache.set(path, sourceText);
+    } catch (_) {}
+    const model = this.trackCardModelFor(path, sourceText);
+    this.trackCardSetEditorScope(view, Boolean(model));
+    if (!model) {
+      try { propertyCardAdoptRelease?.(view.dom, path, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
+      try { propertyCardFrontmatterReleaseMounted?.(view.dom, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
+      try { this.trackCardTrackFoot?.(view.dom, path, null); } catch (_) {}
+      try { trackCardReleaseClaimBody(view, path); } catch (_) {}
+      return (typeof Decoration !== "undefined" ? Decoration?.none : null) || null;
+    }
+    if (typeof Decoration === "undefined" || !Decoration || typeof WidgetType === "undefined" || typeof RangeSetBuilder === "undefined") {
+      return (typeof Decoration !== "undefined" ? Decoration?.none : null) || null;
+    }
+    const doc = view.dom?.ownerDocument || (typeof document !== "undefined" ? document : null);
+    const extra = this.trackCardFootExtra(path, model);
+    const options = this.trackCardReadOptions(path, model, true);
+    const signature = this.trackCardSignature(model, extra, options);
+    const adopted = typeof propertyCardAdoptedEntry === "function" ? propertyCardAdoptedEntry(view.dom) : null;
+    let card = adopted && adopted.path === path && adopted.kind === TRACK_CARD_HOST_KIND && adopted.mode === "slot"
+      ? adopted.node
+      : null;
+    if (!card || trackCardNodeSignatures.get(card) !== signature) {
+      const fresh = this.trackCardBuildMounted(model, { ...options, view }, doc, extra?.footSpec);
+      if (!fresh) {
+        this.trackCardCleanEditor(view);
+        return Decoration.none;
+      }
+      if (card && typeof propertyCardAdoptPatch === "function") {
+        try {
+          card = propertyCardAdoptPatch(card, fresh);
+          trackCardNodeSignatures.set(card, signature);
+          const effect = this.trackCardPropertyHost().ensureRefreshEffect?.();
+          if (effect && typeof view.dispatch === "function") view.dispatch({ effects: effect.of({ refresh: true }) });
+          else this.scheduleTrackCardRefresh();
+        } catch (_) {
+          return Decoration.none;
+        }
+      } else {
+        card = fresh;
+        trackCardNodeSignatures.set(card, signature);
+      }
+    }
+    try { this.trackCardClaimRegion(view, card, null, path, sourceText); } catch (_) {}
+    try {
+      const mount = card.querySelector?.(".bob-property-card-foot");
+      if (mount) {
+        void this.trackCardOwnMounted(view.dom, view, path, mount, sourceText, () => path);
+      }
+    } catch (_) {}
+    return Decoration.none;
+  }
+
+  trackCardOnSetup() {
+    this.trackCardActive = true;
+    this.trackCardEpoch = (this.trackCardEpoch || 0) + 1;
+    if (!(this.trackCardSourceCache instanceof Map)) this.trackCardSourceCache = new Map();
+    if (!(this.trackCardSurfaceScopes instanceof Set)) this.trackCardSurfaceScopes = new Set();
+    if (!(this.trackCardFootTracked instanceof Set)) this.trackCardFootTracked = new Set();
+    try { propertyCardFrontmatterCoordinatorBind?.(this, TRACK_CARD_HOST_KIND); } catch (_) {}
+    try {
+      if (typeof propertyCardFootAdapterBind === "function") {
+        propertyCardFootAdapterBind(this, {
+          pendingKey: "trackCardFootPendingScroll",
+          untoggleKey: "trackCardFootUntoggle",
+          unresolverKey: "trackCardFootUnresolver",
+          refresh: () => this.scheduleTrackCardRefresh?.(),
+          livePath: (view) => this.trackCardLivePath?.(view) || "",
+        });
+      }
+    } catch (_) {}
+    try {
+      if (typeof this.apiAlbumSubscribe === "function" && typeof this.register === "function") {
+        const release = this.apiAlbumSubscribe(() => this.scheduleTrackCardRefresh());
+        if (typeof release === "function") this.register(release);
+      }
+    } catch (_) {}
+    try {
+      const cache = this.app?.metadataCache;
+      if (cache && typeof cache.on === "function" && typeof this.registerEvent === "function" && !this.trackCardMetaBound) {
+        this.trackCardMetaBound = true;
+        this.registerEvent(cache.on("resolved", () => this.scheduleTrackCardRefresh()));
+        this.registerEvent(cache.on("changed", () => this.scheduleTrackCardRefresh()));
+      }
+      const vault = this.app?.vault;
+      if (vault && typeof vault.on === "function" && typeof this.registerEvent === "function" && !this.trackCardVaultBound) {
+        this.trackCardVaultBound = true;
+        for (const event of ["create", "modify", "delete", "rename"]) {
+          this.registerEvent(vault.on(event, () => this.scheduleTrackCardRefresh()));
+        }
+      }
+    } catch (_) {}
+  }
+
+  trackCardOnDisposeStart() {
+    this.trackCardActive = false;
+    this.trackCardEpoch = (this.trackCardEpoch || 0) + 1;
+    try { propertyCardFrontmatterCoordinatorReleaseKind?.(this, TRACK_CARD_HOST_KIND); } catch (_) {}
+    try {
+      if (typeof propertyCardFootAdapterUnbind === "function") {
+        propertyCardFootAdapterUnbind(this, {
+          pendingKey: "trackCardFootPendingScroll",
+          untoggleKey: "trackCardFootUntoggle",
+          unresolverKey: "trackCardFootUnresolver",
+          tracked: this.trackCardFootTracked,
+        });
+      }
+    } catch (_) {}
+    this.trackCardMetaBound = false;
+    this.trackCardVaultBound = false;
+  }
+
+  trackCardOnDisposeEnd() {
+    try { this.trackCardSourceCache?.clear?.(); } catch (_) {}
+    try { this.trackCardSurfaceScopes?.clear?.(); } catch (_) {}
+    try { this.trackCardFootTracked?.clear?.(); } catch (_) {}
+    try {
+      for (const scoped of trackCardClaimBodies.values()) {
+        for (const entry of scoped.values()) trackCardReleaseClaimEntry(entry);
+      }
+      trackCardClaimBodies.clear();
+    } catch (_) {}
+  }
+
+  scheduleTrackCardRefresh() {
+    try { this.trackCardPropertyHost()?.scheduleRefresh?.(); } catch (_) {}
+  }
+}
 // ---- src/241b-plugin-notebook-catalog-model.js ----
 // Pure notebook catalog presentation: chips, source regions, hue, and
 // link matching. Bob remains the authority for rows and their order;
@@ -139021,6 +140339,9 @@ function cabinetRecordsReleaseEntry(entry) {
 
 function cabinetRecordsReleaseBody(view, path) {
   try {
+    try {
+      if (typeof trackRecordsReleaseBody === "function") trackRecordsReleaseBody(view, path);
+    } catch (_) {}
     const scoped = cabinetRecordsBodiesFor(path, false);
     if (!scoped) return false;
     const key = cabinetRecordsBodyKey(view);
@@ -139165,6 +140486,12 @@ function cabinetRecordsAppliesFor(plugin, context = {}) {
   try {
     const path = typeof context.path === "string" ? context.path : "";
     if (!path) return null;
+    if (String(context.species || "") === "track") {
+      try {
+        if (typeof trackRecordsAppliesFor === "function") return trackRecordsAppliesFor(plugin, context);
+      } catch (_) {}
+      return null;
+    }
     if (String(context.species || "") !== "album") return null;
     const source = typeof context.source === "string" ? context.source : "";
     if (!source) return null;
@@ -139212,6 +140539,12 @@ function cabinetRecordsAppliesFor(plugin, context = {}) {
 
 function cabinetRecordsPaintKeyFor(plugin, path) {
   try {
+    try {
+      if (typeof trackRecordsLastApplies !== "undefined" && trackRecordsLastApplies.has(path)
+        && typeof trackRecordsPaintKeyFor === "function") {
+        return trackRecordsPaintKeyFor(plugin, path);
+      }
+    } catch (_) {}
     const record = cabinetRecordsLastApplies.get(path);
     const meta = cabinetRecordsReportMeta(plugin);
     const fingerprint = record && record.fingerprint ? record.fingerprint : "pending";
@@ -139435,6 +140768,13 @@ function cabinetRecordsBuildBody(plugin, options = {}) {
   const readingScope = options.readingScope || null;
   try {
     if (!plugin || !doc || !container || !path) return;
+    try {
+      if (typeof trackCardParsePath === "function" && trackCardParsePath(path)
+        && typeof trackRecordsBuildBody === "function") {
+        trackRecordsBuildBody(plugin, options);
+        return;
+      }
+    } catch (_) {}
     let source = "";
     try {
       if (typeof propertyCardCabinetContextSource === "function") {
@@ -140932,6 +142272,247 @@ class BobLedgerToolsCabinetBranchesMixin {
     try { cabinetBranchesTeardownPlugin(this); } catch (_) {}
     return true;
   }
+}
+// ---- src/241te-plugin-cabinet-track-records.js ----
+// Track Records cabinet (bob-cli-tz track_card): the content cabinet for
+// the track species. Rows are the page's H2 member sections from the
+// metadata cache, in document order; the header summary is the tally. Click
+// a row to scroll to the section (and in Live Preview, move the cursor
+// there). Never writes the vault, never spawns bob.
+const TRACK_RECORDS_CABINET_KIND = "track-records";
+
+// Last validated applies per track path: summary, count, and report
+// generation, so `paintKey` and `buildBody` agree on one snapshot.
+const trackRecordsLastApplies = new Map();
+
+function trackRecordsReportState(plugin) {
+  try {
+    return typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackRecordsFrontmatter(plugin, path) {
+  try {
+    if (typeof plugin?.trackCardFrontmatterFor === "function") return plugin.trackCardFrontmatterFor(path) || {};
+  } catch (_) {}
+  try {
+    const cache = plugin && plugin.app && plugin.app.metadataCache;
+    const file = cache && typeof cache.getFileCache === "function"
+      ? plugin.app.vault?.getAbstractFileByPath?.(path)
+      : null;
+    const entry = file && typeof cache.getFileCache === "function" ? cache.getFileCache(file) : null;
+    const frontmatter = entry && entry.frontmatter;
+    return frontmatter && typeof frontmatter === "object" && !Array.isArray(frontmatter) ? frontmatter : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function trackRecordsHeadings(plugin, path) {
+  try {
+    const cache = plugin && plugin.app && plugin.app.metadataCache;
+    const vault = plugin && plugin.app && plugin.app.vault;
+    if (!cache || !vault || typeof vault.getAbstractFileByPath !== "function") return [];
+    const file = vault.getAbstractFileByPath(path);
+    if (!file || typeof cache.getFileCache !== "function") return [];
+    const entry = cache.getFileCache(file);
+    const headings = entry && Array.isArray(entry.headings) ? entry.headings : [];
+    return typeof trackCardMemberRows === "function" ? trackCardMemberRows(headings) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+// The provider applies result for one track card, or null when no cabinet
+// applies. Synchronous over confirmed model and cached reports only.
+function trackRecordsAppliesFor(plugin, context = {}) {
+  try {
+    const path = typeof context.path === "string" ? context.path : "";
+    if (!path) return null;
+    if (String(context.species || "") !== "track") return null;
+    const frontmatter = context.frontmatter && typeof context.frontmatter === "object" && !Array.isArray(context.frontmatter)
+      ? context.frontmatter
+      : trackRecordsFrontmatter(plugin, path);
+    const state = trackRecordsReportState(plugin);
+    const report = state && state.report ? state.report : null;
+    const model = typeof trackCardModel === "function"
+      ? trackCardModel({ path, frontmatter, report })
+      : null;
+    if (!model) return null;
+    const rows = trackRecordsHeadings(plugin, path);
+    const record = {
+      summary: model.dek || "Records",
+      count: Number.isInteger(model.count) ? model.count : rows.length,
+      rows,
+      state: model.state || "unknown",
+      generation: state && state.reportGeneration != null ? String(state.reportGeneration) : "",
+      stale: Boolean(state && state.stale),
+    };
+    trackRecordsLastApplies.set(path, record);
+    const result = { summary: record.summary, count: record.count };
+    if (record.state === "edited") {
+      result.attention = {
+        icon: "✎",
+        word: "edited",
+        title: "Edited by hand — bob will not overwrite this page; delete it to regenerate",
+      };
+    } else if (record.stale || record.state === "stale" || record.state === "missing") {
+      result.attention = { icon: "↻", word: "syncing", title: "Albums report is stale; sync to refresh" };
+      result.actions = [{
+        label: "↻ Sync",
+        title: "Sync albums now",
+        ariaLabel: "Sync albums now",
+        onClick: () => {
+          try { plugin?.apiAlbumSync?.({ automatic: false }); } catch (_) {}
+        },
+      }];
+    }
+    return result;
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackRecordsPaintKeyFor(plugin, path) {
+  try {
+    const record = trackRecordsLastApplies.get(path);
+    const state = trackRecordsReportState(plugin);
+    const generation = (record && record.generation)
+      || (state && state.reportGeneration != null ? String(state.reportGeneration) : "-");
+    const stale = record ? record.stale === true : Boolean(state && state.stale);
+    const rows = record && Array.isArray(record.rows)
+      ? record.rows.map((row) => `${row.title}#${row.line == null ? "-" : row.line}`).join("|")
+      : "pending";
+    const digest = `s${record ? record.summary : "-"} c${record ? record.count : "-"} ${record ? record.state : "-"}`;
+    return `${digest} rows:${rows} r${generation} ${stale ? "stale" : "fresh"}`;
+  } catch (_) {
+    return "pending";
+  }
+}
+
+function trackRecordsRowEl(doc, row) {
+  try {
+    const item = doc.createElement("div");
+    item.setAttribute("class", "bob-cabinet-row bob-track-records-row");
+    item.setAttribute("role", "listitem");
+    const button = doc.createElement("button");
+    button.setAttribute("type", "button");
+    button.setAttribute("class", "bob-track-records-link");
+    if (row.title) button.setAttribute("title", row.title);
+    if (row.title) button.appendChild(doc.createTextNode(row.title));
+    item.appendChild(button);
+    return { item, button };
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackRecordsScrollReading(container, row) {
+  try {
+    const scope = container && typeof container.closest === "function"
+      ? container.closest(".markdown-preview-view")
+      : null;
+    const root = scope || (typeof document !== "undefined" ? document : null);
+    if (!root || typeof root.querySelectorAll !== "function") return false;
+    const want = String(row.title || "").trim().toLowerCase();
+    if (!want) return false;
+    const headings = root.querySelectorAll("h2");
+    for (const heading of Array.from(headings || [])) {
+      try {
+        const text = String(heading.textContent || "").trim().toLowerCase();
+        if (text !== want) continue;
+        if (typeof heading.scrollIntoView === "function") heading.scrollIntoView({ block: "start" });
+        return true;
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return false;
+}
+
+function trackRecordsJumpLive(view, row) {
+  try {
+    if (!view || typeof view.dispatch !== "function" || !view.state) return false;
+    if (!Number.isInteger(row.line) || row.line < 0) return false;
+    const doc = view.state.doc;
+    const line = doc && typeof doc.line === "function" ? doc.line(Math.min(row.line + 1, doc.lines)) : null;
+    if (!line) return false;
+    const pos = line.from;
+    view.dispatch({ selection: { anchor: pos, head: pos }, scrollIntoView: true });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// Build the H2 rows body. Clicking a row scrolls to the section in
+// Reading; in Live Preview it moves the cursor there.
+function trackRecordsBuildBody(plugin, options = {}) {
+  const doc = options.doc || null;
+  const container = options.container || null;
+  const path = typeof options.path === "string" ? options.path : "";
+  const view = options.view || null;
+  try {
+    if (!plugin || !doc || !container || !path) return;
+    const record = trackRecordsLastApplies.get(path);
+    const rows = (record && Array.isArray(record.rows) ? record.rows : null)
+      || trackRecordsHeadings(plugin, path);
+    const list = doc.createElement("div");
+    list.setAttribute("class", "bob-track-records-list");
+    list.setAttribute("role", "list");
+    if (!rows.length) {
+      const empty = doc.createElement("div");
+      empty.setAttribute("class", "bob-track-records-empty");
+      empty.appendChild(doc.createTextNode("No record sections yet — sync the album to fill this track."));
+      list.appendChild(empty);
+    }
+    for (const row of rows) {
+      const built = trackRecordsRowEl(doc, row);
+      if (!built) continue;
+      built.button.addEventListener?.("click", (event) => {
+        try { event?.preventDefault?.(); } catch (_) {}
+        try {
+          if (view && typeof view.dispatch === "function") {
+            if (trackRecordsJumpLive(view, row)) return;
+          }
+        } catch (_) {}
+        trackRecordsScrollReading(container, row);
+      });
+      list.appendChild(built.item);
+    }
+    container.appendChild(list);
+  } catch (_) {}
+}
+
+// Release one track body snapshot. The rows hold no claims: the card host
+// owns the `[!track]` absorption claim, so bodies release by dropping.
+function trackRecordsReleaseBody(view, path) {
+  try {
+    if (typeof view !== "undefined" && view !== null) void view;
+    return trackRecordsLastApplies.delete(path);
+  } catch (_) {
+    return false;
+  }
+}
+
+function trackRecordsReleasePlugin(plugin) {
+  let count = 0;
+  try {
+    for (const path of Array.from(trackRecordsLastApplies.keys())) {
+      if (trackRecordsLastApplies.delete(path)) count += 1;
+    }
+  } catch (_) {}
+  try {
+    if (plugin && plugin.trackRecordsUnregister) {
+      const unregister = plugin.trackRecordsUnregister;
+      plugin.trackRecordsUnregister = null;
+      if (typeof unregister === "function" && unregister() === true) count += 1;
+    } else if (typeof propertyCardCabinetProvidersReleasePlugin === "function" && plugin) {
+      count += propertyCardCabinetProvidersReleasePlugin(plugin);
+    }
+  } catch (_) {}
+  return count;
 }
 // ---- src/241u-plugin-album-header-model.js ----
 // Album header identity and presentation models. Album report labels are never
@@ -214050,6 +215631,13 @@ class BobLedgerToolsNavGroupsMixin {
       if (invalid) return invalid;
       const record = navGroupsRecordResolve(this, request);
       if (record) return record;
+      let track = null;
+      try {
+        if (typeof navGroupsTrackResolve === "function") track = navGroupsTrackResolve(this, request);
+      } catch (_) {
+        track = null;
+      }
+      if (track) return track;
       let tree = null;
       try {
         if (typeof this.navGroupsTreeResolve === "function") tree = this.navGroupsTreeResolve(request);
@@ -216636,6 +218224,173 @@ class BobLedgerToolsTreeWalkRailMixin {
     } catch (_) {}
     this.treeWalkRailMounted = new Map();
     this.treeWalkRailSubscribed = false;
+  }
+}
+// ---- src/296l-plugin-nav-groups-track.js ----
+// Track group stops (bob-cli-tz track_card): a `track` navGroups route for
+// `]N` / `[N` and the card's "k of n" rail. Synchronous, never throws, never
+// writes, never spawns bob. Groups are the album's tracked fields in schema
+// order; each group's head is the field's first declared track.
+function navGroupsTrackParsePath(path) {
+  try {
+    const text = typeof path === "string" ? path : "";
+    const normalized = text.replace(/\\/g, "/").replace(/^\.\//, "");
+    const match = /^([^/]+)\/tracks\/([^/]+)\/([^/]+)\.md$/i.exec(normalized);
+    if (!match) return null;
+    const [, stem, field, value] = match;
+    if (!stem || !field || !value) return null;
+    return Object.freeze({ stem, field, value, path: normalized });
+  } catch (_) {
+    return null;
+  }
+}
+
+function navGroupsTrackEntry(report, stem) {
+  try {
+    if (!report || typeof report !== "object" || !stem) return null;
+    const byStem = report.albumsByStem;
+    if (byStem && typeof byStem.get === "function") {
+      const entry = byStem.get(stem);
+      if (entry && typeof entry === "object") return entry;
+    }
+    const albums = Array.isArray(report.albums) ? report.albums : [];
+    return albums.find((entry) => entry && entry.stem === stem) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function navGroupsTrackLabel(item) {
+  try {
+    if (item && typeof item.label === "string" && item.label.trim()) return item.label.trim();
+    if (item && typeof item.value === "string" && item.value.trim()) return item.value.trim();
+    return "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function navGroupsTrackStop(plugin, item, groupLabel, landingFallback) {
+  try {
+    if (!item || typeof item.path !== "string" || !item.path) return null;
+    const exists = typeof plugin?.navGroupsVaultHas === "function"
+      ? plugin.navGroupsVaultHas(item.path)
+      : false;
+    const label = navGroupsTrackLabel(item) || landingFallback || "";
+    return Object.freeze({
+      path: item.path,
+      target: navGroupsTarget(item.path),
+      groupLabel,
+      landingLabel: label,
+      shortLabel: label,
+      state: exists ? "exists" : "ghost",
+      ghostReason: exists ? null : `${label || item.path} is not in the vault — run Sync albums to generate it`,
+      wraps: false,
+      source: "track",
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+function navGroupsTrackFieldLabel(entry, field) {
+  try {
+    const fields = entry && Array.isArray(entry.fields) ? entry.fields : [];
+    const match = fields.find((item) => item && item.key === field);
+    const label = match && typeof match.label === "string" ? match.label.trim() : "";
+    return label || field;
+  } catch (_) {
+    return field;
+  }
+}
+
+// The provider answer for one track page, or null when the path is not a
+// track, the capability is missing, or the report does not cover the album.
+// Empty rings and single-field albums resolve with a group but no jumps.
+function navGroupsTrackResolve(plugin, request) {
+  try {
+    if (typeof navGroupsTarget !== "function" || typeof navGroupsOk !== "function"
+      || typeof navGroupsGroup !== "function") return null;
+    const path = request && typeof request.path === "string" ? request.path : "";
+    const parsed = navGroupsTrackParsePath(path);
+    if (!parsed) return null;
+    const reportState = typeof plugin?.albumReportState === "function"
+      ? plugin.albumReportState()
+      : null;
+    const report = reportState && reportState.report ? reportState.report : null;
+    const capabilities = report && Array.isArray(report.capabilities) ? report.capabilities : [];
+    if (!capabilities.includes("album_tracks_v1")) return null;
+    const entry = navGroupsTrackEntry(report, parsed.stem);
+    if (!entry) return null;
+    const tracks = entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    const items = tracks && Array.isArray(tracks.items) ? tracks.items : [];
+    const declaredFields = tracks && Array.isArray(tracks.fields) ? tracks.fields : [];
+    const ring = items.filter((item) => item && item.field === parsed.field);
+    if (!ring.length) return null;
+    const index = ring.findIndex((item) => item.path === parsed.path);
+    const at = index >= 0 ? index : 0;
+    const fieldLabel = navGroupsTrackFieldLabel(entry, parsed.field);
+    const currentMembers = ring.map((item) => {
+      const itemPath = item && typeof item.path === "string" ? item.path : "";
+      const state = itemPath === parsed.path
+        ? "current"
+        : (typeof plugin?.navGroupsVaultHas === "function" && plugin.navGroupsVaultHas(itemPath)
+          ? "exists"
+          : "missing");
+      return Object.freeze({ label: navGroupsTrackLabel(item), path: itemPath, state });
+    });
+    const group = navGroupsGroup({
+      noun: parsed.field,
+      label: fieldLabel,
+      shortLabel: fieldLabel,
+      position: at + 1,
+      size: ring.length,
+      index: null,
+      count: ring.length,
+      members: Object.freeze(currentMembers),
+      atStart: at === 0,
+      atEnd: at === ring.length - 1,
+      enteringNext: null,
+      enteringPrev: null,
+    });
+    // `]N` / `[N` jump between fields at each field's first declared track.
+    const fieldKeys = declaredFields
+      .map((field) => field && typeof field.key === "string" ? field.key : "")
+      .filter(Boolean);
+    const keys = fieldKeys.length ? fieldKeys : [parsed.field];
+    const fieldIndex = Math.max(0, keys.indexOf(parsed.field));
+    const headFor = (key) => items.find((item) => item && item.field === key) || null;
+    let prevGroup = null;
+    let nextGroup = null;
+    if (keys.length > 1) {
+      const prevKey = keys[(fieldIndex - 1 + keys.length) % keys.length];
+      const nextKey = keys[(fieldIndex + 1) % keys.length];
+      const prevHead = headFor(prevKey);
+      const nextHead = headFor(nextKey);
+      const prevLabel = navGroupsTrackFieldLabel(entry, prevKey);
+      const nextLabel = navGroupsTrackFieldLabel(entry, nextKey);
+      if (prevHead) {
+        prevGroup = navGroupsTrackStop(plugin, prevHead, prevLabel, navGroupsTrackLabel(prevHead));
+        if (prevGroup) prevGroup = Object.freeze({ ...prevGroup, wraps: fieldIndex === 0 });
+      }
+      if (nextHead) {
+        nextGroup = navGroupsTrackStop(plugin, nextHead, nextLabel, navGroupsTrackLabel(nextHead));
+        if (nextGroup) nextGroup = Object.freeze({ ...nextGroup, wraps: fieldIndex === keys.length - 1 });
+      }
+    }
+    return navGroupsOk({
+      route: "track",
+      kind: "track",
+      group: Object.freeze({
+        ...group,
+        enteringNext: nextGroup ? nextGroup.label || nextGroup.landingLabel : null,
+        enteringPrev: prevGroup ? prevGroup.label || prevGroup.landingLabel : null,
+      }),
+      prevGroup,
+      nextGroup,
+    });
+  } catch (_) {
+    return null;
   }
 }
 // ---- src/297a-plugin-intention-update-service.js ----
@@ -236434,6 +238189,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsRefNoteCardMixin,
   BobLedgerToolsRefNoteCardFootMixin,
   BobLedgerToolsRefNoteCardReadoutsMixin,
+  BobLedgerToolsTrackCardMixin,
   BobLedgerToolsRecordSheetMixin,
   BobLedgerToolsRecordSheetTitleMixin,
   BobLedgerToolsRecordSheetFootMixin,
@@ -241500,6 +243256,27 @@ try {
       PROSE_NOTE_CARD_MOUNT_ATTR,
       PROSE_NOTE_CARD_FOOT_KIND,
       PROSE_NOTE_CARD_OUTLINE_SLOT,
+      TRACK_CARD_KIND,
+      TRACK_CARD_CAPABILITY,
+      TRACK_CARD_MANAGED_KEYS,
+      trackCardPath,
+      trackCardParsePath,
+      trackCardLinkStem,
+      trackCardModel,
+      trackCardMemberRows,
+      trackCardKickerParts,
+      trackCardTallyText,
+      trackCardStatePill,
+      trackCardRing,
+      trackCardGroupHeads,
+      TRACK_CARD_HOST_KIND,
+      TRACK_CARD_MOUNT_ATTR,
+      TRACK_CARD_HOST_SURFACE_CLASS,
+      BobLedgerToolsTrackCardMixin,
+      TRACK_RECORDS_CABINET_KIND,
+      trackRecordsAppliesFor,
+      trackRecordsPaintKeyFor,
+      trackRecordsBuildBody,
     });
   }
 } catch (_) {}
@@ -242106,6 +243883,8 @@ try {
       navGroupsRequestError,
       navGroupsPathIsPreAdoptionWith,
       navGroupsPreAdoptionMessageForPath,
+      navGroupsTrackParsePath,
+      navGroupsTrackResolve,
       BobLedgerToolsNavGroupsMixin,
     });
   }
