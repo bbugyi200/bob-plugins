@@ -32,6 +32,12 @@ function fail(message, code) {
   throw error;
 }
 
+function electronTempDir() {
+  // Snap Electron creates a Chromium singleton Unix socket in TMPDIR. SASE's
+  // workspace TMPDIR can exceed sun_path's limit, so keep that socket path short.
+  return process.platform === "linux" ? "/tmp" : os.tmpdir();
+}
+
 function findExecutable(override) {
   const candidates = [];
   if (override) candidates.push(override);
@@ -53,7 +59,7 @@ function probeExecutable(executable) {
   } catch {
     return { ok: false, reason: `Obsidian executable is not executable: ${executable}` };
   }
-  const probed = spawnSync(executable, ["--help"], { encoding: "utf8", timeout: 20_000 });
+  const probed = spawnSync(executable, ["--help"], { encoding: "utf8", timeout: 20_000, env: { ...process.env, TMPDIR: electronTempDir() } });
   const combined = String((probed.stdout || "") + (probed.stderr || ""));
   if (/unable to find Obsidian/i.test(combined)) {
     return {
@@ -458,11 +464,21 @@ function markdownViewState(mode) {
 async function selectOwnedTarget(cdpPort, fixtureRealPath, shouldStop) {
   const deadline = Date.now() + smoke.CONNECT_TIMEOUT_MS * 2;
   let lastError = "";
+  let lastExit = null;
   let firstOwnedPage = null;
   let activeViewOwnedPage = null;
   let targetInventory = [];
   while (Date.now() < deadline) {
-    if (shouldStop && shouldStop()) throw new Error("owned Obsidian process exited while waiting for the fixture vault window");
+    if (shouldStop) {
+      const stopped = shouldStop();
+      if (stopped) {
+        lastExit = stopped && typeof stopped === "object" ? stopped : { exited: true };
+        const detail = lastExit && typeof lastExit === "object" && ("code" in lastExit || "signal" in lastExit)
+          ? ` (code=${lastExit.code}, signal=${lastExit.signal})`
+          : "";
+        throw new Error(`owned Obsidian process exited while waiting for the fixture vault window${detail}`);
+      }
+    }
     let targets = [];
     try {
       const response = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
@@ -482,12 +498,12 @@ async function selectOwnedTarget(cdpPort, fixtureRealPath, shouldStop) {
         targetInventory.push({ id: page.id || null, title: page.title || "", url: page.url || "", context: context || null });
         if (context && smoke.verifyVaultPath(context.basePath, fixtureRealPath)) {
           page.bobTrackContext = context;
-          page.bobTrackTargetInventory = targetInventory;
+          page.bobTrackTargetInventory = targetInventory.slice();
           if (!firstOwnedPage) firstOwnedPage = page;
           if (context.activeViewDocumentMatches) {
-            activeViewOwnedPage = page;
+            if (!activeViewOwnedPage) activeViewOwnedPage = page;
             if (context.workspaceDocumentMatches && context.appDocumentMatches) {
-              page.bobTrackTargetInventory = targetInventory;
+              page.bobTrackTargetInventory = targetInventory.slice();
               return page;
             }
           }
@@ -499,43 +515,52 @@ async function selectOwnedTarget(cdpPort, fixtureRealPath, shouldStop) {
       }
     }
     if (activeViewOwnedPage) {
-      activeViewOwnedPage.bobTrackTargetInventory = targetInventory;
+      activeViewOwnedPage.bobTrackTargetInventory = targetInventory.slice();
       return activeViewOwnedPage;
     }
     if (firstOwnedPage) {
-      firstOwnedPage.bobTrackTargetInventory = targetInventory;
+      firstOwnedPage.bobTrackTargetInventory = targetInventory.slice();
       return firstOwnedPage;
     }
     await sleep(500);
   }
   if (activeViewOwnedPage) {
-    activeViewOwnedPage.bobTrackTargetInventory = targetInventory;
+    activeViewOwnedPage.bobTrackTargetInventory = targetInventory.slice();
     return activeViewOwnedPage;
   }
   if (firstOwnedPage) {
-    firstOwnedPage.bobTrackTargetInventory = targetInventory;
+    firstOwnedPage.bobTrackTargetInventory = targetInventory.slice();
     return firstOwnedPage;
   }
-  throw new Error(`no CDP page target reports the fixture vault${lastError ? `; last probe: ${lastError.slice(0, 160)}` : ""}`);
+  const inventorySummary = targetInventory
+    .map((item) => `${item.title || item.id || "?"} app=${item.context?.appDocumentMatches} ws=${item.context?.workspaceDocumentMatches} view=${item.context?.activeViewDocumentMatches} base=${item.context?.basePath || "?"}`)
+    .join(" | ")
+    .slice(0, 800);
+  throw new Error(`no CDP page target reports the fixture vault${inventorySummary ? `; targets: ${inventorySummary}` : ""}${lastError ? `; last probe: ${lastError.slice(0, 160)}` : ""}`);
 }
 
 async function dismissTrustModal(client) {
-  const deadline = Date.now() + 8_000;
+  const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     const clicked = await client
       .evaluate(`(() => {
         const buttons = Array.from(document.querySelectorAll("button"));
         const trust = buttons.find((button) => /Trust author and enable plugins/i.test(button.textContent || ""));
-        if (!trust) return { clicked: false };
+        if (!trust) return { clicked: false, present: buttons.some((b) => /Restricted Mode|Trust author/i.test(b.textContent || "")) };
+        if (trust.disabled) return { clicked: false, present: true };
         trust.click();
         return { clicked: true };
       })()`)
       .catch(() => ({ clicked: false }));
     if (clicked && clicked.clicked) {
-      await sleep(400);
-      return true;
+      await sleep(600);
+      // Confirm the modal is gone before returning.
+      const gone = await client
+        .evaluate(`(() => !Array.from(document.querySelectorAll("button")).some((b) => /Trust author and enable plugins/i.test(b.textContent || "")))()`)
+        .catch(() => true);
+      if (gone) return true;
     }
-    await sleep(200);
+    await sleep(300);
   }
   return false;
 }
@@ -644,6 +669,7 @@ async function runMountsScenario({ client, record, report, args, vaultDir, befor
     const vault = window.app?.vault;
     if (!vault || typeof vault.read !== "function") throw new Error("vault.read unavailable");
     const original = vault.read.bind(vault);
+    if (window.__trackMountReadOriginal) throw new Error("read gate already installed");
     window.__trackMountReadOriginal = original;
     window.__trackMountReadPath = ${JSON.stringify(pathValue)};
     window.__trackMountReadDone = new Promise((resolve, reject) => {
@@ -672,9 +698,30 @@ async function runMountsScenario({ client, record, report, args, vaultDir, befor
       delete window.__trackMountReadResolve;
       delete window.__trackMountReadSettle;
       delete window.__trackMountReadDone;
+      delete window.__trackMountReadPath;
     }
+    try { window.app?.plugins?.plugins?.["bob-ledger-tools"]?.scheduleTrackCardRefresh?.(); } catch (_) {}
     return true;
   })()`, 30_000);
+  // Gated opens must not await the held vault.read: fire the open and return
+  // immediately so the cold card can paint from local identity while the
+  // source stays pending. Normal opens use openNote (which awaits).
+  const openNoteNoWait = async (file, mode) => {
+    const state = markdownViewState(mode);
+    return client.evaluate(
+      `(() => {
+        const target = ${JSON.stringify(file)};
+        const wantState = ${JSON.stringify(state)};
+        const vault = window.app?.vault;
+        const targetFile = vault?.getAbstractFileByPath?.(target);
+        if (!targetFile) return { ok: false, error: "missing " + target };
+        const leaf = window.app?.workspace?.getLeaf?.(false);
+        if (!leaf) return { ok: false, error: "no leaf" };
+        try { void leaf.openFile(targetFile, { state: wantState }); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+        return { ok: true, path: target };
+      })()`,
+    );
+  };
   const waitForCard = async (pathValue, label) => waitFor(
     client,
     `(() => { const p = window.app?.plugins?.plugins?.["bob-ledger-tools"]; return { path: window.app?.workspace?.activeLeaf?.view?.file?.path || null, cached: p?.trackCardSourceCache?.has?.(${JSON.stringify(pathValue)}) === true, sourceLength: (p?.trackCardSourceCache?.get?.(${JSON.stringify(pathValue)}) || "").length, probe: (${lib.trackUiProbe()}) }; })()`,
@@ -687,7 +734,7 @@ async function runMountsScenario({ client, record, report, args, vaultDir, befor
   // read so local identity must paint while native Properties stays visible.
   const maskedReading = await maskReport();
   await gateRead(liked);
-  const openedReading = await openNote(client, liked, "preview");
+  const openedReading = await openNoteNoWait(liked, "preview");
   assertCheck("mounts-reading-first-open", openedReading?.ok === true, JSON.stringify(openedReading));
   let first = await waitForCard(liked, "cold Reading card");
   const coldProbe = first.probe;
@@ -949,6 +996,7 @@ async function runTrackSuite(args) {
       BOB_NOW: "2026-11-12 12:00:00",
       BOB_CONFIG_FILE: "/definitely/missing/bob-cli-test-config.yml",
       XDG_CONFIG_HOME: configDir,
+      TMPDIR: electronTempDir(),
       DISPLAY: process.env.DISPLAY || ":99",
     };
     delete childEnv.ELECTRON_RUN_AS_NODE;
@@ -966,7 +1014,7 @@ async function runTrackSuite(args) {
     child.once("exit", (code, signal) => {
       exitInfo = { code, signal };
     });
-    const page = await selectOwnedTarget(cdpPort, fixtureRealPath, () => Boolean(exitInfo));
+    const page = await selectOwnedTarget(cdpPort, fixtureRealPath, () => exitInfo);
     client = await CdpClient.connect(page.webSocketDebuggerUrl, 8000);
     client.cdpPort = cdpPort;
     client.vaultPath = fixtureRealPath;
@@ -981,6 +1029,8 @@ async function runTrackSuite(args) {
     }
     record("plugin-loaded", loaded, loaded ? "bob-ledger-tools" : "did not load");
     if (!loaded) throw new Error("bob-ledger-tools did not load in the scratch vault");
+    // The trust modal can reappear after plugins load and would cover probes.
+    await dismissTrustModal(client);
     report.probes.cdpTargetContext = page.bobTrackContext || null;
     const beforeHashes = hashNotes(vaultDir);
     const beforeBytes = new Map();
