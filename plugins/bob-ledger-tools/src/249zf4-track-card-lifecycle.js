@@ -70,6 +70,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
   trackCardOnDisposeStart() {
     this.trackCardActive = false;
     this.trackCardEpoch = (this.trackCardEpoch || 0) + 1;
+    try { trackCardReleaseHeaderClaims((entry) => entry.plugin === this); } catch (_) {}
     try { this.trackCardSourceFlights?.clear?.(); } catch (_) {}
     try { this.teardownTrackCardUx?.(); } catch (_) {}
     try { propertyCardFrontmatterCoordinatorReleaseKind?.(this, TRACK_CARD_HOST_KIND); } catch (_) {}
@@ -92,23 +93,23 @@ class BobLedgerToolsTrackCardLifecycleMixin {
     try { this.trackCardSourceFlights?.clear?.(); } catch (_) {}
     try { this.trackCardSurfaceScopes?.clear?.(); } catch (_) {}
     try { this.trackCardFootTracked?.clear?.(); } catch (_) {}
-    try {
-      for (const scoped of trackCardClaimBodies.values()) {
-        for (const entry of scoped.values()) trackCardReleaseClaimEntry(entry);
-      }
-      trackCardClaimBodies.clear();
-    } catch (_) {}
+    try { trackCardReleaseHeaderClaims(); } catch (_) {}
   }
 
   scheduleTrackCardRefresh() {
     try { this.trackCardPropertyHost()?.scheduleRefresh?.(); } catch (_) {}
   }
 
+  // A vault or cache change makes the confirmed source stale. Reading header
+  // claims were vouched for by that source, so they release now and re-claim
+  // only after a fresh read repaints; Live Preview claims revalidate against
+  // the editor document in the absorb StateField on every change.
   trackCardInvalidateSource(path) {
     const key = trackCardPath(path);
     if (!key) return false;
     try { this.trackCardSourceCache?.delete?.(key); } catch (_) {}
     try { this.trackCardSourceFlights?.delete?.(key); } catch (_) {}
+    try { trackCardReleaseHeaderClaims((entry) => entry.plugin === this && entry.mode === "reading" && entry.path === key); } catch (_) {}
     return true;
   }
 

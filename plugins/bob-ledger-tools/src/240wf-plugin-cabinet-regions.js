@@ -308,8 +308,17 @@ function propertyCardCatalogRegions(text) {
 // holds nothing but the callout and whitespace. A heading whose text differs
 // is never adopted. Returns { kind, startLine, endLine, headingLine|null,
 // fingerprint, damage|null } with 1-based lines, or null when absent.
-function propertyCardCatalogRegionForHide(text, kind) {
+//
+// The track kind is not a catalog: its stored header (walk line plus
+// `[!track]` callout) dispatches to the track-specific recognizer
+// (249zf0), which validates the generated grammar and, with
+// `options.path`, the canonical track identity. Generic catalog row checks
+// are never loosened for it.
+function propertyCardCatalogRegionForHide(text, kind, options = {}) {
   try {
+    if (kind === "track") {
+      return typeof trackHeaderRegionPlan === "function" ? trackHeaderRegionPlan(text, options || {}) : null;
+    }
     const spec = propertyCardCabinetRegionSpec(kind);
     if (!spec) return null;
     const split = propertyCardCabinetSplitLines(text);

@@ -3,69 +3,71 @@
 // Preview lifecycle and title adoption; this adapter paints local identity
 // only (tile, kicker, title, tally dek, state pill), assembles the Records
 // cabinet plus the read-only Properties foot through the shared stack, docks
-// the walk rail as the card floor, and absorbs the stored `[!track]`
-// callout while mounted. Never spawns bob, never writes the vault.
+// the walk rail as the card floor, and absorbs the stored walk line plus
+// `[!track]` callout while its mounted card owns the page in that exact
+// scope. Never spawns bob, never writes the vault.
 const TRACK_CARD_HOST_KIND = "track";
 const TRACK_CARD_MOUNT_ATTR = "data-track-source";
 const TRACK_CARD_HOST_SURFACE_CLASS = "bob-track-card-surface";
 const TRACK_CARD_READING_PRIORITY = 46;
 const trackCardNodeSignatures = new WeakMap();
-// path -> Map(viewKey -> claim entry) for the absorbed `[!track]` region.
-const trackCardClaimBodies = new Map();
+// One stored-header claim per rendering scope: a Live Preview editor's
+// `view.dom` or one Reading `.markdown-preview-view`. Split panes showing the
+// same path hold independent claims, so releasing one never reveals or
+// re-owns another. A claim exists only while that scope's mounted card holds
+// accepted frontmatter ownership and the scope's current source yields a
+// valid track header plan (249zf0).
+const trackCardHeaderClaims = new Map();
+let trackCardHeaderGeneration = 0;
 
-function trackCardClaimBodyKey(view) {
-  try {
-    return view && typeof view.dispatch === "function" ? view : "__reading__";
-  } catch (_) {
-    return "__reading__";
-  }
+function trackCardHeaderClaimFor(scope) {
+  try { return scope ? trackCardHeaderClaims.get(scope) || null : null; } catch (_) { return null; }
 }
 
-function trackCardClaimScoped(path, create) {
-  let scoped = trackCardClaimBodies.get(path);
-  if (!scoped && create) {
-    scoped = new Map();
-    trackCardClaimBodies.set(path, scoped);
-  }
-  return scoped || null;
-}
-
-function trackCardReleaseClaimEntry(entry) {
+function trackCardReleaseHeaderEntry(entry) {
   if (!entry || entry.released) return;
   entry.released = true;
+  try { if (typeof entry.lease === "function") entry.lease(); } catch (_) {}
   try {
-    if (typeof entry.editorHandle === "function") entry.editorHandle();
+    if (typeof propertyCardCabinetAbsorbUntagReading === "function") propertyCardCabinetAbsorbUntagReading(entry.tagged);
   } catch (_) {}
-  try {
-    if (typeof propertyCardCabinetAbsorbUntagReading === "function") {
-      propertyCardCabinetAbsorbUntagReading(entry.tagged);
-    }
-  } catch (_) {}
-  try {
-    if (typeof entry.releaseClaim === "function") entry.releaseClaim();
-  } catch (_) {}
+  entry.lease = null;
   entry.tagged = [];
 }
 
-function trackCardReleaseClaimBody(view, path) {
+// Release the header claim for one scope. `filters.path` and
+// `filters.generation` keep a stale callback from dropping a newer claim.
+function trackCardReleaseHeaderClaim(scope, filters = {}) {
   try {
-    const scoped = trackCardClaimScoped(path, false);
-    if (!scoped) return false;
-    const entry = scoped.get(trackCardClaimBodyKey(view));
+    const entry = trackCardHeaderClaimFor(scope);
     if (!entry) return false;
-    trackCardReleaseClaimEntry(entry);
-    scoped.delete(trackCardClaimBodyKey(view));
-    if (!scoped.size) trackCardClaimBodies.delete(path);
+    if (filters.path && entry.path !== trackCardPath(filters.path)) return false;
+    if (filters.generation != null && entry.generation !== filters.generation) return false;
+    trackCardHeaderClaims.delete(scope);
+    trackCardReleaseHeaderEntry(entry);
     return true;
   } catch (_) {
     return false;
   }
 }
 
-function trackCardRegionPlanFor(sourceText) {
+// Release every claim that matches `predicate(entry)` (all when omitted).
+function trackCardReleaseHeaderClaims(predicate) {
+  let released = 0;
   try {
-    if (typeof propertyCardCatalogRegionForHide !== "function") return null;
-    const plan = propertyCardCatalogRegionForHide(String(sourceText || ""), "track");
+    for (const [scope, entry] of Array.from(trackCardHeaderClaims.entries())) {
+      if (typeof predicate === "function" && predicate(entry) !== true) continue;
+      if (trackCardReleaseHeaderClaim(scope)) released += 1;
+    }
+  } catch (_) {}
+  return released;
+}
+
+function trackCardRegionPlanFor(sourceText, path) {
+  try {
+    if (typeof trackHeaderRegionPlan !== "function") return null;
+    const options = path ? { path: trackCardPath(path) } : {};
+    const plan = trackHeaderRegionPlan(String(sourceText || ""), options);
     if (!plan || plan.startLine == null || plan.endLine == null || plan.damage) return null;
     if (!plan.fingerprint) return null;
     return plan;

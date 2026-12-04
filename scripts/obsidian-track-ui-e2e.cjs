@@ -21,6 +21,7 @@ const path = require("node:path");
 
 const repoRoot = path.resolve(__dirname, "..");
 const lib = require("./obsidian-track-ui-e2e-lib.cjs");
+const ownership = require("./obsidian-track-ui-e2e-ownership.cjs");
 const smoke = require("./obsidian-startup-smoke-lib.cjs");
 
 const OVERALL_TIMEOUT_MS = 420_000;
@@ -209,9 +210,13 @@ function selfTest() {
   if (!parsed.selfTest || parsed.out !== "/tmp/out" || parsed.report !== "/tmp/report.json") {
     throw new Error("parseArgs failed");
   }
-  if (lib.parseArgs([]).suite !== lib.BASELINE_SUITE) throw new Error("default suite must be baseline");
-  if (!lib.isImplementedSuite("baseline") || !lib.isImplementedSuite("mounts") || lib.isImplementedSuite("ownership")) {
-    throw new Error("baseline and mounts suites must be implemented before ownership");
+  if (lib.parseArgs([]).suite !== lib.ALL_SUITE) throw new Error("default suite must run every suite");
+  if (!["baseline", "mounts", "ownership"].every((suite) => lib.isImplementedSuite(suite))) {
+    throw new Error("baseline, mounts, and ownership suites must all be implemented");
+  }
+  if (lib.suitesFor("all").join(",") !== "baseline,mounts,ownership") throw new Error("all must expand to every suite in order");
+  if (lib.suitesFor("ownership").join(",") !== "ownership" || lib.suitesFor("nope").length !== 0) {
+    throw new Error("a named suite runs alone and unknown suites run nothing");
   }
   if (lib.parseArgs(["--suite", "baseline"]).suite !== "baseline") throw new Error("parseArgs must accept --suite baseline");
   if (lib.resolveBobBin({}) !== "bob") throw new Error("unset BOB_BIN must fall back to the installed bob");
@@ -243,8 +248,29 @@ function selfTest() {
   if (lib.hasTrackTrailer("> [!track] no trailer here")) throw new Error("trailer helper must reject missing trailers");
   const headerVariant = lib.editedHeaderVariant(sample);
   const bodyVariant = lib.editedBodyVariant(sample);
-  if (headerVariant === sample || !lib.hasTrackTrailer(headerVariant)) {
-    throw new Error("header variant must edit the head and preserve the trailer");
+  if (headerVariant === sample || !lib.hasTrackTrailer(headerVariant)
+    || !headerVariant.includes("> An authored aside inside the generated header.")) {
+    throw new Error("header variant must add an authored quote line and preserve the trailer");
+  }
+  // Both stored header shapes convert losslessly into each other.
+  const splitSample = sample.replace("> [!track] 1 game Every game in [[play|Play]]", "> [!track] 1 game\n> Every game in [[play|Play]] whose Turn is First.");
+  const inlineSample = sample.replace("> [!track] 1 game Every game in [[play|Play]]", "> [!track] 1 game Every game in [[play|Play]]\n> whose Turn is First.");
+  if (lib.trackHeaderShapeOf(splitSample) !== "split" || lib.trackHeaderShapeOf(inlineSample) !== "inline") {
+    throw new Error("header shape detection failed");
+  }
+  if (lib.convertTrackHeaderShape(inlineSample, "split") !== splitSample || lib.convertTrackHeaderShape(splitSample, "inline") !== inlineSample) {
+    throw new Error("header shape conversion must round-trip");
+  }
+  const owned = { cardCount: 1, cardAboveFirstH2: true, propertiesVisible: false, inlineTitleVisible: false, walkVisible: false,
+    calloutVisible: false, strays: [], noCreatedDate: false, mode: "preview", absorbedCount: 2 };
+  if (!lib.assertOwnedHeaderProbe(owned).ok) throw new Error("owned header probe must pass");
+  for (const bad of [{ cardCount: 2 }, { walkVisible: true }, { calloutVisible: true }, { propertiesVisible: true },
+    { inlineTitleVisible: true }, { strays: ["↑ Eat"] }, { absorbedCount: 1 }, { mode: "source", docHasWalk: false }]) {
+    if (lib.assertOwnedHeaderProbe({ ...owned, ...bad }).ok) throw new Error(`owned header probe must fail for ${JSON.stringify(bad)}`);
+  }
+  if (!lib.assertVisibleHeaderProbe({ walkVisible: true, calloutVisible: true, absorbedCount: 0 }).ok
+    || lib.assertVisibleHeaderProbe({ walkVisible: true, calloutVisible: true, absorbedCount: 1 }).ok) {
+    throw new Error("visible header probe must require both blocks and no tags");
   }
   if (bodyVariant === sample || !lib.hasTrackTrailer(bodyVariant) || !bodyVariant.includes("Edited body note.")) {
     throw new Error("body variant must edit the body and preserve the trailer");
@@ -290,6 +316,12 @@ function selfTest() {
     if (!lib.assertHasCallout(likedBody, "track").ok) throw new Error("liked track missing [!track]");
     if (!lib.assertTrackHead(likedBody).ok) throw new Error(`liked track head rejected: ${lib.assertTrackHead(likedBody).reason}`);
     if (!lib.hasTrackTrailer(likedBody)) throw new Error("liked track misses the writer trailer");
+    const likedShape = lib.trackHeaderShapeOf(likedBody);
+    if (!likedShape) throw new Error("real liked track uses neither stored header shape");
+    const otherShape = lib.convertTrackHeaderShape(likedBody, lib.otherTrackHeaderShape(likedShape));
+    if (!otherShape || lib.trackHeaderShapeOf(otherShape) !== lib.otherTrackHeaderShape(likedShape)) {
+      throw new Error("real liked track does not convert into the other header shape");
+    }
     const archivedBody = fs.readFileSync(archivedPath, "utf8");
     if (!/lands here/.test(archivedBody)) throw new Error("empty track misses the empty-track instruction");
     const soloBody = fs.readFileSync(soloPath, "utf8");
@@ -941,9 +973,11 @@ async function runMountsScenario({ client, record, report, args, vaultDir, befor
 }
 
 // Each suite starts from a real generated fixture and an owned Obsidian process.
-// Reports name only the evidence suite that ran.
-async function runTrackSuite(args) {
-  const suiteName = args.suite || lib.BASELINE_SUITE;
+// Reports name only the evidence suite that ran. Returns the suite report; a
+// fatal error carries it as `error.report`. `writeReport: false` leaves the
+// report file to the combined `all` runner.
+async function runTrackSuite(args, suiteName = args.suite, options = {}) {
+  const writeReport = options.writeReport !== false && Boolean(args.report);
   const executable = findExecutable(args.executable);
   const probed = probeExecutable(executable);
   if (!probed.ok) {
@@ -1020,6 +1054,9 @@ async function runTrackSuite(args) {
   if (bodyVariant === likedBody || !lib.hasTrackTrailer(bodyVariant)) throw new Error("body variant must differ and preserve the trailer");
   fs.writeFileSync(path.join(outDir, "track-liked-header-variant.md"), headerVariant);
   fs.writeFileSync(path.join(outDir, "track-liked-body-variant.md"), bodyVariant);
+  // Ownership variants are written into the vault after sync and before
+  // Obsidian starts, so the hash baseline already includes them.
+  const ownershipFixture = suiteName === "ownership" ? ownership.prepareOwnershipFixture(vaultDir) : null;
 
   const fixtureRealPath = fs.realpathSync(vaultDir);
   seedProfileVault(profileDir, fixtureRealPath);
@@ -1108,6 +1145,11 @@ async function runTrackSuite(args) {
     await setViewport(client, 1280, 800);
     if (suiteName === "mounts") {
       await runMountsScenario({ client, record, report, args, vaultDir, beforeHashes, outDir });
+    } else if (suiteName === "ownership") {
+      await ownership.runOwnershipScenario({
+        client, record, report, vaultDir, beforeHashes, outDir, fixture: ownershipFixture,
+        h: { openNote, waitFor, capturePage, sleep, hashNotes },
+      });
     } else {
     // View order one: Reading first, then Live Preview.
     const openedPreview = await openNote(client, likedRel, "preview");
@@ -1192,21 +1234,23 @@ async function runTrackSuite(args) {
     const failures = report.checks.filter((item) => !item.ok);
     report.pass = failures.length === 0;
     report.failures = failures.map((item) => item.name);
-    if (args.report) fs.writeFileSync(args.report, JSON.stringify(report, null, 2));
+    if (writeReport) fs.writeFileSync(args.report, JSON.stringify(report, null, 2));
     process.stdout.write(`${report.pass ? "PASS" : "FAIL"} track UI e2e ${suiteName} (${report.checks.length} checks, ${failures.length} failed)\n`);
     if (!report.pass) process.exitCode = 1;
+    return report;
   } catch (error) {
     report.fatalError = String((error && error.stack) || error);
     record("fatal", false, String((error && error.message) || error));
     report.failures = report.checks.filter((item) => !item.ok).map((item) => item.name);
     if (client) {
-      const failureShot = path.join(outDir, "track-baseline-failure.png");
+      const failureShot = path.join(outDir, `track-${suiteName}-failure.png`);
       try {
         await capturePage(client, failureShot);
         report.screenshots.push(failureShot);
       } catch (_) {}
     }
-    if (args.report) fs.writeFileSync(args.report, JSON.stringify(report, null, 2));
+    if (writeReport) fs.writeFileSync(args.report, JSON.stringify(report, null, 2));
+    if (error && typeof error === "object") error.report = report;
     throw error;
   } finally {
     clearTimeout(overall);
@@ -1220,28 +1264,81 @@ async function runTrackSuite(args) {
   }
 }
 
+// The default `all` run: every suite in order, each with its own scratch
+// vault and Obsidian process, folded into one combined report. A failing
+// suite does not stop the later suites.
+async function runAllSuites(args, suites) {
+  const combined = {
+    suite: lib.ALL_SUITE,
+    suites: suites.slice(),
+    pass: false,
+    plugin: pluginBuildIdentity(),
+    startedAt: new Date().toISOString(),
+    reports: [],
+    failures: [],
+    screenshots: [],
+  };
+  const writeCombined = () => {
+    if (args.report) fs.writeFileSync(args.report, JSON.stringify(combined, null, 2));
+  };
+  for (const suite of suites) {
+    let report = null;
+    try {
+      report = await runTrackSuite(args, suite, { writeReport: false });
+    } catch (error) {
+      report = error && error.report ? error.report : { suite, pass: false, checks: [], fatalError: String((error && error.stack) || error) };
+      process.stderr.write(`${suite}: ${(error && error.message) || error}\n`);
+    }
+    combined.reports.push(report);
+    const failed = Array.isArray(report.failures) && report.failures.length ? report.failures : (report.pass ? [] : ["fatal"]);
+    for (const name of failed) combined.failures.push(`${suite}:${name}`);
+    combined.screenshots.push(...(report.screenshots || []));
+    writeCombined();
+  }
+  combined.pass = combined.reports.length === suites.length && combined.reports.every((report) => report.pass === true);
+  combined.checkCount = combined.reports.reduce((sum, report) => sum + (Array.isArray(report.checks) ? report.checks.length : 0), 0);
+  combined.finishedAt = new Date().toISOString();
+  writeCombined();
+  process.stdout.write(`${combined.pass ? "PASS" : "FAIL"} track UI e2e all (${suites.join(", ")}; ${combined.checkCount} checks, ${combined.failures.length} failed)\n`);
+  process.exitCode = combined.pass ? 0 : 1;
+  return combined;
+}
+
 function main() {
   const argv = process.argv.slice(2);
   let args;
   try { args = lib.parseArgs(argv); }
   catch (error) { fail(`${error.message}\n\n${lib.HELP_TEXT}`, 2); return; }
   if (args.help) { process.stdout.write(`${lib.HELP_TEXT}\n`); return; }
-  if (args.selfTest) { selfTest(); return; }
-  if (!lib.KNOWN_SUITES.includes(args.suite)) fail(`unknown suite ${JSON.stringify(args.suite)} (known: ${lib.KNOWN_SUITES.join(", ")})`, 2);
-  if (!lib.isImplementedSuite(args.suite)) {
-    fail(`suite ${JSON.stringify(args.suite)} is not implemented in this phase; available evidence suites: ${lib.IMPLEMENTED_SUITES.join(", ")}`, 2);
+  if (args.selfTest) {
+    armProcessTimeout(OVERALL_TIMEOUT_MS);
+    selfTest();
+    return;
   }
-  runTrackSuite(args).catch((error) => {
+  if (args.suite !== lib.ALL_SUITE && !lib.KNOWN_SUITES.includes(args.suite)) {
+    fail(`unknown suite ${JSON.stringify(args.suite)} (known: ${[lib.ALL_SUITE, ...lib.KNOWN_SUITES].join(", ")})`, 2);
+  }
+  const suites = lib.suitesFor(args.suite);
+  if (!suites.length) {
+    fail(`suite ${JSON.stringify(args.suite)} is not implemented; available evidence suites: ${lib.IMPLEMENTED_SUITES.join(", ")}`, 2);
+  }
+  // Each suite owns one OVERALL_TIMEOUT_MS budget for its Obsidian process.
+  armProcessTimeout(OVERALL_TIMEOUT_MS * suites.length + 60_000);
+  const run = args.suite === lib.ALL_SUITE ? runAllSuites(args, suites) : runTrackSuite(args, args.suite);
+  run.catch((error) => {
     process.stderr.write(`${error.message}\n`);
     process.exit(error.exitCode || 1);
   });
 }
 
-if (require.main === module) {
+function armProcessTimeout(ms) {
   const timer = setTimeout(() => {
-    process.stderr.write("timed out after 420s\n");
+    process.stderr.write(`timed out after ${Math.round(ms / 1000)}s\n`);
     process.exit(124);
-  }, OVERALL_TIMEOUT_MS);
+  }, ms);
   timer.unref();
+}
+
+if (require.main === module) {
   main();
 }

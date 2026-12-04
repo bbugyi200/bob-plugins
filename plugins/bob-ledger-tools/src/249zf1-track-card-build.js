@@ -1,5 +1,5 @@
 // Track Card build fragment (bob-cli-tz track_card): rail, card element,
-// foot adapter, claim-region wiring, and mount/signature helpers. Same script
+// foot adapter, stored-header claims, and mount/signature helpers. Same script
 // scope as the host core; installed as BobLedgerToolsTrackCardBuildMixin.
 class BobLedgerToolsTrackCardBuildMixin {
   trackCardRailStepItem(stop) {
@@ -228,67 +228,81 @@ class BobLedgerToolsTrackCardBuildMixin {
     }
   }
 
-  trackCardClaimRegion(view, container, scope, path, sourceText) {
+  // Claim the stored walk line plus `[!track]` callout for one scope. Called
+  // only from accepted frontmatter ownership of the mounted card (onOwned),
+  // so a claim never outlives the mount that vouches for it. Live Preview
+  // revalidates against the editor document through the absorb StateField;
+  // Reading tags only renderer-verified blocks. Any invalid plan, denied
+  // scope, detached mount, or failed tag releases the previous claim at once.
+  trackCardClaimHeader(scope, editorView, path, sourceText, options = {}) {
     try {
-      const plan = trackCardRegionPlanFor(sourceText);
-      if (!plan) return null;
-      const scoped = trackCardClaimScoped(path, true);
-      const key = trackCardClaimBodyKey(view);
-      const previous = scoped.get(key);
-      if (previous) {
-        trackCardReleaseClaimEntry(previous);
-        scoped.delete(key);
+      const key = trackCardPath(path);
+      const mount = options.mount || null;
+      const live = Boolean(editorView && typeof editorView.dispatch === "function" && editorView.dom === scope);
+      const denied = (() => {
+        try {
+          return Boolean(scope?.closest?.(".markdown-embed, .internal-embed, .hover-popover, .canvas-node, .canvas-node-content, .print"));
+        } catch (_) { return true; }
+      })();
+      const attached = !mount || (mount.isConnected !== false && (typeof scope?.contains !== "function" || scope.contains(mount)));
+      if (!scope || !key || this.trackCardActive !== true || denied || !attached || !this.trackCardDesktop()) {
+        trackCardReleaseHeaderClaim(scope);
+        return null;
       }
+      let source = typeof sourceText === "string" ? sourceText : "";
+      if (live) {
+        try { source = editorView.state.doc.toString(); } catch (_) { source = ""; }
+      }
+      const plan = trackCardRegionPlanFor(source, key);
+      if (!plan) {
+        trackCardReleaseHeaderClaim(scope);
+        return null;
+      }
+      const previous = trackCardHeaderClaimFor(scope);
       const entry = {
         plugin: this,
-        view: view && typeof view.dispatch === "function" ? view : null,
-        path,
+        scope,
+        path: key,
+        mode: live ? "live" : "reading",
+        view: live ? editorView : null,
         fingerprint: plan.fingerprint,
         plan,
+        lease: null,
         tagged: [],
-        editorHandle: null,
-        releaseClaim: null,
         released: false,
+        generation: ++trackCardHeaderGeneration,
       };
-      scoped.set(key, entry);
-      try {
-        if (typeof propertyCardCatalogClaim === "function") {
-          entry.releaseClaim = propertyCardCatalogClaim({
-            view: view || container,
-            path,
-            kind: "track",
-            fingerprint: plan.fingerprint,
-            reveal: () => {
-              try { this.scheduleTrackCardRefresh?.(); } catch (_) {}
-            },
-          }) || null;
+      if (live) {
+        const lease = typeof propertyCardCabinetAbsorbInEditor === "function"
+          ? propertyCardCabinetAbsorbInEditor(editorView, { path: key, kind: TRACK_CARD_HOST_KIND, fingerprint: plan.fingerprint })
+          : null;
+        if (typeof lease !== "function") {
+          trackCardReleaseHeaderClaim(scope);
+          return null;
         }
-      } catch (_) {
-        entry.releaseClaim = null;
-      }
-      try {
-        if (entry.view && typeof propertyCardCabinetAbsorbInEditor === "function") {
-          const handle = propertyCardCabinetAbsorbInEditor(entry.view, {
-            path,
-            kind: "track",
-            fingerprint: plan.fingerprint,
-          });
-          entry.editorHandle = typeof handle === "function" ? handle : null;
+        entry.lease = lease;
+      } else {
+        const keep = new Set();
+        const tagged = typeof trackHeaderTagReading === "function"
+          ? trackHeaderTagReading(scope, plan, { renderer: options.renderer || null, path: key })
+          : [];
+        if (!tagged.length) {
+          trackCardReleaseHeaderClaim(scope);
+          return null;
         }
-      } catch (_) {
-        entry.editorHandle = null;
+        for (const node of tagged) keep.add(node);
+        entry.tagged = tagged;
+        // Untag only what the new claim no longer covers.
+        if (previous && !previous.released) previous.tagged = (previous.tagged || []).filter((node) => !keep.has(node));
       }
-      try {
-        if (scope && typeof propertyCardCabinetAbsorbPaintReading === "function") {
-          entry.tagged = propertyCardCabinetAbsorbPaintReading(scope, plan, true) || [];
-        }
-      } catch (_) {
-        entry.tagged = [];
-      }
-      const release = () => trackCardReleaseClaimBody(view, path);
-      entry.release = release;
-      return release;
+      trackCardHeaderClaims.set(scope, entry);
+      // Acquire-then-release keeps a Live Preview lease count above zero, so
+      // re-asserting the same header never flashes the stored bytes.
+      if (previous && previous !== entry) trackCardReleaseHeaderEntry(previous);
+      const generation = entry.generation;
+      return () => trackCardReleaseHeaderClaim(scope, { generation });
     } catch (_) {
+      trackCardReleaseHeaderClaim(scope);
       return null;
     }
   }

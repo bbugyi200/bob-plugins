@@ -158,8 +158,10 @@ function trackCardLocalValueLabel(frontmatter, field, value) {
 }
 
 // Track pages have no generated H1. The shared identity kit still owns the
-// inline title slot, but this recognizer intentionally matches no body line;
-// generated walk absorption waits for the complete source validator.
+// inline title slot, but this recognizer intentionally matches no body line:
+// the walk line hides only with its `[!track]` callout through the one track
+// header plan (249zf0), so a malformed header can never lose just its walk
+// line through title ownership.
 function trackCardTitleRecognizer(path, title) {
   const key = `${trackCardPath(path)}:${trackCardFrontmatterText(title)}`;
   return Object.freeze({

@@ -265,7 +265,8 @@ function propertyCardHostRescanReadingAbsorption(plugin, path, scope) {
     const claims = [];
     for (const claim of listed) {
       try {
-        const plan = propertyCardCatalogRegionForHide(text, claim.kind);
+        if (claim.kind === "track") continue;
+        const plan = propertyCardCatalogRegionForHide(text, claim.kind, { path });
         if (plan && !plan.damage) claims.push({ plan });
       } catch (_) {}
     }

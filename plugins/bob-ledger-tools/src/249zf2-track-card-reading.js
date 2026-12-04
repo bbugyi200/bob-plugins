@@ -15,28 +15,44 @@ class BobLedgerToolsTrackCardReadingMixin {
     }
   }
 
+  // Frontmatter ownership for the mounted card itself, plus the stored-header
+  // claim that rides on it: accepted ownership (now, re-asserted, or after a
+  // deferred Reading attach) claims the walk line and callout for this exact
+  // scope; losing it, or failing to acquire it, releases them. `view` is the
+  // Live Preview EditorView, or the Reading renderer that maps rendered
+  // sections back to source lines.
   trackCardOwnMounted(scope, view, path, mount, sourceText, currentPath) {
-    if (typeof propertyCardFrontmatterOwnMounted !== "function") return null;
-    const plugin = this;
     const key = trackCardPath(path);
-    return propertyCardFrontmatterOwnMounted(plugin, {
+    if (typeof propertyCardFrontmatterOwnMounted !== "function") {
+      trackCardReleaseHeaderClaim(scope);
+      return null;
+    }
+    const plugin = this;
+    const editorView = view && view.dom === scope && typeof view.dispatch === "function" ? view : null;
+    const renderer = !editorView && view && typeof view.getSectionInfo === "function" ? view : null;
+    const getSource = () => {
+      try {
+        if (editorView?.state?.doc && typeof editorView.state.doc.toString === "function") return editorView.state.doc.toString();
+      } catch (_) {}
+      try { return plugin.trackCardSourceCache?.get?.(key) ?? sourceText; } catch (_) { return sourceText; }
+    };
+    const release = propertyCardFrontmatterOwnMounted(plugin, {
       scope,
-      view: view && view.dom === scope ? view : null,
+      view: editorView,
       path: key,
       kind: TRACK_CARD_HOST_KIND,
       mount,
       sourceText,
-      getSource: () => {
-        try {
-          if (view?.state?.doc && typeof view.state.doc.toString === "function") return view.state.doc.toString();
-        } catch (_) {}
-        try { return plugin.trackCardSourceCache?.get?.(key) ?? sourceText; } catch (_) { return sourceText; }
-      },
+      getSource,
       currentPath,
       isCurrent: () => Boolean(plugin.trackCardActive === true
         && plugin.trackCardModelFor(key, typeof sourceText === "string" ? sourceText : plugin.trackCardSourceCache?.get?.(key) || "")),
       active: () => plugin.trackCardActive === true,
+      onOwned: () => { plugin.trackCardClaimHeader(scope, editorView, key, getSource(), { renderer, mount }); },
+      onRelease: () => { trackCardReleaseHeaderClaim(scope, { path: key }); },
     });
+    if (typeof release !== "function") trackCardReleaseHeaderClaim(scope);
+    return release;
   }
 
   trackCardBuildMounted(model, options, doc, footSpec) {
@@ -114,7 +130,10 @@ class BobLedgerToolsTrackCardReadingMixin {
     if (!adoption || adoption.mode === "slot") {
       void this.trackCardOwnMounted(scope, reading?.view || null, path, card, sourceText, current);
     } else {
+      // A body-inserted fallback card never owns the page: native Properties
+      // and the stored header stay visible.
       try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
+      try { trackCardReleaseHeaderClaim(scope); } catch (_) {}
       try { propertyCardDemoteTitleHeading?.(card); } catch (_) {}
       const anchor = this.trackCardReadingAnchor(root);
       try {
@@ -158,7 +177,7 @@ class BobLedgerToolsTrackCardReadingMixin {
     try { this.trackCardTrackFoot?.(scope, path, null); } catch (_) {}
     try { propertyCardAdoptRelease?.(scope, path || undefined, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
     try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
-    try { trackCardReleaseClaimBody(null, path); } catch (_) {}
+    try { trackCardReleaseHeaderClaim(scope); } catch (_) {}
     try {
       for (const node of this.trackCardReadingCards(root, path)) {
         try { node.remove?.(); } catch (_) { try { node.parentNode?.removeChild?.(node); } catch (_) {} }

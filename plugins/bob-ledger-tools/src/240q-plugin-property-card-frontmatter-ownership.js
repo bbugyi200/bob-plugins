@@ -596,6 +596,9 @@ function propertyCardFrontmatterReleaseMounted(scope, filters = {}) {
   if (filters.generation && entry.generation !== filters.generation) return false;
   propertyCardFrontmatterMountOwners.delete(scope);
   try { entry.primitiveRelease?.(); } catch (_) {}
+  // Adapters that hide more than Properties (the Track Card's stored header)
+  // drop those claims with the ownership that vouched for them.
+  try { entry.options?.onRelease?.(); } catch (_) {}
   return true;
 }
 
@@ -630,6 +633,7 @@ function propertyCardFrontmatterOwnMounted(plugin, options = {}) {
   if (existing && existing.plugin === plugin && existing.kind === kind && existing.path === path
     && existing.view === view && existing.mount === options.mount) {
     existing.options = { ...options, scope, path, kind, view };
+    propertyCardFrontmatterNotifyOwned(existing);
     return existing.release;
   }
   propertyCardFrontmatterReleaseMounted(scope);
@@ -644,7 +648,18 @@ function propertyCardFrontmatterOwnMounted(plugin, options = {}) {
     plugin, kind, path, generation: entry.generation,
   });
   propertyCardFrontmatterMountOwners.set(scope, entry);
+  propertyCardFrontmatterNotifyOwned(entry);
   return entry.release;
+}
+
+// Accepted ownership (immediate, re-asserted, or after a deferred Reading
+// attach) notifies the adapter's optional `onOwned`, so claims that depend on
+// this exact mount follow it. Only the still-current entry notifies.
+function propertyCardFrontmatterNotifyOwned(entry) {
+  try {
+    if (!entry || propertyCardFrontmatterMountOwners.get(entry.scope) !== entry) return;
+    entry.options?.onOwned?.(entry.release);
+  } catch (_) {}
 }
 
 function propertyCardFrontmatterOwnMountedDeferred(plugin, options = {}) {

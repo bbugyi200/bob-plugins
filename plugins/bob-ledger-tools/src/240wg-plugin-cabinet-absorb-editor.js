@@ -148,7 +148,7 @@ function propertyCardCabinetAbsorbFieldReduce(value, tr, deps = {}) {
       const kept = [];
       const built = [];
       for (const claim of claims) {
-        const plan = propertyCardCatalogRegionForHide(text, claim.kind);
+        const plan = propertyCardCatalogRegionForHide(text, claim.kind, { path: claim.path });
         if (!plan || plan.damage || (claim.fingerprint != null && plan.fingerprint !== claim.fingerprint)) continue;
         kept.push(claim);
         for (const range of propertyCardCabinetAbsorbRangesForPlan(text, plan)) {

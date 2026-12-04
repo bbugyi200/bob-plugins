@@ -6,12 +6,13 @@
 
 const FIXTURE_TODAY = "2026-11-12";
 
-// Only the baseline suite is implemented in harness-and-split. Later phases
-// add `mounts` and `ownership`; the runner default will then execute every
-// suite. Reports always name the suite actually run.
+// Every evidence suite is implemented. The default `all` runs baseline,
+// mounts, and ownership in order, each in its own scratch vault and owned
+// Obsidian process; reports always name the suites actually run.
 const BASELINE_SUITE = "baseline";
+const ALL_SUITE = "all";
 const KNOWN_SUITES = [BASELINE_SUITE, "mounts", "ownership"];
-const IMPLEMENTED_SUITES = [BASELINE_SUITE, "mounts"];
+const IMPLEMENTED_SUITES = [BASELINE_SUITE, "mounts", "ownership"];
 
 const HELP_TEXT = [
   "Usage: node scripts/obsidian-track-ui-e2e.cjs [OPTIONS]",
@@ -25,11 +26,11 @@ const HELP_TEXT = [
   "  -o, --out DIRECTORY     Screenshot output directory",
   "  -r, --report PATH       Write the structured JSON report to PATH",
   "  -s, --self-test         Run offline self-tests (no Obsidian needed)",
-  "  --suite NAME            E2E suite to run (baseline or mounts; default: baseline)",
+  "  --suite NAME            E2E suite to run: baseline, mounts, ownership, or all (default: all)",
 ].join("\n");
 
 function parseArgs(argv) {
-  const args = { executable: null, help: false, out: null, report: null, selfTest: false, suite: BASELINE_SUITE };
+  const args = { executable: null, help: false, out: null, report: null, selfTest: false, suite: ALL_SUITE };
   const list = Array.isArray(argv) ? argv.slice() : [];
   for (let index = 0; index < list.length; index += 1) {
     const token = list[index];
@@ -62,6 +63,12 @@ function parseArgs(argv) {
 
 function isImplementedSuite(suite) {
   return IMPLEMENTED_SUITES.includes(suite);
+}
+
+// The suites one invocation runs, in order; `all` expands to every suite.
+function suitesFor(name) {
+  if (name === ALL_SUITE) return IMPLEMENTED_SUITES.slice();
+  return isImplementedSuite(name) ? [name] : [];
 }
 
 // Resolve the real bob binary: an explicit BOB_BIN override wins when set,
@@ -207,12 +214,16 @@ function hasTrackTrailer(content) {
   return /<!-- bob:track v1 [^>]+ -->/.test(String(content || ""));
 }
 
-// Derive variants only after generation: callers pass the synced bytes.
+// Derive variants only after generation: callers pass the synced bytes. The
+// header edit adds an authored fourth quote line, which no stored header
+// grammar admits, so the plugin must leave the walk line and callout visible.
 function editedHeaderVariant(trackBody) {
   const text = String(trackBody || "");
-  const edited = text.replace(/> \[!track\] ([^\n]*)/, (line) => (/99 bogus/.test(line) ? line : `${line.replace(/\s*$/, "")} 99 bogus`));
-  if (edited === text) return `${text.trimEnd()}\n\n99 bogus header edit.\n`;
-  return edited;
+  const lines = text.split("\n");
+  const head = lines.findIndex((line) => /^> \[!track\]/.test(line));
+  if (head < 0) return `${text.trimEnd()}\n\nAuthored header edit.\n`;
+  lines.splice(head + 1, 0, "> An authored aside inside the generated header.");
+  return lines.join("\n");
 }
 
 function editedBodyVariant(trackBody) {
@@ -221,6 +232,168 @@ function editedBodyVariant(trackBody) {
   const at = text.indexOf(trailer);
   if (at < 0) return `${text.trimEnd()}\n\nEdited body note.\n`;
   return `${text.slice(0, at).trimEnd()}\n\nEdited body note.\n\n${text.slice(at)}`;
+}
+
+// The two stored [!track] header shapes: `inline` keeps `Every … in
+// [[album|Label]]` on the tally line with `whose …` continuing below; `split`
+// gives the tally its own line and the whole membership sentence the next.
+function trackHeaderShapeOf(trackBody) {
+  const lines = String(trackBody || "").split("\n").map((line) => line.replace(/\r$/, ""));
+  const head = lines.findIndex((line) => /^> \[!track\] /.test(line));
+  if (head < 0) return null;
+  const next = lines[head + 1] || "";
+  if (/ Every .+ in \[\[[^\]]+\]\]$/.test(lines[head]) && /^> whose /.test(next)) return "inline";
+  if (/^> Every .+ in \[\[[^\]]+\]\] whose /.test(next)) return "split";
+  return null;
+}
+
+// Rewrite synced bytes into the other stored header shape, keeping every
+// other byte (and the writer trailer) intact. Returns null when the head is
+// not one of the two generated shapes.
+function convertTrackHeaderShape(trackBody, toShape) {
+  const text = String(trackBody || "");
+  const from = trackHeaderShapeOf(text);
+  if (!from || (toShape !== "inline" && toShape !== "split")) return null;
+  if (from === toShape) return text;
+  const lines = text.split("\n");
+  const head = lines.findIndex((line) => /^> \[!track\] /.test(line));
+  if (toShape === "split") {
+    const match = /^(> \[!track\] .*?) (Every .+ in \[\[[^\]]+\]\])$/.exec(lines[head]);
+    if (!match) return null;
+    lines.splice(head, 2, match[1], `> ${match[2]} ${lines[head + 1].replace(/^> /, "")}`);
+  } else {
+    const match = /^> (Every .+? in \[\[[^\]]+\]\]) (whose .*)$/.exec(lines[head + 1]);
+    if (!match) return null;
+    lines.splice(head, 2, `${lines[head]} ${match[1]}`, `> ${match[2]}`);
+  }
+  return lines.join("\n");
+}
+
+function otherTrackHeaderShape(shape) {
+  if (shape === "inline") return "split";
+  if (shape === "split") return "inline";
+  return null;
+}
+
+// A plain note embedding a generated track: the embed is a denied context,
+// so its walk line and callout must render as stored Markdown.
+function embedHostNote(trackLink) {
+  return `# Embed host\n\nA generated track embedded in another note:\n\n![[${trackLink}]]\n`;
+}
+
+// Ownership probe for the active mode only. "Shown" means connected, no
+// display:none on the node or any ancestor, not visibility-hidden, not fully
+// transparent, and non-empty geometry. `strays` lists visible text outside the
+// Track Card that sits above the first record H2: an owned header leaves none.
+function trackOwnershipProbe() {
+  return `(() => {
+    const view = window.app?.workspace?.activeLeaf?.view;
+    const container = view?.containerEl || document;
+    const mode = typeof view?.getMode === "function" ? view.getMode() : "";
+    const state = view?.getState?.() || {};
+    const reading = mode === "preview";
+    const root = (reading ? container.querySelector(".markdown-reading-view") : container.querySelector(".markdown-source-view")) || container;
+    const sizer = reading ? root.querySelector(".markdown-preview-sizer") : root.querySelector(".cm-sizer");
+    const why = (node) => {
+      if (!node) return "missing";
+      if (!node.isConnected) return "detached";
+      if (getComputedStyle(node).visibility !== "visible") return "visibility";
+      for (let at = node; at && at !== document.documentElement; at = at.parentElement) {
+        const style = getComputedStyle(at);
+        if (style.display === "none") return at === node ? "display:none" : "ancestor display:none (" + String(at.className || at.tagName).slice(0, 60) + ")";
+        if (Number(style.opacity) === 0) return "opacity:0";
+      }
+      const rect = node.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return "zero geometry";
+      return "";
+    };
+    const shown = (node) => why(node) === "";
+    const inCard = (node) => !!node?.closest?.(".bob-track-card");
+    const inEmbed = (node) => !!node?.closest?.(".markdown-embed, .internal-embed");
+    const cards = Array.from(root.querySelectorAll(".bob-track-card")).filter((node) => !inEmbed(node) && shown(node));
+    const card = cards[0] || null;
+    const h2s = reading
+      ? Array.from(sizer?.querySelectorAll("h2") || []).filter((node) => !inCard(node) && !inEmbed(node))
+      : Array.from(root.querySelectorAll(".cm-content .cm-line.HyperMD-header-2"));
+    const firstH2 = h2s.find(shown) || null;
+    const h2Top = firstH2 ? firstH2.getBoundingClientRect().top : Infinity;
+    const strays = [];
+    if (sizer) {
+      const walker = document.createTreeWalker(sizer, NodeFilter.SHOW_TEXT);
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        const value = (text.nodeValue || "").trim();
+        const parent = text.parentElement;
+        if (!value || !parent || inCard(parent) || inEmbed(parent) || !shown(parent)) continue;
+        // The writer trailer is not header chrome; an empty track ends on it.
+        const line = parent.closest(".cm-line");
+        if (line && /^<!-- bob:track v\\d+ sha256:[0-9a-f]+ -->$/.test(String(line.textContent || "").trim())) continue;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const rect = range.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0 || rect.top >= h2Top - 1) continue;
+        strays.push(value.slice(0, 80));
+      }
+    }
+    const strayText = strays.join(" ");
+    const callout = Array.from(root.querySelectorAll('.callout[data-callout="track"]')).find((node) => !inCard(node) && !inEmbed(node)) || null;
+    const properties = Array.from(root.querySelectorAll(".metadata-container")).find((node) => !inCard(node) && !inEmbed(node)) || null;
+    const title = Array.from(root.querySelectorAll(".inline-title")).find((node) => !inEmbed(node)) || null;
+    const absorbed = Array.from(root.querySelectorAll(".bob-cabinet-absorbed")).filter((node) => !inEmbed(node));
+    const scope = reading ? root.querySelector(".markdown-preview-view") : root.querySelector(".cm-editor");
+    let doc = "";
+    try { doc = view?.editor?.getValue?.() || ""; } catch (_) {}
+    const cardRect = card ? card.getBoundingClientRect() : null;
+    return {
+      path: view?.file?.path || null,
+      mode,
+      sourceMode: state.source === true,
+      cardCount: cards.length,
+      cardAboveFirstH2: !!cardRect && (firstH2 ? cardRect.bottom <= h2Top + 1 : true),
+      firstH2: firstH2 ? String(firstH2.textContent || "").trim().slice(0, 60) : null,
+      strays: strays.slice(0, 16),
+      walkVisible: /↑\\s/.test(strayText),
+      calloutVisible: shown(callout) || /Generated by|\\[!track\\]|Every [^ ]+ in /.test(strayText),
+      calloutWhy: why(callout),
+      propertiesVisible: shown(properties),
+      propertiesWhy: why(properties),
+      inlineTitleVisible: shown(title),
+      inlineTitleWhy: why(title),
+      absorbedCount: absorbed.length,
+      absorbedTags: absorbed.map((node) => node.tagName.toLowerCase() + (node.getAttribute("data-callout") ? "[" + node.getAttribute("data-callout") + "]" : "") + (node.querySelector?.('.callout[data-callout="track"]') ? "[callout]" : "")),
+      frontmatterOwned: !!scope?.classList?.contains("bob-property-card-owns-frontmatter"),
+      noCreatedDate: /no created date/i.test(card?.textContent || ""),
+      docHasWalk: /\\[\\[[^\\]|]+\\|↑ /.test(doc),
+      docHasCallout: /^> \\[!track\\]/m.test(doc),
+    };
+  })()`;
+}
+
+// An owned header: one visible card above the first record H2, and none of
+// native Properties, the inline title, the walk line, or the [!track] callout
+// visible above it. Reading additionally tags exactly the walk block and callout.
+function assertOwnedHeaderProbe(result) {
+  if (!result) return { ok: false, reason: "no probe result" };
+  if (result.cardCount !== 1) return { ok: false, reason: `expected one visible Track Card, found ${result.cardCount}` };
+  if (!result.cardAboveFirstH2) return { ok: false, reason: "the Track Card is not above the first record H2" };
+  if (result.propertiesVisible) return { ok: false, reason: "native Properties are visible" };
+  if (result.inlineTitleVisible) return { ok: false, reason: "the inline title is visible" };
+  if (result.walkVisible) return { ok: false, reason: "the stored walk line is visible" };
+  if (result.calloutVisible) return { ok: false, reason: "the [!track] callout is visible" };
+  if (Array.isArray(result.strays) && result.strays.length) return { ok: false, reason: `visible text above the first record: ${result.strays.join(" | ").slice(0, 160)}` };
+  if (result.noCreatedDate) return { ok: false, reason: "the card shows a false no created date stamp" };
+  if (result.mode === "preview" && result.absorbedCount !== 2) return { ok: false, reason: `Reading tagged ${result.absorbedCount} nodes, expected the walk block and callout` };
+  if (result.mode !== "preview" && (!result.docHasWalk || !result.docHasCallout)) return { ok: false, reason: "Live Preview document lost the stored header bytes" };
+  return { ok: true };
+}
+
+// Fail-open header: the stored walk line and callout render as Markdown and
+// nothing is tagged absorbed.
+function assertVisibleHeaderProbe(result) {
+  if (!result) return { ok: false, reason: "no probe result" };
+  if (!result.walkVisible) return { ok: false, reason: "the stored walk line is hidden" };
+  if (!result.calloutVisible) return { ok: false, reason: "the [!track] callout is hidden" };
+  if (result.absorbedCount !== 0) return { ok: false, reason: `${result.absorbedCount} nodes stay tagged absorbed` };
+  return { ok: true };
 }
 
 function trackUiProbe() {
@@ -281,10 +454,12 @@ function assertTrackMountProbe(result, options = {}) {
 module.exports = {
   HELP_TEXT,
   BASELINE_SUITE,
+  ALL_SUITE,
   KNOWN_SUITES,
   IMPLEMENTED_SUITES,
   parseArgs,
   isImplementedSuite,
+  suitesFor,
   resolveBobBin,
   albumNote,
   recordNote,
@@ -297,6 +472,13 @@ module.exports = {
   hasTrackTrailer,
   editedHeaderVariant,
   editedBodyVariant,
+  trackHeaderShapeOf,
+  convertTrackHeaderShape,
+  otherTrackHeaderShape,
+  embedHostNote,
+  trackOwnershipProbe,
+  assertOwnedHeaderProbe,
+  assertVisibleHeaderProbe,
   trackUiProbe,
   assertTrackProbe,
   assertTrackMountProbe,

@@ -17,7 +17,7 @@ class BobLedgerToolsTrackCardEditorMixin {
   trackCardCleanEditor(view) {
     const scope = view?.dom || null;
     const path = trackCardPath(this.trackCardLivePath(view) || "");
-    try { trackCardReleaseClaimBody(view, path); } catch (_) {}
+    try { trackCardReleaseHeaderClaim(scope); } catch (_) {}
     try { this.trackCardTrackFoot?.(scope, path, null); } catch (_) {}
     try { propertyCardAdoptRelease?.(scope, path || undefined, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
     try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
@@ -62,7 +62,7 @@ class BobLedgerToolsTrackCardEditorMixin {
       try { propertyCardAdoptRelease?.(view.dom, path, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
       try { propertyCardFrontmatterReleaseMounted?.(view.dom, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
       try { this.trackCardTrackFoot?.(view.dom, path, null); } catch (_) {}
-      try { trackCardReleaseClaimBody(view, path); } catch (_) {}
+      try { trackCardReleaseHeaderClaim(view.dom); } catch (_) {}
       return (typeof Decoration !== "undefined" ? Decoration?.none : null) || null;
     }
     if (typeof Decoration === "undefined" || !Decoration || typeof WidgetType === "undefined" || typeof RangeSetBuilder === "undefined") {
@@ -112,7 +112,10 @@ class BobLedgerToolsTrackCardEditorMixin {
       void this.trackCardOwnMounted(view.dom, view, path, card, sourceText, currentPath);
       return Decoration.none;
     }
+    // A fallback widget never owns the page: native Properties and the stored
+    // header stay visible below it.
     try { propertyCardFrontmatterReleaseMounted?.(view.dom, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
+    try { trackCardReleaseHeaderClaim(view.dom); } catch (_) {}
     try { propertyCardDemoteTitleHeading?.(card); } catch (_) {}
     let at = 0;
     const anchor = this.trackCardFallbackAnchor(sourceText);
@@ -132,6 +135,7 @@ class BobLedgerToolsTrackCardEditorMixin {
       }
       destroy() {
         try { propertyCardFrontmatterReleaseMounted?.(view.dom, { plugin, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
+        try { trackCardReleaseHeaderClaim(view.dom, { path }); } catch (_) {}
       }
     }();
     const builder = new RangeSetBuilder();

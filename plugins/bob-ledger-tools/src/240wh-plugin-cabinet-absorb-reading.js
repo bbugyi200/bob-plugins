@@ -49,6 +49,10 @@ function propertyCardCabinetAbsorbReadingTargets(scope, plan) {
   const found = { callout: null, heading: null };
   try {
     if (!scope || !plan || plan.startLine == null) return found;
+    // The track header is tagged only by its own position-validated tagger
+    // (249zf0): a name match could land on a `[!track]` callout inside a
+    // record body.
+    if (plan.kind === "track") return found;
     const spec = propertyCardCabinetRegionSpec(plan.kind);
     if (!spec) return found;
     const sizer = propertyCardCabinetReadingElements(scope)

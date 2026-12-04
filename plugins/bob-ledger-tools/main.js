@@ -74460,8 +74460,17 @@ function propertyCardCatalogRegions(text) {
 // holds nothing but the callout and whitespace. A heading whose text differs
 // is never adopted. Returns { kind, startLine, endLine, headingLine|null,
 // fingerprint, damage|null } with 1-based lines, or null when absent.
-function propertyCardCatalogRegionForHide(text, kind) {
+//
+// The track kind is not a catalog: its stored header (walk line plus
+// `[!track]` callout) dispatches to the track-specific recognizer
+// (249zf0), which validates the generated grammar and, with
+// `options.path`, the canonical track identity. Generic catalog row checks
+// are never loosened for it.
+function propertyCardCatalogRegionForHide(text, kind, options = {}) {
   try {
+    if (kind === "track") {
+      return typeof trackHeaderRegionPlan === "function" ? trackHeaderRegionPlan(text, options || {}) : null;
+    }
     const spec = propertyCardCabinetRegionSpec(kind);
     if (!spec) return null;
     const split = propertyCardCabinetSplitLines(text);
@@ -74665,7 +74674,7 @@ function propertyCardCabinetAbsorbFieldReduce(value, tr, deps = {}) {
       const kept = [];
       const built = [];
       for (const claim of claims) {
-        const plan = propertyCardCatalogRegionForHide(text, claim.kind);
+        const plan = propertyCardCatalogRegionForHide(text, claim.kind, { path: claim.path });
         if (!plan || plan.damage || (claim.fingerprint != null && plan.fingerprint !== claim.fingerprint)) continue;
         kept.push(claim);
         for (const range of propertyCardCabinetAbsorbRangesForPlan(text, plan)) {
@@ -75275,6 +75284,10 @@ function propertyCardCabinetAbsorbReadingTargets(scope, plan) {
   const found = { callout: null, heading: null };
   try {
     if (!scope || !plan || plan.startLine == null) return found;
+    // The track header is tagged only by its own position-validated tagger
+    // (249zf0): a name match could land on a `[!track]` callout inside a
+    // record body.
+    if (plan.kind === "track") return found;
     const spec = propertyCardCabinetRegionSpec(plan.kind);
     if (!spec) return found;
     const sizer = propertyCardCabinetReadingElements(scope)
@@ -101225,7 +101238,8 @@ function propertyCardHostRescanReadingAbsorption(plugin, path, scope) {
     const claims = [];
     for (const claim of listed) {
       try {
-        const plan = propertyCardCatalogRegionForHide(text, claim.kind);
+        if (claim.kind === "track") continue;
+        const plan = propertyCardCatalogRegionForHide(text, claim.kind, { path });
         if (plan && !plan.damage) claims.push({ plan });
       } catch (_) {}
     }
@@ -106553,6 +106567,9 @@ function propertyCardFrontmatterReleaseMounted(scope, filters = {}) {
   if (filters.generation && entry.generation !== filters.generation) return false;
   propertyCardFrontmatterMountOwners.delete(scope);
   try { entry.primitiveRelease?.(); } catch (_) {}
+  // Adapters that hide more than Properties (the Track Card's stored header)
+  // drop those claims with the ownership that vouched for them.
+  try { entry.options?.onRelease?.(); } catch (_) {}
   return true;
 }
 
@@ -106587,6 +106604,7 @@ function propertyCardFrontmatterOwnMounted(plugin, options = {}) {
   if (existing && existing.plugin === plugin && existing.kind === kind && existing.path === path
     && existing.view === view && existing.mount === options.mount) {
     existing.options = { ...options, scope, path, kind, view };
+    propertyCardFrontmatterNotifyOwned(existing);
     return existing.release;
   }
   propertyCardFrontmatterReleaseMounted(scope);
@@ -106601,7 +106619,18 @@ function propertyCardFrontmatterOwnMounted(plugin, options = {}) {
     plugin, kind, path, generation: entry.generation,
   });
   propertyCardFrontmatterMountOwners.set(scope, entry);
+  propertyCardFrontmatterNotifyOwned(entry);
   return entry.release;
+}
+
+// Accepted ownership (immediate, re-asserted, or after a deferred Reading
+// attach) notifies the adapter's optional `onOwned`, so claims that depend on
+// this exact mount follow it. Only the still-current entry notifies.
+function propertyCardFrontmatterNotifyOwned(entry) {
+  try {
+    if (!entry || propertyCardFrontmatterMountOwners.get(entry.scope) !== entry) return;
+    entry.options?.onOwned?.(entry.release);
+  } catch (_) {}
 }
 
 function propertyCardFrontmatterOwnMountedDeferred(plugin, options = {}) {
@@ -135947,8 +135976,10 @@ function trackCardLocalValueLabel(frontmatter, field, value) {
 }
 
 // Track pages have no generated H1. The shared identity kit still owns the
-// inline title slot, but this recognizer intentionally matches no body line;
-// generated walk absorption waits for the complete source validator.
+// inline title slot, but this recognizer intentionally matches no body line:
+// the walk line hides only with its `[!track]` callout through the one track
+// header plan (249zf0), so a malformed header can never lose just its walk
+// line through title ownership.
 function trackCardTitleRecognizer(path, title) {
   const key = `${trackCardPath(path)}:${trackCardFrontmatterText(title)}`;
   return Object.freeze({
@@ -136248,75 +136279,517 @@ function trackCardMemberRows(headings) {
     return Object.freeze([]);
   }
 }
+// ---- src/249zf0-track-card-header-region.js ----
+// Track header region (bob-cli-uc header-ownership): the one recognizer for
+// the generated header at the top of a stored track page — the walk line made
+// solely of wikilinks and ` · ` separators, then the `[!track]` callout:
+//
+//   [[<stem>/tracks/<field>/<prev>|‹ Prev]] · [[<stem>|↑ Album]] · [[...|Next ›]]
+//
+//   > [!track] {tally}
+//   > Every {noun} in [[<stem>|Album]] whose {Field} {is|includes} {Label}{ending}
+//   > Generated by `bob albums sync` — edit the {plural}, not this page.
+//
+// The older stored shape keeps `Every {noun} in [[...]]` on the head line and
+// starts the second quote line with `whose`. Both shapes, the empty-track
+// instruction, the hub-only single-choice walk line, and group tallies are
+// accepted. Anything else — a later callout in a record body, a fenced
+// example, extra authored quote lines, lazy continuation text, malformed or
+// ambiguous headers, or identity that contradicts the canonical path — is
+// never claimed: the stored Markdown stays visible. The whole-page digest is
+// not consulted, so body-only edits under an intact header still absorb.
+// Shape validation does not claim to detect every edit that preserves the
+// exact generated grammar. An empty track's writer trailer directly follows
+// the callout; Live Preview folds that line into the callout widget, so the
+// claim (`endLine`/`to`) then covers the trailer while `calloutEndLine` keeps
+// the callout's own last line for Reading section checks. Pure; never throws.
+//
+// Both the Track Card host and the Live Preview absorption StateField
+// (240wg, through propertyCardCatalogRegionForHide) resolve the plan here,
+// and the Reading tagger below validates source positions against it.
+const TRACK_HEADER_KIND = "track";
+const TRACK_HEADER_HEAD_PREFIX = "> [!track] ";
+const TRACK_HEADER_QUOTE_PREFIX = "> ";
+const TRACK_HEADER_LINK = "\\[\\[([^\\[\\]|]+)\\|([^\\[\\]|]*)\\]\\]";
+const TRACK_HEADER_WALK_HUB = new RegExp(`^${TRACK_HEADER_LINK}$`);
+const TRACK_HEADER_WALK_RING = new RegExp(`^${TRACK_HEADER_LINK} · ${TRACK_HEADER_LINK} · ${TRACK_HEADER_LINK}$`);
+const TRACK_HEADER_MEMBERSHIP = new RegExp(`^Every (.+?) in ${TRACK_HEADER_LINK} whose (.+)$`);
+const TRACK_HEADER_INLINE_HEAD = new RegExp(`^(.+?) Every (.+?) in ${TRACK_HEADER_LINK}$`);
+const TRACK_HEADER_PROVENANCE = /^Generated by `bob albums sync` — edit the (.+), not this page\.$/;
+const TRACK_HEADER_EMPTY_ENDING = /^(.+) lands here\. Set `([^`]+): ([^`]+)` on a (.+), or capture `Title @([^`]+)\/` with `- ([^`]+):: ([^`]+)`\.$/;
+// The writer trailer bob appends as the file's last line. An empty track has
+// no member sections, so the trailer directly follows the callout.
+const TRACK_HEADER_TRAILER = /^<!-- bob:track v\d+ sha256:[0-9a-f]{64} -->$/;
+const TRACK_HEADER_READING_DENIED = ".markdown-embed, .internal-embed, .hover-popover, .canvas-node, .canvas-node-content, .print";
+
+// Lines with their source offsets. Offsets index the exact text given, so a
+// CRLF file and its LF editor document each get their own bounds; the
+// fingerprint joins line contents with "\n" and is newline-form independent.
+function trackHeaderLines(text) {
+  const source = String(text == null ? "" : text);
+  const lines = [];
+  const breaks = /\r\n|\r|\n/g;
+  let at = 0;
+  let match = breaks.exec(source);
+  while (match) {
+    lines.push({ text: source.slice(at, match.index), from: at, to: match.index });
+    at = match.index + match[0].length;
+    match = breaks.exec(source);
+  }
+  lines.push({ text: source.slice(at), from: at, to: source.length });
+  return lines;
+}
+
+function trackHeaderBlank(line) {
+  return !line || /^[ \t]*$/.test(line.text);
+}
+
+function trackHeaderDamage(line, message) {
+  return {
+    kind: TRACK_HEADER_KIND,
+    startLine: null,
+    endLine: null,
+    headingLine: null,
+    fingerprint: null,
+    damage: { line, message: String(message) },
+  };
+}
+
+// Index of the first body line after a leading `---` frontmatter block, or
+// -1 when the note has none (track pages always carry frontmatter).
+function trackHeaderBodyStart(lines) {
+  if (!lines.length || String(lines[0].text).replace(/^\uFEFF/, "").replace(/[ \t]+$/, "") !== "---") return -1;
+  for (let index = 1; index < lines.length; index += 1) {
+    if (String(lines[index].text).replace(/[ \t]+$/, "") === "---") return index + 1;
+  }
+  return -1;
+}
+
+// The writer's `inert_text` (bob-cli notebooks/catalog.rs): collapse
+// whitespace and backslash-escape active Markdown so a label renders as
+// text. Used to compare the membership label with the frontmatter title.
+function trackHeaderInertText(value) {
+  const chars = Array.from(String(value == null ? "" : value).split(/\s+/).filter(Boolean).join(" "));
+  const alnum = (ch) => typeof ch === "string" && /[\p{Alphabetic}\p{N}]/u.test(ch);
+  const space = (ch) => typeof ch === "string" && /\s/u.test(ch);
+  let out = "";
+  for (let index = 0; index < chars.length; index += 1) {
+    const ch = chars[index];
+    const previous = index > 0 ? chars[index - 1] : undefined;
+    const next = chars[index + 1];
+    let escape = false;
+    if ("\\`*[]<>|^$~".includes(ch)) escape = true;
+    else if (ch === "_") escape = !(alnum(previous) && alnum(next));
+    else if (ch === "#") escape = (previous === undefined || space(previous)) && next !== undefined && !space(next);
+    else if (ch === "=" || ch === "%") escape = previous === ch || next === ch;
+    else if (ch === ":") escape = previous === ":";
+    else if (ch === "&") {
+      let run = 0;
+      while (index + 1 + run < chars.length && /^[A-Za-z0-9#]$/.test(chars[index + 1 + run])) run += 1;
+      escape = run > 0 && chars[index + 1 + run] === ";";
+    }
+    out += escape ? `\\${ch}` : ch;
+  }
+  return out;
+}
+
+// Top-level scalar frontmatter values the writer emits (plain or JSON-quoted
+// strings, as `yaml_string_scalar` writes them). A duplicated key, or a key
+// whose value is not a scalar, maps to undefined: never a guess.
+function trackHeaderFrontmatterScalars(lines, bodyStart) {
+  const out = new Map();
+  for (let index = 1; index < bodyStart - 1; index += 1) {
+    const match = /^([A-Za-z_][\w-]*):(?:[ \t]+(.*?))?[ \t]*$/.exec(String(lines[index].text));
+    if (!match) continue;
+    const key = match[1];
+    const raw = match[2] == null ? "" : match[2];
+    let value;
+    if (raw.startsWith("\"")) {
+      try { value = JSON.parse(raw); } catch (_) { value = undefined; }
+      if (typeof value !== "string") value = undefined;
+    } else if (raw.startsWith("'")) {
+      value = /^'((?:[^']|'')*)'$/.test(raw) ? raw.slice(1, -1).replace(/''/g, "'") : undefined;
+    } else {
+      value = raw === "" ? undefined : raw;
+    }
+    out.set(key, out.has(key) ? undefined : value);
+  }
+  return out;
+}
+
+// `{ hubStem, albumLabel, targets, arms }` for the walk line, or null. The
+// hub-only form is the single-choice (or unringed) walk; the ring form names
+// the previous and next tracks of the same field around the album hub.
+function trackHeaderParseWalk(text) {
+  const line = String(text || "").replace(/[ \t]+$/, "");
+  const hub = TRACK_HEADER_WALK_HUB.exec(line);
+  if (hub) {
+    if (!hub[2].startsWith("↑ ")) return null;
+    return { hubStem: hub[1], albumLabel: hub[2].slice(2), targets: [hub[1]], arms: [] };
+  }
+  const ring = TRACK_HEADER_WALK_RING.exec(line);
+  if (!ring) return null;
+  const [, prevTarget, prevLabel, hubTarget, hubLabel, nextTarget, nextLabel] = ring;
+  if (!prevLabel.startsWith("‹ ") || !hubLabel.startsWith("↑ ") || !nextLabel.endsWith(" ›")) return null;
+  return {
+    hubStem: hubTarget,
+    albumLabel: hubLabel.slice(2),
+    targets: [prevTarget, hubTarget, nextTarget],
+    arms: [prevTarget, nextTarget],
+  };
+}
+
+// `{ count, empty }` for a generated tally, or null. Validated against the
+// singular member noun and the provenance plural; group fragments must each
+// carry a standalone count.
+function trackHeaderParseTally(tally, memberNoun, plural) {
+  const text = String(tally || "");
+  if (!text || text.includes("[[") || text !== text.trim()) return null;
+  const none = /^No (.+) yet$/.exec(text);
+  if (none) return none[1] === plural ? { count: 0, empty: true } : null;
+  const parts = text.split(" · ");
+  const first = /^(\d+) (.+)$/.exec(parts[0]);
+  if (!first) return null;
+  const count = Number(first[1]);
+  if (!Number.isSafeInteger(count) || count < 1 || String(count) !== first[1]) return null;
+  if (count === 1 ? first[2].toLowerCase() !== String(memberNoun).toLowerCase() : first[2] !== plural) return null;
+  for (const fragment of parts.slice(1)) {
+    if (!/^(?:[^\s\d]\S* )?\d+(?: \S.*)?$/.test(fragment)) return null;
+  }
+  return { count, empty: false };
+}
+
+// The membership clause after `whose`: `{Field} {is|includes} {Label}` and
+// its ending — `.` for a populated track, or the writer's empty-track
+// instruction naming this track's own field, value, and album stem.
+function trackHeaderParseClause(rest, identity, stem, label) {
+  const text = String(rest || "");
+  if (text.includes("[[") || text.includes("]]")) return null;
+  let clause = "";
+  let empty = false;
+  const instruction = TRACK_HEADER_EMPTY_ENDING.exec(text);
+  if (instruction) {
+    const [, head, field, value, , instructionStem, captureField, captureValue] = instruction;
+    if (field !== captureField || value !== captureValue || instructionStem !== stem) return null;
+    if (field !== identity.field || value !== identity.value) return null;
+    clause = head;
+    empty = true;
+  } else {
+    if (!text.endsWith(".")) return null;
+    clause = text.slice(0, -1);
+  }
+  // The label is the page's own bob-owned title, so `{Field} {rel} {Label}`
+  // splits exactly; appended text after the label is never generated.
+  for (const relation of ["is", "includes"]) {
+    const tail = ` ${relation} ${label}`;
+    if (!label || !clause.endsWith(tail)) continue;
+    const field = clause.slice(0, -tail.length);
+    if (field && /^\S/.test(field) && !/\s$/.test(field)) return { field, relation, label, empty };
+  }
+  return null;
+}
+
+function trackHeaderQuoteBody(line) {
+  const text = String(line?.text || "").replace(/[ \t]+$/, "");
+  return text.startsWith(TRACK_HEADER_QUOTE_PREFIX) ? text.slice(TRACK_HEADER_QUOTE_PREFIX.length) : null;
+}
+
+// Whether lines[index] is the writer trailer and nothing but blank lines
+// follow it, as in an empty track whose callout ends the generated body.
+function trackHeaderTrailerEnds(lines, index) {
+  const text = String(lines[index]?.text || "").replace(/[ \t]+$/, "");
+  if (!TRACK_HEADER_TRAILER.test(text)) return false;
+  for (let at = index + 1; at < lines.length; at += 1) {
+    if (!trackHeaderBlank(lines[at])) return false;
+  }
+  return true;
+}
+
+// The hide plan for one stored track page: 1-based lines (`startLine` is the
+// walk line, `endLine` the last callout line), exact offsets into `text`, the
+// walk targets, and a fingerprint of the owned bytes. Null when the page has
+// no generated header at all; a damage plan (`damage` set, no lines) when a
+// `[!track]` head exists but the header cannot be vouched for. `options.path`
+// pins the canonical track identity: stem, field, and empty-track value.
+function trackHeaderRegionPlan(text, options = {}) {
+  try {
+    const lines = trackHeaderLines(text);
+    const hasHead = lines.some((line) => String(line.text).startsWith("> [!track]"));
+    const body = trackHeaderBodyStart(lines);
+    if (body < 0) return hasHead ? trackHeaderDamage(1, "track page has no frontmatter") : null;
+    let identity = null;
+    if (options && options.path != null) {
+      identity = typeof trackCardParsePath === "function" ? trackCardParsePath(options.path) : null;
+      if (!identity) return hasHead ? trackHeaderDamage(1, "path is not a canonical track path") : null;
+    }
+    // The page's own bob-owned frontmatter names its album, field, value,
+    // and label; it must agree with the canonical path and the header.
+    const scalars = trackHeaderFrontmatterScalars(lines, body);
+    const local = {
+      album: scalars.get("album"),
+      field: scalars.get("track_field"),
+      value: scalars.get("track_value"),
+      title: scalars.get("title"),
+    };
+    if (!local.field || !local.value || !local.title || !local.album) {
+      return hasHead ? trackHeaderDamage(1, "track frontmatter identity is missing") : null;
+    }
+    if (identity && (local.field !== identity.field || local.value !== identity.value)) {
+      return trackHeaderDamage(1, "track frontmatter contradicts the canonical path");
+    }
+    if (!identity) identity = { stem: null, field: local.field, value: local.value };
+    let walkIndex = body;
+    while (walkIndex < lines.length && trackHeaderBlank(lines[walkIndex])) walkIndex += 1;
+    if (walkIndex >= lines.length) return null;
+    const walk = trackHeaderParseWalk(lines[walkIndex].text);
+    if (!walk) return hasHead ? trackHeaderDamage(walkIndex + 1, "the track walk line is missing or edited") : null;
+    const stem = walk.hubStem;
+    if (identity.stem && stem !== identity.stem) return trackHeaderDamage(walkIndex + 1, "walk line names another album");
+    if (local.album !== `[[${stem}]]`) return trackHeaderDamage(1, "track frontmatter names another album");
+    const self = `${stem}/tracks/${identity.field}/${identity.value}`;
+    for (const arm of walk.arms) {
+      const tail = arm.startsWith(`${stem}/tracks/`) ? arm.slice(`${stem}/tracks/`.length).split("/") : [];
+      if (tail.length !== 2 || !tail[0] || !tail[1]) return trackHeaderDamage(walkIndex + 1, "walk arm is not a track of this album");
+      if (tail[0] !== identity.field) return trackHeaderDamage(walkIndex + 1, "walk arm leaves this field");
+      if (arm === self) return trackHeaderDamage(walkIndex + 1, "walk arm points at this page");
+    }
+    let head = walkIndex + 1;
+    if (head >= lines.length || !trackHeaderBlank(lines[head])) {
+      return trackHeaderDamage(walkIndex + 1, "the walk line runs into adjacent text");
+    }
+    while (head < lines.length && trackHeaderBlank(lines[head])) head += 1;
+    const headText = String(lines[head]?.text || "").replace(/[ \t]+$/, "");
+    if (!headText.startsWith(TRACK_HEADER_HEAD_PREFIX)) {
+      return trackHeaderDamage(head + 1, "the [!track] callout does not follow the walk line");
+    }
+    const last = head + 2;
+    if (last >= lines.length) return trackHeaderDamage(head + 1, "the [!track] callout is truncated");
+    const second = trackHeaderQuoteBody(lines[head + 1]);
+    const third = trackHeaderQuoteBody(lines[last]);
+    if (second == null || third == null) return trackHeaderDamage(head + 1, "the [!track] callout is truncated");
+    const after = lines[last + 1];
+    const trailerAdjacent = Boolean(after) && trackHeaderTrailerEnds(lines, last + 1);
+    if (after && !trackHeaderBlank(after) && !trailerAdjacent) {
+      return trackHeaderDamage(last + 2, "authored text continues the [!track] callout");
+    }
+    const provenance = TRACK_HEADER_PROVENANCE.exec(third);
+    if (!provenance) return trackHeaderDamage(last + 1, "the provenance sentence is edited");
+    const plural = provenance[1];
+    const headBody = headText.slice(TRACK_HEADER_HEAD_PREFIX.length);
+    let shape = "";
+    let tallyText = "";
+    let memberNoun = "";
+    let albumStem = "";
+    let albumLabel = "";
+    let rest = "";
+    const membership = TRACK_HEADER_MEMBERSHIP.exec(second);
+    if (membership) {
+      shape = "split";
+      tallyText = headBody;
+      [, memberNoun, albumStem, albumLabel, rest] = membership;
+    } else if (second.startsWith("whose ")) {
+      const inline = TRACK_HEADER_INLINE_HEAD.exec(headBody);
+      if (!inline) return trackHeaderDamage(head + 1, "the [!track] head is edited");
+      shape = "inline";
+      [, tallyText, memberNoun, albumStem, albumLabel] = inline;
+      rest = second.slice("whose ".length);
+    } else {
+      return trackHeaderDamage(head + 2, "the membership sentence is edited");
+    }
+    if (albumStem !== stem || albumLabel !== walk.albumLabel) {
+      return trackHeaderDamage(head + 1, "the membership sentence names another album");
+    }
+    if (!memberNoun || memberNoun.includes("[[")) return trackHeaderDamage(head + 1, "the member noun is edited");
+    const tally = trackHeaderParseTally(tallyText, memberNoun, plural);
+    if (!tally) return trackHeaderDamage(head + 1, "the [!track] tally is edited");
+    const clause = trackHeaderParseClause(rest, identity, stem, trackHeaderInertText(local.title));
+    if (!clause) return trackHeaderDamage(head + 2, "the membership sentence is edited");
+    if (clause.empty !== tally.empty) return trackHeaderDamage(head + 1, "the tally and membership sentence disagree");
+    const owned = [lines[walkIndex].text, lines[head].text, lines[head + 1].text, lines[last].text];
+    return {
+      kind: TRACK_HEADER_KIND,
+      shape,
+      startLine: walkIndex + 1,
+      endLine: trailerAdjacent ? last + 2 : last + 1,
+      headingLine: null,
+      walkLine: walkIndex + 1,
+      calloutStartLine: head + 1,
+      calloutEndLine: last + 1,
+      trailerLine: trailerAdjacent ? last + 2 : null,
+      from: lines[walkIndex].from,
+      to: trailerAdjacent ? lines[last + 1].to : lines[last].to,
+      walkTargets: walk.targets.slice(),
+      stem,
+      tally: tallyText,
+      count: tally.count,
+      empty: tally.empty,
+      fingerprint: typeof propertyCardCabinetFingerprint === "function"
+        ? propertyCardCabinetFingerprint(`${TRACK_HEADER_KIND}\n${owned.join("\n")}`)
+        : null,
+      damage: null,
+    };
+  } catch (_) {
+    return trackHeaderDamage(1, "track header recognition failed");
+  }
+}
+
+function trackHeaderReadingChildren(node) {
+  try {
+    return Array.from(node?.children || []).filter((child) => child && child.nodeType === 1);
+  } catch (_) {
+    return [];
+  }
+}
+
+// The exact Reading blocks for one valid plan in one preview scope, or
+// `{ walk: null, callout: null }`. A target counts only when the scope's own
+// renderer maps its section to the plan's source lines, the rendered text
+// still yields the same plan, and the block content matches (the walk
+// paragraph's link targets; the `[!track]` callout). Section wrappers,
+// cards, embeds, popovers, and print never match; both blocks or neither.
+function trackHeaderReadingTargets(scope, plan, options = {}) {
+  const none = { walk: null, callout: null };
+  try {
+    if (!scope || !plan || plan.damage || plan.kind !== TRACK_HEADER_KIND || plan.walkLine == null) return none;
+    if (!scope.classList?.contains?.("markdown-preview-view")) return none;
+    if (scope.closest?.(TRACK_HEADER_READING_DENIED)) return none;
+    const renderer = options.renderer;
+    if (!renderer || typeof renderer.getSectionInfo !== "function") return none;
+    const sizer = trackHeaderReadingChildren(scope).find((node) => node.classList?.contains?.("markdown-preview-sizer"));
+    if (!sizer) return none;
+    let walk = null;
+    let callout = null;
+    let verified = null;
+    const sameSource = (info) => {
+      if (verified !== null) return verified;
+      const rendered = typeof info?.text === "string" ? info.text : "";
+      const check = rendered ? trackHeaderRegionPlan(rendered, { path: options.path }) : null;
+      verified = Boolean(check && !check.damage && check.fingerprint === plan.fingerprint
+        && check.walkLine === plan.walkLine && check.calloutStartLine === plan.calloutStartLine
+        && check.calloutEndLine === plan.calloutEndLine);
+      return verified;
+    };
+    for (const section of trackHeaderReadingChildren(sizer)) {
+      if (["mod-header", "mod-frontmatter", "markdown-preview-pusher", "mod-footer"].some((name) => section.classList?.contains?.(name))) continue;
+      try {
+        if (section.classList?.contains?.("bob-property-card") || section.querySelector?.(".bob-property-card")) continue;
+        if (section.querySelector?.(".markdown-embed, .internal-embed")) continue;
+      } catch (_) {
+        continue;
+      }
+      let info = null;
+      try { info = renderer.getSectionInfo(section); } catch (_) { info = null; }
+      if (!info || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd)) continue;
+      const blocks = trackHeaderReadingChildren(section);
+      if (info.lineStart === plan.walkLine - 1 && info.lineEnd === plan.walkLine - 1) {
+        if (!sameSource(info)) return none;
+        const paragraph = String(section.tagName || "").toUpperCase() === "P" ? section
+          : blocks.length === 1 && String(blocks[0].tagName || "").toUpperCase() === "P" ? blocks[0] : null;
+        if (!paragraph) return none;
+        const hrefs = Array.from(paragraph.querySelectorAll?.("a.internal-link") || [])
+          .map((link) => String(link.getAttribute?.("data-href") || link.getAttribute?.("href") || ""));
+        if (hrefs.length !== plan.walkTargets.length || hrefs.some((href, index) => href !== plan.walkTargets[index])) return none;
+        walk = paragraph;
+      } else if (info.lineStart === plan.calloutStartLine - 1 && info.lineEnd === plan.calloutEndLine - 1) {
+        if (!sameSource(info)) return none;
+        const node = blocks.length === 1 && String(blocks[0].getAttribute?.("data-callout") || "").toLowerCase() === TRACK_HEADER_KIND
+          ? blocks[0] : null;
+        if (!node) return none;
+        callout = node;
+      }
+      if (walk && callout) break;
+    }
+    return walk && callout ? { walk, callout } : none;
+  } catch (_) {
+    return none;
+  }
+}
+
+// Tag the validated Reading blocks with the shared absorbed class (kit CSS
+// hides them on screen and restores them for print). Returns the tagged
+// nodes, or [] when the plan cannot be vouched for in this scope.
+function trackHeaderTagReading(scope, plan, options = {}) {
+  try {
+    const targets = trackHeaderReadingTargets(scope, plan, options);
+    if (!targets.walk || !targets.callout) return [];
+    const absorbed = typeof PROPERTY_CARD_CABINET_ABSORBED_CLASS === "string" ? PROPERTY_CARD_CABINET_ABSORBED_CLASS : "bob-cabinet-absorbed";
+    for (const node of [targets.walk, targets.callout]) node.classList?.add?.(absorbed);
+    return [targets.walk, targets.callout];
+  } catch (_) {
+    return [];
+  }
+}
 // ---- src/249zf-track-card-host.js ----
 // Track Card host (bob-cli-tz track_card): a read-only property card for
 // stored track pages. The shared property-card host owns Reading/Live
 // Preview lifecycle and title adoption; this adapter paints local identity
 // only (tile, kicker, title, tally dek, state pill), assembles the Records
 // cabinet plus the read-only Properties foot through the shared stack, docks
-// the walk rail as the card floor, and absorbs the stored `[!track]`
-// callout while mounted. Never spawns bob, never writes the vault.
+// the walk rail as the card floor, and absorbs the stored walk line plus
+// `[!track]` callout while its mounted card owns the page in that exact
+// scope. Never spawns bob, never writes the vault.
 const TRACK_CARD_HOST_KIND = "track";
 const TRACK_CARD_MOUNT_ATTR = "data-track-source";
 const TRACK_CARD_HOST_SURFACE_CLASS = "bob-track-card-surface";
 const TRACK_CARD_READING_PRIORITY = 46;
 const trackCardNodeSignatures = new WeakMap();
-// path -> Map(viewKey -> claim entry) for the absorbed `[!track]` region.
-const trackCardClaimBodies = new Map();
+// One stored-header claim per rendering scope: a Live Preview editor's
+// `view.dom` or one Reading `.markdown-preview-view`. Split panes showing the
+// same path hold independent claims, so releasing one never reveals or
+// re-owns another. A claim exists only while that scope's mounted card holds
+// accepted frontmatter ownership and the scope's current source yields a
+// valid track header plan (249zf0).
+const trackCardHeaderClaims = new Map();
+let trackCardHeaderGeneration = 0;
 
-function trackCardClaimBodyKey(view) {
-  try {
-    return view && typeof view.dispatch === "function" ? view : "__reading__";
-  } catch (_) {
-    return "__reading__";
-  }
+function trackCardHeaderClaimFor(scope) {
+  try { return scope ? trackCardHeaderClaims.get(scope) || null : null; } catch (_) { return null; }
 }
 
-function trackCardClaimScoped(path, create) {
-  let scoped = trackCardClaimBodies.get(path);
-  if (!scoped && create) {
-    scoped = new Map();
-    trackCardClaimBodies.set(path, scoped);
-  }
-  return scoped || null;
-}
-
-function trackCardReleaseClaimEntry(entry) {
+function trackCardReleaseHeaderEntry(entry) {
   if (!entry || entry.released) return;
   entry.released = true;
+  try { if (typeof entry.lease === "function") entry.lease(); } catch (_) {}
   try {
-    if (typeof entry.editorHandle === "function") entry.editorHandle();
+    if (typeof propertyCardCabinetAbsorbUntagReading === "function") propertyCardCabinetAbsorbUntagReading(entry.tagged);
   } catch (_) {}
-  try {
-    if (typeof propertyCardCabinetAbsorbUntagReading === "function") {
-      propertyCardCabinetAbsorbUntagReading(entry.tagged);
-    }
-  } catch (_) {}
-  try {
-    if (typeof entry.releaseClaim === "function") entry.releaseClaim();
-  } catch (_) {}
+  entry.lease = null;
   entry.tagged = [];
 }
 
-function trackCardReleaseClaimBody(view, path) {
+// Release the header claim for one scope. `filters.path` and
+// `filters.generation` keep a stale callback from dropping a newer claim.
+function trackCardReleaseHeaderClaim(scope, filters = {}) {
   try {
-    const scoped = trackCardClaimScoped(path, false);
-    if (!scoped) return false;
-    const entry = scoped.get(trackCardClaimBodyKey(view));
+    const entry = trackCardHeaderClaimFor(scope);
     if (!entry) return false;
-    trackCardReleaseClaimEntry(entry);
-    scoped.delete(trackCardClaimBodyKey(view));
-    if (!scoped.size) trackCardClaimBodies.delete(path);
+    if (filters.path && entry.path !== trackCardPath(filters.path)) return false;
+    if (filters.generation != null && entry.generation !== filters.generation) return false;
+    trackCardHeaderClaims.delete(scope);
+    trackCardReleaseHeaderEntry(entry);
     return true;
   } catch (_) {
     return false;
   }
 }
 
-function trackCardRegionPlanFor(sourceText) {
+// Release every claim that matches `predicate(entry)` (all when omitted).
+function trackCardReleaseHeaderClaims(predicate) {
+  let released = 0;
   try {
-    if (typeof propertyCardCatalogRegionForHide !== "function") return null;
-    const plan = propertyCardCatalogRegionForHide(String(sourceText || ""), "track");
+    for (const [scope, entry] of Array.from(trackCardHeaderClaims.entries())) {
+      if (typeof predicate === "function" && predicate(entry) !== true) continue;
+      if (trackCardReleaseHeaderClaim(scope)) released += 1;
+    }
+  } catch (_) {}
+  return released;
+}
+
+function trackCardRegionPlanFor(sourceText, path) {
+  try {
+    if (typeof trackHeaderRegionPlan !== "function") return null;
+    const options = path ? { path: trackCardPath(path) } : {};
+    const plan = trackHeaderRegionPlan(String(sourceText || ""), options);
     if (!plan || plan.startLine == null || plan.endLine == null || plan.damage) return null;
     if (!plan.fingerprint) return null;
     return plan;
@@ -136515,7 +136988,7 @@ class BobLedgerToolsTrackCardMixin {
 }
 // ---- src/249zf1-track-card-build.js ----
 // Track Card build fragment (bob-cli-tz track_card): rail, card element,
-// foot adapter, claim-region wiring, and mount/signature helpers. Same script
+// foot adapter, stored-header claims, and mount/signature helpers. Same script
 // scope as the host core; installed as BobLedgerToolsTrackCardBuildMixin.
 class BobLedgerToolsTrackCardBuildMixin {
   trackCardRailStepItem(stop) {
@@ -136744,67 +137217,81 @@ class BobLedgerToolsTrackCardBuildMixin {
     }
   }
 
-  trackCardClaimRegion(view, container, scope, path, sourceText) {
+  // Claim the stored walk line plus `[!track]` callout for one scope. Called
+  // only from accepted frontmatter ownership of the mounted card (onOwned),
+  // so a claim never outlives the mount that vouches for it. Live Preview
+  // revalidates against the editor document through the absorb StateField;
+  // Reading tags only renderer-verified blocks. Any invalid plan, denied
+  // scope, detached mount, or failed tag releases the previous claim at once.
+  trackCardClaimHeader(scope, editorView, path, sourceText, options = {}) {
     try {
-      const plan = trackCardRegionPlanFor(sourceText);
-      if (!plan) return null;
-      const scoped = trackCardClaimScoped(path, true);
-      const key = trackCardClaimBodyKey(view);
-      const previous = scoped.get(key);
-      if (previous) {
-        trackCardReleaseClaimEntry(previous);
-        scoped.delete(key);
+      const key = trackCardPath(path);
+      const mount = options.mount || null;
+      const live = Boolean(editorView && typeof editorView.dispatch === "function" && editorView.dom === scope);
+      const denied = (() => {
+        try {
+          return Boolean(scope?.closest?.(".markdown-embed, .internal-embed, .hover-popover, .canvas-node, .canvas-node-content, .print"));
+        } catch (_) { return true; }
+      })();
+      const attached = !mount || (mount.isConnected !== false && (typeof scope?.contains !== "function" || scope.contains(mount)));
+      if (!scope || !key || this.trackCardActive !== true || denied || !attached || !this.trackCardDesktop()) {
+        trackCardReleaseHeaderClaim(scope);
+        return null;
       }
+      let source = typeof sourceText === "string" ? sourceText : "";
+      if (live) {
+        try { source = editorView.state.doc.toString(); } catch (_) { source = ""; }
+      }
+      const plan = trackCardRegionPlanFor(source, key);
+      if (!plan) {
+        trackCardReleaseHeaderClaim(scope);
+        return null;
+      }
+      const previous = trackCardHeaderClaimFor(scope);
       const entry = {
         plugin: this,
-        view: view && typeof view.dispatch === "function" ? view : null,
-        path,
+        scope,
+        path: key,
+        mode: live ? "live" : "reading",
+        view: live ? editorView : null,
         fingerprint: plan.fingerprint,
         plan,
+        lease: null,
         tagged: [],
-        editorHandle: null,
-        releaseClaim: null,
         released: false,
+        generation: ++trackCardHeaderGeneration,
       };
-      scoped.set(key, entry);
-      try {
-        if (typeof propertyCardCatalogClaim === "function") {
-          entry.releaseClaim = propertyCardCatalogClaim({
-            view: view || container,
-            path,
-            kind: "track",
-            fingerprint: plan.fingerprint,
-            reveal: () => {
-              try { this.scheduleTrackCardRefresh?.(); } catch (_) {}
-            },
-          }) || null;
+      if (live) {
+        const lease = typeof propertyCardCabinetAbsorbInEditor === "function"
+          ? propertyCardCabinetAbsorbInEditor(editorView, { path: key, kind: TRACK_CARD_HOST_KIND, fingerprint: plan.fingerprint })
+          : null;
+        if (typeof lease !== "function") {
+          trackCardReleaseHeaderClaim(scope);
+          return null;
         }
-      } catch (_) {
-        entry.releaseClaim = null;
-      }
-      try {
-        if (entry.view && typeof propertyCardCabinetAbsorbInEditor === "function") {
-          const handle = propertyCardCabinetAbsorbInEditor(entry.view, {
-            path,
-            kind: "track",
-            fingerprint: plan.fingerprint,
-          });
-          entry.editorHandle = typeof handle === "function" ? handle : null;
+        entry.lease = lease;
+      } else {
+        const keep = new Set();
+        const tagged = typeof trackHeaderTagReading === "function"
+          ? trackHeaderTagReading(scope, plan, { renderer: options.renderer || null, path: key })
+          : [];
+        if (!tagged.length) {
+          trackCardReleaseHeaderClaim(scope);
+          return null;
         }
-      } catch (_) {
-        entry.editorHandle = null;
+        for (const node of tagged) keep.add(node);
+        entry.tagged = tagged;
+        // Untag only what the new claim no longer covers.
+        if (previous && !previous.released) previous.tagged = (previous.tagged || []).filter((node) => !keep.has(node));
       }
-      try {
-        if (scope && typeof propertyCardCabinetAbsorbPaintReading === "function") {
-          entry.tagged = propertyCardCabinetAbsorbPaintReading(scope, plan, true) || [];
-        }
-      } catch (_) {
-        entry.tagged = [];
-      }
-      const release = () => trackCardReleaseClaimBody(view, path);
-      entry.release = release;
-      return release;
+      trackCardHeaderClaims.set(scope, entry);
+      // Acquire-then-release keeps a Live Preview lease count above zero, so
+      // re-asserting the same header never flashes the stored bytes.
+      if (previous && previous !== entry) trackCardReleaseHeaderEntry(previous);
+      const generation = entry.generation;
+      return () => trackCardReleaseHeaderClaim(scope, { generation });
     } catch (_) {
+      trackCardReleaseHeaderClaim(scope);
       return null;
     }
   }
@@ -136896,28 +137383,44 @@ class BobLedgerToolsTrackCardReadingMixin {
     }
   }
 
+  // Frontmatter ownership for the mounted card itself, plus the stored-header
+  // claim that rides on it: accepted ownership (now, re-asserted, or after a
+  // deferred Reading attach) claims the walk line and callout for this exact
+  // scope; losing it, or failing to acquire it, releases them. `view` is the
+  // Live Preview EditorView, or the Reading renderer that maps rendered
+  // sections back to source lines.
   trackCardOwnMounted(scope, view, path, mount, sourceText, currentPath) {
-    if (typeof propertyCardFrontmatterOwnMounted !== "function") return null;
-    const plugin = this;
     const key = trackCardPath(path);
-    return propertyCardFrontmatterOwnMounted(plugin, {
+    if (typeof propertyCardFrontmatterOwnMounted !== "function") {
+      trackCardReleaseHeaderClaim(scope);
+      return null;
+    }
+    const plugin = this;
+    const editorView = view && view.dom === scope && typeof view.dispatch === "function" ? view : null;
+    const renderer = !editorView && view && typeof view.getSectionInfo === "function" ? view : null;
+    const getSource = () => {
+      try {
+        if (editorView?.state?.doc && typeof editorView.state.doc.toString === "function") return editorView.state.doc.toString();
+      } catch (_) {}
+      try { return plugin.trackCardSourceCache?.get?.(key) ?? sourceText; } catch (_) { return sourceText; }
+    };
+    const release = propertyCardFrontmatterOwnMounted(plugin, {
       scope,
-      view: view && view.dom === scope ? view : null,
+      view: editorView,
       path: key,
       kind: TRACK_CARD_HOST_KIND,
       mount,
       sourceText,
-      getSource: () => {
-        try {
-          if (view?.state?.doc && typeof view.state.doc.toString === "function") return view.state.doc.toString();
-        } catch (_) {}
-        try { return plugin.trackCardSourceCache?.get?.(key) ?? sourceText; } catch (_) { return sourceText; }
-      },
+      getSource,
       currentPath,
       isCurrent: () => Boolean(plugin.trackCardActive === true
         && plugin.trackCardModelFor(key, typeof sourceText === "string" ? sourceText : plugin.trackCardSourceCache?.get?.(key) || "")),
       active: () => plugin.trackCardActive === true,
+      onOwned: () => { plugin.trackCardClaimHeader(scope, editorView, key, getSource(), { renderer, mount }); },
+      onRelease: () => { trackCardReleaseHeaderClaim(scope, { path: key }); },
     });
+    if (typeof release !== "function") trackCardReleaseHeaderClaim(scope);
+    return release;
   }
 
   trackCardBuildMounted(model, options, doc, footSpec) {
@@ -136995,7 +137498,10 @@ class BobLedgerToolsTrackCardReadingMixin {
     if (!adoption || adoption.mode === "slot") {
       void this.trackCardOwnMounted(scope, reading?.view || null, path, card, sourceText, current);
     } else {
+      // A body-inserted fallback card never owns the page: native Properties
+      // and the stored header stay visible.
       try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
+      try { trackCardReleaseHeaderClaim(scope); } catch (_) {}
       try { propertyCardDemoteTitleHeading?.(card); } catch (_) {}
       const anchor = this.trackCardReadingAnchor(root);
       try {
@@ -137039,7 +137545,7 @@ class BobLedgerToolsTrackCardReadingMixin {
     try { this.trackCardTrackFoot?.(scope, path, null); } catch (_) {}
     try { propertyCardAdoptRelease?.(scope, path || undefined, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
     try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
-    try { trackCardReleaseClaimBody(null, path); } catch (_) {}
+    try { trackCardReleaseHeaderClaim(scope); } catch (_) {}
     try {
       for (const node of this.trackCardReadingCards(root, path)) {
         try { node.remove?.(); } catch (_) { try { node.parentNode?.removeChild?.(node); } catch (_) {} }
@@ -137086,7 +137592,7 @@ class BobLedgerToolsTrackCardEditorMixin {
   trackCardCleanEditor(view) {
     const scope = view?.dom || null;
     const path = trackCardPath(this.trackCardLivePath(view) || "");
-    try { trackCardReleaseClaimBody(view, path); } catch (_) {}
+    try { trackCardReleaseHeaderClaim(scope); } catch (_) {}
     try { this.trackCardTrackFoot?.(scope, path, null); } catch (_) {}
     try { propertyCardAdoptRelease?.(scope, path || undefined, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
     try { propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
@@ -137131,7 +137637,7 @@ class BobLedgerToolsTrackCardEditorMixin {
       try { propertyCardAdoptRelease?.(view.dom, path, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
       try { propertyCardFrontmatterReleaseMounted?.(view.dom, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
       try { this.trackCardTrackFoot?.(view.dom, path, null); } catch (_) {}
-      try { trackCardReleaseClaimBody(view, path); } catch (_) {}
+      try { trackCardReleaseHeaderClaim(view.dom); } catch (_) {}
       return (typeof Decoration !== "undefined" ? Decoration?.none : null) || null;
     }
     if (typeof Decoration === "undefined" || !Decoration || typeof WidgetType === "undefined" || typeof RangeSetBuilder === "undefined") {
@@ -137181,7 +137687,10 @@ class BobLedgerToolsTrackCardEditorMixin {
       void this.trackCardOwnMounted(view.dom, view, path, card, sourceText, currentPath);
       return Decoration.none;
     }
+    // A fallback widget never owns the page: native Properties and the stored
+    // header stay visible below it.
     try { propertyCardFrontmatterReleaseMounted?.(view.dom, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
+    try { trackCardReleaseHeaderClaim(view.dom); } catch (_) {}
     try { propertyCardDemoteTitleHeading?.(card); } catch (_) {}
     let at = 0;
     const anchor = this.trackCardFallbackAnchor(sourceText);
@@ -137201,6 +137710,7 @@ class BobLedgerToolsTrackCardEditorMixin {
       }
       destroy() {
         try { propertyCardFrontmatterReleaseMounted?.(view.dom, { plugin, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
+        try { trackCardReleaseHeaderClaim(view.dom, { path }); } catch (_) {}
       }
     }();
     const builder = new RangeSetBuilder();
@@ -137281,6 +137791,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
   trackCardOnDisposeStart() {
     this.trackCardActive = false;
     this.trackCardEpoch = (this.trackCardEpoch || 0) + 1;
+    try { trackCardReleaseHeaderClaims((entry) => entry.plugin === this); } catch (_) {}
     try { this.trackCardSourceFlights?.clear?.(); } catch (_) {}
     try { this.teardownTrackCardUx?.(); } catch (_) {}
     try { propertyCardFrontmatterCoordinatorReleaseKind?.(this, TRACK_CARD_HOST_KIND); } catch (_) {}
@@ -137303,23 +137814,23 @@ class BobLedgerToolsTrackCardLifecycleMixin {
     try { this.trackCardSourceFlights?.clear?.(); } catch (_) {}
     try { this.trackCardSurfaceScopes?.clear?.(); } catch (_) {}
     try { this.trackCardFootTracked?.clear?.(); } catch (_) {}
-    try {
-      for (const scoped of trackCardClaimBodies.values()) {
-        for (const entry of scoped.values()) trackCardReleaseClaimEntry(entry);
-      }
-      trackCardClaimBodies.clear();
-    } catch (_) {}
+    try { trackCardReleaseHeaderClaims(); } catch (_) {}
   }
 
   scheduleTrackCardRefresh() {
     try { this.trackCardPropertyHost()?.scheduleRefresh?.(); } catch (_) {}
   }
 
+  // A vault or cache change makes the confirmed source stale. Reading header
+  // claims were vouched for by that source, so they release now and re-claim
+  // only after a fresh read repaints; Live Preview claims revalidate against
+  // the editor document in the absorb StateField on every change.
   trackCardInvalidateSource(path) {
     const key = trackCardPath(path);
     if (!key) return false;
     try { this.trackCardSourceCache?.delete?.(key); } catch (_) {}
     try { this.trackCardSourceFlights?.delete?.(key); } catch (_) {}
+    try { trackCardReleaseHeaderClaims((entry) => entry.plugin === this && entry.mode === "reading" && entry.path === key); } catch (_) {}
     return true;
   }
 
@@ -244880,6 +245391,18 @@ try {
       TRACK_CARD_HOST_KIND,
       TRACK_CARD_MOUNT_ATTR,
       TRACK_CARD_HOST_SURFACE_CLASS,
+      trackHeaderLines,
+      trackHeaderInertText,
+      trackHeaderFrontmatterScalars,
+      trackHeaderParseWalk,
+      trackHeaderParseTally,
+      trackHeaderRegionPlan,
+      trackHeaderReadingTargets,
+      trackHeaderTagReading,
+      trackCardHeaderClaimFor,
+      trackCardReleaseHeaderClaim,
+      trackCardReleaseHeaderClaims,
+      trackCardRegionPlanFor,
       BobLedgerToolsTrackCardMixin,
       BobLedgerToolsTrackCardBuildMixin,
       BobLedgerToolsTrackCardReadingMixin,
