@@ -150,6 +150,221 @@ function freshnessSnapshotRecurrence(value) {
   return ["recurrence", typeof text === "string" ? text : null];
 }
 
+// Compact collision-safe encoding for the input signature. Variable-length
+// strings are length-prefixed (`len:text;`), so concatenation stays injective
+// without JSON quoting. Returns true when representable, false when the caller
+// must fall back to a full re-evaluation.
+function freshnessCompactAppend(out, value) {
+  if (value === undefined) {
+    out.push("u;");
+    return true;
+  }
+  if (value === null) {
+    out.push("n;");
+    return true;
+  }
+  const kind = typeof value;
+  if (kind === "string") {
+    out.push("s" + value.length + ":" + value + ";");
+    return true;
+  }
+  if (kind === "boolean") {
+    out.push(value ? "b1;" : "b0;");
+    return true;
+  }
+  if (kind === "number") {
+    out.push("d" + String(value) + ";");
+    return true;
+  }
+  if (kind === "bigint" || kind === "function" || kind === "symbol") {
+    return false;
+  }
+  if (value instanceof Date) {
+    const time = value.getTime();
+    if (Number.isNaN(time)) {
+      out.push("X;");
+      return true;
+    }
+    try {
+      out.push("D" + formatLocalDate(value) + ";");
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+  if (Array.isArray(value)) {
+    out.push("a" + value.length + ";");
+    for (const entry of value) {
+      if (!freshnessCompactAppend(out, entry)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+const freshnessDateTokenCache = new Map();
+const freshnessStatusTokenCache = new Map();
+
+function freshnessCompactAppendStatus(out, task) {
+  let status = null;
+  try {
+    status =
+      task && task.status && typeof task.status === "object"
+        ? task.status
+        : null;
+  } catch (error) {
+    return false;
+  }
+  if (!status) {
+    out.push("Snnn;");
+    return true;
+  }
+  let type = null;
+  let name = null;
+  let symbol = null;
+  try {
+    type = status.type;
+  } catch (error) {
+    return false;
+  }
+  try {
+    name = status.name;
+  } catch (error) {
+    return false;
+  }
+  try {
+    symbol = status.symbol;
+  } catch (error) {
+    return false;
+  }
+  if (
+    (typeof type === "string" || type === null || type === undefined) &&
+    (typeof name === "string" || name === null || name === undefined) &&
+    (typeof symbol === "string" || symbol === null || symbol === undefined)
+  ) {
+    const cacheKey =
+      String(type) + "\0" + String(name) + "\0" + String(symbol);
+    const cached = freshnessStatusTokenCache.get(cacheKey);
+    if (cached !== undefined) {
+      out.push(cached);
+      return true;
+    }
+    const scratch = ["S"];
+    if (
+      !freshnessCompactAppend(scratch, type) ||
+      !freshnessCompactAppend(scratch, name) ||
+      !freshnessCompactAppend(scratch, symbol)
+    ) {
+      return false;
+    }
+    const token = scratch.join("");
+    if (freshnessStatusTokenCache.size < 500) {
+      freshnessStatusTokenCache.set(cacheKey, token);
+    }
+    out.push(token);
+    return true;
+  }
+  out.push("S");
+  if (!freshnessCompactAppend(out, type)) {
+    return false;
+  }
+  if (!freshnessCompactAppend(out, name)) {
+    return false;
+  }
+  if (!freshnessCompactAppend(out, symbol)) {
+    return false;
+  }
+  return true;
+}
+
+function freshnessCompactAppendRecurrence(out, value) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    value instanceof Date
+  ) {
+    return freshnessCompactAppend(out, value);
+  }
+  let text = null;
+  try {
+    text = typeof value.toText === "function" ? value.toText() : null;
+  } catch (error) {
+    text = null;
+  }
+  out.push("R");
+  if (typeof text === "string") {
+    out.push(text.length + ":" + text + ";");
+    return true;
+  }
+  out.push("n;");
+  return true;
+}
+
+// Effective date for one row-adapter group (for example
+// `["scheduledDate", "scheduled", "scheduledDay"]`). Mirrors the row adapter:
+// the first alias that coerces to a real date wins, throwing getters force a
+// full rebuild, and an invalid moment without a valid alias records `X;`
+// (representable, row reads it as no date). Returns the token string, or null
+// when unrepresentable.
+function freshnessEffectiveDateToken(task, keys) {
+  let sawInvalid = false;
+  for (const key of keys) {
+    let value;
+    try {
+      value = task[key];
+    } catch (error) {
+      return null;
+    }
+    if (value === undefined || value === null) {
+      continue;
+    }
+    if (freshnessSnapshotIsTasksDate(value)) {
+      try {
+        const moment = value.moment;
+        if (moment === undefined || moment === null) {
+          continue;
+        }
+        value = moment;
+      } catch (error) {
+        return null;
+      }
+    }
+    let coerced = null;
+    try {
+      coerced = planCoerceDate(value);
+    } catch (error) {
+      return null;
+    }
+    if (coerced) {
+      try {
+        const time = coerced.getTime();
+        const cached = freshnessDateTokenCache.get(time);
+        if (cached !== undefined) {
+          return cached;
+        }
+        const token = "D" + formatLocalDate(coerced) + ";";
+        if (freshnessDateTokenCache.size < 2000) {
+          freshnessDateTokenCache.set(time, token);
+        }
+        return token;
+      } catch (error) {
+        return null;
+      }
+    }
+    try {
+      if (freshnessSnapshotIsInvalidMoment(value)) {
+        sawInvalid = true;
+      }
+    } catch (error) {
+      return null;
+    }
+  }
+  return sawInvalid ? "X;" : "N;";
+}
+
 function freshnessSnapshotStatus(task) {
   const status =
     task && task.status && typeof task.status === "object" ? task.status : null;
@@ -277,15 +492,19 @@ function freshnessDependencyTokens(task, rawLine) {
       return freshnessSnapshotUnrepresentable();
     }
     const text = typeof rawLine === "string" ? rawLine : "";
-    const field = /\[dependsOn::\s*([^\]]*)\]/i.exec(text);
-    if (field) {
-      for (const part of field[1].split(/[\s,]+/)) {
-        pushToken(part);
+    if (text.includes("::")) {
+      const field = /\[dependsOn::\s*([^\]]*)\]/i.exec(text);
+      if (field) {
+        for (const part of field[1].split(/[\s,]+/)) {
+          pushToken(part);
+        }
       }
     }
-    const wiki = text.matchAll(/#\^([A-Za-z0-9-]+)/g);
-    for (const match of wiki) {
-      pushToken(match[1]);
+    if (text.includes("#^")) {
+      const wiki = text.matchAll(/#\^([A-Za-z0-9-]+)/g);
+      for (const match of wiki) {
+        pushToken(match[1]);
+      }
     }
     return { tokens };
   } catch (error) {
@@ -293,154 +512,332 @@ function freshnessDependencyTokens(task, rawLine) {
   }
 }
 
-function freshnessTaskInputSnapshot(task, index, context, list) {
-  if (!task || typeof task !== "object") {
-    return {
-      value: ["missing", Number.isInteger(index) ? index : null],
-      identity: null,
-      tokens: [],
-    };
-  }
-  const rawLine =
-    typeof task.originalMarkdown === "string"
-      ? task.originalMarkdown
-      : typeof planTaskDescription(task) === "string"
-        ? planTaskDescription(task)
-        : "";
-  const identity = freshnessTaskIdentityFact(task, list);
-  if (identity && identity.unrepresentable) {
-    return identity;
-  }
-  const tokens = freshnessDependencyTokens(task, rawLine);
-  if (tokens && tokens.unrepresentable) {
-    return tokens;
-  }
-  let noteRefreshRaw = undefined;
+function freshnessTaskInputSnapshot(
+  task,
+  index,
+  context,
+  list,
+  noteRefreshRawCached,
+  pathCached,
+) {
   try {
-    noteRefreshRaw =
-      context && typeof context.noteRefreshRawFor === "function"
-        ? context.noteRefreshRawFor(planTaskPath(task) || "")
-        : undefined;
-  } catch (error) {
-    noteRefreshRaw = undefined;
-  }
-  let isToday = false;
-  try {
-    isToday =
-      context && typeof context.isToday === "function"
-        ? Boolean(context.isToday(task))
-        : false;
-  } catch (error) {
-    isToday = false;
-  }
-  let isSnoozed = false;
-  try {
-    isSnoozed =
-      context && typeof context.isSnoozed === "function"
-        ? Boolean(context.isSnoozed(task))
-        : false;
-  } catch (error) {
-    isSnoozed = false;
-  }
-  const status = freshnessSnapshotStatus(task);
-  if (status && status.unrepresentable) {
-    return status;
-  }
-  const tags = freshnessSnapshotAtom(Array.isArray(task.tags) ? task.tags : []);
-  if (tags && tags.unrepresentable) {
-    return tags;
-  }
-  const lineKey = Number.isInteger(task.lineNumber)
-    ? ["lineNumber", task.lineNumber]
-    : ["lineFallback", Number.isInteger(index) ? index : null];
-  const dependsOnValue =
-    typeof task.dependsOn === "string" ||
-    Array.isArray(task.dependsOn) ||
-    task.dependsOn === undefined ||
-    task.dependsOn === null
-      ? task.dependsOn
-      : null;
-  const blockedByValue =
-    typeof task.blockedBy === "string" ||
-    Array.isArray(task.blockedBy) ||
-    task.blockedBy === undefined ||
-    task.blockedBy === null
-      ? task.blockedBy
-      : null;
-  if (
-    (task.dependsOn !== undefined &&
-      task.dependsOn !== null &&
-      dependsOnValue === null) ||
-    (task.blockedBy !== undefined &&
-      task.blockedBy !== null &&
-      blockedByValue === null)
-  ) {
-    return freshnessSnapshotUnrepresentable();
-  }
-  const fields = [
-    ["path", planTaskPath(task) || ""],
-    lineKey,
-    ["description", freshnessSnapshotAtom(planTaskDescription(task))],
-    ["originalMarkdown", freshnessSnapshotAtom(task.originalMarkdown)],
-    ["rawLine", freshnessSnapshotAtom(rawLine)],
-    status,
-    ["done", Boolean(task.done === true)],
-    ["recurrence", freshnessSnapshotRecurrence(task.recurrence)],
-    ["isRecurring", Boolean(task.isRecurring === true)],
-    ["recurring", Boolean(task.recurring === true)],
-    ["blockLink", freshnessSnapshotAtom(task.blockLink)],
-    ["blockId", freshnessSnapshotAtom(task.blockId)],
-    ["tags", tags],
-    ["scheduledDate", freshnessSnapshotDateField(task.scheduledDate)],
-    ["scheduled", freshnessSnapshotDateField(task.scheduled)],
-    ["scheduledDay", freshnessSnapshotDateField(task.scheduledDay)],
-    ["dueDate", freshnessSnapshotDateField(task.dueDate)],
-    ["due", freshnessSnapshotDateField(task.due)],
-    ["dueDay", freshnessSnapshotDateField(task.dueDay)],
-    ["startDate", freshnessSnapshotDateField(task.startDate)],
-    ["start", freshnessSnapshotDateField(task.start)],
-    ["startDay", freshnessSnapshotDateField(task.startDay)],
-    ["createdDate", freshnessSnapshotDateField(task.createdDate)],
-    ["created", freshnessSnapshotDateField(task.created)],
-    ["createdDay", freshnessSnapshotDateField(task.createdDay)],
-    ["dependsOn", freshnessSnapshotAtom(dependsOnValue)],
-    ["blockedBy", freshnessSnapshotAtom(blockedByValue)],
-    ["blockedFlag", Boolean(task.isBlocked === true || task.blocked === true)],
-    ["isBlocked", Boolean(identity && identity.blocked)],
-    ["noteRefreshRaw", freshnessSnapshotAtom(noteRefreshRaw)],
-    ["isToday", isToday],
-    ["isSnoozed", isSnoozed],
-    ["tokens", tokens && Array.isArray(tokens.tokens) ? tokens.tokens.slice().sort() : []],
-  ];
-  for (const field of fields) {
-    if (field && field.unrepresentable) {
-      return field;
+    if (!task || typeof task !== "object") {
+      return {
+        value: "M" + (Number.isInteger(index) ? index : -1) + ";",
+        identity: null,
+        tokens: [],
+      };
     }
-    if (Array.isArray(field)) {
-      for (const part of field) {
-        if (part && typeof part === "object" && part.unrepresentable) {
-          return part;
-        }
+    let path = "";
+    if (typeof pathCached === "string") {
+      path = pathCached;
+    } else {
+      try {
+        path = planTaskPath(task) || "";
+      } catch (error) {
+        return freshnessSnapshotUnrepresentable();
       }
     }
+    let description = null;
+    try {
+      description = planTaskDescription(task);
+    } catch (error) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    let originalMarkdown;
+    try {
+      originalMarkdown = task.originalMarkdown;
+    } catch (error) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    const rawLine =
+      typeof originalMarkdown === "string"
+        ? originalMarkdown
+        : typeof description === "string"
+          ? description
+          : "";
+    const identity = freshnessTaskIdentityFact(task, list);
+    if (identity && identity.unrepresentable) {
+      return identity;
+    }
+    const tokens = freshnessDependencyTokens(task, rawLine);
+    if (tokens && tokens.unrepresentable) {
+      return tokens;
+    }
+    let noteRefreshRaw = undefined;
+    if (arguments.length >= 5) {
+      noteRefreshRaw = noteRefreshRawCached;
+    } else {
+      try {
+        noteRefreshRaw =
+          context && typeof context.noteRefreshRawFor === "function"
+            ? context.noteRefreshRawFor(path)
+            : undefined;
+      } catch (error) {
+        noteRefreshRaw = undefined;
+      }
+    }
+    let isToday = false;
+    try {
+      isToday =
+        context && typeof context.isToday === "function"
+          ? Boolean(context.isToday(task))
+          : false;
+    } catch (error) {
+      isToday = false;
+    }
+    let isSnoozed = false;
+    try {
+      isSnoozed =
+        context && typeof context.isSnoozed === "function"
+          ? Boolean(context.isSnoozed(task))
+          : false;
+    } catch (error) {
+      isSnoozed = false;
+    }
+    const out = ["v1;"];
+    out.push("p" + path.length + ":" + path + ";");
+    let lineNumber = null;
+    try {
+      lineNumber = task.lineNumber;
+    } catch (error) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    if (Number.isInteger(lineNumber)) {
+      out.push("L" + lineNumber + ";");
+    } else {
+      out.push("F" + (Number.isInteger(index) ? index : -1) + ";");
+    }
+    if (!freshnessCompactAppend(out, description)) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    if (originalMarkdown === description) {
+      out.push("E0;");
+    } else if (!freshnessCompactAppend(out, originalMarkdown)) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    if (rawLine === originalMarkdown) {
+      out.push("E1;");
+    } else if (rawLine === description) {
+      out.push("E0;");
+    } else if (!freshnessCompactAppend(out, rawLine)) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    if (!freshnessCompactAppendStatus(out, task)) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    let done = false;
+    try {
+      done = task.done === true;
+    } catch (error) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    out.push(done ? "b1;" : "b0;");
+    let recurrenceValue = null;
+    try {
+      recurrenceValue = task.recurrence;
+    } catch (error) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    if (!freshnessCompactAppendRecurrence(out, recurrenceValue)) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    let isRecurring = false;
+    let recurring = false;
+    try {
+      isRecurring = task.isRecurring === true;
+    } catch (error) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    try {
+      recurring = task.recurring === true;
+    } catch (error) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    out.push(isRecurring ? "b1;" : "b0;");
+    out.push(recurring ? "b1;" : "b0;");
+    let blockLink = null;
+    let blockId = null;
+    try {
+      blockLink = task.blockLink;
+    } catch (error) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    try {
+      blockId = task.blockId;
+    } catch (error) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    if (!freshnessCompactAppend(out, blockLink)) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    if (!freshnessCompactAppend(out, blockId)) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    let tagsValue = [];
+    try {
+      tagsValue = Array.isArray(task.tags) ? task.tags : [];
+    } catch (error) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    if (!freshnessCompactAppend(out, tagsValue)) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    const scheduledToken = freshnessEffectiveDateToken(task, [
+      "scheduledDate",
+      "scheduled",
+      "scheduledDay",
+    ]);
+    if (scheduledToken === null) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    out.push(scheduledToken);
+    const dueToken = freshnessEffectiveDateToken(task, [
+      "dueDate",
+      "due",
+      "dueDay",
+    ]);
+    if (dueToken === null) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    out.push(dueToken);
+    const startToken = freshnessEffectiveDateToken(task, [
+      "startDate",
+      "start",
+      "startDay",
+    ]);
+    if (startToken === null) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    out.push(startToken);
+    const createdToken = freshnessEffectiveDateToken(task, [
+      "createdDate",
+      "created",
+      "createdDay",
+    ]);
+    if (createdToken === null) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    out.push(createdToken);
+    let dependsOnRaw = null;
+    let blockedByRaw = null;
+    try {
+      dependsOnRaw = task.dependsOn;
+    } catch (error) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    try {
+      blockedByRaw = task.blockedBy;
+    } catch (error) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    const dependsOnValue =
+      typeof dependsOnRaw === "string" ||
+      Array.isArray(dependsOnRaw) ||
+      dependsOnRaw === undefined ||
+      dependsOnRaw === null
+        ? dependsOnRaw
+        : null;
+    const blockedByValue =
+      typeof blockedByRaw === "string" ||
+      Array.isArray(blockedByRaw) ||
+      blockedByRaw === undefined ||
+      blockedByRaw === null
+        ? blockedByRaw
+        : null;
+    if (
+      (dependsOnRaw !== undefined &&
+        dependsOnRaw !== null &&
+        dependsOnValue === null) ||
+      (blockedByRaw !== undefined &&
+        blockedByRaw !== null &&
+        blockedByValue === null)
+    ) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    if (!freshnessCompactAppend(out, dependsOnValue)) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    if (!freshnessCompactAppend(out, blockedByValue)) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    let blockedFlag = false;
+    try {
+      blockedFlag = task.isBlocked === true || task.blocked === true;
+    } catch (error) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    out.push(blockedFlag ? "b1;" : "b0;");
+    out.push(identity && identity.blocked ? "b1;" : "b0;");
+    if (!freshnessCompactAppend(out, noteRefreshRaw)) {
+      return freshnessSnapshotUnrepresentable();
+    }
+    out.push(isToday ? "b1;" : "b0;");
+    out.push(isSnoozed ? "b1;" : "b0;");
+    const sortedTokens =
+      tokens && Array.isArray(tokens.tokens)
+        ? tokens.tokens.slice().sort()
+        : [];
+    out.push("T" + sortedTokens.length + ";");
+    for (const token of sortedTokens) {
+      out.push(token.length + ":" + token + ";");
+    }
+    return {
+      value: out.join(""),
+      identity,
+      tokens: tokens && Array.isArray(tokens.tokens) ? tokens.tokens : [],
+    };
+  } catch (error) {
+    return freshnessSnapshotUnrepresentable();
   }
-  return {
-    value: fields,
-    identity,
-    tokens: tokens && Array.isArray(tokens.tokens) ? tokens.tokens : [],
-  };
 }
 
-function freshnessNoteInputSignature(entries, context, list) {
+function freshnessNoteInputSignature(entries, context, list, notePath) {
   const parts = [];
   const identities = [];
   const tokens = [];
+  let noteRefreshRaw = undefined;
+  let refreshReady = false;
+  if (typeof notePath === "string" && notePath) {
+    try {
+      noteRefreshRaw =
+        context && typeof context.noteRefreshRawFor === "function"
+          ? context.noteRefreshRawFor(notePath)
+          : undefined;
+    } catch (error) {
+      noteRefreshRaw = undefined;
+    }
+    refreshReady = true;
+  }
   for (const entry of entries) {
+    let entryPath = "";
+    if (typeof notePath === "string") {
+      entryPath = notePath;
+    } else {
+      try {
+        entryPath = planTaskPath(entry.task) || "";
+      } catch (error) {
+        return freshnessSnapshotUnrepresentable();
+      }
+    }
+    let refreshForEntry = noteRefreshRaw;
+    if (!refreshReady) {
+      try {
+        refreshForEntry =
+          context && typeof context.noteRefreshRawFor === "function"
+            ? context.noteRefreshRawFor(entryPath)
+            : undefined;
+      } catch (error) {
+        refreshForEntry = undefined;
+      }
+    }
     const snapshot = freshnessTaskInputSnapshot(
       entry.task,
       entry.index,
       context,
       list,
+      refreshForEntry,
+      entryPath,
     );
     if (!snapshot || snapshot.unrepresentable) {
       return freshnessSnapshotUnrepresentable();
@@ -456,8 +853,13 @@ function freshnessNoteInputSignature(entries, context, list) {
     }
   }
   try {
+    const encoded = [];
+    encoded.push("v1n" + parts.length + ";");
+    for (const part of parts) {
+      encoded.push(part.length + ":" + part + ";");
+    }
     return {
-      key: JSON.stringify(parts),
+      key: encoded.join(""),
       identities,
       tokens,
     };

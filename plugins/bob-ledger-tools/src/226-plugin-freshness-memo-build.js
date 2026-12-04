@@ -96,7 +96,7 @@ class BobLedgerToolsFreshnessMemoMixin {
     const identities = [];
     let unrepresentable = false;
     for (const [path, entries] of groups) {
-      const signed = freshnessNoteInputSignature(entries, context, list);
+      const signed = freshnessNoteInputSignature(entries, context, list, path);
       if (!signed || signed.unrepresentable) {
         unrepresentable = true;
         break;

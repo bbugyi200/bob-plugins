@@ -776,25 +776,44 @@ test("Tasks-shaped dated and undated TasksDate fields keep the per-note cache", 
         assert.equal(typeof signature, "string");
         assert.notEqual(signature, "", `${notePath} has a representable signature`);
       }
-      const undated = JSON.parse(noteSignature(plugin, tasks[0].path))[0];
-      const field = (name) => undated.find((entry) => entry[0] === name)[1];
-      assert.deepEqual(field("due"), ["n"], "an undated TasksDate snapshots as null");
-      assert.deepEqual(field("dueDate"), ["n"]);
-      const dated = JSON.parse(noteSignature(plugin, tasks[1].path))[1];
-      const datedField = (name) => dated.find((entry) => entry[0] === name)[1];
-      assert.deepEqual(datedField("due"), ["date", "2026-10-20"]);
-      assert.deepEqual(datedField("dueDate"), ["date", "2026-10-20"]);
-      const invalid = JSON.parse(noteSignature(plugin, tasks[2].path))[2];
-      assert.deepEqual(
-        invalid.find((entry) => entry[0] === "due")[1],
-        ["date", "invalid"],
-        "an invalid Tasks date stays representable",
+      const memo = plugin.freshnessEnsureMemo(NOW);
+      const rowByIndex = new Map(memo.rows.map((row, rowIndex) => [tasks[rowIndex], row]));
+      // Semantic contract: the compact signature records the effective date
+      // the row adapter observes, not the old labelled-array encoding.
+      assert.equal(rowByIndex.get(tasks[0]).due, null);
+      assert.equal(rowByIndex.get(tasks[1]).due, "2026-10-20");
+      assert.equal(
+        rowByIndex.get(tasks[2]).due,
+        null,
+        "an invalid Tasks date reads as no date",
       );
-      const recurring = JSON.parse(noteSignature(plugin, tasks[3].path))[3];
-      assert.deepEqual(
-        recurring.find((entry) => entry[0] === "recurrence")[1],
-        ["recurrence", "every week"],
+      const note0Sig = noteSignature(plugin, tasks[0].path);
+      const note1Sig = noteSignature(plugin, tasks[8].path);
+      assert.notEqual(
+        note0Sig,
+        note1Sig,
+        "notes with different effective dates have different signatures",
       );
+      assert.ok(
+        note0Sig.includes("every week"),
+        "a Tasks recurrence stays representable",
+      );
+      const beforeInvalid = noteSignature(plugin, tasks[2].path);
+      const savedInvalid = tasks[2].dueDate;
+      tasks[2].dueDate = null;
+      plugin.freshnessTasksGen += 1;
+      plugin.freshnessEnsureMemo(NOW);
+      const afterNull = noteSignature(plugin, tasks[2].path);
+      assert.notEqual(
+        beforeInvalid,
+        afterNull,
+        "an invalid date and null have different signatures",
+      );
+      tasks[2].dueDate = savedInvalid;
+      plugin.freshnessTasksGen += 1;
+      plugin.freshnessEnsureMemo(NOW);
+      assert.equal(noteSignature(plugin, tasks[2].path), beforeInvalid);
+      assertMatchesFullRebuild(plugin);
 
       calls.length = 0;
       plugin.freshnessTasksGen += 1;
@@ -937,6 +956,76 @@ test("a large Tasks-shaped fixture re-evaluates one note when one note changes",
       plugin.freshnessEnsureMemo(NOW);
       assert.deepEqual(calls, [edited.path]);
       assertMatchesFullRebuild(plugin);
+    } finally {
+      plugin.onunload();
+    }
+  });
+});
+
+test("divergent date aliases keep the effective precedence and stay aligned", () => {
+  withMissingConfig(() => {
+    const tasks = [
+      makeFreshnessTask({
+        path: "notes/a.md",
+        lineNumber: 0,
+        dueDate: "2026-10-08",
+        due: "2026-10-20",
+        originalMarkdown: "- [ ] #task Divergent",
+      }),
+    ];
+    const plugin = loadPlugin(tasks);
+    try {
+      const first = plugin.freshnessEnsureMemo(NOW);
+      assert.equal(
+        first.rows[0].due,
+        "2026-10-08",
+        "the row adapter reads dueDate before due",
+      );
+      const before = plugin.freshnessNoteCache.get("notes/a.md").signature;
+      tasks[0].due = "2026-10-21";
+      plugin.freshnessTasksGen += 1;
+      plugin.freshnessEnsureMemo(NOW);
+      assert.equal(
+        plugin.freshnessNoteCache.get("notes/a.md").signature,
+        before,
+        "a shadowed alias change does not dirty the note",
+      );
+      assertMatchesFullRebuild(plugin);
+      tasks[0].dueDate = "2026-10-09";
+      plugin.freshnessTasksGen += 1;
+      const next = plugin.freshnessEnsureMemo(NOW);
+      assert.equal(next.rows[0].due, "2026-10-09");
+      assert.notEqual(
+        plugin.freshnessNoteCache.get("notes/a.md").signature,
+        before,
+      );
+      assertMatchesFullRebuild(plugin);
+    } finally {
+      plugin.onunload();
+    }
+  });
+});
+
+test("a new tasks array with identical references reuses the current memo", () => {
+  withMissingConfig(() => {
+    const tasks = manyTasks(4, 5);
+    const plugin = loadPlugin(tasks);
+    try {
+      withCounters(() => {
+        const first = plugin.freshnessEnsureMemo(NOW);
+        const adapted = countSnapshot();
+        assert.ok(adapted.rowAdaptations > 0);
+        resetCounters();
+        plugin.app.plugins.plugins["obsidian-tasks-plugin"].getTasks =
+          () => tasks.slice();
+        const second = plugin.freshnessEnsureMemo(NOW);
+        assert.equal(second, first);
+        assert.deepEqual(countSnapshot(), {
+          rowAdaptations: 0,
+          freshnessEvaluations: 0,
+        });
+        assertMatchesFullRebuild(plugin);
+      });
     } finally {
       plugin.onunload();
     }

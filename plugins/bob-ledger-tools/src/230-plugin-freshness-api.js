@@ -217,6 +217,28 @@ class BobLedgerToolsFreshnessApiMixin {
   // (not task edits, which Tasks re-renders itself), every open Tasks
   // query re-reads via TODAY_RELOAD_EVENT and the badges, status bar,
   // marks, and review chips refresh on the existing debounce paths.
+  freshnessTasksShallowEqual(a, b) {
+    try {
+      if (a === b) {
+        return true;
+      }
+      if (!Array.isArray(a) || !Array.isArray(b)) {
+        return a === b;
+      }
+      if (a.length !== b.length) {
+        return false;
+      }
+      for (let index = 0; index < a.length; index += 1) {
+        if (a[index] !== b[index]) {
+          return false;
+        }
+      }
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
   freshnessEnsureMemo(now = new Date()) {
     const tasks = planBlockTasks(this.app);
     const dateText = this.freshnessTodayText(now);
@@ -228,13 +250,14 @@ class BobLedgerToolsFreshnessApiMixin {
     const memo = this.freshnessMemo;
     if (
       memo &&
-      memo.tasks === tasks &&
       memo.dateText === dateText &&
       (memo.frontGen || 0) === (this.freshnessFrontGen || 0) &&
       memo.configKey === configKey &&
       (memo.todayStamp || null) === (todayStamp || null) &&
       (memo.tasksGen || 0) === tasksGen &&
-      (memo.noteCacheGen || 0) === noteCacheGen
+      (memo.noteCacheGen || 0) === noteCacheGen &&
+      (memo.tasks === tasks ||
+        this.freshnessTasksShallowEqual(memo.tasks, tasks))
     ) {
       return memo;
     }
