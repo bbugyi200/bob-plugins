@@ -74,6 +74,27 @@ function trackCardRegionPlanFor(sourceText) {
   }
 }
 
+function trackCardAlbumHue(plugin, model) {
+  try {
+    if (typeof notebookHostHueName !== "function") return "";
+    const albumPath = model?.albumPath || "";
+    if (!albumPath) return "";
+    let cache = plugin?.app?.metadataCache || null;
+    try { cache = typeof propertyCardSettledMetadataCache === "function" ? propertyCardSettledMetadataCache(plugin?.app) : cache; } catch (_) {}
+    const hue = notebookHostHueName(albumPath, cache, plugin?.app?.vault);
+    return typeof hue === "string" ? hue.trim() : "";
+  } catch (_) { return ""; }
+}
+
+function trackCardApplyHue(card, scope, hue) {
+  const value = typeof hue === "string" ? hue.trim() : "";
+  for (const node of [card, scope]) {
+    if (!node?.setAttribute) continue;
+    try { if (value) node.setAttribute("data-root-hue", value); else node.removeAttribute?.("data-root-hue"); } catch (_) {}
+    try { if (node.style?.setProperty) { if (value) node.style.setProperty("--bob-property-card-accent", `var(--bob-area-${value}, var(--interactive-accent))`); else node.style.removeProperty?.("--bob-property-card-accent"); } } catch (_) {}
+  }
+}
+
 class BobLedgerToolsTrackCardMixin {
   trackCardPropertyHost() {
     if (this._trackCardPropertyHost) return this._trackCardPropertyHost;
@@ -193,14 +214,10 @@ class BobLedgerToolsTrackCardMixin {
     const key = trackCardPath(path);
     if (!this.trackCardEligible(key, this.trackCardFrontmatter(key))) return null;
     try {
-      return trackCardModel({
-        path: key,
-        frontmatter: this.trackCardFrontmatter(key),
-        report: this.trackCardReport(),
-      });
-    } catch (_) {
-      return null;
-    }
+      let cachedSource = typeof sourceText === "string" ? sourceText : "";
+      try { if (!cachedSource) cachedSource = this.trackCardSourceTextFor?.(key, null) || ""; } catch (_) {}
+      return trackCardModel({ path: key, frontmatter: this.trackCardFrontmatter(key), report: this.trackCardReport(), sourceText: cachedSource });
+    } catch (_) { return null; }
   }
 
   trackCardLivePath(view) {
@@ -333,7 +350,10 @@ class BobLedgerToolsTrackCardMixin {
       const card = doc.createElement("section");
       card.setAttribute("class", "bob-track-card-surface bob-track-card bob-property-card");
       card.setAttribute(TRACK_CARD_MOUNT_ATTR, model.path);
-      if (model.albumEmoji) card.setAttribute("data-root-hue", "");
+      try {
+        const hue = typeof trackCardAlbumHue === "function" ? trackCardAlbumHue(this, model) : "";
+        trackCardApplyHue(card, null, hue);
+      } catch (_) {}
       try { propertyCardApplyIdentity?.(card, { kind: TRACK_CARD_HOST_KIND, title: model.title }); } catch (_) {}
       const block = propertyCardBuildTitleBlock(doc, {
         kind: TRACK_CARD_HOST_KIND,
@@ -345,6 +365,15 @@ class BobLedgerToolsTrackCardMixin {
         onLink: (target, event) => { void this.trackCardOpenPath(target, model.path, event); },
       });
       if (!block) return null;
+      try {
+        if (block.actions && typeof this.trackCardOpenRecordFromCard === "function") {
+          const open = doc.createElement("button");
+          open.type = "button"; open.className = "bob-track-card-open-record"; open.textContent = "↗ Record";
+          open.setAttribute("aria-label", "Open the record under the cursor"); open.setAttribute("title", "Open the record under the cursor");
+          open.addEventListener("click", (event) => { try { event.preventDefault?.(); event.stopPropagation?.(); } catch (_) {} void this.trackCardOpenRecordFromCard(model.path, event); });
+          block.actions.appendChild(open);
+        }
+      } catch (_) {}
       if (model.state === "edited" && typeof options.onRestore === "function" && block.pill?.parentNode) {
         const restore = doc.createElement("button");
         restore.type = "button";
@@ -713,6 +742,10 @@ class BobLedgerToolsTrackCardMixin {
       }
     }
     try { scope.classList?.add?.(TRACK_CARD_HOST_SURFACE_CLASS); } catch (_) {}
+    try {
+      const hue = typeof trackCardAlbumHue === "function" ? trackCardAlbumHue(this, model) : "";
+      trackCardApplyHue(card, scope, hue);
+    } catch (_) {}
     try { this.trackCardSurfaceScopes?.add?.(scope); } catch (_) {}
     try { this.trackCardTrackFoot?.(scope, path, card); } catch (_) {}
     try {
@@ -828,6 +861,13 @@ class BobLedgerToolsTrackCardMixin {
     } catch (_) {}
     const model = this.trackCardModelFor(path, sourceText);
     this.trackCardSetEditorScope(view, Boolean(model));
+    try {
+      if (model) {
+        const hue = typeof trackCardAlbumHue === "function" ? trackCardAlbumHue(this, model) : "";
+        const scope = view?.dom || null;
+        trackCardApplyHue(null, scope, hue);
+      }
+    } catch (_) {}
     if (!model) {
       try { propertyCardAdoptRelease?.(view.dom, path, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
       try { propertyCardFrontmatterReleaseMounted?.(view.dom, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}

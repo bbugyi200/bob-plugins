@@ -29,6 +29,7 @@ try {
       recordSheetMiddleTruncate,
       recordSheetValueModel,
       recordSheetTrackLink,
+      recordSheetTrackAnchorFor,
       recordSheetMergeFrontmatter,
       recordSheetFirstHeading,
       recordSheetHeadingFromCache,

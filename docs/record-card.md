@@ -132,8 +132,9 @@ sheet tile. The kicker is `RECORD · <Album title link> · <noun>`. The title
 is the frontmatter `title` (trimmed), then the first H1, then the file stem,
 in page-title styling. Title text is rendered literally. Schema fields then
 follow in declaration order. Choice values are chips; a chip for a tracked
-Choices field links to its track, landing on this record's section, while
-the chip padding keeps the edit-stage binding; dates use today /
+Choices field links to its track, landing on this record's sanitized H2 from
+the track's metadata cache (falling back to the raw title only when the cache
+is not ready), while the chip padding keeps the edit-stage binding; dates use today /
 yesterday or a friendly date plus age; URLs are safe `http(s)` anchors;
 wikilinks are internal links with hover previews. Empty optional fields sit
 in a shared `＋ Label` ghost row. A missing required field keeps its full row

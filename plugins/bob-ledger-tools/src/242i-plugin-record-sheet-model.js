@@ -418,6 +418,91 @@ function recordSheetValid(field, parts) {
 // A choice chip for a tracked field links to its track, landing on this
 // record's H2. The link rides the chip alongside the edit affordance: the
 // chip row keeps its stage binding, and only the link text opens the track.
+// The H2 is bob's sanitized label (inert-escaped, humanized-stem fallback),
+// so the anchor resolves from the track file's metadata cache: the level-2
+// heading whose section holds the ↗ link to this record's path. The raw
+// title is only the not-ready fallback.
+function recordSheetTrackAnchorFor(itemPath, recordPath, metadataCache, vault) {
+  try {
+    if (!metadataCache || !vault || typeof metadataCache.getFileCache !== "function") return null;
+    const normalizedRecord = String(recordPath || "").replace(/\\/g, "/").replace(/\.md$/i, "").trim();
+    if (!normalizedRecord) return null;
+    let trackFile = null;
+    try {
+      trackFile = typeof vault.getAbstractFileByPath === "function"
+        ? vault.getAbstractFileByPath(itemPath)
+        : null;
+    } catch (_) {
+      trackFile = null;
+    }
+    if (!trackFile) return null;
+    let cache = null;
+    try {
+      cache = metadataCache.getFileCache(trackFile);
+    } catch (_) {
+      cache = null;
+    }
+    if (!cache || !Array.isArray(cache.headings)) return null;
+    const sections = (Array.isArray(cache.headings) ? cache.headings : [])
+      .filter((heading) => heading && Number(heading.level) === 2
+        && typeof heading.heading === "string" && heading.heading.trim())
+      .map((heading) => {
+        let line = null;
+        try {
+          const position = heading.position;
+          const start = position && position.start;
+          if (start && Number.isInteger(start.line)) line = start.line;
+          else if (Number.isInteger(heading.line)) line = heading.line;
+        } catch (_) {
+          line = null;
+        }
+        return { heading: String(heading.heading).trim(), line };
+      })
+      .filter((row) => row.heading && Number.isInteger(row.line))
+      .sort((left, right) => left.line - right.line);
+    if (!sections.length) return null;
+    const links = Array.isArray(cache.links) ? cache.links : [];
+    const linkLines = [];
+    for (const link of links) {
+      if (!link || typeof link.link !== "string" || !link.link.trim()) continue;
+      let line = null;
+      try {
+        const position = link.position;
+        const start = position && position.start;
+        if (start && Number.isInteger(start.line)) line = start.line;
+        else if (Number.isInteger(link.line)) line = link.line;
+      } catch (_) {
+        line = null;
+      }
+      if (!Number.isInteger(line)) continue;
+      let target = String(link.link).split("|")[0].split("#")[0].trim().replace(/\\/g, "/");
+      target = target.replace(/\.md$/i, "").trim();
+      let matches = target === normalizedRecord;
+      if (!matches) {
+        try {
+          if (typeof metadataCache.getFirstLinkpathDest === "function") {
+            const found = metadataCache.getFirstLinkpathDest(link.link, itemPath);
+            const foundPath = found && found.path ? String(found.path).replace(/\\/g, "/").replace(/\.md$/i, "") : "";
+            matches = foundPath === normalizedRecord;
+          }
+        } catch (_) {
+          matches = false;
+        }
+      }
+      if (matches) linkLines.push(line);
+    }
+    if (!linkLines.length) return null;
+    for (let index = 0; index < sections.length; index += 1) {
+      const start = sections[index].line;
+      const end = index + 1 < sections.length ? sections[index + 1].line : Number.POSITIVE_INFINITY;
+      if (linkLines.some((line) => line >= start && line < end)) return sections[index].heading;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function recordSheetTrackLink(fieldKey, valueKey, options) {
   try {
     const entry = options && options.tracksEntry && typeof options.tracksEntry === "object"
@@ -427,9 +512,19 @@ function recordSheetTrackLink(fieldKey, valueKey, options) {
     const item = albumTrackItemForKey(entry, fieldKey, String(valueKey));
     const itemPath = item && typeof item.path === "string" ? item.path : "";
     if (!itemPath) return null;
-    const anchor = options && options.recordTitle != null ? String(options.recordTitle).trim() : "";
-    if (!anchor) return { target: itemPath, href: itemPath };
-    return { target: itemPath, href: `${itemPath}#${anchor}` };
+    const recordPath = options && options.sourcePath ? String(options.sourcePath) : "";
+    const resolved = recordSheetTrackAnchorFor(itemPath, recordPath, options?.metadataCache, options?.vault);
+    if (resolved) return { target: itemPath, href: `${itemPath}#${resolved}` };
+    // Cache not ready (no track file or no headings): fall back to the raw
+    // title so the chip still links to the track page itself.
+    const fallback = options && options.recordTitle != null ? String(options.recordTitle).trim() : "";
+    if (!fallback) return { target: itemPath, href: itemPath };
+    try {
+      const trackFile = options?.vault?.getAbstractFileByPath?.(itemPath);
+      const cache = trackFile ? options?.metadataCache?.getFileCache?.(trackFile) : null;
+      if (cache && Array.isArray(cache.headings)) return { target: itemPath, href: itemPath };
+    } catch (_) {}
+    return { target: itemPath, href: `${itemPath}#${fallback}` };
   } catch (_) {
     return null;
   }

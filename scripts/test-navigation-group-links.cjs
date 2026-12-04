@@ -444,6 +444,20 @@ test("a track that never generates explains instead of creating", async () => {
   assert.equal(templaterCalls(), 0, "no Templater create");
 });
 
+test("the missing-track notice names the album title when the report is cached", async () => {
+  const { nav } = trackHarness();
+  nav.app.plugins.plugins["bob-ledger-tools"].albumReportState = () => ({
+    report: {
+      albums: [{ stem: "eat", title: "Eat Out", path: "eat.md" }],
+      albumsByStem: new Map([["eat", { stem: "eat", title: "Eat Out", path: "eat.md" }]]),
+    },
+    stale: false,
+  });
+  assert.equal(nav.missingTrackAlbumTitle("eat"), "Eat Out");
+  assert.equal(nav.missingTrackAlbumTitle("missing"), "missing");
+  assert.equal(nav.missingTrackAlbumTitle(""), "album");
+});
+
 test("isMissingTrackLinkTarget stays null for existing notes and plain links", () => {
   const { nav, files } = trackHarness();
   files.set("eat/tracks/status/liked.md", {

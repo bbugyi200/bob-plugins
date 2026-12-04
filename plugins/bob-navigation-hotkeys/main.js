@@ -118762,6 +118762,31 @@ class BobNavigationHotkeysAlbumSchemaFallbackMixin {
       } catch (_) {}
       return { handled: true, reason: "record-fallback", albumPath: target.albumPath };
     }
+    if (target.kind === "track") {
+      let field = "";
+      try {
+        const file = this.app?.vault?.getAbstractFileByPath?.(filePath);
+        const cache = file ? this.app?.metadataCache?.getFileCache?.(file) : null;
+        const frontmatter = cache && cache.frontmatter && typeof cache.frontmatter === "object"
+          ? cache.frontmatter
+          : null;
+        const raw = frontmatter ? frontmatter.track_field : undefined;
+        if (typeof raw === "string") field = raw.trim();
+        else if (raw !== undefined && raw !== null) field = String(raw).trim();
+      } catch (_) {
+        field = "";
+      }
+      if (!field) {
+        try {
+          const parts = String(filePath || "").replace(/\\/g, "/").split("/");
+          if (parts.length === 4 && parts[1] === "tracks") field = String(parts[2] || "").trim();
+        } catch (_) {}
+      }
+      try {
+        void ledger.openAlbumSchemaEntry(field ? { filePath, field } : { filePath });
+      } catch (_) {}
+      return { handled: true, reason: "track-fallback", albumPath: target.albumPath };
+    }
     if (target.kind !== "album") {
       try {
         if (typeof ledger.openIntentionCard === "function"
@@ -134848,11 +134873,40 @@ Object.assign(BobNavigationHotkeysNotesMoveMixin.prototype, {
   // A missing canonical track never creates a note. Instead it shows the
   // teaching notice, runs one shared sync flight, and opens the generated
   // page once it exists.
+  missingTrackAlbumTitle(stem) {
+    const key = String(stem || "").trim();
+    if (!key) return "album";
+    try {
+      const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+      const ledger = plugins && plugins["bob-ledger-tools"];
+      const state = ledger && typeof ledger.albumReportState === "function"
+        ? ledger.albumReportState()
+        : null;
+      const report = state && state.report ? state.report : null;
+      let entry = null;
+      try {
+        if (report && report.albumsByStem instanceof Map) entry = report.albumsByStem.get(key) || null;
+      } catch (_) {
+        entry = null;
+      }
+      if (!entry && report && Array.isArray(report.albums)) {
+        entry = report.albums.find((item) => item && item.stem === key) || null;
+      }
+      const title = entry && typeof entry.title === "string" ? entry.title.trim() : "";
+      if (title) return title;
+    } catch (_) {}
+    return key;
+  },
+
+  // A missing canonical track never creates a note. Instead it shows the
+  // teaching notice, runs one shared sync flight, and opens the generated
+  // page once it exists.
   async openMissingTrackThroughSync(creation) {
     const path = normalizeVaultRelativePath(creation && creation.path || "");
     const stem = path.split("/")[0] || "album";
+    const label = this.missingTrackAlbumTitle(stem);
     try {
-      new Notice(`This track hasn't been generated yet — syncing ${stem}…`);
+      new Notice(`This track hasn't been generated yet — syncing ${label}…`);
     } catch (error) {
       // The sync and open still run when notices are unavailable.
     }

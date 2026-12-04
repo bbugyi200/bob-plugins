@@ -296,7 +296,19 @@ class BobLedgerToolsTrackCardUxMixin {
     }
   }
 
-  async trackCardOpenRecordAtCursor(editor, view) {
+  trackCardFirstRecordTarget(cache) {
+    try {
+      const target = trackCardOpenRecordTarget(cache?.headings, cache?.links, 0);
+      // Cursor at line 0 already resolves to the first section when one
+      // exists, so this is the first-record fallback for cursors outside
+      // any record section.
+      return target || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async trackCardOpenRecordAtCursor(editor, view, event) {
     const sourcePath = trackCardPath(view?.file?.path);
     if (!trackCardParsePath(sourcePath)
       || !this.trackCardEligible?.(sourcePath, this.trackCardFrontmatter?.(sourcePath))) {
@@ -311,15 +323,58 @@ class BobLedgerToolsTrackCardUxMixin {
     try {
       const cache = this.app?.metadataCache?.getFileCache?.(view.file);
       const target = trackCardOpenRecordTarget(cache?.headings, cache?.links, line);
-      if (target && await this.trackCardOpenTarget(target, sourcePath)) return true;
+      if (target && await this.trackCardOpenTarget(target, sourcePath, event)) return true;
+      const first = this.trackCardFirstRecordTarget(cache);
+      if (first && await this.trackCardOpenTarget(first, sourcePath, event)) return true;
     } catch (_) {}
     new Notice("No record section at this location");
     return false;
   }
 
+  async trackCardOpenRecordFromCard(path, event) {
+    const sourcePath = trackCardPath(path);
+    if (!trackCardParsePath(sourcePath)
+      || !this.trackCardEligible?.(sourcePath, this.trackCardFrontmatter?.(sourcePath))) {
+      new Notice("Open a generated track to use this command");
+      return false;
+    }
+    try {
+      const file = this.app?.vault?.getAbstractFileByPath?.(sourcePath);
+      const cache = file ? this.app?.metadataCache?.getFileCache?.(file) : null;
+      const atCursor = typeof this.trackCardOpenTargetFor === "function"
+        ? this.trackCardOpenTargetFor(sourcePath, null)
+        : null;
+      // The cursor target already resolves to its enclosing section; when
+      // the cursor is outside any record section it still yields the first
+      // section via line 0, so prefer it and fall back to the explicit first
+      // record only when the cursor lookup has no cache.
+      const target = atCursor || this.trackCardFirstRecordTarget(cache);
+      if (target && await this.trackCardOpenTarget(target, sourcePath, event)) return true;
+    } catch (_) {}
+    new Notice("No record section at this location");
+    return false;
+  }
+
+  trackCardEditNoticeText(path) {
+    try {
+      const model = typeof this.trackCardModelFor === "function" ? this.trackCardModelFor(path) : null;
+      const choice = model && typeof model.label === "string" && model.label.trim()
+        ? model.label.trim()
+        : "";
+      const plural = model && typeof model.plural === "string" && model.plural.trim()
+        ? model.plural.trim()
+        : "records";
+      const singular = plural.replace(/s$/, "").toLowerCase() || "record";
+      if (choice) {
+        return `Tracks are generated — this edit stops bob from refreshing ${choice}. Edit the ${singular} instead.`;
+      }
+    } catch (_) {}
+    return "Tracks are generated — this edit stops bob from refreshing this track. Edit the record instead.";
+  }
+
   trackCardShowEditNotice(burst) {
     const target = this.trackCardOpenTargetFor(burst.path, burst.position);
-    const notice = new Notice("Track pages are generated. Edit the records, not this page.", 10000);
+    const notice = new Notice(this.trackCardEditNoticeText(burst.path), 10000);
     burst.notice = notice;
     try {
       const host = notice?.noticeEl;

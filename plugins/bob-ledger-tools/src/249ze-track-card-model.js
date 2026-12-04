@@ -163,9 +163,33 @@ function trackCardKickerParts(model) {
   }
 }
 
-// `3 zettels` — the tally chips the dek carries. The breakdown is omitted:
-// the stored `[!track]` head already holds it, and the dek stays one chip
-// row like every other card.
+// `3 zettels · 🌱 3 seed` — the full tally the stored `[!track]` head
+// carries, reused for the dek. The count-only text is the fallback when the
+// head is unavailable; the host reads the head from cached source text and
+// never spawns bob.
+function trackCardDekFromSource(sourceText) {
+  try {
+    const text = String(sourceText || "");
+    if (!text) return "";
+    const lines = text.split("\n");
+    for (const line of lines) {
+      const trimmed = String(line || "").trim();
+      const match = /^>\s*\[!track\]\s*(.*)$/.exec(trimmed);
+      if (!match) continue;
+      let head = String(match[1] || "").trim();
+      if (!head) continue;
+      const every = head.search(/\sEvery\s/i);
+      if (every >= 0) head = head.slice(0, every).trim();
+      // Strip a trailing period left by empty-track instructions.
+      head = head.replace(/\.\s*$/, "").trim();
+      if (head) return head;
+    }
+    return "";
+  } catch (_) {
+    return "";
+  }
+}
+
 function trackCardTallyText(count, plural) {
   try {
     const size = Number(count);
@@ -281,6 +305,14 @@ function trackCardModel(input = {}) {
     if (!title) return null;
     const count = item && Number.isInteger(item.count) ? item.count : 0;
     const plural = trackCardEntryPlural(entry);
+    const fallbackDek = trackCardTallyText(count, plural);
+    let dek = fallbackDek;
+    try {
+      const head = typeof trackCardDekFromSource === "function"
+        ? trackCardDekFromSource(input.sourceText)
+        : "";
+      if (head) dek = head;
+    } catch (_) {}
     const state = trackCardReportState(entry, item);
     const ringItems = trackCardFieldItems(entry, field);
     const ring = trackCardRing(ringItems.length ? ringItems : (item ? [item] : []), path)
@@ -298,7 +330,7 @@ function trackCardModel(input = {}) {
       label: rawLabel,
       emoji: emoji || TRACK_CARD_FALLBACK_TILE_EMOJI,
       title,
-      dek: trackCardTallyText(count, plural),
+      dek,
       count,
       plural,
       state,

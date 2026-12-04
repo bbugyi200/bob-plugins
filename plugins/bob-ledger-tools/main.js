@@ -135887,9 +135887,33 @@ function trackCardKickerParts(model) {
   }
 }
 
-// `3 zettels` — the tally chips the dek carries. The breakdown is omitted:
-// the stored `[!track]` head already holds it, and the dek stays one chip
-// row like every other card.
+// `3 zettels · 🌱 3 seed` — the full tally the stored `[!track]` head
+// carries, reused for the dek. The count-only text is the fallback when the
+// head is unavailable; the host reads the head from cached source text and
+// never spawns bob.
+function trackCardDekFromSource(sourceText) {
+  try {
+    const text = String(sourceText || "");
+    if (!text) return "";
+    const lines = text.split("\n");
+    for (const line of lines) {
+      const trimmed = String(line || "").trim();
+      const match = /^>\s*\[!track\]\s*(.*)$/.exec(trimmed);
+      if (!match) continue;
+      let head = String(match[1] || "").trim();
+      if (!head) continue;
+      const every = head.search(/\sEvery\s/i);
+      if (every >= 0) head = head.slice(0, every).trim();
+      // Strip a trailing period left by empty-track instructions.
+      head = head.replace(/\.\s*$/, "").trim();
+      if (head) return head;
+    }
+    return "";
+  } catch (_) {
+    return "";
+  }
+}
+
 function trackCardTallyText(count, plural) {
   try {
     const size = Number(count);
@@ -136005,6 +136029,14 @@ function trackCardModel(input = {}) {
     if (!title) return null;
     const count = item && Number.isInteger(item.count) ? item.count : 0;
     const plural = trackCardEntryPlural(entry);
+    const fallbackDek = trackCardTallyText(count, plural);
+    let dek = fallbackDek;
+    try {
+      const head = typeof trackCardDekFromSource === "function"
+        ? trackCardDekFromSource(input.sourceText)
+        : "";
+      if (head) dek = head;
+    } catch (_) {}
     const state = trackCardReportState(entry, item);
     const ringItems = trackCardFieldItems(entry, field);
     const ring = trackCardRing(ringItems.length ? ringItems : (item ? [item] : []), path)
@@ -136022,7 +136054,7 @@ function trackCardModel(input = {}) {
       label: rawLabel,
       emoji: emoji || TRACK_CARD_FALLBACK_TILE_EMOJI,
       title,
-      dek: trackCardTallyText(count, plural),
+      dek,
       count,
       plural,
       state,
@@ -136136,6 +136168,27 @@ function trackCardRegionPlanFor(sourceText) {
     return plan;
   } catch (_) {
     return null;
+  }
+}
+
+function trackCardAlbumHue(plugin, model) {
+  try {
+    if (typeof notebookHostHueName !== "function") return "";
+    const albumPath = model?.albumPath || "";
+    if (!albumPath) return "";
+    let cache = plugin?.app?.metadataCache || null;
+    try { cache = typeof propertyCardSettledMetadataCache === "function" ? propertyCardSettledMetadataCache(plugin?.app) : cache; } catch (_) {}
+    const hue = notebookHostHueName(albumPath, cache, plugin?.app?.vault);
+    return typeof hue === "string" ? hue.trim() : "";
+  } catch (_) { return ""; }
+}
+
+function trackCardApplyHue(card, scope, hue) {
+  const value = typeof hue === "string" ? hue.trim() : "";
+  for (const node of [card, scope]) {
+    if (!node?.setAttribute) continue;
+    try { if (value) node.setAttribute("data-root-hue", value); else node.removeAttribute?.("data-root-hue"); } catch (_) {}
+    try { if (node.style?.setProperty) { if (value) node.style.setProperty("--bob-property-card-accent", `var(--bob-area-${value}, var(--interactive-accent))`); else node.style.removeProperty?.("--bob-property-card-accent"); } } catch (_) {}
   }
 }
 
@@ -136258,14 +136311,10 @@ class BobLedgerToolsTrackCardMixin {
     const key = trackCardPath(path);
     if (!this.trackCardEligible(key, this.trackCardFrontmatter(key))) return null;
     try {
-      return trackCardModel({
-        path: key,
-        frontmatter: this.trackCardFrontmatter(key),
-        report: this.trackCardReport(),
-      });
-    } catch (_) {
-      return null;
-    }
+      let cachedSource = typeof sourceText === "string" ? sourceText : "";
+      try { if (!cachedSource) cachedSource = this.trackCardSourceTextFor?.(key, null) || ""; } catch (_) {}
+      return trackCardModel({ path: key, frontmatter: this.trackCardFrontmatter(key), report: this.trackCardReport(), sourceText: cachedSource });
+    } catch (_) { return null; }
   }
 
   trackCardLivePath(view) {
@@ -136398,7 +136447,10 @@ class BobLedgerToolsTrackCardMixin {
       const card = doc.createElement("section");
       card.setAttribute("class", "bob-track-card-surface bob-track-card bob-property-card");
       card.setAttribute(TRACK_CARD_MOUNT_ATTR, model.path);
-      if (model.albumEmoji) card.setAttribute("data-root-hue", "");
+      try {
+        const hue = typeof trackCardAlbumHue === "function" ? trackCardAlbumHue(this, model) : "";
+        trackCardApplyHue(card, null, hue);
+      } catch (_) {}
       try { propertyCardApplyIdentity?.(card, { kind: TRACK_CARD_HOST_KIND, title: model.title }); } catch (_) {}
       const block = propertyCardBuildTitleBlock(doc, {
         kind: TRACK_CARD_HOST_KIND,
@@ -136410,6 +136462,15 @@ class BobLedgerToolsTrackCardMixin {
         onLink: (target, event) => { void this.trackCardOpenPath(target, model.path, event); },
       });
       if (!block) return null;
+      try {
+        if (block.actions && typeof this.trackCardOpenRecordFromCard === "function") {
+          const open = doc.createElement("button");
+          open.type = "button"; open.className = "bob-track-card-open-record"; open.textContent = "↗ Record";
+          open.setAttribute("aria-label", "Open the record under the cursor"); open.setAttribute("title", "Open the record under the cursor");
+          open.addEventListener("click", (event) => { try { event.preventDefault?.(); event.stopPropagation?.(); } catch (_) {} void this.trackCardOpenRecordFromCard(model.path, event); });
+          block.actions.appendChild(open);
+        }
+      } catch (_) {}
       if (model.state === "edited" && typeof options.onRestore === "function" && block.pill?.parentNode) {
         const restore = doc.createElement("button");
         restore.type = "button";
@@ -136778,6 +136839,10 @@ class BobLedgerToolsTrackCardMixin {
       }
     }
     try { scope.classList?.add?.(TRACK_CARD_HOST_SURFACE_CLASS); } catch (_) {}
+    try {
+      const hue = typeof trackCardAlbumHue === "function" ? trackCardAlbumHue(this, model) : "";
+      trackCardApplyHue(card, scope, hue);
+    } catch (_) {}
     try { this.trackCardSurfaceScopes?.add?.(scope); } catch (_) {}
     try { this.trackCardTrackFoot?.(scope, path, card); } catch (_) {}
     try {
@@ -136893,6 +136958,13 @@ class BobLedgerToolsTrackCardMixin {
     } catch (_) {}
     const model = this.trackCardModelFor(path, sourceText);
     this.trackCardSetEditorScope(view, Boolean(model));
+    try {
+      if (model) {
+        const hue = typeof trackCardAlbumHue === "function" ? trackCardAlbumHue(this, model) : "";
+        const scope = view?.dom || null;
+        trackCardApplyHue(null, scope, hue);
+      }
+    } catch (_) {}
     if (!model) {
       try { propertyCardAdoptRelease?.(view.dom, path, TRACK_CARD_HOST_KIND, { preserveFallback: true }); } catch (_) {}
       try { propertyCardFrontmatterReleaseMounted?.(view.dom, { plugin: this, kind: TRACK_CARD_HOST_KIND, path }); } catch (_) {}
@@ -137321,7 +137393,19 @@ class BobLedgerToolsTrackCardUxMixin {
     }
   }
 
-  async trackCardOpenRecordAtCursor(editor, view) {
+  trackCardFirstRecordTarget(cache) {
+    try {
+      const target = trackCardOpenRecordTarget(cache?.headings, cache?.links, 0);
+      // Cursor at line 0 already resolves to the first section when one
+      // exists, so this is the first-record fallback for cursors outside
+      // any record section.
+      return target || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async trackCardOpenRecordAtCursor(editor, view, event) {
     const sourcePath = trackCardPath(view?.file?.path);
     if (!trackCardParsePath(sourcePath)
       || !this.trackCardEligible?.(sourcePath, this.trackCardFrontmatter?.(sourcePath))) {
@@ -137336,15 +137420,58 @@ class BobLedgerToolsTrackCardUxMixin {
     try {
       const cache = this.app?.metadataCache?.getFileCache?.(view.file);
       const target = trackCardOpenRecordTarget(cache?.headings, cache?.links, line);
-      if (target && await this.trackCardOpenTarget(target, sourcePath)) return true;
+      if (target && await this.trackCardOpenTarget(target, sourcePath, event)) return true;
+      const first = this.trackCardFirstRecordTarget(cache);
+      if (first && await this.trackCardOpenTarget(first, sourcePath, event)) return true;
     } catch (_) {}
     new Notice("No record section at this location");
     return false;
   }
 
+  async trackCardOpenRecordFromCard(path, event) {
+    const sourcePath = trackCardPath(path);
+    if (!trackCardParsePath(sourcePath)
+      || !this.trackCardEligible?.(sourcePath, this.trackCardFrontmatter?.(sourcePath))) {
+      new Notice("Open a generated track to use this command");
+      return false;
+    }
+    try {
+      const file = this.app?.vault?.getAbstractFileByPath?.(sourcePath);
+      const cache = file ? this.app?.metadataCache?.getFileCache?.(file) : null;
+      const atCursor = typeof this.trackCardOpenTargetFor === "function"
+        ? this.trackCardOpenTargetFor(sourcePath, null)
+        : null;
+      // The cursor target already resolves to its enclosing section; when
+      // the cursor is outside any record section it still yields the first
+      // section via line 0, so prefer it and fall back to the explicit first
+      // record only when the cursor lookup has no cache.
+      const target = atCursor || this.trackCardFirstRecordTarget(cache);
+      if (target && await this.trackCardOpenTarget(target, sourcePath, event)) return true;
+    } catch (_) {}
+    new Notice("No record section at this location");
+    return false;
+  }
+
+  trackCardEditNoticeText(path) {
+    try {
+      const model = typeof this.trackCardModelFor === "function" ? this.trackCardModelFor(path) : null;
+      const choice = model && typeof model.label === "string" && model.label.trim()
+        ? model.label.trim()
+        : "";
+      const plural = model && typeof model.plural === "string" && model.plural.trim()
+        ? model.plural.trim()
+        : "records";
+      const singular = plural.replace(/s$/, "").toLowerCase() || "record";
+      if (choice) {
+        return `Tracks are generated — this edit stops bob from refreshing ${choice}. Edit the ${singular} instead.`;
+      }
+    } catch (_) {}
+    return "Tracks are generated — this edit stops bob from refreshing this track. Edit the record instead.";
+  }
+
   trackCardShowEditNotice(burst) {
     const target = this.trackCardOpenTargetFor(burst.path, burst.position);
-    const notice = new Notice("Track pages are generated. Edit the records, not this page.", 10000);
+    const notice = new Notice(this.trackCardEditNoticeText(burst.path), 10000);
     burst.notice = notice;
     try {
       const host = notice?.noticeEl;
@@ -152259,6 +152386,91 @@ function recordSheetValid(field, parts) {
 // A choice chip for a tracked field links to its track, landing on this
 // record's H2. The link rides the chip alongside the edit affordance: the
 // chip row keeps its stage binding, and only the link text opens the track.
+// The H2 is bob's sanitized label (inert-escaped, humanized-stem fallback),
+// so the anchor resolves from the track file's metadata cache: the level-2
+// heading whose section holds the ↗ link to this record's path. The raw
+// title is only the not-ready fallback.
+function recordSheetTrackAnchorFor(itemPath, recordPath, metadataCache, vault) {
+  try {
+    if (!metadataCache || !vault || typeof metadataCache.getFileCache !== "function") return null;
+    const normalizedRecord = String(recordPath || "").replace(/\\/g, "/").replace(/\.md$/i, "").trim();
+    if (!normalizedRecord) return null;
+    let trackFile = null;
+    try {
+      trackFile = typeof vault.getAbstractFileByPath === "function"
+        ? vault.getAbstractFileByPath(itemPath)
+        : null;
+    } catch (_) {
+      trackFile = null;
+    }
+    if (!trackFile) return null;
+    let cache = null;
+    try {
+      cache = metadataCache.getFileCache(trackFile);
+    } catch (_) {
+      cache = null;
+    }
+    if (!cache || !Array.isArray(cache.headings)) return null;
+    const sections = (Array.isArray(cache.headings) ? cache.headings : [])
+      .filter((heading) => heading && Number(heading.level) === 2
+        && typeof heading.heading === "string" && heading.heading.trim())
+      .map((heading) => {
+        let line = null;
+        try {
+          const position = heading.position;
+          const start = position && position.start;
+          if (start && Number.isInteger(start.line)) line = start.line;
+          else if (Number.isInteger(heading.line)) line = heading.line;
+        } catch (_) {
+          line = null;
+        }
+        return { heading: String(heading.heading).trim(), line };
+      })
+      .filter((row) => row.heading && Number.isInteger(row.line))
+      .sort((left, right) => left.line - right.line);
+    if (!sections.length) return null;
+    const links = Array.isArray(cache.links) ? cache.links : [];
+    const linkLines = [];
+    for (const link of links) {
+      if (!link || typeof link.link !== "string" || !link.link.trim()) continue;
+      let line = null;
+      try {
+        const position = link.position;
+        const start = position && position.start;
+        if (start && Number.isInteger(start.line)) line = start.line;
+        else if (Number.isInteger(link.line)) line = link.line;
+      } catch (_) {
+        line = null;
+      }
+      if (!Number.isInteger(line)) continue;
+      let target = String(link.link).split("|")[0].split("#")[0].trim().replace(/\\/g, "/");
+      target = target.replace(/\.md$/i, "").trim();
+      let matches = target === normalizedRecord;
+      if (!matches) {
+        try {
+          if (typeof metadataCache.getFirstLinkpathDest === "function") {
+            const found = metadataCache.getFirstLinkpathDest(link.link, itemPath);
+            const foundPath = found && found.path ? String(found.path).replace(/\\/g, "/").replace(/\.md$/i, "") : "";
+            matches = foundPath === normalizedRecord;
+          }
+        } catch (_) {
+          matches = false;
+        }
+      }
+      if (matches) linkLines.push(line);
+    }
+    if (!linkLines.length) return null;
+    for (let index = 0; index < sections.length; index += 1) {
+      const start = sections[index].line;
+      const end = index + 1 < sections.length ? sections[index + 1].line : Number.POSITIVE_INFINITY;
+      if (linkLines.some((line) => line >= start && line < end)) return sections[index].heading;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function recordSheetTrackLink(fieldKey, valueKey, options) {
   try {
     const entry = options && options.tracksEntry && typeof options.tracksEntry === "object"
@@ -152268,9 +152480,19 @@ function recordSheetTrackLink(fieldKey, valueKey, options) {
     const item = albumTrackItemForKey(entry, fieldKey, String(valueKey));
     const itemPath = item && typeof item.path === "string" ? item.path : "";
     if (!itemPath) return null;
-    const anchor = options && options.recordTitle != null ? String(options.recordTitle).trim() : "";
-    if (!anchor) return { target: itemPath, href: itemPath };
-    return { target: itemPath, href: `${itemPath}#${anchor}` };
+    const recordPath = options && options.sourcePath ? String(options.sourcePath) : "";
+    const resolved = recordSheetTrackAnchorFor(itemPath, recordPath, options?.metadataCache, options?.vault);
+    if (resolved) return { target: itemPath, href: `${itemPath}#${resolved}` };
+    // Cache not ready (no track file or no headings): fall back to the raw
+    // title so the chip still links to the track page itself.
+    const fallback = options && options.recordTitle != null ? String(options.recordTitle).trim() : "";
+    if (!fallback) return { target: itemPath, href: itemPath };
+    try {
+      const trackFile = options?.vault?.getAbstractFileByPath?.(itemPath);
+      const cache = trackFile ? options?.metadataCache?.getFileCache?.(trackFile) : null;
+      if (cache && Array.isArray(cache.headings)) return { target: itemPath, href: itemPath };
+    } catch (_) {}
+    return { target: itemPath, href: `${itemPath}#${fallback}` };
   } catch (_) {
     return null;
   }
@@ -243802,6 +244024,7 @@ try {
       recordSheetMiddleTruncate,
       recordSheetValueModel,
       recordSheetTrackLink,
+      recordSheetTrackAnchorFor,
       recordSheetMergeFrontmatter,
       recordSheetFirstHeading,
       recordSheetHeadingFromCache,
@@ -244368,6 +244591,9 @@ try {
       trackCardMemberRows,
       trackCardKickerParts,
       trackCardTallyText,
+      trackCardDekFromSource,
+      trackCardAlbumHue,
+      trackCardApplyHue,
       trackCardStatePill,
       trackCardRing,
       trackCardGroupHeads,

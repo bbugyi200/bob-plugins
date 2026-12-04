@@ -133,6 +133,31 @@ class BobNavigationHotkeysAlbumSchemaFallbackMixin {
       } catch (_) {}
       return { handled: true, reason: "record-fallback", albumPath: target.albumPath };
     }
+    if (target.kind === "track") {
+      let field = "";
+      try {
+        const file = this.app?.vault?.getAbstractFileByPath?.(filePath);
+        const cache = file ? this.app?.metadataCache?.getFileCache?.(file) : null;
+        const frontmatter = cache && cache.frontmatter && typeof cache.frontmatter === "object"
+          ? cache.frontmatter
+          : null;
+        const raw = frontmatter ? frontmatter.track_field : undefined;
+        if (typeof raw === "string") field = raw.trim();
+        else if (raw !== undefined && raw !== null) field = String(raw).trim();
+      } catch (_) {
+        field = "";
+      }
+      if (!field) {
+        try {
+          const parts = String(filePath || "").replace(/\\/g, "/").split("/");
+          if (parts.length === 4 && parts[1] === "tracks") field = String(parts[2] || "").trim();
+        } catch (_) {}
+      }
+      try {
+        void ledger.openAlbumSchemaEntry(field ? { filePath, field } : { filePath });
+      } catch (_) {}
+      return { handled: true, reason: "track-fallback", albumPath: target.albumPath };
+    }
     if (target.kind !== "album") {
       try {
         if (typeof ledger.openIntentionCard === "function"

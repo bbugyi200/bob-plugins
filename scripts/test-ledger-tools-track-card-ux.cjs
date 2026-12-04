@@ -187,10 +187,12 @@ test("one notice appears per edit burst with Open and Undo actions", () => {
   plugin.albumClearTimeout = (id) => timers.delete(id);
 
   const update = { docChanged: true, view: cm, state: { selection: { main: { head: 40 } } } };
+  plugin.trackCardModelFor = () => ({ label: "💚 Liked", plural: "restaurants" });
   assert.equal(plugin.trackCardHandleEditorUpdate(update), true);
   assert.equal(plugin.trackCardHandleEditorUpdate(update), false);
   assert.equal(FakeNotice.instances.length, 1);
   const notice = FakeNotice.instances[0];
+  assert.match(notice.message, /Tracks are generated — this edit stops bob from refreshing 💚 Liked\. Edit the restaurant instead\./);
   assert.deepEqual(notice.noticeEl.children.map((button) => button.textContent), ["Open Liked", "Undo"]);
   notice.noticeEl.children[0].click();
   notice.noticeEl.children[1].click();
@@ -318,4 +320,38 @@ test("Restore confirms, trashes the edited track, syncs, then reopens it", async
   assert.deepEqual(trashed, { item: file, systemTrash: true });
   assert.deepEqual(opened, [[TRACK_PATH.slice(0, -3), TRACK_PATH, false]]);
   assert.equal(modal.opened, false);
+});
+
+test("the open-record command falls back to the first record outside any section", async () => {
+  const plugin = pluginObject();
+  const file = { path: TRACK_PATH };
+  plugin.app = {
+    metadataCache: { getFileCache: () => cacheFixture() },
+    workspace: { openLinkText: async () => true },
+  };
+  plugin.trackCardEligible = () => true;
+  plugin.trackCardFrontmatter = () => ({ type: "[[track]]" });
+  plugin.trackCardOpenTarget = async () => true;
+  const view = new FakeMarkdownView();
+  view.file = file;
+  const editor = { getCursor: () => ({ line: 100, ch: 0 }) };
+  assert.equal(await plugin.trackCardOpenRecordAtCursor(editor, view, {}), true);
+  assert.deepEqual(plugin.trackCardFirstRecordTarget(cacheFixture()), {
+    linkText: "records/zettel#Liked", label: "Liked", heading: "Liked", sourceLevel: 1,
+  });
+});
+
+test("the Track Card action opens the record under the cursor or the first record", async () => {
+  const plugin = pluginObject();
+  plugin.trackCardEligible = () => true;
+  plugin.trackCardFrontmatter = () => ({ type: "[[track]]" });
+  const opened = [];
+  plugin.trackCardOpenTarget = async (target) => { opened.push(target.linkText); return true; };
+  plugin.trackCardOpenTargetFor = () => null;
+  plugin.app = {
+    vault: { getAbstractFileByPath: () => ({ path: TRACK_PATH }) },
+    metadataCache: { getFileCache: () => cacheFixture() },
+  };
+  assert.equal(await plugin.trackCardOpenRecordFromCard(TRACK_PATH, {}), true);
+  assert.deepEqual(opened, ["records/zettel#Liked"]);
 });

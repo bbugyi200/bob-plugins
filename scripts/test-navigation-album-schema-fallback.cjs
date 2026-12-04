@@ -104,3 +104,44 @@ test("record rows fall through when the ledger exposes no Record Card", () => {
   );
   assert.deepEqual(result, { handled: false, reason: "not-direct-album" });
 });
+
+test("a track routes to the album Schema Card at its field, never the bullet picker", () => {
+  const plugin = new NavigationHotkeysPlugin();
+  const opens = [];
+  const ledger = {
+    albumHeaderDesktop: () => true,
+    albumSchemaEntryTargetForFile: () => ({ ok: true, kind: "track", albumPath: "eat.md" }),
+    openAlbumSchemaEntry: (options) => { opens.push(options); return { ok: true }; },
+  };
+  const trackFile = { path: "eat/tracks/status/liked.md" };
+  plugin.app = {
+    plugins: { plugins: { "bob-ledger-tools": ledger } },
+    vault: { getAbstractFileByPath: (path) => (path === trackFile.path ? trackFile : null) },
+    metadataCache: { getFileCache: (file) => (file === trackFile ? { frontmatter: { track_field: "status" } } : null) },
+  };
+  plugin.getActiveMarkdownView = () => ({ file: { path: trackFile.path } });
+
+  const result = plugin.albumSchemaFallbackForCursor(null, "", { line: 0, ch: 0 }, "", {});
+  assert.deepEqual(result, { handled: true, reason: "track-fallback", albumPath: "eat.md" });
+  assert.deepEqual(opens, [{ filePath: "eat/tracks/status/liked.md", field: "status" }]);
+});
+
+test("a track without cached frontmatter falls back to its path field", () => {
+  const plugin = new NavigationHotkeysPlugin();
+  const opens = [];
+  const ledger = {
+    albumHeaderDesktop: () => true,
+    albumSchemaEntryTargetForFile: () => ({ ok: true, kind: "track", albumPath: "eat.md" }),
+    openAlbumSchemaEntry: (options) => { opens.push(options); return { ok: true }; },
+  };
+  plugin.app = {
+    plugins: { plugins: { "bob-ledger-tools": ledger } },
+    vault: { getAbstractFileByPath: () => null },
+    metadataCache: { getFileCache: () => null },
+  };
+  plugin.getActiveMarkdownView = () => ({ file: { path: "eat/tracks/category/coffee.md" } });
+
+  const result = plugin.albumSchemaFallbackForCursor(null, "", { line: 0, ch: 0 }, "", {});
+  assert.deepEqual(result, { handled: true, reason: "track-fallback", albumPath: "eat.md" });
+  assert.deepEqual(opens, [{ filePath: "eat/tracks/category/coffee.md", field: "category" }]);
+});

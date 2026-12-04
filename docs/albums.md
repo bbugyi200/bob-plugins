@@ -319,9 +319,9 @@ For stored album/record structure and capture routes, see
 
 Stored track pages (`<album>/tracks/<field>/<value>.md`) gather every record
 of one choice value in walk order. The [Track Card](track-card.md) frames the
-page with the choice emoji, the tally, a state pill, a Records cabinet of
-the member sections, and the walk rail; `=` opens the album Schema Card at
-the track's field.
+page with the choice emoji, the full tally, a state pill, a Records cabinet of
+the member sections, and the walk rail; `=` and `Ctrl+Shift+P` open the album
+Schema Card at the track's field.
 
 Tracks are reachable where Bryan already looks. The Album Card gains a
 Tracks cabinet between Records and Outline: one row per tracked field with
@@ -330,7 +330,9 @@ header, and an attention chip with the Sync action while pages need a sync.
 A disabled album (`tracks: false`) shows a teaching line naming the key.
 Schema cabinet choice chips link to their tracks; the editable Schema Card
 modal stays unlinked. Records cabinet group headings for a tracked field
-gain a quiet hover `↗` to the track.
+gain a quiet hover `↗` to the track. Record Card choice chips link to their
+track, landing on this record's sanitized H2 (inert-escaped, humanized-stem
+fallback) resolved from the track's metadata cache.
 
 ## Verification
 

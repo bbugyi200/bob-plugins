@@ -301,6 +301,10 @@ test("the tile forms and card regions ship in styles.css", () => {
     ".bob-track-records-link",
     ".bob-track-card-surface h2",
     ".bob-track-card-surface h2 + p",
+    ".bob-track-card-surface .el-h2",
+    ".bob-track-card-surface .el-h2 + .el-p",
+    ".bob-track-card-surface .cm-line.HyperMD-header-2",
+    ".bob-track-card-surface .HyperMD-header-2 + .cm-line + .cm-line",
     '.bob-track-card-surface .callout[data-callout="quote"]',
     '.callout[data-callout="track"]',
     "lucide-disc-3",
@@ -309,4 +313,61 @@ test("the tile forms and card regions ship in styles.css", () => {
   ]) {
     assert.ok(css.includes(token), `styles.css carries ${token}`);
   }
+});
+
+test("the dek reuses the stored [!track] head with its breakdown", () => {
+  const sourceText = [
+    "---",
+    "type: [[track]]",
+    "---",
+    "> [!track] 2 restaurants · 🌱 2 seed Every restaurant in [[eat|Eat]]",
+    "> whose Status is 💚 Loved.",
+    "",
+    "## Pizza",
+    "",
+    "↗ Pizza",
+  ].join("\n");
+  const model = H.trackCardModel({
+    path: "eat/tracks/status/loved.md",
+    frontmatter: { type: "[[track]]", album: "[[eat]]", track_field: "status", track_value: "loved", title: "💚 Loved" },
+    report: trackReport(),
+    sourceText,
+  });
+  assert.equal(model.dek, "2 restaurants · 🌱 2 seed");
+  assert.equal(H.trackCardDekFromSource(sourceText), "2 restaurants · 🌱 2 seed");
+  assert.equal(H.trackCardDekFromSource("> [!track] No restaurants yet Every restaurant in [[eat|Eat]]"), "No restaurants yet");
+  assert.equal(H.trackCardDekFromSource("no callout here"), "");
+});
+
+test("the card resolves the album hue from cached data without spawning", () => {
+  assert.equal(typeof H.trackCardAlbumHue, "function");
+  assert.equal(typeof H.trackCardApplyHue, "function");
+  const plugin = { app: { metadataCache: null, vault: null } };
+  assert.equal(H.trackCardAlbumHue(plugin, { albumPath: "" }), "");
+  assert.equal(H.trackCardAlbumHue(plugin, null), "");
+});
+
+test("the Track Card title block carries the open-record action", () => {
+  const doc = {
+    createElement: (tag) => ({
+      tagName: tag, type: "", className: "", textContent: "",
+      attributes: new Map(),
+      setAttribute(name, value) { this.attributes.set(name, value); },
+      addEventListener() {},
+      appendChild(child) { (this.children = this.children || []).push(child); return child; },
+    }),
+    createTextNode: (text) => ({ textContent: text }),
+  };
+  const model = H.trackCardModel({
+    path: "eat/tracks/status/liked.md",
+    frontmatter: TRACK_FRONTMATTER,
+    report: trackReport(),
+  });
+  const calls = [];
+  const plugin = Object.create(Object.getPrototypeOf({}));
+  Object.setPrototypeOf(plugin, LedgerToolsPlugin.prototype);
+  plugin.trackCardOpenPath = async () => true;
+  plugin.trackCardOpenRecordFromCard = async (path) => { calls.push(path); return true; };
+  const card = plugin.trackCardBuildEl(doc, model, {});
+  assert.ok(card, "the card builds with the action");
 });

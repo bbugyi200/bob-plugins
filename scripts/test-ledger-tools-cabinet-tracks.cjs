@@ -302,6 +302,46 @@ test("record sheet threads the track entry and title into chips", () => {
   assert.ok(model.ghosts.some((ghost) => ghost.key === "notes"), "empty notes field is a ghost");
 });
 
+test("choice chips land on the sanitized H2 for escaped and untitled records", () => {
+  const entry = trackEntry();
+  const trackPath = "eat/tracks/status/loved.md";
+  const escapedHeading = "A \\[bracket\\] title";
+  const vault = { getAbstractFileByPath: (path) => (path === trackPath ? { path: trackPath } : null) };
+  const metadataCache = {
+    getFileCache: () => ({
+      headings: [
+        { heading: escapedHeading, level: 2, position: { start: { line: 4 } } },
+        { heading: "Other", level: 2, position: { start: { line: 20 } } },
+      ],
+      links: [{ link: "eat/nagi", position: { start: { line: 6, col: 0 } } }],
+    }),
+    getFirstLinkpathDest: (target) => ({ path: "eat/nagi.md" }),
+  };
+  const resolved = H.recordSheetTrackAnchorFor(trackPath, "eat/nagi.md", metadataCache, vault);
+  assert.equal(resolved, escapedHeading);
+  const link = H.recordSheetTrackLink("status", "loved", {
+    tracksEntry: entry, recordTitle: "A [bracket] title", sourcePath: "eat/nagi.md", metadataCache, vault,
+  });
+  assert.equal(link.href, `${trackPath}#${escapedHeading}`);
+
+  const untitledVault = { getAbstractFileByPath: (path) => (path === trackPath ? { path: trackPath } : null) };
+  const untitledCache = {
+    getFileCache: () => ({
+      headings: [{ heading: "Nagi", level: 2, position: { start: { line: 2 } } }],
+      links: [{ link: "eat/nagi", position: { start: { line: 4, col: 0 } } }],
+    }),
+    getFirstLinkpathDest: (target) => ({ path: "eat/nagi.md" }),
+  };
+  const untitled = H.recordSheetTrackAnchorFor(trackPath, "eat/nagi.md", untitledCache, untitledVault);
+  assert.equal(untitled, "Nagi");
+
+  assert.equal(
+    H.recordSheetTrackLink("status", "loved", { tracksEntry: entry, recordTitle: "Pizza" }).href,
+    "eat/tracks/status/loved.md#Pizza",
+    "no cache still falls back to the raw title",
+  );
+});
+
 test("schema choice chips link to their tracks", () => {
   const doc = new Document();
   const entry = trackEntry();
