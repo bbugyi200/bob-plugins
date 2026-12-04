@@ -170,6 +170,29 @@ test("a direct run during slicing consumes its pending slice", () => {
   assert.equal(coordinator.pendingLanes().length, 0);
 });
 
+test("a sliced drain suppresses completed lanes and queues new lanes between tasks", () => {
+  const timers = new FakeTimers();
+  const coordinator = createBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const calls = [];
+  coordinator.observe("notes/a.md");
+  timers.advance(10);
+  coordinator.observe("notes/b.md");
+  coordinator.run("first", () => calls.push("first"));
+  coordinator.run("second", () => calls.push("second"));
+  timers.advance(149);
+  timers.runNext();
+
+  coordinator.run("first", () => calls.push("first-duplicate"));
+  coordinator.run("third", () => calls.push("third"));
+  assert.deepEqual(calls, ["first"], "completed lanes stay coalesced and new work waits for a slice");
+  assert.equal(coordinator.hasQueued("third"), true);
+
+  timers.runNext();
+  assert.deepEqual(calls, ["first", "second"]);
+  timers.runNext();
+  assert.deepEqual(calls, ["first", "second", "third"]);
+});
+
 test("a bypass during an active sliced flush consumes the pending lane", () => {
   const timers = new FakeTimers();
   const coordinator = createBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });

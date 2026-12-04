@@ -44646,6 +44646,7 @@ function createBurstRefreshCoordinator(options = {}) {
   let maxTimer = null;
   let sliceTimer = null;
   let sliceRunning = false;
+  let flushedLanes = null;
   let flushingLanes = null;
 
   function safeCall(work) {
@@ -44681,11 +44682,16 @@ function createBurstRefreshCoordinator(options = {}) {
     sliceTimer = null;
     absorbQueued();
     const first = slices.entries().next();
-    if (first.done) return;
+    if (first.done) {
+      flushedLanes = null;
+      return;
+    }
     const [lane, work] = first.value;
     slices.delete(lane);
+    if (!flushedLanes) flushedLanes = new Set();
+    flushedLanes.add(lane);
     const previous = flushingLanes;
-    flushingLanes = new Set([lane]);
+    flushingLanes = flushedLanes;
     sliceRunning = true;
     try {
       safeCall(work);
@@ -44694,6 +44700,7 @@ function createBurstRefreshCoordinator(options = {}) {
       sliceRunning = false;
     }
     absorbQueued();
+    if (slices.size === 0) flushedLanes = null;
     scheduleNextSlice();
   }
 
@@ -44763,6 +44770,7 @@ function createBurstRefreshCoordinator(options = {}) {
         if (runOptions.bypass === true) {
           queued.delete(lane);
           slices.delete(lane);
+          flushingLanes.add(lane);
           safeCall(work);
           return true;
         }
@@ -44770,10 +44778,24 @@ function createBurstRefreshCoordinator(options = {}) {
         else queued.set(lane, work);
         return false;
       }
+      const slicedFlushPending = sliceRunning || sliceTimer !== null || slices.size > 0 || queued.size > 0;
+      if (slicedFlushPending && flushedLanes) {
+        if (flushedLanes.has(lane)) return true;
+        if (runOptions.bypass === true || slices.has(lane)) {
+          queued.delete(lane);
+          slices.delete(lane);
+          flushedLanes.add(lane);
+          safeCall(work);
+          return true;
+        }
+        queued.set(lane, work);
+        return false;
+      }
       if (runOptions.bypass === true || !active) {
         queued.delete(lane);
         slices.delete(lane);
         safeCall(work);
+        if (!sliceRunning && slices.size === 0 && queued.size === 0) flushedLanes = null;
         return true;
       }
       if (slices.has(lane)) slices.set(lane, work);
@@ -44788,6 +44810,7 @@ function createBurstRefreshCoordinator(options = {}) {
         clearTimer(sliceTimer);
         sliceTimer = null;
       }
+      if (!sliceRunning && slices.size === 0 && queued.size === 0) flushedLanes = null;
       return removedQueued || removedSlice;
     },
     hasQueued(key) {
@@ -44814,6 +44837,7 @@ function createBurstRefreshCoordinator(options = {}) {
       candidateStartedAt = null;
       queued.clear();
       slices.clear();
+      flushedLanes = null;
       if (typeof options.onModeChange === "function") safeCall(() => options.onModeChange(false));
     },
   };

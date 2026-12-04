@@ -142,11 +142,25 @@ function createBurstRefreshCoordinator(options = {}) {
         if (runOptions.bypass === true) {
           queued.delete(lane);
           slices.delete(lane);
+          flushingLanes.add(lane);
           safeCall(work);
           return true;
         }
         if (slices.has(lane)) slices.set(lane, work);
         else queued.set(lane, work);
+        return false;
+      }
+      const slicedFlushPending = sliceRunning || sliceTimer !== null || slices.size > 0 || queued.size > 0;
+      if (slicedFlushPending && flushedLanes) {
+        if (flushedLanes.has(lane)) return true;
+        if (runOptions.bypass === true || slices.has(lane)) {
+          queued.delete(lane);
+          slices.delete(lane);
+          flushedLanes.add(lane);
+          safeCall(work);
+          return true;
+        }
+        queued.set(lane, work);
         return false;
       }
       if (runOptions.bypass === true || !active) {
