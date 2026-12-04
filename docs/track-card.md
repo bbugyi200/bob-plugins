@@ -127,7 +127,9 @@ tally its own line:
 The older shape keeps `Every … in [[album|Label]]` on the tally line and
 continues with `> whose …`. Both shapes also cover the empty-track
 instruction (`… lands here. Set …`), group tallies, `includes` for list
-fields, and the hub-only walk line of a single-choice field. The tally, member
+fields, and the hub-only walk line of a single-choice field. For the stored
+contract both shapes implement, see
+[Album tracks](https://bobs-org.github.io/records/#album-tracks). The tally, member
 noun, album link, field label, and choice label must agree with the page's
 frontmatter and canonical path. This is a generated-grammar and local-identity
 check only: it does not prove that every grammar-preserving edit was
@@ -253,6 +255,11 @@ writes one combined report:
   chips, one/two/three-field rail forms, the truthful footer stamp, one border
   per H2, featured versus authored quotes, the narrow rail, and a hidden Live
   Preview trailer with unchanged stored bytes.
+- `acceptance`: the representative track set (a long walk-line title, an
+  emoji-less album, a 16-choice field, and an 88-record track) with exactly one
+  card and an absorbed header in Live Preview and Reading view; a narrow pane
+  and 200% zoom without horizontal overflow; a keyboard-only cabinet toggle;
+  and unchanged vault bytes.
 
 ```sh
 BOB_BIN="$(command -v bob)" xvfb-run -a node --experimental-websocket \
@@ -262,10 +269,11 @@ BOB_BIN="$(command -v bob)" xvfb-run -a node --experimental-websocket \
   -o /tmp/track-card-shots
 ```
 
-Add `--suite floor` (or `baseline`, `mounts`, `ownership`) to run one suite. Reports
-record each check, the plugin commit and built `main.js` hash, the bob
-version, and the tested header shapes. Screenshots land in the `-o`
-directory.
+Add `--suite acceptance` (or `baseline`, `mounts`, `ownership`, `floor`) to
+run one suite, and `--theme dark` to run it under the dark base theme
+(`light` is the default). Reports record each check, the theme, the plugin
+commit and built `main.js` hash, the bob version, and the tested header
+shapes. Screenshots land in the `-o` directory.
 
 ## Edit guard and source record
 

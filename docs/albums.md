@@ -319,9 +319,11 @@ For stored album/record structure and capture routes, see
 
 Stored track pages (`<album>/tracks/<field>/<value>.md`) gather every record
 of one choice value in walk order. The [Track Card](track-card.md) frames the
-page with the choice emoji, the full tally, a state pill, a Records cabinet of
-the member sections, and the walk rail; `=` and `Ctrl+Shift+P` open the album
-Schema Card at the track's field.
+page with a divider tile (the choice emoji, else the Lucide `tag` icon),
+data-driven dek chips (the stored tally plus the report's `of N`, `newest`,
+and group chips when current), one provenance slot, Records, Tracks, and
+read-only Properties cabinets, and the walk rail; `=` and `Ctrl+Shift+P` open
+the album Schema Card at the track's field.
 
 Tracks are reachable where Bryan already looks. The Album Card gains a
 Tracks cabinet between Records and Outline: one row per tracked field with

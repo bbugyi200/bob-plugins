@@ -111,10 +111,13 @@ test("track list shape requires the tracks capability", () => {
 
 test("every suite is implemented and the default run executes all of them in order", () => {
   assert.equal(lib.parseArgs([]).suite, "all");
-  for (const suite of ["baseline", "mounts", "ownership", "floor"]) assert.equal(lib.isImplementedSuite(suite), true, suite);
-  assert.deepEqual(lib.suitesFor("all"), ["baseline", "mounts", "ownership", "floor"]);
+  for (const suite of ["baseline", "mounts", "ownership", "floor", "acceptance"]) assert.equal(lib.isImplementedSuite(suite), true, suite);
+  assert.deepEqual(lib.suitesFor("all"), ["baseline", "mounts", "ownership", "floor", "acceptance"]);
   assert.deepEqual(lib.suitesFor("ownership"), ["ownership"]);
   assert.deepEqual(lib.suitesFor("floor"), ["floor"]);
+  assert.deepEqual(lib.suitesFor("acceptance"), ["acceptance"]);
+  assert.equal(lib.parseArgs(["--theme", "dark"]).theme, "dark");
+  assert.equal(lib.themeAppearance("dark").theme, "obsidian");
   assert.deepEqual(lib.suitesFor("nope"), []);
   assert.match(lib.HELP_TEXT, /default: all/);
   assert.equal(lib.resolveBobBin({}), "bob");

@@ -23,6 +23,7 @@ const repoRoot = path.resolve(__dirname, "..");
 const lib = require("./obsidian-track-ui-e2e-lib.cjs");
 const ownership = require("./obsidian-track-ui-e2e-ownership.cjs");
 const floor = require("./obsidian-track-ui-e2e-floor.cjs");
+const acceptance = require("./obsidian-track-ui-e2e-acceptance.cjs");
 const smoke = require("./obsidian-startup-smoke-lib.cjs");
 
 const OVERALL_TIMEOUT_MS = 420_000;
@@ -149,7 +150,7 @@ function buildTrackFixture(vaultDir, options = {}) {
   );
   fs.writeFileSync(
     path.join(vaultDir, ".obsidian", "appearance.json"),
-    JSON.stringify({ cssTheme: "", theme: "moonstone" }, null, 2),
+    JSON.stringify(lib.themeAppearance(options.theme), null, 2),
   );
   const ledgerDir = path.join(vaultDir, ".obsidian", "plugins", "bob-ledger-tools");
   fs.mkdirSync(ledgerDir, { recursive: true });
@@ -198,6 +199,16 @@ function selfTest() {
   for (const name of lib.requiredNoteNames()) {
     if (!notes[name] || !String(notes[name]).trim()) throw new Error(`missing fixture note ${name}`);
   }
+  const acceptanceNotes = lib.fixtureNotes({ acceptance: true });
+  for (const name of lib.requiredNoteNames({ acceptance: true })) {
+    if (!acceptanceNotes[name] || !String(acceptanceNotes[name]).trim()) throw new Error(`missing acceptance fixture note ${name}`);
+  }
+  const ledgerRecords = Object.keys(acceptanceNotes).filter((name) => name.startsWith("ledger/e-"));
+  if (ledgerRecords.length !== 88) throw new Error(`acceptance needs 88 ledger records, found ${ledgerRecords.length}`);
+  for (const key of ["vermilion", "amber", "gold", "chartreuse", "emerald", "teal", "cerulean", "azure", "indigo", "violet", "magenta", "rose", "crimson", "umber", "slate", "ivory"]) {
+    if (!acceptanceNotes["palette.md"].includes(`${key}:`)) throw new Error(`palette misses the ${key} choice`);
+  }
+  if (acceptanceNotes["subscriptions.md"].includes("emoji:")) throw new Error("subscriptions must be emoji-less");
   if (!notes["eat.md"].includes("tracks: [status, category]")) throw new Error("eat must track status and category");
   if (!notes["eat.md"].includes("archived: Archived")) throw new Error("eat must declare the empty archived value");
   if (!notes["eat.md"].includes("status:")) throw new Error("eat must declare the status choice field");
@@ -212,10 +223,15 @@ function selfTest() {
     throw new Error("parseArgs failed");
   }
   if (lib.parseArgs([]).suite !== lib.ALL_SUITE) throw new Error("default suite must run every suite");
-  if (!["baseline", "mounts", "ownership", "floor"].every((suite) => lib.isImplementedSuite(suite))) {
-    throw new Error("baseline, mounts, ownership, and floor suites must all be implemented");
+  if (lib.parseArgs([]).theme !== "light") throw new Error("default theme must be light");
+  if (lib.parseArgs(["--theme", "dark"]).theme !== "dark") throw new Error("--theme dark must select the dark base");
+  if (lib.parseArgs(["--theme", "obsidian"]).theme !== "dark") throw new Error("--theme obsidian must select the dark base");
+  if (lib.themeAppearance("dark").theme !== "obsidian") throw new Error("dark appearance must use the obsidian base");
+  if (lib.themeAppearance("light").theme !== "moonstone") throw new Error("light appearance must use the moonstone base");
+  if (!["baseline", "mounts", "ownership", "floor", "acceptance"].every((suite) => lib.isImplementedSuite(suite))) {
+    throw new Error("baseline, mounts, ownership, floor, and acceptance suites must all be implemented");
   }
-  if (lib.suitesFor("all").join(",") !== "baseline,mounts,ownership,floor") throw new Error("all must expand to every suite in order");
+  if (lib.suitesFor("all").join(",") !== "baseline,mounts,ownership,floor,acceptance") throw new Error("all must expand to every suite in order");
   if (lib.suitesFor("ownership").join(",") !== "ownership" || lib.suitesFor("nope").length !== 0) {
     throw new Error("a named suite runs alone and unknown suites run nothing");
   }
@@ -1029,7 +1045,7 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
   fs.mkdirSync(homeDir, { recursive: true });
   const bobConfigDir = path.join(configDir, "bob");
   fs.mkdirSync(bobConfigDir, { recursive: true });
-  buildTrackFixture(vaultDir, { floor: suiteName === "floor" });
+  buildTrackFixture(vaultDir, { floor: suiteName === "floor", acceptance: suiteName === lib.ACCEPTANCE_SUITE, theme: args.theme });
   const bobConfigPath = path.join(bobConfigDir, "config.yml");
   if (suiteName === "floor") {
     fs.writeFileSync(bobConfigPath, [
@@ -1128,8 +1144,10 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
     realBob: bobBin,
     bobVersion: String(bobVersion.stdout || bobVersion.stderr || "").trim(),
     plugin: pluginBuildIdentity(),
+    theme: lib.themeLabel(args.theme),
     generatedTracks: ["eat/tracks/status/liked.md", "eat/tracks/status/archived.md", "play/tracks/turn/first.md", "play/tracks/mode/solo.md",
-      ...(suiteName === "floor" ? ["quiet/tracks/mood/calm.md", "play/tracks/difficulty/easy.md"] : [])],
+      ...(suiteName === "floor" ? ["quiet/tracks/mood/calm.md", "play/tracks/difficulty/easy.md"] : []),
+      ...(suiteName === lib.ACCEPTANCE_SUITE ? ["saga/tracks/phase/turn.md", "ledger/tracks/status/cleared.md", "subscriptions/tracks/cadence/daily.md", "palette/tracks/hue/vermilion.md", "palette/tracks/hue/amber.md"] : [])],
     checks: [],
     screenshots: [],
     probes: {},
@@ -1212,6 +1230,11 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
     } else if (suiteName === "floor") {
       await floor.runFloorScenario({
         client, record, report, vaultDir, configPath: bobConfigPath, beforeHashes, outDir,
+        h: { openNote, waitFor, capturePage, setViewport, sleep, hashNotes },
+      });
+    } else if (suiteName === lib.ACCEPTANCE_SUITE) {
+      await acceptance.runAcceptanceScenario({
+        client, record, report, vaultDir, beforeHashes, outDir,
         h: { openNote, waitFor, capturePage, setViewport, sleep, hashNotes },
       });
     } else {

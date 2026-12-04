@@ -7,12 +7,13 @@
 const FIXTURE_TODAY = "2026-11-12";
 
 // Every evidence suite is implemented. The default `all` runs baseline,
-// mounts, ownership, and floor in order, each in its own scratch vault and owned
-// Obsidian process; reports always name the suites actually run.
+// mounts, ownership, floor, and acceptance in order, each in its own scratch
+// vault and owned Obsidian process; reports always name the suites actually run.
 const BASELINE_SUITE = "baseline";
 const ALL_SUITE = "all";
-const KNOWN_SUITES = [BASELINE_SUITE, "mounts", "ownership", "floor"];
-const IMPLEMENTED_SUITES = [BASELINE_SUITE, "mounts", "ownership", "floor"];
+const ACCEPTANCE_SUITE = "acceptance";
+const KNOWN_SUITES = [BASELINE_SUITE, "mounts", "ownership", "floor", ACCEPTANCE_SUITE];
+const IMPLEMENTED_SUITES = [BASELINE_SUITE, "mounts", "ownership", "floor", ACCEPTANCE_SUITE];
 
 const HELP_TEXT = [
   "Usage: node scripts/obsidian-track-ui-e2e.cjs [OPTIONS]",
@@ -26,11 +27,26 @@ const HELP_TEXT = [
   "  -o, --out DIRECTORY     Screenshot output directory",
   "  -r, --report PATH       Write the structured JSON report to PATH",
   "  -s, --self-test         Run offline self-tests (no Obsidian needed)",
-  "  --suite NAME            E2E suite to run: baseline, mounts, ownership, floor, or all (default: all)",
+  "  --suite NAME            E2E suite to run: baseline, mounts, ownership, floor, acceptance, or all (default: all)",
+  "  --theme NAME            Obsidian base theme: light (moonstone) or dark (obsidian) (default: light)",
 ].join("\n");
 
+// Obsidian appearance.json base themes: moonstone is the light base, obsidian
+// is the dark base. Unknown names fall back to light so a typo never runs an
+// unthemed matrix entry.
+function themeAppearance(theme) {
+  const name = String(theme || "light").toLowerCase();
+  if (name === "dark" || name === "obsidian") return { cssTheme: "", theme: "obsidian" };
+  return { cssTheme: "", theme: "moonstone" };
+}
+
+function themeLabel(theme) {
+  const appearance = themeAppearance(theme);
+  return appearance.theme === "obsidian" ? "dark" : "light";
+}
+
 function parseArgs(argv) {
-  const args = { executable: null, help: false, out: null, report: null, selfTest: false, suite: ALL_SUITE };
+  const args = { executable: null, help: false, out: null, report: null, selfTest: false, suite: ALL_SUITE, theme: "light" };
   const list = Array.isArray(argv) ? argv.slice() : [];
   for (let index = 0; index < list.length; index += 1) {
     const token = list[index];
@@ -54,6 +70,10 @@ function parseArgs(argv) {
       const value = list[++index];
       if (!value || value.startsWith("-")) throw new Error("--suite requires a suite NAME value");
       args.suite = value;
+    } else if (token === "--theme") {
+      const value = list[++index];
+      if (!value || value.startsWith("-")) throw new Error("--theme requires a light|dark NAME value");
+      args.theme = themeLabel(value);
     } else {
       throw new Error(`Unknown argument: ${token}`);
     }
@@ -123,8 +143,96 @@ function playRecordNote({ title, turn, mode, difficulty, body }) {
   return lines.join("\n");
 }
 
+// A record note for an arbitrary acceptance album: frontmatter carries the
+// album link, the noun type, and one line per tracked field value.
+function trackRecordNote({ album, type, title, fields, created, body }) {
+  const lines = ["---", `parent: "[[${album}]]"`, `type: "[[${type}]]"`];
+  if (title !== null && title !== undefined) lines.push(`title: ${JSON.stringify(title)}`);
+  if (fields) for (const [key, value] of Object.entries(fields)) lines.push(`${key}: ${value}`);
+  lines.push(`created: ${created || FIXTURE_TODAY}`);
+  lines.push("---", "", title ? `# ${title}` : "", "");
+  if (body) lines.push(body, "");
+  return lines.join("\n");
+}
+
+// Acceptance albums: the representative track set the acceptance matrix runs
+// over. A long walk line, an emoji-less album, a 16-choice field, and an
+// 88-record track. Sparse choices double as extra empty-track coverage.
+function acceptanceNotes() {
+  const notes = {
+    "saga.md": albumNote({
+      parent: "body",
+      title: "Sagas of the Turning Seasons",
+      summary: "Long walk lines.",
+      noun: "tale",
+      emoji: "📜",
+      tracks: "[phase]",
+      fields: {
+        phase: "{required: true, values: {turn: Turn of the First Session, session: Session of the Second Clan, clan: Clan of the Third Tribe}}",
+      },
+    }),
+    "subscriptions.md": albumNote({
+      parent: "body",
+      title: "Subscriptions",
+      summary: "An album and labels with no emoji.",
+      noun: "subscription",
+      tracks: "[cadence]",
+      fields: {
+        cadence: "{required: true, values: {daily: Daily, weekly: Weekly, monthly: Monthly}}",
+      },
+    }),
+    "palette.md": albumNote({
+      parent: "body",
+      title: "Palette",
+      summary: "Sixteen choices in one field.",
+      noun: "color",
+      emoji: "🎨",
+      tracks: "[hue]",
+      fields: {
+        hue: "{required: true, values: {vermilion: Vermilion, amber: Amber, gold: Gold, chartreuse: Chartreuse, emerald: Emerald, teal: Teal, cerulean: Cerulean, azure: Azure, indigo: Indigo, violet: Violet, magenta: Magenta, rose: Rose, crimson: Crimson, umber: Umber, slate: Slate, ivory: Ivory}}",
+      },
+    }),
+    "ledger.md": albumNote({
+      parent: "body",
+      title: "Ledger",
+      summary: "Eighty-eight lines.",
+      noun: "line",
+      emoji: "🧾",
+      tracks: "[status]",
+      fields: {
+        status: "{required: true, values: {cleared: Cleared, pending: Pending}}",
+      },
+    }),
+  };
+  notes["saga/t-one.md"] = trackRecordNote({ album: "saga", type: "tale", title: "First Telling", fields: { phase: "turn" } });
+  notes["saga/t-two.md"] = trackRecordNote({ album: "saga", type: "tale", title: "Second Telling", fields: { phase: "session" } });
+  notes["saga/t-three.md"] = trackRecordNote({ album: "saga", type: "tale", title: "Third Telling", fields: { phase: "clan" } });
+  notes["subscriptions/s-daily.md"] = trackRecordNote({ album: "subscriptions", type: "subscription", title: "Morning Paper", fields: { cadence: "daily" } });
+  notes["subscriptions/s-weekly.md"] = trackRecordNote({ album: "subscriptions", type: "subscription", title: "Sunday Review", fields: { cadence: "weekly" } });
+  notes["subscriptions/s-monthly.md"] = trackRecordNote({ album: "subscriptions", type: "subscription", title: "Ledger Statement", fields: { cadence: "monthly" } });
+  notes["palette/p-vermilion.md"] = trackRecordNote({ album: "palette", type: "color", title: "Vermilion Chip", fields: { hue: "vermilion" } });
+  notes["palette/p-azure.md"] = trackRecordNote({ album: "palette", type: "color", title: "Azure Chip", fields: { hue: "azure" } });
+  notes["palette/p-ivory.md"] = trackRecordNote({ album: "palette", type: "color", title: "Ivory Chip", fields: { hue: "ivory" } });
+  for (let index = 1; index <= 88; index += 1) {
+    const stem = `e-${String(index).padStart(2, "0")}`;
+    notes[`ledger/${stem}.md`] = trackRecordNote({
+      album: "ledger",
+      type: "line",
+      title: `Line ${String(index).padStart(2, "0")}`,
+      fields: { status: index % 2 === 0 ? "cleared" : "pending" },
+      created: `2026-10-${String((index % 28) + 1).padStart(2, "0")}`,
+    });
+  }
+  return notes;
+}
+
+function acceptanceNoteNames() {
+  return Object.keys(acceptanceNotes());
+}
+
 function fixtureNotes(options = {}) {
   const floor = options?.floor === true;
+  const acceptance = options?.acceptance === true;
   const featured = "A long, carefully chosen featured value that is rendered as a quote directly beneath this record's generated metadata line for Track Card styling acceptance.";
   const notes = {
     "area.md": '---\nparent: "[[type]]"\n---\n\n# Area\n',
@@ -173,6 +281,7 @@ function fixtureNotes(options = {}) {
     }),
     "play/g-one.md": playRecordNote({ title: "G One", turn: "first", mode: "solo", ...(floor ? { difficulty: "easy" } : {}) }),
     "play/g-two.md": playRecordNote({ title: "G Two", turn: "second", mode: "solo", ...(floor ? { difficulty: "hard" } : {}) }),
+    ...(acceptance ? acceptanceNotes() : {}),
   };
   if (floor) {
     notes["quiet.md"] = albumNote({
@@ -191,6 +300,7 @@ function fixtureNotes(options = {}) {
 function requiredNoteNames(options = {}) {
   const names = ["area.md", "type.md", "body.md", "eat.md", "eat/a-one.md", "eat/a-two.md", "eat/a-three.md", "eat/b-one.md", "play.md", "play/g-one.md", "play/g-two.md"];
   if (options?.floor === true) names.push("quiet.md", "quiet/q-one.md");
+  if (options?.acceptance === true) names.push(...acceptanceNoteNames());
   return names;
 }
 
@@ -343,6 +453,10 @@ function trackOwnershipProbe() {
         const value = (text.nodeValue || "").trim();
         const parent = text.parentElement;
         if (!value || !parent || inCard(parent) || inEmbed(parent) || !shown(parent)) continue;
+        // A heading's own glyph ink can sit a pixel or two above its element
+        // box under a tight line-height. That text is the first record, not
+        // text above it, so it is never a stray.
+        if (firstH2 && firstH2.contains(text)) continue;
         // The writer trailer is not header chrome; an empty track ends on it.
         const line = parent.closest(".cm-line");
         if (line && /^<!-- bob:track v\\d+ sha256:[0-9a-f]+ -->$/.test(String(line.textContent || "").trim())) continue;
@@ -554,15 +668,21 @@ module.exports = {
   HELP_TEXT,
   BASELINE_SUITE,
   ALL_SUITE,
+  ACCEPTANCE_SUITE,
   KNOWN_SUITES,
   IMPLEMENTED_SUITES,
   parseArgs,
   isImplementedSuite,
   suitesFor,
   resolveBobBin,
+  themeAppearance,
+  themeLabel,
   albumNote,
   recordNote,
   playRecordNote,
+  trackRecordNote,
+  acceptanceNotes,
+  acceptanceNoteNames,
   fixtureNotes,
   requiredNoteNames,
   assertHasCallout,
