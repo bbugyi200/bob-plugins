@@ -287,8 +287,11 @@ below 14 ms.
 | Expanded selection | 1.09 ms | 1.09 × 1.25 = 1.3625 | 1.5 ms |
 | Expanded viewport | 27.14 ms | 27.14 × 1.25 = 33.925 | 34 ms |
 
-The five generated plugin bundles changed from baseline SHA
-`52934af1650fbb01060701047cf6e42ec8239ffd` to the candidate build below.
+The five generated plugin bundles changed from baseline source SHA
+`52934af1650fbb01060701047cf6e42ec8239ffd` to the historical A/B candidate
+build below, built at source SHA
+`d8f17974fae271e9b055e9e29707125b33c1e08f`. The final build inventory after
+the later daily-context and Track Card changes is recorded in the next section.
 The per-bundle deltas sum to 734,409 bytes. The ledger-tools increase is
 split by first-parent commits: +124,796 bytes from commits tagged to
 `bob-cli-s9.15.1` and +341,689 bytes from concurrent work, totaling +466,485
@@ -315,3 +318,26 @@ The expanded movement counters remained bounded: one initial full-text
 materialization and 2,008 common-line scans; selection used 59 provider
 evaluations and one unaffected-decoration reuse; viewport used 82 provider
 evaluations and one reuse.
+
+## Final built bundle inventory
+
+The final build below was produced from bob-plugins source SHA
+`a94ea879e01a8a31aaff58c7f3dd053c4ab3a4ba`. The preceding A/B tables remain
+historical evidence from their recorded source SHA. Since that candidate, the
+ledger-tools bundle grew by 71,164 bytes: commit `70f4eb10` adds 69,504 bytes
+for the stored Track Card, and the other intervening editor updates account for
+the remaining 1,660 net bytes. The final ledger-tools bundle remains 85,646
+bytes below its 9,213,842-byte ceiling in `scripts/plugin-bundle-budgets.json`.
+
+| Bundle | Final bytes | Final SHA-256 |
+| --- | ---: | --- |
+| `bob-chips/main.js` | 445,385 | `4448e144b25b32f1f73a178a923331e0a1586af111bf17be270f623087a91b7f` |
+| `bob-command-mode/main.js` | 418,200 | `b498724817c3638d66b1734600b778cd9e5d07894c89f6975228e8eae299ae34` |
+| `bob-ledger-tools/main.js` | 9,128,196 | `c4ebce85dd0724a0469fca3a3f125ae932f0e99984ade49e102b2bec97ce5853` |
+| `bob-navigation-hotkeys/main.js` | 5,650,212 | `e06eb0e015699297b66c31c8fc9cacab9a27e272bfd7cd81bd282df66d3c4c26` |
+| `task-status-cycler/main.js` | 1,655,677 | `524d2af472c3f43aed1bb5f1da5d7b43f106c58b60baeb1a3ee433cbc63db036` |
+| **Total** | **17,297,670** | — |
+
+The final sizes and hashes are the deployment comparison inventory for this
+source SHA. The post-sync startup smoke report records whether the deployed
+files matched these values.
