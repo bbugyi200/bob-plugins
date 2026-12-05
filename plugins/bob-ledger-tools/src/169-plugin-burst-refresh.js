@@ -255,14 +255,28 @@ class BobLedgerToolsBurstRefreshMixin {
     try { if (coordinator && typeof coordinator.dispose === "function") coordinator.dispose(); } catch (_error) {}
   }
 
+  burstRefreshWrapLaneWork(key, work) {
+    const self = this;
+    return function wrappedLaneWork() {
+      const previous = self.burstRefreshActiveLane;
+      self.burstRefreshActiveLane = key;
+      try {
+        return work();
+      } finally {
+        self.burstRefreshActiveLane = previous;
+      }
+    };
+  }
+
   burstRefreshRunLane(key, work, options = {}) {
+    const wrapped = this.burstRefreshWrapLaneWork(key, work);
     const coordinator = this.burstRefreshCoordinator;
     if (!coordinator) {
       if (this.burstRefreshWasTornDown) return false;
-      try { work(); } catch (_error) {}
+      try { wrapped(); } catch (_error) {}
       return true;
     }
-    return coordinator.run(key, work, options);
+    return coordinator.run(key, wrapped, options);
   }
 
   burstRefreshScheduleLane(key, timerProperty, work, options = {}) {
@@ -276,11 +290,12 @@ class BobLedgerToolsBurstRefreshMixin {
       } catch (_error) {}
       this[timerProperty] = null;
     }
+    const wrapped = this.burstRefreshWrapLaneWork(key, work);
     if (options.bypass === true) {
-      coordinator.run(key, work, { bypass: true });
+      coordinator.run(key, wrapped, { bypass: true });
       return true;
     }
-    coordinator.run(key, work);
+    coordinator.run(key, wrapped);
     return true;
   }
 

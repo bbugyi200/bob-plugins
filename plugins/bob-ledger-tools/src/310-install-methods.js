@@ -28,6 +28,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsReadyNotesMixin,
   BobLedgerToolsHeadingReviewMixin,
   BobLedgerToolsFreshnessMemoMixin,
+  BobLedgerToolsFreshnessMemoSliceMixin,
   BobLedgerToolsFreshnessApiMixin,
   BobLedgerToolsStatsJournalMixin,
   BobLedgerToolsStatsDataMixin,

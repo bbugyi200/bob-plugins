@@ -195,7 +195,15 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     this.freshnessFooterParts = null;
     this.freshnessFooterPaintKey = "";
     this.freshnessFooterLastView = null;
+    try {
+      if (typeof this.freshnessCancelMemoSlice === "function") {
+        this.freshnessCancelMemoSlice();
+      }
+    } catch (error) {
+      // Slice cancellation is best-effort during unload.
+    }
     this.freshnessMemo = null;
+    this.freshnessMemoLastPublishedKey = null;
     if (this.freshnessNoteCache instanceof Map) {
       this.freshnessNoteCache.clear();
     }

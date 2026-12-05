@@ -224,7 +224,14 @@ class BobLedgerToolsPlanAndReadyMixin {
   // throws, so the two surfaces always degrade together.
   readyReviewGate(now) {
     try {
-      const gateMemo = this.freshnessEnsureMemo(now);
+      const lane = this.burstRefreshActiveLane;
+      const paintLane =
+        lane === "freshness-status-bar" || lane === "freshness-marks";
+      const gateMemo = paintLane
+        ? typeof this.freshnessMemoForPaint === "function"
+          ? this.freshnessMemoForPaint()
+          : this.freshnessMemo
+        : this.freshnessEnsureMemo(now);
       if (!gateMemo || !gateMemo.tasksAvailable) {
         return { gate: null, gateMemo: null };
       }

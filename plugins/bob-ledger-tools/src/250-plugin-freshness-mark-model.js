@@ -117,7 +117,13 @@ class BobLedgerToolsFreshnessMarkModelMixin {
 
   rebuildFreshnessMarkSnapshot() {
     try {
-      const memo = this.freshnessEnsureMemo();
+      const memo =
+        typeof this.freshnessMemoForPaint === "function"
+          ? this.freshnessMemoForPaint()
+          : this.freshnessEnsureMemo();
+      if (!memo) {
+        return;
+      }
       this.freshnessMarkSnapshot = {
         dateText: memo.dateText,
         config: memo.config,

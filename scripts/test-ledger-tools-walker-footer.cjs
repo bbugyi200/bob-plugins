@@ -1599,6 +1599,7 @@ test("updateFreshnessStatusBar pushes non-null attention off-s and on s", () => 
   plugin.freshnessStatusEl = new TestElement("div");
   plugin.freshnessEnsureMemo = () => commitmentMemo({ byTier: { next: 2 }, walk: 5 });
   plugin.freshnessMemo = plugin.freshnessEnsureMemo();
+  plugin.freshnessMemoForPaint = () => plugin.freshnessMemo;
   mode = "w";
   plugin.updateFreshnessStatusBar();
   assert.ok(calls.length >= 1);

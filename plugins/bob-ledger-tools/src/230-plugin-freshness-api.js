@@ -112,6 +112,9 @@ class BobLedgerToolsFreshnessApiMixin {
   // read re-stats and reparses. Returns true when a cache entry existed.
   refreshFreshnessConfig() {
     try {
+      if (typeof this.freshnessCancelMemoSlice === "function") {
+        this.freshnessCancelMemoSlice();
+      }
       const had =
         this.freshnessConfigCache !== null &&
         this.freshnessConfigCache !== undefined;
@@ -240,6 +243,9 @@ class BobLedgerToolsFreshnessApiMixin {
   }
 
   freshnessEnsureMemo(now = new Date()) {
+    if (typeof this.freshnessMemoDrainToCurrent === "function") {
+      return this.freshnessMemoDrainToCurrent(now);
+    }
     const tasks = planBlockTasks(this.app);
     const dateText = this.freshnessTodayText(now);
     const snapshot = this.freshnessConfigSnapshot(now);
@@ -898,6 +904,9 @@ class BobLedgerToolsFreshnessApiMixin {
         return false;
       }
       try {
+        if (typeof this.freshnessCancelMemoSlice === "function") {
+          this.freshnessCancelMemoSlice();
+        }
         this.freshnessEnsureMemo(now);
       } catch (error) {
         // The memo rebuilds on next access.

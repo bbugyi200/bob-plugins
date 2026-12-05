@@ -108,6 +108,7 @@
   "220-plugin-heading-and-review.js",
   "225-plugin-freshness-note-cache.js",
   "226-plugin-freshness-memo-build.js",
+  "227-plugin-freshness-memo-slice.js",
   "230-plugin-freshness-api.js",
   "235-plugin-stats-journal.js",
   "236-plugin-stats-data.js",

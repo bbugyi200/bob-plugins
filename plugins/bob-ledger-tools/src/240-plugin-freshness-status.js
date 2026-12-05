@@ -407,9 +407,12 @@ class BobLedgerToolsFreshnessStatusMixin {
       let attentionMemo = this.freshnessMemo;
       if (!contextOnly || !attentionMemo) {
         try {
-          attentionMemo = typeof this.freshnessEnsureMemo === "function"
-            ? this.freshnessEnsureMemo()
-            : attentionMemo;
+          attentionMemo =
+            typeof this.freshnessMemoForPaint === "function"
+              ? this.freshnessMemoForPaint()
+              : typeof this.freshnessEnsureMemo === "function"
+                ? this.freshnessEnsureMemo()
+                : attentionMemo;
         } catch (_error) {
           attentionMemo = null;
         }
@@ -574,11 +577,7 @@ class BobLedgerToolsFreshnessStatusMixin {
           return;
         }
       } else {
-        try {
-          memo = this.freshnessEnsureMemo();
-        } catch (error) {
-          memo = null;
-        }
+        memo = attentionMemo;
       }
       if (!memo || memo.tasksAvailable === false) {
         const hidden = freshnessFooterHiddenView();

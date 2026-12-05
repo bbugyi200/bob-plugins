@@ -17,6 +17,11 @@ class BobLedgerToolsPlugin extends Plugin {
     // Task freshness (api v3, freshness namespace v8): memoized
     // tiered review queue plus status bar.
     this.freshnessMemo = null;
+    this.freshnessSliceJob = null;
+    this.freshnessSliceTimer = null;
+    this.freshnessSliceScheduled = false;
+    this.freshnessMemoLastPublishedKey = null;
+    this.burstRefreshActiveLane = null;
     this.freshnessFrontGen = 0;
     this.freshnessNoteCache = new Map();
     this.freshnessNoteCacheGen = 0;
@@ -619,6 +624,13 @@ class BobLedgerToolsPlugin extends Plugin {
           // may reuse the same array object, and the freshness memo
           // must still rebuild on the next read.
           this.freshnessTasksGen = (this.freshnessTasksGen || 0) + 1;
+          try {
+            if (typeof this.freshnessRequestBackgroundMemo === "function") {
+              this.freshnessRequestBackgroundMemo();
+            }
+          } catch (error) {
+            // Slice preparation is best-effort; the next ensure rebuilds.
+          }
           // Target task edits arrive through the Tasks cache: a status
           // or identity change can move a row into or out of the
           // snoozed exclusion set without touching the daily note.

@@ -359,9 +359,9 @@ function walkerFooterPushReviewAttention(plugin, route, memo) {
     }
     let snapshot = memo;
     if (!snapshot || typeof snapshot !== "object") {
-      snapshot = typeof plugin.freshnessEnsureMemo === "function"
-        ? plugin.freshnessEnsureMemo()
-        : plugin.freshnessMemo;
+      // A missing memo must not drain here: freshness-status-bar paint
+      // publishes through background slices and retries this push.
+      snapshot = plugin.freshnessMemo;
     }
     if (!snapshot || snapshot.tasksAvailable === false) {
       walkMode.setAttention("s", null);

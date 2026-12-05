@@ -14951,9 +14951,9 @@ function walkerFooterPushReviewAttention(plugin, route, memo) {
     }
     let snapshot = memo;
     if (!snapshot || typeof snapshot !== "object") {
-      snapshot = typeof plugin.freshnessEnsureMemo === "function"
-        ? plugin.freshnessEnsureMemo()
-        : plugin.freshnessMemo;
+      // A missing memo must not drain here: freshness-status-bar paint
+      // publishes through background slices and retries this push.
+      snapshot = plugin.freshnessMemo;
     }
     if (!snapshot || snapshot.tasksAvailable === false) {
       walkMode.setAttention("s", null);
@@ -44883,14 +44883,28 @@ class BobLedgerToolsBurstRefreshMixin {
     try { if (coordinator && typeof coordinator.dispose === "function") coordinator.dispose(); } catch (_error) {}
   }
 
+  burstRefreshWrapLaneWork(key, work) {
+    const self = this;
+    return function wrappedLaneWork() {
+      const previous = self.burstRefreshActiveLane;
+      self.burstRefreshActiveLane = key;
+      try {
+        return work();
+      } finally {
+        self.burstRefreshActiveLane = previous;
+      }
+    };
+  }
+
   burstRefreshRunLane(key, work, options = {}) {
+    const wrapped = this.burstRefreshWrapLaneWork(key, work);
     const coordinator = this.burstRefreshCoordinator;
     if (!coordinator) {
       if (this.burstRefreshWasTornDown) return false;
-      try { work(); } catch (_error) {}
+      try { wrapped(); } catch (_error) {}
       return true;
     }
-    return coordinator.run(key, work, options);
+    return coordinator.run(key, wrapped, options);
   }
 
   burstRefreshScheduleLane(key, timerProperty, work, options = {}) {
@@ -44904,11 +44918,12 @@ class BobLedgerToolsBurstRefreshMixin {
       } catch (_error) {}
       this[timerProperty] = null;
     }
+    const wrapped = this.burstRefreshWrapLaneWork(key, work);
     if (options.bypass === true) {
-      coordinator.run(key, work, { bypass: true });
+      coordinator.run(key, wrapped, { bypass: true });
       return true;
     }
-    coordinator.run(key, work);
+    coordinator.run(key, wrapped);
     return true;
   }
 
@@ -44936,6 +44951,11 @@ class BobLedgerToolsPlugin extends Plugin {
     // Task freshness (api v3, freshness namespace v8): memoized
     // tiered review queue plus status bar.
     this.freshnessMemo = null;
+    this.freshnessSliceJob = null;
+    this.freshnessSliceTimer = null;
+    this.freshnessSliceScheduled = false;
+    this.freshnessMemoLastPublishedKey = null;
+    this.burstRefreshActiveLane = null;
     this.freshnessFrontGen = 0;
     this.freshnessNoteCache = new Map();
     this.freshnessNoteCacheGen = 0;
@@ -45538,6 +45558,13 @@ class BobLedgerToolsPlugin extends Plugin {
           // may reuse the same array object, and the freshness memo
           // must still rebuild on the next read.
           this.freshnessTasksGen = (this.freshnessTasksGen || 0) + 1;
+          try {
+            if (typeof this.freshnessRequestBackgroundMemo === "function") {
+              this.freshnessRequestBackgroundMemo();
+            }
+          } catch (error) {
+            // Slice preparation is best-effort; the next ensure rebuilds.
+          }
           // Target task edits arrive through the Tasks cache: a status
           // or identity change can move a row into or out of the
           // snoozed exclusion set without touching the daily note.
@@ -45910,7 +45937,15 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     this.freshnessFooterParts = null;
     this.freshnessFooterPaintKey = "";
     this.freshnessFooterLastView = null;
+    try {
+      if (typeof this.freshnessCancelMemoSlice === "function") {
+        this.freshnessCancelMemoSlice();
+      }
+    } catch (error) {
+      // Slice cancellation is best-effort during unload.
+    }
     this.freshnessMemo = null;
+    this.freshnessMemoLastPublishedKey = null;
     if (this.freshnessNoteCache instanceof Map) {
       this.freshnessNoteCache.clear();
     }
@@ -48480,7 +48515,14 @@ class BobLedgerToolsPlanAndReadyMixin {
   // throws, so the two surfaces always degrade together.
   readyReviewGate(now) {
     try {
-      const gateMemo = this.freshnessEnsureMemo(now);
+      const lane = this.burstRefreshActiveLane;
+      const paintLane =
+        lane === "freshness-status-bar" || lane === "freshness-marks";
+      const gateMemo = paintLane
+        ? typeof this.freshnessMemoForPaint === "function"
+          ? this.freshnessMemoForPaint()
+          : this.freshnessMemo
+        : this.freshnessEnsureMemo(now);
       if (!gateMemo || !gateMemo.tasksAvailable) {
         return { gate: null, gateMemo: null };
       }
@@ -53262,96 +53304,159 @@ class BobLedgerToolsFreshnessMemoMixin {
     return { rows, fullEvaluated };
   }
 
-  freshnessBuildMemo(tasks, dateText, snapshot, todayStamp) {
-    const list = Array.isArray(tasks) ? tasks : [];
-    const todayDay = freshnessDayNumberForDateText(dateText);
-    const context = this.freshnessContextFor(list, dateText, todayDay);
-    const cache = this.freshnessEnsureNoteCache();
-    const groups = freshnessGroupTasksByPath(list);
-    const signatures = new Map();
-    const identities = [];
-    let unrepresentable = false;
-    for (const [path, entries] of groups) {
-      const signed = freshnessNoteInputSignature(entries, context, list, path);
-      if (!signed || signed.unrepresentable) {
-        unrepresentable = true;
-        break;
-      }
-      signatures.set(path, signed);
-      for (const identity of signed.identities) {
-        identities.push(identity);
-      }
-    }
-    if (unrepresentable) {
-      this.freshnessClearNoteCache();
-    }
-    const changedIdentities = unrepresentable
-      ? new Set()
-      : freshnessChangedIdentityKeys(this.freshnessIdentityFacts, identities);
-    const dirty = new Set();
-    if (!unrepresentable) {
-      for (const [path, cached] of cache) {
-        if (freshnessNoteDependsOnIdentities(cached, changedIdentities)) {
-          dirty.add(path);
-        }
-      }
-      for (const [path, signed] of signatures) {
-        const cached = cache.get(path);
-        const entries = groups.get(path) || [];
-        if (
-          !cached ||
-          cached.signature !== signed.key ||
-          dirty.has(path) ||
-          !Array.isArray(cached.rows) ||
-          cached.rows.length !== entries.length ||
-          !Array.isArray(cached.fullEvaluated) ||
-          cached.fullEvaluated.length !== entries.length
-        ) {
-          dirty.add(path);
-        }
-      }
-    }
+  freshnessSliceNoteLimit() {
+    const value = Number(this.freshnessSliceNoteBound);
+    return Number.isFinite(value) && value >= 1 ? value : 8;
+  }
 
-    const nextCache = new Map();
-    const rows = new Array(list.length);
-    const fullEvaluated = new Array(list.length);
-    for (const [path, entries] of groups) {
-      const signed = signatures.get(path);
-      const cached = cache.get(path);
-      const rebuild =
-        unrepresentable ||
-        dirty.has(path) ||
-        !cached ||
-        !signed ||
-        cached.signature !== signed.key;
-      const built = rebuild
-        ? this.freshnessEvaluateNoteTasks(
-            entries,
-            context,
-            dateText,
-            snapshot.config,
-          )
-        : {
-            rows: cached.rows,
-            fullEvaluated: cached.fullEvaluated,
-          };
-      for (let local = 0; local < entries.length; local += 1) {
-        const globalIndex = entries[local].index;
-        rows[globalIndex] = built.rows[local];
-        fullEvaluated[globalIndex] = built.fullEvaluated[local];
+  freshnessSliceTaskLimit() {
+    const value = Number(this.freshnessSliceTaskBound);
+    return Number.isFinite(value) && value >= 1 ? value : 160;
+  }
+
+  freshnessSliceTimeLimitMs() {
+    const value = Number(this.freshnessSliceTimeBudgetMs);
+    return Number.isFinite(value) && value >= 0 ? value : 8;
+  }
+
+  freshnessMemoInputsFromParts(tasks, dateText, snapshot, todayStamp) {
+    return {
+      tasks,
+      dateText,
+      snapshot,
+      configKey: JSON.stringify([snapshot.config, snapshot.invalid]),
+      todayStamp: typeof todayStamp === "string" ? todayStamp : null,
+      tasksGen: this.freshnessTasksGen || 0,
+      noteCacheGen: this.freshnessNoteCacheGen || 0,
+      frontGen: this.freshnessFrontGen || 0,
+    };
+  }
+
+  freshnessMemoCreateJob(inputs) {
+    const list = Array.isArray(inputs.tasks) ? inputs.tasks : [];
+    const todayDay = freshnessDayNumberForDateText(inputs.dateText);
+    const context = this.freshnessContextFor(list, inputs.dateText, todayDay);
+    const groups = freshnessGroupTasksByPath(list);
+    return {
+      inputs,
+      list,
+      todayDay,
+      context,
+      groups,
+      paths: Array.from(groups.keys()),
+      signatures: new Map(),
+      identities: [],
+      unrepresentable: false,
+      signIndex: 0,
+      dirtyPaths: [],
+      dirtyIndex: 0,
+      seededCache: false,
+      nextCache: new Map(),
+      rows: new Array(list.length),
+      fullEvaluated: new Array(list.length),
+      phase: "sign",
+      sliceCount: 0,
+      maxNotesInSlice: 0,
+      maxTasksInSlice: 0,
+      cancelled: false,
+      memo: null,
+      publications: 0,
+    };
+  }
+
+  freshnessMemoWriteNote(job, path, entries, signed, built) {
+    for (let local = 0; local < entries.length; local += 1) {
+      const globalIndex = entries[local].index;
+      job.rows[globalIndex] = built.rows[local];
+      job.fullEvaluated[globalIndex] = built.fullEvaluated[local];
+    }
+    job.nextCache.set(path, {
+      signature: signed ? signed.key : "",
+      rows: built.rows,
+      fullEvaluated: built.fullEvaluated,
+      tokens: signed && Array.isArray(signed.tokens) ? signed.tokens : [],
+      identities:
+        signed && Array.isArray(signed.identities) ? signed.identities : [],
+    });
+  }
+
+  freshnessMemoLookupCache(job, path) {
+    if (job.nextCache instanceof Map && job.nextCache.has(path)) {
+      return job.nextCache.get(path);
+    }
+    const live = this.freshnessEnsureNoteCache();
+    return live instanceof Map ? live.get(path) : undefined;
+  }
+
+  freshnessMemoComputeDirty(job) {
+    if (job.unrepresentable) {
+      this.freshnessClearNoteCache();
+      job.dirtyPaths = job.paths.slice();
+      return;
+    }
+    const live = this.freshnessEnsureNoteCache();
+    const cache = new Map(live instanceof Map ? live : []);
+    if (job.nextCache instanceof Map) {
+      for (const [path, entry] of job.nextCache) {
+        cache.set(path, entry);
       }
-      nextCache.set(path, {
-        signature: signed ? signed.key : "",
-        rows: built.rows,
-        fullEvaluated: built.fullEvaluated,
-        tokens: signed && Array.isArray(signed.tokens) ? signed.tokens : [],
-        identities:
-          signed && Array.isArray(signed.identities) ? signed.identities : [],
+    }
+    const changedIdentities = freshnessChangedIdentityKeys(
+      this.freshnessIdentityFacts,
+      job.identities,
+    );
+    const dirty = new Set();
+    for (const [path, cached] of cache) {
+      if (freshnessNoteDependsOnIdentities(cached, changedIdentities)) {
+        dirty.add(path);
+      }
+    }
+    for (const [path, signed] of job.signatures) {
+      const cached = cache.get(path);
+      const entries = job.groups.get(path) || [];
+      if (
+        !cached ||
+        cached.signature !== signed.key ||
+        dirty.has(path) ||
+        !Array.isArray(cached.rows) ||
+        cached.rows.length !== entries.length ||
+        !Array.isArray(cached.fullEvaluated) ||
+        cached.fullEvaluated.length !== entries.length
+      ) {
+        dirty.add(path);
+      }
+    }
+    job.dirtyPaths = job.paths.filter((path) => dirty.has(path));
+  }
+
+  freshnessMemoSeedCleanNotes(job) {
+    const dirty = new Set(job.dirtyPaths);
+    for (const [path, entries] of job.groups) {
+      if (dirty.has(path) || job.unrepresentable) {
+        continue;
+      }
+      const signed = job.signatures.get(path);
+      const cached = this.freshnessMemoLookupCache(job, path);
+      if (!cached || !signed || cached.signature !== signed.key) {
+        continue;
+      }
+      this.freshnessMemoWriteNote(job, path, entries, signed, {
+        rows: cached.rows,
+        fullEvaluated: cached.fullEvaluated,
       });
     }
-    this.freshnessNoteCache = nextCache;
+    job.seededCache = true;
+  }
+
+  freshnessMemoAssemble(job) {
+    const snapshot = job.inputs.snapshot;
+    const dateText = job.inputs.dateText;
+    const rows = job.rows;
+    const fullEvaluated = job.fullEvaluated;
+    const list = job.list;
+    this.freshnessNoteCache = job.nextCache;
     const identityFacts = new Map();
-    for (const fact of identities) {
+    for (const fact of job.identities) {
       if (fact && fact.key) {
         identityFacts.set(fact.key, fact);
       }
@@ -53443,16 +53548,16 @@ class BobLedgerToolsFreshnessMemoMixin {
       }
     }
     return {
-      tasks,
+      tasks: job.inputs.tasks,
       dateText,
-      frontGen: this.freshnessFrontGen || 0,
-      configKey: JSON.stringify([snapshot.config, snapshot.invalid]),
+      frontGen: job.inputs.frontGen || 0,
+      configKey: job.inputs.configKey,
       config: snapshot.config,
       invalid: snapshot.invalid,
-      todayStamp: typeof todayStamp === "string" ? todayStamp : null,
-      tasksGen: this.freshnessTasksGen || 0,
-      noteCacheGen: this.freshnessNoteCacheGen || 0,
-      tasksAvailable: Array.isArray(tasks),
+      todayStamp: job.inputs.todayStamp,
+      tasksGen: job.inputs.tasksGen || 0,
+      noteCacheGen: job.inputs.noteCacheGen || 0,
+      tasksAvailable: Array.isArray(job.inputs.tasks),
       rows,
       indexByTask,
       evaluatedByIndex,
@@ -53464,6 +53569,535 @@ class BobLedgerToolsFreshnessMemoMixin {
       rank,
       dueKeys: queue.map((entry) => entry.key),
     };
+  }
+
+  freshnessMemoAdvanceJob(job, options = {}) {
+    if (!job || job.cancelled || job.phase === "done") {
+      return job;
+    }
+    const unbounded = options.unbounded === true;
+    const noteBound = unbounded
+      ? Number.POSITIVE_INFINITY
+      : this.freshnessSliceNoteLimit();
+    const taskBound = unbounded
+      ? Number.POSITIVE_INFINITY
+      : this.freshnessSliceTaskLimit();
+    const timeBound = unbounded
+      ? Number.POSITIVE_INFINITY
+      : this.freshnessSliceTimeLimitMs();
+    const nowFn =
+      typeof this.freshnessSliceNow === "function"
+        ? this.freshnessSliceNow
+        : () =>
+            typeof performance !== "undefined" &&
+            performance &&
+            typeof performance.now === "function"
+              ? performance.now()
+              : Date.now();
+    const started = nowFn();
+    let notes = 0;
+    let tasks = 0;
+    const measure = this.freshnessSliceMeasure;
+    const mark =
+      measure && typeof nowFn === "function"
+        ? (label) => {
+            if (!job.timings) {
+              job.timings = { signMs: 0, evalMs: 0, assembleMs: 0 };
+            }
+            const elapsed = nowFn() - started;
+            job.timings[label] = (job.timings[label] || 0) + elapsed;
+          }
+        : null;
+    job.sliceCount += 1;
+    const shouldStop = () => {
+      if (notes === 0) {
+        return false;
+      }
+      return (
+        notes >= noteBound ||
+        tasks >= taskBound ||
+        nowFn() - started >= timeBound
+      );
+    };
+
+    if (job.phase === "sign") {
+      const signStarted = nowFn();
+      while (job.signIndex < job.paths.length && !shouldStop()) {
+        const path = job.paths[job.signIndex];
+        const entries = job.groups.get(path) || [];
+        const signed = freshnessNoteInputSignature(
+          entries,
+          job.context,
+          job.list,
+          path,
+        );
+        notes += 1;
+        tasks += entries.length;
+        job.signIndex += 1;
+        if (!signed || signed.unrepresentable) {
+          job.unrepresentable = true;
+          job.signatures.clear();
+          job.identities = [];
+          job.signIndex = job.paths.length;
+          break;
+        }
+        job.signatures.set(path, signed);
+        if (Array.isArray(signed.identities)) {
+          for (const identity of signed.identities) {
+            job.identities.push(identity);
+          }
+        }
+      }
+      if (measure) {
+        if (!job.timings) {
+          job.timings = { signMs: 0, evalMs: 0, assembleMs: 0 };
+        }
+        job.timings.signMs += nowFn() - signStarted;
+      }
+      if (job.signIndex >= job.paths.length) {
+        this.freshnessMemoComputeDirty(job);
+        job.phase = "eval";
+      }
+    }
+
+    if (job.phase === "eval" && !shouldStop()) {
+      if (!job.seededCache) {
+        this.freshnessMemoSeedCleanNotes(job);
+      }
+      const evalStarted = nowFn();
+      while (job.dirtyIndex < job.dirtyPaths.length && !shouldStop()) {
+        const path = job.dirtyPaths[job.dirtyIndex];
+        const entries = job.groups.get(path) || [];
+        const signed = job.signatures.get(path);
+        const built = this.freshnessEvaluateNoteTasks(
+          entries,
+          job.context,
+          job.inputs.dateText,
+          job.inputs.snapshot.config,
+        );
+        notes += 1;
+        tasks += entries.length;
+        job.dirtyIndex += 1;
+        this.freshnessMemoWriteNote(job, path, entries, signed, built);
+      }
+      if (measure) {
+        if (!job.timings) {
+          job.timings = { signMs: 0, evalMs: 0, assembleMs: 0 };
+        }
+        job.timings.evalMs += nowFn() - evalStarted;
+      }
+      if (job.dirtyIndex >= job.dirtyPaths.length) {
+        job.phase = "assemble";
+      }
+    }
+
+    if (job.phase === "assemble" && !shouldStop()) {
+      const assembleStarted = nowFn();
+      job.memo = this.freshnessMemoAssemble(job);
+      if (measure) {
+        if (!job.timings) {
+          job.timings = { signMs: 0, evalMs: 0, assembleMs: 0 };
+        }
+        job.timings.assembleMs += nowFn() - assembleStarted;
+      }
+      job.phase = "done";
+    }
+
+    if (notes > job.maxNotesInSlice) {
+      job.maxNotesInSlice = notes;
+    }
+    if (tasks > job.maxTasksInSlice) {
+      job.maxTasksInSlice = tasks;
+    }
+    if (Array.isArray(this.freshnessSliceTrace)) {
+      this.freshnessSliceTrace.push({
+        phase: job.phase,
+        notes,
+        tasks,
+      });
+    }
+    void mark;
+    return job;
+  }
+
+  freshnessBuildMemo(tasks, dateText, snapshot, todayStamp) {
+    const job = this.freshnessMemoCreateJob(
+      this.freshnessMemoInputsFromParts(tasks, dateText, snapshot, todayStamp),
+    );
+    this.freshnessMemoAdvanceJob(job, { unbounded: true });
+    return job.memo;
+  }
+}
+// ---- src/227-plugin-freshness-memo-slice.js ----
+const FRESHNESS_MEMO_SLICE_LANE = "freshness-memo-slice";
+
+class BobLedgerToolsFreshnessMemoSliceMixin {
+  freshnessMemoCaptureInputs(now = new Date()) {
+    const tasks = planBlockTasks(this.app);
+    const dateText = this.freshnessTodayText(now);
+    const snapshot = this.freshnessConfigSnapshot(now);
+    const configKey = JSON.stringify([snapshot.config, snapshot.invalid]);
+    const todayStamp = this.freshnessTodayStamp();
+    return {
+      tasks,
+      dateText,
+      snapshot,
+      configKey,
+      todayStamp: todayStamp || null,
+      tasksGen: this.freshnessTasksGen || 0,
+      noteCacheGen: this.freshnessNoteCacheGen || 0,
+      frontGen: this.freshnessFrontGen || 0,
+    };
+  }
+
+  freshnessMemoCoversInputs(memo, inputs) {
+    try {
+      if (!memo || !inputs) {
+        return false;
+      }
+      return (
+        memo.dateText === inputs.dateText &&
+        (memo.frontGen || 0) === (inputs.frontGen || 0) &&
+        memo.configKey === inputs.configKey &&
+        (memo.todayStamp || null) === (inputs.todayStamp || null) &&
+        (memo.tasksGen || 0) === inputs.tasksGen &&
+        (memo.noteCacheGen || 0) === inputs.noteCacheGen &&
+        (memo.tasks === inputs.tasks ||
+          this.freshnessTasksShallowEqual(memo.tasks, inputs.tasks))
+      );
+    } catch (error) {
+      return false;
+    }
+  }
+
+  freshnessMemoPublishKey(inputs) {
+    return [
+      inputs.tasksGen || 0,
+      inputs.noteCacheGen || 0,
+      inputs.frontGen || 0,
+      inputs.dateText,
+      inputs.configKey,
+      inputs.todayStamp || "",
+      Array.isArray(inputs.tasks) ? "t" : "m",
+    ].join("\0");
+  }
+
+  freshnessMemoApplyEpoch(inputs) {
+    const epoch = this.freshnessNoteCacheEpoch;
+    const globalInputsChanged =
+      !epoch ||
+      epoch.dateText !== inputs.dateText ||
+      epoch.configKey !== inputs.configKey ||
+      (epoch.todayStamp || null) !== (inputs.todayStamp || null);
+    if (globalInputsChanged && typeof this.freshnessClearNoteCache === "function") {
+      this.freshnessClearNoteCache();
+    }
+    this.freshnessNoteCacheEpoch = {
+      dateText: inputs.dateText,
+      configKey: inputs.configKey,
+      todayStamp: inputs.todayStamp || null,
+    };
+    return globalInputsChanged;
+  }
+
+  freshnessJobMatchesInputs(job, inputs) {
+    if (!job || !job.inputs) {
+      return false;
+    }
+    return this.freshnessMemoCoversInputs(
+      {
+        dateText: job.inputs.dateText,
+        frontGen: job.inputs.frontGen,
+        configKey: job.inputs.configKey,
+        todayStamp: job.inputs.todayStamp,
+        tasksGen: job.inputs.tasksGen,
+        noteCacheGen: job.inputs.noteCacheGen,
+        tasks: job.inputs.tasks,
+      },
+      inputs,
+    );
+  }
+
+  freshnessJobGlobalMatches(job, inputs) {
+    return Boolean(
+      job &&
+        job.inputs &&
+        job.inputs.dateText === inputs.dateText &&
+        (job.inputs.frontGen || 0) === (inputs.frontGen || 0) &&
+        job.inputs.configKey === inputs.configKey &&
+        (job.inputs.todayStamp || null) === (inputs.todayStamp || null),
+    );
+  }
+
+  freshnessClearSliceTimer() {
+    this.freshnessSliceScheduled = false;
+    const timer = this.freshnessSliceTimer;
+    this.freshnessSliceTimer = null;
+    if (timer === null || timer === undefined) {
+      return;
+    }
+    try {
+      const cancel =
+        this.freshnessSliceClearTimeout ||
+        (typeof window !== "undefined" &&
+        typeof window.clearTimeout === "function"
+          ? window.clearTimeout
+          : clearTimeout);
+      cancel(timer);
+    } catch (error) {
+      // Timer cleanup is best-effort.
+    }
+  }
+
+  freshnessCancelMemoSlice() {
+    const job = this.freshnessSliceJob;
+    if (job && !job.cancelled) {
+      job.cancelled = true;
+      this.freshnessSliceCancelCount = (this.freshnessSliceCancelCount || 0) + 1;
+    }
+    this.freshnessSliceJob = null;
+    this.freshnessClearSliceTimer();
+  }
+
+  freshnessMemoFoldJob(job, inputs) {
+    const previousCache = job.nextCache;
+    const created = this.freshnessMemoCreateJob(inputs);
+    created.nextCache = previousCache instanceof Map ? previousCache : new Map();
+    created.sliceCount = job.sliceCount;
+    created.maxNotesInSlice = job.maxNotesInSlice;
+    created.maxTasksInSlice = job.maxTasksInSlice;
+    if (job.timings) {
+      created.timings = job.timings;
+    }
+    this.freshnessSliceJob = created;
+    this.freshnessSliceFoldCount = (this.freshnessSliceFoldCount || 0) + 1;
+    return created;
+  }
+
+  freshnessMemoEnsureJob(inputs) {
+    const job = this.freshnessSliceJob;
+    if (job && !job.cancelled && job.phase !== "done") {
+      if (this.freshnessJobMatchesInputs(job, inputs)) {
+        return job;
+      }
+      if (this.freshnessJobGlobalMatches(job, inputs)) {
+        return this.freshnessMemoFoldJob(job, inputs);
+      }
+      this.freshnessCancelMemoSlice();
+    }
+    this.freshnessMemoApplyEpoch(inputs);
+    const created = this.freshnessMemoCreateJob(inputs);
+    this.freshnessSliceJob = created;
+    return created;
+  }
+
+  freshnessScheduleMemoSlice() {
+    if (this.freshnessSliceScheduled || this.burstRefreshWasTornDown) {
+      return;
+    }
+    this.freshnessSliceScheduled = true;
+    const schedule =
+      this.freshnessSliceSetTimeout ||
+      (typeof window !== "undefined" && typeof window.setTimeout === "function"
+        ? window.setTimeout
+        : setTimeout);
+    const self = this;
+    this.freshnessSliceTimer = schedule(() => {
+      self.freshnessSliceTimer = null;
+      self.freshnessSliceScheduled = false;
+      self.freshnessMemoRunScheduledSlice();
+    }, 0);
+  }
+
+  freshnessRequestBackgroundMemo() {
+    if (this.burstRefreshWasTornDown) {
+      return false;
+    }
+    try {
+      const inputs = this.freshnessMemoCaptureInputs();
+      if (this.freshnessMemoCoversInputs(this.freshnessMemo, inputs)) {
+        return false;
+      }
+      this.freshnessMemoEnsureJob(inputs);
+      this.freshnessScheduleMemoSlice();
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  freshnessMemoRunScheduledSlice() {
+    if (this.burstRefreshWasTornDown) {
+      return;
+    }
+    const run = () => {
+      this.freshnessMemoRunOneBackgroundSlice();
+    };
+    if (typeof this.burstRefreshRunLane === "function") {
+      this.burstRefreshRunLane(FRESHNESS_MEMO_SLICE_LANE, run, { bypass: true });
+      return;
+    }
+    run();
+  }
+
+  freshnessMemoRunOneBackgroundSlice() {
+    if (this.burstRefreshWasTornDown) {
+      return;
+    }
+    let inputs;
+    try {
+      inputs = this.freshnessMemoCaptureInputs();
+    } catch (error) {
+      return;
+    }
+    if (this.freshnessMemoCoversInputs(this.freshnessMemo, inputs)) {
+      this.freshnessCancelMemoSlice();
+      return;
+    }
+    const job = this.freshnessMemoEnsureJob(inputs);
+    if (!job || job.cancelled) {
+      return;
+    }
+    this.freshnessMemoAdvanceJob(job);
+    if (job.cancelled) {
+      return;
+    }
+    if (job.phase === "done" && job.memo) {
+      this.freshnessMemoPublishJob(job, inputs);
+      return;
+    }
+    this.freshnessScheduleMemoSlice();
+  }
+
+  freshnessMemoPublishJob(job, inputs, options = {}) {
+    if (!job || !job.memo || job.cancelled) {
+      return;
+    }
+    const captured = inputs || job.inputs;
+    const publishKey = this.freshnessMemoPublishKey(captured);
+    if (
+      this.freshnessMemoLastPublishedKey === publishKey &&
+      this.freshnessMemoCoversInputs(this.freshnessMemo, captured)
+    ) {
+      this.freshnessSliceJob = null;
+      this.freshnessClearSliceTimer();
+      return;
+    }
+    const previous = this.freshnessMemo;
+    const previousDueKeys =
+      previous && Array.isArray(previous.dueKeys) ? previous.dueKeys : null;
+    const previousEvaluated =
+      previous && previous.evaluatedByKey instanceof Map
+        ? previous.evaluatedByKey
+        : null;
+    const next = job.memo;
+    const tasksOnlyChange =
+      Boolean(previous) &&
+      previousDueKeys !== null &&
+      (previous.tasks !== next.tasks ||
+        (previous.tasksGen || 0) !== (next.tasksGen || 0)) &&
+      previous.dateText === next.dateText &&
+      (previous.frontGen || 0) === (next.frontGen || 0) &&
+      previous.configKey === next.configKey &&
+      (previous.todayStamp || null) === (next.todayStamp || null);
+    this.freshnessMemo = next;
+    this.freshnessMemoLastPublishedKey = publishKey;
+    this.freshnessMemoPublishCount = (this.freshnessMemoPublishCount || 0) + 1;
+    job.publications += 1;
+    this.freshnessSliceJob = null;
+    this.freshnessClearSliceTimer();
+    if (
+      !tasksOnlyChange &&
+      previousDueKeys !== null &&
+      freshnessMemoReviewChanged(previousDueKeys, previousEvaluated, next)
+    ) {
+      try {
+        const workspace = this.app && this.app.workspace;
+        if (workspace && typeof workspace.trigger === "function") {
+          workspace.trigger(TODAY_RELOAD_EVENT);
+        }
+      } catch (error) {
+        // The memo is still correct; only the live refresh is skipped.
+      }
+      try {
+        this.scheduleLiveWidgetRefresh();
+      } catch (error) {
+        // One missed schedule never breaks the memo.
+      }
+    }
+    if (options.notifyLanes === false) {
+      return;
+    }
+    try {
+      this.scheduleFreshnessStatusBar();
+    } catch (error) {
+      // Status-bar paint is best-effort after publication.
+    }
+    try {
+      this.scheduleFreshnessMarksRefresh();
+    } catch (error) {
+      // Marks paint is best-effort after publication.
+    }
+  }
+
+  freshnessMemoDrainToCurrent(now = new Date()) {
+    const inputs = this.freshnessMemoCaptureInputs(now);
+    this.freshnessMemoApplyEpoch(inputs);
+    if (this.freshnessMemoCoversInputs(this.freshnessMemo, inputs)) {
+      return this.freshnessMemo;
+    }
+    let job = this.freshnessSliceJob;
+    if (job && !job.cancelled && job.phase !== "done") {
+      if (!this.freshnessJobMatchesInputs(job, inputs)) {
+        if (this.freshnessJobGlobalMatches(job, inputs)) {
+          job = this.freshnessMemoFoldJob(job, inputs);
+        } else {
+          this.freshnessCancelMemoSlice();
+          job = null;
+        }
+      }
+    }
+    if (!job || job.cancelled || job.phase === "done") {
+      job = this.freshnessMemoCreateJob(inputs);
+      this.freshnessSliceJob = job;
+    }
+    this.freshnessMemoAdvanceJob(job, { unbounded: true });
+    if (job.memo) {
+      this.freshnessMemoPublishJob(job, inputs, { notifyLanes: false });
+    }
+    return this.freshnessMemo || job.memo || null;
+  }
+
+  freshnessMemoLooksCurrentForPaint() {
+    const memo = this.freshnessMemo;
+    if (!memo) {
+      return false;
+    }
+    return (
+      (memo.tasksGen || 0) === (this.freshnessTasksGen || 0) &&
+      (memo.noteCacheGen || 0) === (this.freshnessNoteCacheGen || 0) &&
+      (memo.frontGen || 0) === (this.freshnessFrontGen || 0) &&
+      this.freshnessConfigCache != null
+    );
+  }
+
+  freshnessMemoForPaint() {
+    try {
+      const lane = this.burstRefreshActiveLane;
+      if (lane === "freshness-status-bar" || lane === "freshness-marks") {
+        if (!this.freshnessMemoLooksCurrentForPaint()) {
+          this.freshnessScheduleMemoSlice();
+        }
+        return this.freshnessMemo || null;
+      }
+      const inputs = this.freshnessMemoCaptureInputs();
+      if (this.freshnessMemoCoversInputs(this.freshnessMemo, inputs)) {
+        return this.freshnessMemo;
+      }
+      return this.freshnessMemoDrainToCurrent();
+    } catch (error) {
+      return this.freshnessMemo || null;
+    }
   }
 }
 // ---- src/230-plugin-freshness-api.js ----
@@ -53581,6 +54215,9 @@ class BobLedgerToolsFreshnessApiMixin {
   // read re-stats and reparses. Returns true when a cache entry existed.
   refreshFreshnessConfig() {
     try {
+      if (typeof this.freshnessCancelMemoSlice === "function") {
+        this.freshnessCancelMemoSlice();
+      }
       const had =
         this.freshnessConfigCache !== null &&
         this.freshnessConfigCache !== undefined;
@@ -53709,6 +54346,9 @@ class BobLedgerToolsFreshnessApiMixin {
   }
 
   freshnessEnsureMemo(now = new Date()) {
+    if (typeof this.freshnessMemoDrainToCurrent === "function") {
+      return this.freshnessMemoDrainToCurrent(now);
+    }
     const tasks = planBlockTasks(this.app);
     const dateText = this.freshnessTodayText(now);
     const snapshot = this.freshnessConfigSnapshot(now);
@@ -54367,6 +55007,9 @@ class BobLedgerToolsFreshnessApiMixin {
         return false;
       }
       try {
+        if (typeof this.freshnessCancelMemoSlice === "function") {
+          this.freshnessCancelMemoSlice();
+        }
         this.freshnessEnsureMemo(now);
       } catch (error) {
         // The memo rebuilds on next access.
@@ -74187,9 +74830,12 @@ class BobLedgerToolsFreshnessStatusMixin {
       let attentionMemo = this.freshnessMemo;
       if (!contextOnly || !attentionMemo) {
         try {
-          attentionMemo = typeof this.freshnessEnsureMemo === "function"
-            ? this.freshnessEnsureMemo()
-            : attentionMemo;
+          attentionMemo =
+            typeof this.freshnessMemoForPaint === "function"
+              ? this.freshnessMemoForPaint()
+              : typeof this.freshnessEnsureMemo === "function"
+                ? this.freshnessEnsureMemo()
+                : attentionMemo;
         } catch (_error) {
           attentionMemo = null;
         }
@@ -74354,11 +75000,7 @@ class BobLedgerToolsFreshnessStatusMixin {
           return;
         }
       } else {
-        try {
-          memo = this.freshnessEnsureMemo();
-        } catch (error) {
-          memo = null;
-        }
+        memo = attentionMemo;
       }
       if (!memo || memo.tasksAvailable === false) {
         const hidden = freshnessFooterHiddenView();
@@ -166070,7 +166712,13 @@ class BobLedgerToolsFreshnessMarkModelMixin {
 
   rebuildFreshnessMarkSnapshot() {
     try {
-      const memo = this.freshnessEnsureMemo();
+      const memo =
+        typeof this.freshnessMemoForPaint === "function"
+          ? this.freshnessMemoForPaint()
+          : this.freshnessEnsureMemo();
+      if (!memo) {
+        return;
+      }
       this.freshnessMarkSnapshot = {
         dateText: memo.dateText,
         config: memo.config,
@@ -241679,6 +242327,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsReadyNotesMixin,
   BobLedgerToolsHeadingReviewMixin,
   BobLedgerToolsFreshnessMemoMixin,
+  BobLedgerToolsFreshnessMemoSliceMixin,
   BobLedgerToolsFreshnessApiMixin,
   BobLedgerToolsStatsJournalMixin,
   BobLedgerToolsStatsDataMixin,
@@ -248140,7 +248789,10 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
 }
 // ---- src/392-burst-refresh-exports.js ----
 if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
-  Object.assign(module.exports.helpers, { createBurstRefreshCoordinator });
+  Object.assign(module.exports.helpers, {
+    createBurstRefreshCoordinator,
+    FRESHNESS_MEMO_SLICE_LANE,
+  });
 }
 // ---- src/393-gap-notes-exports.js ----
 Object.assign(module.exports.helpers, {
