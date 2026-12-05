@@ -439,6 +439,160 @@ function laneTraceKey(value) {
   return typeof value === "string" && LANE_KEY_PATTERN.test(value) ? value : UNRECOGNIZED_LANE;
 }
 
+// Subsystem buckets attribute each idle Long Task to sanitized CPU work inside
+// its interval. Every owner and function name is an identifier, never vault
+// text. Owners are a managed bob plugin id, a third-party plugin id,
+// `obsidian`, `program`, `gc`, or `unknown`. Functions appear only for managed
+// bob-plugins frames; unnamed managed frames use `(anonymous)`.
+const SUBSYSTEM_OWNER_PATTERN = /^[a-z0-9][a-z0-9-]{0,79}$/iu;
+const SUBSYSTEM_FUNCTION_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]{0,127}$/u;
+const SUBSYSTEM_ANONYMOUS = "(anonymous)";
+const SUBSYSTEM_MANAGED_EXTRA_IDS = Object.freeze(["block-id-prompt", "task-status-cycler"]);
+// Clock alignment tolerance between the renderer's profile-start marker and the
+// idle window start marker. A larger gap means the CPU samples cannot be
+// trusted inside Long Task intervals.
+const PROFILE_CLOCK_ALIGNMENT_TOLERANCE_MS = 2000;
+
+function sanitizeSubsystemOwner(value) {
+  return typeof value === "string" && SUBSYSTEM_OWNER_PATTERN.test(value) ? value : null;
+}
+
+function sanitizeSubsystemFunction(value) {
+  if (value === SUBSYSTEM_ANONYMOUS) return value;
+  return typeof value === "string" && SUBSYSTEM_FUNCTION_PATTERN.test(value) ? value : null;
+}
+
+function isManagedSubsystemOwner(owner, managedIds) {
+  if (typeof owner !== "string" || !owner) return false;
+  if (Array.isArray(managedIds) && managedIds.includes(owner)) return true;
+  if (owner.startsWith("bob-")) return true;
+  return SUBSYSTEM_MANAGED_EXTRA_IDS.includes(owner);
+}
+
+function subsystemOwnerForFrame(frame, scriptOwner, knownPluginIds) {
+  const fn = frame && typeof frame.functionName === "string" ? frame.functionName : "";
+  if (/garbage collector|collectGarbage/iu.test(fn)) return "gc";
+  if (/^\(idle\)$/u.test(fn)) return "program";
+  if (/^\((program|root)\)$/u.test(fn)) return "program";
+  if (typeof scriptOwner === "string" && sanitizeSubsystemOwner(scriptOwner) && (knownPluginIds || []).includes(scriptOwner)) {
+    return scriptOwner;
+  }
+  const url = frame && typeof frame.url === "string" ? frame.url : "";
+  const bucket = normalizeScriptUrl(url, knownPluginIds);
+  if (bucket.startsWith("plugin:")) {
+    const id = bucket.slice("plugin:".length);
+    return sanitizeSubsystemOwner(id) || "unknown";
+  }
+  if (bucket === "core") return "obsidian";
+  if (bucket === "gc") return "gc";
+  if (bucket === "idle") return "program";
+  return "unknown";
+}
+
+function subsystemBucketForFrame(frame, scriptOwner, knownPluginIds, managedIds) {
+  const owner = subsystemOwnerForFrame(frame, scriptOwner, knownPluginIds);
+  if (owner === "unknown" || owner === "gc" || owner === "program" || owner === "obsidian") return owner;
+  if (!isManagedSubsystemOwner(owner, managedIds)) return owner;
+  const raw = frame && typeof frame.functionName === "string" ? frame.functionName : "";
+  if (!raw) return `${owner}:${SUBSYSTEM_ANONYMOUS}`;
+  const clean = sanitizeSubsystemFunction(raw);
+  if (!clean) return owner;
+  return `${owner}:${clean}`;
+}
+
+function profileSampleTimes(profile, profileStartPerfMs) {
+  if (!profile || profileStartPerfMs == null || !Number.isFinite(Number(profileStartPerfMs))) return null;
+  const deltas = Array.isArray(profile.timeDeltas) ? profile.timeDeltas : null;
+  if (!deltas) return null;
+  const times = [];
+  let cumulative = 0;
+  for (const delta of deltas) {
+    cumulative += Math.max(0, Number(delta) || 0) / 1000;
+    times.push(Number(profileStartPerfMs) + cumulative);
+  }
+  return times;
+}
+
+function checkProfileClockAlignment(profileStartPerfMs, windowStartMs, toleranceMs = PROFILE_CLOCK_ALIGNMENT_TOLERANCE_MS) {
+  if (profileStartPerfMs == null || windowStartMs == null) {
+    return { aligned: false, deltaMs: null };
+  }
+  const start = Number(profileStartPerfMs);
+  const windowStart = Number(windowStartMs);
+  if (!Number.isFinite(start) || !Number.isFinite(windowStart)) {
+    return { aligned: false, deltaMs: null };
+  }
+  const deltaMs = roundMs(windowStart - start);
+  return { aligned: Math.abs(windowStart - start) <= toleranceMs, deltaMs };
+}
+
+// Sums sampled self time inside one Long Task interval by subsystem bucket.
+// Sample timestamps use the renderer's profile-start marker plus cumulative
+// CDP timeDeltas; a sample belongs to the task when its end time falls in the
+// half-open [start, end) interval, matching the Long Task window rule.
+function bucketIdleLongTasks(idleTasks, profile, profileStartPerfMs, knownPluginIds, scriptOwners, managedIds) {
+  const tasks = Array.isArray(idleTasks) ? idleTasks : [];
+  if (!profile || profileStartPerfMs == null || !Number.isFinite(Number(profileStartPerfMs))) {
+    return tasks.map((task) => ({
+      window: task.window,
+      startMs: Number(task.startMs),
+      durationMs: Number(task.durationMs),
+      lane: task.lane !== undefined ? task.lane : null,
+      shortLaneOverlap: Boolean(task.shortLaneOverlap),
+      bucket: "unknown",
+      bucketMs: 0,
+      topBuckets: [],
+    }));
+  }
+  const nodes = new Map(((profile && profile.nodes) || []).map((node) => [node.id, node]));
+  const samples = Array.isArray(profile.samples) ? profile.samples : [];
+  const times = profileSampleTimes(profile, profileStartPerfMs) || [];
+  const count = Math.min(samples.length, times.length);
+  return tasks.map((task) => {
+    const taskStart = Number(task.startMs);
+    const taskEnd = taskStart + Number(task.durationMs);
+    const perBucket = new Map();
+    for (let index = 0; index < count; index += 1) {
+      const sampleTime = times[index];
+      if (!(sampleTime >= taskStart && sampleTime < taskEnd)) continue;
+      const node = nodes.get(samples[index]);
+      const frame = (node && node.callFrame) || {};
+      const owner = scriptOwners instanceof Map ? scriptOwners.get(String(frame.scriptId)) : scriptOwners && scriptOwners[String(frame.scriptId)];
+      const bucket = subsystemBucketForFrame(frame, owner, knownPluginIds, managedIds);
+      const deltaMs = Math.max(0, Number(profile.timeDeltas[index]) || 0) / 1000;
+      const row = perBucket.get(bucket) || { ms: 0, samples: 0 };
+      row.ms += deltaMs;
+      row.samples += 1;
+      perBucket.set(bucket, row);
+    }
+    const ranked = [...perBucket.entries()]
+      .map(([bucket, row]) => ({ bucket, ms: roundMs(row.ms), samples: row.samples }))
+      .sort((a, b) => b.ms - a.ms || b.samples - a.samples || a.bucket.localeCompare(b.bucket));
+    if (!ranked.length) {
+      return {
+        window: task.window,
+        startMs: taskStart,
+        durationMs: Number(task.durationMs),
+        lane: task.lane !== undefined ? task.lane : null,
+        shortLaneOverlap: Boolean(task.shortLaneOverlap),
+        bucket: "unknown",
+        bucketMs: 0,
+        topBuckets: [],
+      };
+    }
+    return {
+      window: task.window,
+      startMs: taskStart,
+      durationMs: Number(task.durationMs),
+      lane: task.lane !== undefined ? task.lane : null,
+      shortLaneOverlap: Boolean(task.shortLaneOverlap),
+      bucket: ranked[0].bucket,
+      bucketMs: ranked[0].ms,
+      topBuckets: ranked.slice(0, 3),
+    };
+  });
+}
+
 function longTaskStats(tasks) {
   const durations = (tasks || []).map((task) => Number(task.durationMs));
   return {
@@ -506,13 +660,63 @@ function laneRunTotals(runs) {
 // Summarizes one scenario's lane trace for its idle window. `trace` is the
 // renderer's collected state ({ status, reason, runs, windows, droppedRuns,
 // coordinatorReplaced }); `longTasks` are the classified Long Tasks.
-function laneTraceSummary(trace, longTasks, windowId, minimumRunMs = LANE_TRACE_MIN_RUN_MS) {
+// `bucketOptions` carries the idle CPU profile for subsystem bucketing:
+// { profile, profileStartPerfMs, knownPluginIds, scriptOwners, managedIds }.
+function laneTraceSummary(trace, longTasks, windowId, minimumRunMs = LANE_TRACE_MIN_RUN_MS, bucketOptions = null) {
+  if (minimumRunMs !== null && typeof minimumRunMs === "object" && bucketOptions === null) {
+    bucketOptions = minimumRunMs;
+    minimumRunMs = LANE_TRACE_MIN_RUN_MS;
+  }
+  if (!Number.isFinite(Number(minimumRunMs))) minimumRunMs = LANE_TRACE_MIN_RUN_MS;
   const idleTasks = (longTasks || [])
     .filter((task) => task && task.window === windowId && Number(task.durationMs) > 50 && Number.isFinite(Number(task.startMs)))
     .map((task) => ({ window: task.window, startMs: Number(task.startMs), durationMs: Number(task.durationMs) }));
   if (!trace || trace.status !== "active") {
     const reason = trace && LANE_TRACE_UNAVAILABLE_REASONS.includes(trace.reason) ? trace.reason : "not-installed";
-    return { status: "unavailable", reason, window: windowId, minimumRunMs, idle: { longTasks: longTaskStats(idleTasks) } };
+    if (!bucketOptions || !bucketOptions.profile) {
+      return { status: "unavailable", reason, window: windowId, minimumRunMs, idle: { longTasks: longTaskStats(idleTasks) } };
+    }
+    const bounds = trace && Array.isArray(trace.windows)
+      ? trace.windows.find((window) => window && window.id === windowId && Number.isFinite(Number(window.startMs)) && Number.isFinite(Number(window.endMs)))
+      : null;
+    const unattributed = idleTasks.map((task) => ({ ...task, lane: null, shortLaneOverlap: false }));
+    const bucketed = bucketIdleLongTasks(unattributed, bucketOptions.profile, bucketOptions.profileStartPerfMs, bucketOptions.knownPluginIds, bucketOptions.scriptOwners, bucketOptions.managedIds);
+    const byBucket = new Map();
+    for (const task of bucketed) {
+      const row = byBucket.get(task.bucket) || { longTasks: 0, totalMs: 0, maxMs: 0, sampledMs: 0 };
+      row.longTasks += 1;
+      row.totalMs += Number(task.durationMs) || 0;
+      row.maxMs = Math.max(row.maxMs, Number(task.durationMs) || 0);
+      row.sampledMs += Number(task.bucketMs) || 0;
+      byBucket.set(task.bucket, row);
+    }
+    const buckets = Object.fromEntries([...byBucket.entries()]
+      .sort((a, b) => b[1].longTasks - a[1].longTasks || b[1].totalMs - a[1].totalMs || a[0].localeCompare(b[0]))
+      .map(([bucket, row]) => [bucket, { longTasks: row.longTasks, totalMs: roundMs(row.totalMs), maxMs: roundMs(row.maxMs), sampledMs: roundMs(row.sampledMs) }]));
+    const windowStartMs = bounds ? Number(bounds.startMs) : null;
+    const start = bucketOptions ? bucketOptions.profileStartPerfMs : null;
+    const profileClock = start != null && Number.isFinite(Number(start)) && Number.isFinite(windowStartMs)
+      ? { profileStartPerfMs: roundMs(Number(start)), windowStartMs: roundMs(windowStartMs), ...checkProfileClockAlignment(start, windowStartMs) }
+      : null;
+    return {
+      status: "unavailable",
+      reason,
+      window: windowId,
+      minimumRunMs,
+      ...(profileClock ? { profileClock } : {}),
+      idle: {
+        longTasks: longTaskStats(idleTasks),
+        buckets,
+        bucketTasks: bucketed.map((task) => ({
+          startMs: roundMs(task.startMs),
+          durationMs: roundMs(task.durationMs),
+          lane: null,
+          bucket: task.bucket,
+          bucketMs: roundMs(task.bucketMs),
+          topBuckets: task.topBuckets,
+        })),
+      },
+    };
   }
   const runs = normalizeLaneRuns(trace.runs);
   const bounds = (Array.isArray(trace.windows) ? trace.windows : [])
@@ -524,6 +728,28 @@ function laneTraceSummary(trace, longTasks, windowId, minimumRunMs = LANE_TRACE_
   const otherTasks = attributed.filter((task) => task.lane === null);
   const byLane = new Map();
   for (const task of laneTasks) byLane.set(task.lane, (byLane.get(task.lane) || 0) + 1);
+  const bucketProfile = bucketOptions && bucketOptions.profile ? bucketOptions.profile : null;
+  const bucketStart = bucketOptions ? bucketOptions.profileStartPerfMs : null;
+  const bucketKnown = bucketOptions ? bucketOptions.knownPluginIds : [];
+  const bucketOwners = bucketOptions ? bucketOptions.scriptOwners : new Map();
+  const bucketManaged = bucketOptions ? bucketOptions.managedIds : [];
+  const bucketed = bucketIdleLongTasks(attributed, bucketProfile, bucketStart, bucketKnown, bucketOwners, bucketManaged);
+  const byBucket = new Map();
+  for (const task of bucketed) {
+    const row = byBucket.get(task.bucket) || { longTasks: 0, totalMs: 0, maxMs: 0, sampledMs: 0 };
+    row.longTasks += 1;
+    row.totalMs += Number(task.durationMs) || 0;
+    row.maxMs = Math.max(row.maxMs, Number(task.durationMs) || 0);
+    row.sampledMs += Number(task.bucketMs) || 0;
+    byBucket.set(task.bucket, row);
+  }
+  const buckets = Object.fromEntries([...byBucket.entries()]
+    .sort((a, b) => b[1].longTasks - a[1].longTasks || b[1].totalMs - a[1].totalMs || a[0].localeCompare(b[0]))
+    .map(([bucket, row]) => [bucket, { longTasks: row.longTasks, totalMs: roundMs(row.totalMs), maxMs: roundMs(row.maxMs), sampledMs: roundMs(row.sampledMs) }]));
+  const windowStartMs = bounds ? Number(bounds.startMs) : null;
+  const profileClock = bucketStart != null && Number.isFinite(Number(bucketStart)) && Number.isFinite(windowStartMs)
+    ? { profileStartPerfMs: roundMs(Number(bucketStart)), windowStartMs: roundMs(windowStartMs), ...checkProfileClockAlignment(bucketStart, windowStartMs) }
+    : null;
   return {
     status: "active",
     reason: null,
@@ -532,12 +758,22 @@ function laneTraceSummary(trace, longTasks, windowId, minimumRunMs = LANE_TRACE_
     coordinatorReplaced: trace.coordinatorReplaced === true,
     droppedRuns: Math.max(0, Math.trunc(Number(trace.droppedRuns) || 0)),
     tracedRuns: runs.length,
+    ...(profileClock ? { profileClock } : {}),
     idle: {
       longTasks: longTaskStats(idleTasks),
       laneAttributed: { ...longTaskStats(laneTasks), byLane: sortedCounts(byLane.entries()) },
       unattributed: { ...longTaskStats(otherTasks), shortLaneOverlapCount: otherTasks.filter((task) => task.shortLaneOverlap).length },
       laneRunCount: idleRuns.length,
       lanes: laneRunTotals(idleRuns),
+      buckets,
+      bucketTasks: bucketed.map((task) => ({
+        startMs: roundMs(task.startMs),
+        durationMs: roundMs(task.durationMs),
+        lane: task.lane,
+        bucket: task.bucket,
+        bucketMs: roundMs(task.bucketMs),
+        topBuckets: task.topBuckets,
+      })),
     },
   };
 }
@@ -748,6 +984,8 @@ module.exports = {
   assertContained,
   attributeCpuProfile,
   attributeLaneLongTasks,
+  bucketIdleLongTasks,
+  checkProfileClockAlignment,
   configureScenario,
   classifyLongTasks,
   copyMarkdownTree,
@@ -761,11 +999,13 @@ module.exports = {
   installTasksPlugin,
   findVimrcSupportPluginSource,
   installVimrcSupportPlugin,
+  isManagedSubsystemOwner,
   laneTraceKey,
   laneTraceSummary,
   missingExpectedPlugins,
   normalizeScriptUrl,
   percentileSummary,
+  profileSampleTimes,
   closeTaskLine,
   dependencySourceLine,
   dependencyTargetLine,
@@ -773,7 +1013,16 @@ module.exports = {
   readEnabledPluginIds,
   rewritePathValues,
   sanitizeReport,
+  sanitizeSubsystemFunction,
+  sanitizeSubsystemOwner,
   scriptOwnersFromParsed,
+  subsystemBucketForFrame,
+  subsystemOwnerForFrame,
   walkRegularFiles,
   writeSyntheticVault,
+  PROFILE_CLOCK_ALIGNMENT_TOLERANCE_MS,
+  SUBSYSTEM_ANONYMOUS,
+  SUBSYSTEM_FUNCTION_PATTERN,
+  SUBSYSTEM_MANAGED_EXTRA_IDS,
+  SUBSYSTEM_OWNER_PATTERN,
 };

@@ -220,6 +220,22 @@ the coordinator, reports `laneTrace.status: "unavailable"` with a reason and sti
 counts idle Long Tasks; it never fails the profile. `configuration.laneTrace` records
 the mode.
 
+Each idle Long Task is also bucketed to the sanitized subsystem sampled inside its
+interval, using the idle-window CPU profile the run already records. The runner records
+`performance.now()` in the renderer when the CPU profile starts and checks it against
+the idle window start marker (`profileClock.aligned`, tolerance 2000 ms). Sample
+timestamps are profile-start plus cumulative CDP time deltas; a sample belongs to the
+task when its end time falls in the half-open `[start, end)` interval, so tasks at
+window edges align exactly once. For each task the report keeps the top bucket plus the
+top three with their milliseconds, and per sample it records bucket counts and totals.
+A bucket is an owner plus, for managed bob-plugins frames only, a function: owners are
+a managed bob plugin id, a third-party plugin id, `obsidian`, `program`, `gc`, or
+`unknown`; functions appear only for managed frames (`(anonymous)` for unnamed), and
+any name that fails a strict identifier pattern is dropped (owner to `unknown`,
+function to owner-only). Freshness memo work lands in `bob-ledger-tools` buckets.
+The repeat aggregate reports per-bucket median Long Task counts for both builds, and
+the matched comparison reports per-bucket medians plus excess (final minus baseline).
+
 A fresh scratch profile indexes the copied vault from scratch, and Obsidian keeps
 parsing thousands of notes after the workspace, plugins, and Tasks report ready. Before
 the first gesture, the runner therefore waits (untimed, bounded to 20 minutes) until
@@ -393,7 +409,9 @@ with median and p95. `laneLongTaskCount` is `null` (`n/a`) in every sample whose
 is unavailable, such as a coordinator-disabled control; samples that disagree on
 availability fail. The aggregate and comparison also carry a `laneTrace` section with
 per-lane idle-window medians and p95s, where a lane absent from a sample counts as
-zero.
+zero. The same section carries per-bucket medians: each sample records bucket counts
+and totals, the aggregate reports per-bucket median Long Task counts for both builds,
+and the matched comparison adds per-bucket excess (final minus baseline).
 
 For a matched baseline-versus-final gesture comparison, omit `--background-only`.
 `--plugin-root` is the baseline checkout and `--compare-plugin-root` is the final

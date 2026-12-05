@@ -73,7 +73,9 @@ const HELP_TEXT = [
   "The full matrix requires 10 or more measured repetitions for percentile evidence.",
   "The default three-scenario matrix is bounded to 180 minutes, including vault copies and startup.",
   "--lane-trace wraps the burst coordinator after the census pass; a Long Task is lane-attributed when a",
-  "traced lane run of at least 50 ms overlaps it. A missing plugin or coordinator reports the trace unavailable.",
+  "traced lane run of at least 50 ms overlaps it. Each idle Long Task is also bucketed to the sanitized",
+  "subsystem sampled inside its interval, with the profile clock aligned to the idle window. A missing",
+  "plugin or coordinator reports the trace unavailable.",
   "Node 22+ has WebSocket enabled by default. Node 20 requires --experimental-websocket.",
   "Run under an independent Xvfb display, for example: xvfb-run -a node --experimental-websocket scripts/obsidian-perf.cjs -v ~/bob -e /snap/obsidian/current/app/obsidian -o /tmp/obsidian-perf.json",
 ].join("\n");
@@ -742,6 +744,8 @@ async function cpuProfileStop(client, scenario, window, details = {}) {
     sampleIndex: Number.isInteger(details.sampleIndex) ? details.sampleIndex : 0,
     attribution: support.attributeCpuProfile(response.profile, knownPluginIds, scriptOwners),
     sampleCount: (response.profile && response.profile.samples || []).length,
+    rawProfile: response.profile || null,
+    profileStartPerfMs: details.profileStartPerfMs == null || !Number.isFinite(Number(details.profileStartPerfMs)) ? null : Number(details.profileStartPerfMs),
   };
 }
 
@@ -2335,6 +2339,15 @@ function laneTraceMarkdown(trace) {
   const lines = ["### Lane trace (idle window)", ""];
   if (trace.status !== "active") {
     lines.push(`Lane trace unavailable (${trace.reason || "unknown"}). Idle Long Tasks: ${longTasks.count} (${fmt(longTasks.totalMs)} ms total, ${fmt(longTasks.maxMs)} ms max); none can be attributed to lanes.`, "");
+    if (trace.profileClock) {
+      lines.push(`Profile clock: start ${fmt(trace.profileClock.profileStartPerfMs)} ms, window ${fmt(trace.profileClock.windowStartPerfMs || trace.profileClock.windowStartMs)} ms, delta ${fmt(trace.profileClock.deltaMs)} ms, aligned: ${trace.profileClock.aligned ? "yes" : "no"}.`, "");
+    }
+    const unavailableBuckets = Object.entries(idle.buckets || {});
+    if (unavailableBuckets.length) {
+      lines.push("| Subsystem bucket | Long Tasks | Total ms | Max ms | Sampled ms |", "| --- | ---: | ---: | ---: | ---: |");
+      for (const [bucket, row] of unavailableBuckets) lines.push(`| ${bucket} | ${row.longTasks} | ${fmt(row.totalMs)} | ${fmt(row.maxMs)} | ${fmt(row.sampledMs)} |`);
+      lines.push("");
+    }
     return lines;
   }
   const attributed = idle.laneAttributed;
@@ -2342,13 +2355,22 @@ function laneTraceMarkdown(trace) {
   const byLane = Object.entries(attributed.byLane || {}).map(([lane, count]) => `${lane} ${count}`).join(", ");
   lines.push(
     `A Long Task is lane-attributed when a traced lane run of at least ${trace.minimumRunMs} ms overlaps it.`,
+    `Each idle Long Task is also bucketed to the top subsystem sampled inside its interval. Buckets are sanitized owner/function identifiers; freshness memo work lands in bob-ledger-tools buckets.`,
     `Idle Long Tasks: ${longTasks.count} (${fmt(longTasks.totalMs)} ms total, ${fmt(longTasks.maxMs)} ms max). Lane-attributed: ${attributed.count}${byLane ? ` (${byLane})` : ""}. Not attributed: ${other.count}, of which ${other.shortLaneOverlapCount} overlap only lane runs under ${trace.minimumRunMs} ms.`,
     `Traced lane runs: ${trace.tracedRuns} overall, ${idle.laneRunCount} in the idle window; dropped runs: ${trace.droppedRuns}; coordinator replaced: ${trace.coordinatorReplaced ? "yes" : "no"}.`,
   );
+  if (trace.profileClock) {
+    lines.push(`Profile clock: start ${fmt(trace.profileClock.profileStartPerfMs)} ms, window ${fmt(trace.profileClock.windowStartMs)} ms, delta ${fmt(trace.profileClock.deltaMs)} ms, aligned: ${trace.profileClock.aligned ? "yes" : "no"}.`);
+  }
   const lanes = Object.entries(idle.lanes || {});
   if (lanes.length) {
     lines.push("", "| Lane | Runs | Total ms | Max ms | Runs over 50 ms | Long Tasks |", "| --- | ---: | ---: | ---: | ---: | ---: |");
     for (const [lane, row] of lanes) lines.push(`| ${lane} | ${row.runs} | ${fmt(row.totalMs)} | ${fmt(row.maxMs)} | ${row.over50Ms} | ${(attributed.byLane || {})[lane] || 0} |`);
+  }
+  const buckets = Object.entries(idle.buckets || {});
+  if (buckets.length) {
+    lines.push("", "| Subsystem bucket | Long Tasks | Total ms | Max ms | Sampled ms |", "| --- | ---: | ---: | ---: | ---: |");
+    for (const [bucket, row] of buckets) lines.push(`| ${bucket} | ${row.longTasks} | ${fmt(row.totalMs)} | ${fmt(row.maxMs)} | ${fmt(row.sampledMs)} |`);
   }
   lines.push("");
   return lines;
@@ -2585,12 +2607,13 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
     // collection then reports it unavailable instead of failing the profile.
     if (laneTrace) { try { await evaluate(client, laneTraceInstallScript()); } catch {} }
     const idleWindowId = `${scenarioId}:idle:idle:0`;
+    const idleProfileStartPerfMs = await evaluate(client, "performance.now()");
     await cpuProfileStart(client);
     const idleWindowStartedAt = Date.now();
     await markWindow(client, idleWindowId);
     await sleep(idleMs);
     const idleWindowActualMs = Date.now() - idleWindowStartedAt;
-    profiles.push(await cpuProfileStop(client, scenarioId, "idle", { phase: "idle", sampleIndex: 0, knownPluginIds: loadedPluginIds, scriptOwners: instrumentationScriptOwners }));
+    profiles.push(await cpuProfileStop(client, scenarioId, "idle", { phase: "idle", sampleIndex: 0, knownPluginIds: loadedPluginIds, scriptOwners: instrumentationScriptOwners, profileStartPerfMs: idleProfileStartPerfMs }));
     let metadataIndexWaitMs = null;
     const gesturePhase = await runGesturePhase(backgroundOnly, async () => {
       metadataIndexWaitMs = await waitForMetadataIndex(client);
@@ -2659,7 +2682,18 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
         overall: { count: stateLongTasks.length, totalMs: roundSum(stateLongTasks.map((task) => task.durationMs)), maxMs: stateLongTasks.length ? Math.max(...stateLongTasks.map((task) => task.durationMs)) : 0 },
         byWindow: operationWindows,
       },
-      ...(laneTrace ? { laneTrace: support.laneTraceSummary(laneTraceState, stateLongTasks, idleWindowId) } : {}),
+      ...(laneTrace ? {
+        laneTrace: (() => {
+          const idleProfile = profiles.find((profile) => profile.window === "idle") || null;
+          return support.laneTraceSummary(laneTraceState, stateLongTasks, idleWindowId, support.LANE_TRACE_MIN_RUN_MS, {
+            profile: idleProfile ? idleProfile.rawProfile : null,
+            profileStartPerfMs: idleProfile ? idleProfile.profileStartPerfMs : null,
+            knownPluginIds: loadedPluginIds,
+            scriptOwners: instrumentationScriptOwners,
+            managedIds,
+          });
+        })(),
+      } : {}),
       instrumentation: census,
       scratchFixture: { ...fixture, copiedMarkdownFiles: copiedNotes.length, probeRowsAdded: notes.rowsAdded, sourceDailyNoteFound: notes.sourceDailyNoteFound },
       integrationSuppressions: config.suppressions,

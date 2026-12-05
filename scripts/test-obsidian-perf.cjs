@@ -1317,3 +1317,203 @@ test("traced profile Markdown renders the idle lane attribution and per-lane tab
   assert.match(markdown, /\| today-marks \| 1 \| 5\.00 \| 5\.00 \| 0 \| 0 \|/u);
   assert.doesNotMatch(perf.makeMarkdown({ ...report, scenarios: [scenario] }), /Lane trace/u, "untraced reports are unchanged");
 });
+
+test("subsystem buckets sanitize owners and functions, keeping freshness work identifiable", () => {
+  assert.equal(support.sanitizeSubsystemOwner("bob-ledger-tools"), "bob-ledger-tools");
+  assert.equal(support.sanitizeSubsystemOwner("obsidian-tasks-plugin"), "obsidian-tasks-plugin");
+  assert.equal(support.sanitizeSubsystemOwner("obsidian"), "obsidian");
+  for (const unsafe of ["Daily/2026-12-04.md", "/home/user/bob", "", " lane", "x".repeat(81), "../escape", "has space", null, 42]) {
+    assert.equal(support.sanitizeSubsystemOwner(unsafe), null);
+  }
+  assert.equal(support.sanitizeSubsystemFunction("buildFreshnessMemo"), "buildFreshnessMemo");
+  assert.equal(support.sanitizeSubsystemFunction("(anonymous)"), "(anonymous)");
+  for (const unsafe of ["evil/path", "has space", "note name", "/abs/path", "", null, "x".repeat(200)]) {
+    if (unsafe === "(anonymous)") continue;
+    assert.equal(support.sanitizeSubsystemFunction(unsafe), null);
+  }
+  const managed = ["bob-ledger-tools", "bob-navigation-hotkeys"];
+  const frame = (functionName, url, scriptId = "1") => ({ functionName, url, scriptId });
+  assert.equal(
+    support.subsystemBucketForFrame(frame("buildFreshnessMemo", "app://obsidian.md/plugins/bob-ledger-tools/main.js"), "bob-ledger-tools", managed, managed),
+    "bob-ledger-tools:buildFreshnessMemo",
+    "freshness memo work lands in an identifiable bob-ledger-tools bucket",
+  );
+  assert.equal(
+    support.subsystemBucketForFrame(frame("", "app://obsidian.md/plugins/bob-ledger-tools/main.js"), "bob-ledger-tools", managed, managed),
+    "bob-ledger-tools:(anonymous)",
+  );
+  assert.equal(
+    support.subsystemBucketForFrame(frame("evil/path", "app://obsidian.md/plugins/bob-ledger-tools/main.js"), "bob-ledger-tools", managed, managed),
+    "bob-ledger-tools",
+    "an injected function name is dropped to owner-only",
+  );
+  assert.equal(
+    support.subsystemBucketForFrame(frame("render", "app://obsidian.md/plugins/dataview/main.js"), "dataview", ["dataview"], managed),
+    "dataview",
+    "third-party frames carry no function name",
+  );
+  assert.equal(
+    support.subsystemBucketForFrame(frame("render", "app://obsidian.md/app.js"), null, managed, managed),
+    "obsidian",
+    "Obsidian frames carry no function name",
+  );
+  assert.equal(support.subsystemBucketForFrame(frame("garbage collector", ""), null, [], []), "gc");
+  assert.equal(support.subsystemBucketForFrame(frame("(idle)", ""), null, [], []), "program");
+  assert.equal(support.subsystemBucketForFrame(frame("", ""), null, [], []), "unknown");
+  assert.equal(
+    support.subsystemBucketForFrame(frame("x", "app://obsidian.md/plugins/Daily/2026-12-04.md/main.js"), "Daily/2026-12-04.md", managed, managed),
+    "unknown",
+    "an injected owner never reaches a report",
+  );
+  assert.equal(support.isManagedSubsystemOwner("bob-ledger-tools", []), true);
+  assert.equal(support.isManagedSubsystemOwner("dataview", []), false);
+  assert.equal(support.isManagedSubsystemOwner("task-status-cycler", []), true);
+});
+
+test("profile clock alignment is explicit and interval edges align once", () => {
+  assert.deepEqual(support.checkProfileClockAlignment(1000, 1005), { aligned: true, deltaMs: 5 });
+  assert.deepEqual(support.checkProfileClockAlignment(1000, 5000).aligned, false);
+  assert.deepEqual(support.checkProfileClockAlignment(null, 1000), { aligned: false, deltaMs: null });
+  assert.deepEqual(support.profileSampleTimes({ timeDeltas: [10000, 20000] }, 1000), [1010, 1030]);
+  assert.equal(support.profileSampleTimes(null, 1000), null);
+  const profile = {
+    nodes: [
+      { id: 1, callFrame: { functionName: "memo", url: "app://obsidian.md/plugins/bob-ledger-tools/main.js", scriptId: "10" } },
+      { id: 2, callFrame: { functionName: "paint", url: "app://obsidian.md/app.js", scriptId: "20" } },
+    ],
+    samples: [1, 2],
+    timeDeltas: [10000, 10000],
+  };
+  const owners = new Map([["10", "bob-ledger-tools"]]);
+  const managed = ["bob-ledger-tools"];
+  const tasks = [{ window: "w", startMs: 1010, durationMs: 20, lane: null, shortLaneOverlap: false }];
+  const ranked = support.bucketIdleLongTasks(tasks, profile, 1000, ["bob-ledger-tools"], owners, managed);
+  assert.equal(ranked[0].bucket, "bob-ledger-tools:memo");
+  assert.deepEqual(ranked[0].topBuckets.map((row) => row.bucket), ["bob-ledger-tools:memo", "obsidian"]);
+  const atStart = support.bucketIdleLongTasks([{ window: "w", startMs: 1010, durationMs: 60 }], profile, 1000, ["bob-ledger-tools"], owners, managed);
+  assert.equal(atStart[0].topBuckets.length, 2, "a sample at the task start is included");
+  const atEnd = support.bucketIdleLongTasks([{ window: "w", startMs: 900, durationMs: 120 }], profile, 1000, ["bob-ledger-tools"], owners, managed);
+  assert.deepEqual(atEnd[0].topBuckets.map((row) => row.bucket), ["bob-ledger-tools:memo"], "a sample exactly at the task end is excluded");
+  const summary = support.laneTraceSummary(
+    { status: "active", windows: [{ id: "w", startMs: 1002, endMs: 2000 }], runs: [] },
+    [{ window: "w", startMs: 1010, durationMs: 80 }],
+    "w",
+    50,
+    { profile, profileStartPerfMs: 1000, knownPluginIds: ["bob-ledger-tools"], scriptOwners: owners, managedIds: managed },
+  );
+  assert.equal(summary.profileClock.aligned, true);
+  assert.equal(summary.idle.buckets["bob-ledger-tools:memo"].longTasks, 1);
+  const misaligned = support.laneTraceSummary(
+    { status: "active", windows: [{ id: "w", startMs: 9000, endMs: 9999 }], runs: [] },
+    [{ window: "w", startMs: 9010, durationMs: 80 }],
+    "w",
+    50,
+    { profile, profileStartPerfMs: 1000, knownPluginIds: ["bob-ledger-tools"], scriptOwners: owners, managedIds: managed },
+  );
+  assert.equal(misaligned.profileClock.aligned, false);
+});
+
+test("bucket ranking keeps the top bucket and top three with milliseconds", () => {
+  const profile = {
+    nodes: [
+      { id: 1, callFrame: { functionName: "a", url: "app://obsidian.md/plugins/bob-ledger-tools/main.js", scriptId: "1" } },
+      { id: 2, callFrame: { functionName: "b", url: "app://obsidian.md/plugins/dataview/main.js", scriptId: "2" } },
+      { id: 3, callFrame: { functionName: "c", url: "app://obsidian.md/app.js", scriptId: "3" } },
+      { id: 4, callFrame: { functionName: "d", url: "", scriptId: "4" } },
+    ],
+    samples: [1, 1, 2, 3, 4],
+    timeDeltas: [20000, 20000, 10000, 10000, 10000],
+  };
+  const owners = new Map([["1", "bob-ledger-tools"], ["2", "dataview"]]);
+  const ranked = support.bucketIdleLongTasks(
+    [{ window: "w", startMs: 1000, durationMs: 100 }],
+    profile,
+    1000,
+    ["bob-ledger-tools", "dataview"],
+    owners,
+    ["bob-ledger-tools"],
+  );
+  assert.equal(ranked[0].bucket, "bob-ledger-tools:a");
+  assert.equal(ranked[0].bucketMs, 40);
+  assert.deepEqual(ranked[0].topBuckets.map((row) => [row.bucket, row.ms]), [
+    ["bob-ledger-tools:a", 40],
+    ["dataview", 10],
+    ["obsidian", 10],
+  ]);
+  const summary = support.laneTraceSummary(
+    { status: "active", windows: [{ id: "w", startMs: 0, endMs: 5000 }], runs: [] },
+    [{ window: "w", startMs: 1000, durationMs: 100 }],
+    "w",
+    50,
+    { profile, profileStartPerfMs: 1000, knownPluginIds: ["bob-ledger-tools", "dataview"], scriptOwners: owners, managedIds: ["bob-ledger-tools"] },
+  );
+  assert.equal(summary.idle.buckets["bob-ledger-tools:a"].longTasks, 1);
+  assert.equal(summary.idle.buckets["bob-ledger-tools:a"].sampledMs, 40);
+});
+
+test("untraced reports stay unchanged while traced reports carry buckets", () => {
+  const idle = "all-enabled:idle:idle:0";
+  const scenario = {
+    id: "all-enabled",
+    enablement: { enabledPluginIds: ["bob-ledger-tools"], loadedPluginIds: ["bob-ledger-tools"] },
+    operations: { requested: false, status: "not-requested", unsupported: [] },
+    measurements: { status: "not-requested", steadyState: {} },
+    startup: { coldProcessLaunchMs: 100, rendererReloadToPluginsReadyMs: 200, idleWindowRequestedMs: 70000, idleWindowActualMs: 70012 },
+    instrumentation: { incomplete: [] },
+  };
+  const untraced = perf.makeMarkdown({ schemaVersion: 1, profileMode: "background-only", provenance: { host: "athena", pluginSourceSha: "s" }, scenarios: [scenario] });
+  assert.doesNotMatch(untraced, /Lane trace/u);
+  assert.doesNotMatch(untraced, /Subsystem bucket/u);
+  const trace = support.laneTraceSummary(
+    { status: "active", windows: [{ id: idle, startMs: 0, endMs: 1000 }], runs: [{ lane: "freshness-status-bar", startMs: 100, durationMs: 130 }] },
+    [{ window: idle, startMs: 99, durationMs: 140 }],
+    idle,
+    50,
+    {
+      profile: {
+        nodes: [{ id: 1, callFrame: { functionName: "memo", url: "app://obsidian.md/plugins/bob-ledger-tools/main.js", scriptId: "1" } }],
+        samples: [1],
+        timeDeltas: [60000],
+      },
+      profileStartPerfMs: 90,
+      knownPluginIds: ["bob-ledger-tools"],
+      scriptOwners: new Map([["1", "bob-ledger-tools"]]),
+      managedIds: ["bob-ledger-tools"],
+    },
+  );
+  const markdown = perf.makeMarkdown({ schemaVersion: 1, profileMode: "background-only", provenance: { host: "athena", pluginSourceSha: "s" }, scenarios: [{ ...scenario, laneTrace: trace }] });
+  assert.match(markdown, /Subsystem bucket/u);
+  assert.match(markdown, /bob-ledger-tools:memo/u);
+  const json = JSON.stringify(support.sanitizeReport({ laneTrace: trace, noteText: "SENTINEL_PRIVATE", notePath: "/vault/secret.md" }, ["/vault"]));
+  assert.equal(json.includes("SENTINEL_PRIVATE"), false);
+  assert.equal(json.includes("/vault/secret.md"), false);
+  assert.equal(json.includes("bob-ledger-tools:memo"), true);
+});
+
+test("a coordinator-free control still buckets idle Long Tasks from its CPU profile", () => {
+  const idle = "all-enabled:idle:idle:0";
+  const profile = {
+    nodes: [{ id: 1, callFrame: { functionName: "memo", url: "app://obsidian.md/plugins/bob-ledger-tools/main.js", scriptId: "1" } }],
+    samples: [1],
+    timeDeltas: [60000],
+  };
+  const options = {
+    profile,
+    profileStartPerfMs: 90,
+    knownPluginIds: ["bob-ledger-tools"],
+    scriptOwners: new Map([["1", "bob-ledger-tools"]]),
+    managedIds: ["bob-ledger-tools"],
+  };
+  const trace = support.laneTraceSummary(
+    { status: "unavailable", reason: "coordinator-missing", windows: [{ id: idle, startMs: 0, endMs: 1000 }] },
+    [{ window: idle, startMs: 99, durationMs: 140 }],
+    idle,
+    50,
+    options,
+  );
+  assert.equal(trace.status, "unavailable");
+  assert.equal(trace.idle.buckets["bob-ledger-tools:memo"].longTasks, 1);
+  const markdown = perf.laneTraceMarkdown(trace).join("\n");
+  assert.match(markdown, /Lane trace unavailable \(coordinator-missing\)/u);
+  assert.match(markdown, /bob-ledger-tools:memo/u);
+});

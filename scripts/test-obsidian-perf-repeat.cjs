@@ -402,6 +402,43 @@ test("matched traced comparison reports control versus final lane counts", () =>
   assert.match(markdown, /\| freshness-status-bar \| n\/a \| 3003 \| n\/a \| 1 \| 1, 0, 1, 0, 1 \|/u);
 });
 
+test("matched comparison records per-bucket medians and excess on synthetic samples", () => {
+  const withBuckets = (runNumber, memoCount, obsidianCount) => {
+    const trace = activeLaneTrace(runNumber);
+    trace.idle.buckets = {
+      "bob-ledger-tools:memo": { longTasks: memoCount, totalMs: memoCount * 60, maxMs: memoCount ? 60 : 0, sampledMs: memoCount * 10 },
+      obsidian: { longTasks: obsidianCount, totalMs: obsidianCount * 60, maxMs: obsidianCount ? 60 : 0, sampledMs: obsidianCount * 8 },
+    };
+    return trace;
+  };
+  const makeBucketedReport = (runNumber, memoCount, obsidianCount, sha = "source-sha") => {
+    const report = makeTracedBackgroundReport(runNumber);
+    report.provenance.pluginSourceSha = sha;
+    report.scenarios[0].laneTrace = withBuckets(runNumber, memoCount, obsidianCount);
+    return report;
+  };
+  const baselineCounts = [2, 0, 2, 0, 2];
+  const finalCounts = [0, 0, 0, 0, 0];
+  const baselineReports = baselineCounts.map((memo, index) => makeBucketedReport(index + 1, memo, 1, "source-sha"));
+  const finalReports = finalCounts.map((memo, index) => makeBucketedReport(index + 1, memo, 3, "final-sha"));
+  const baseline = repeat.aggregateBackgroundReports(baselineReports, {});
+  const final = repeat.aggregateBackgroundReports(finalReports, {});
+  assert.equal(baseline.laneTrace.buckets["bob-ledger-tools:memo"].longTasks.median, 2);
+  assert.deepEqual(baseline.laneTrace.buckets["bob-ledger-tools:memo"].longTasks.rawSamples, [2, 0, 2, 0, 2]);
+  assert.equal(final.laneTrace.buckets["bob-ledger-tools:memo"].longTasks.median, 0);
+  assert.equal(final.laneTrace.buckets.obsidian.longTasks.median, 3);
+  const comparison = repeat.backgroundComparisonReport(baseline, final);
+  const markdown = repeat.backgroundComparisonMarkdown(comparison);
+  assert.match(markdown, /Subsystem buckets \(per-bucket Long Task medians and excess\)/u);
+  assert.match(markdown, /\| bob-ledger-tools:memo \| 2 \| 0 \| -2 \| 0, 0, 0, 0, 0 \|/u);
+  assert.match(markdown, /\| obsidian \| 1 \| 3 \| 2 \| 3, 3, 3, 3, 3 \|/u);
+  const aggregateMarkdown = repeat.backgroundMarkdown(final);
+  assert.match(aggregateMarkdown, /### Subsystem buckets/u);
+  assert.match(aggregateMarkdown, /\| bob-ledger-tools:memo \| 0 \| 0, 0, 0, 0, 0 \|/u);
+  const untracedMarkdown = repeat.backgroundMarkdown(repeat.aggregateBackgroundReports(Array.from({ length: 5 }, (_, index) => makeBackgroundReport(index + 1)), {}));
+  assert.doesNotMatch(untracedMarkdown, /Subsystem buckets/u, "untraced aggregates stay unchanged");
+});
+
 test("traced and untraced runs refuse to aggregate or compare", () => {
   const traced = Array.from({ length: 5 }, (_, index) => makeTracedBackgroundReport(index + 1));
   const untraced = Array.from({ length: 5 }, (_, index) => makeBackgroundReport(index + 1));

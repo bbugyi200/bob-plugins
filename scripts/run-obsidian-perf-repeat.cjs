@@ -260,7 +260,8 @@ function metricSummary(name, values) {
 }
 
 // Per-lane idle-window totals across samples. A lane absent from a sample ran
-// zero times in it.
+// zero times in it. Subsystem buckets aggregate the same way: a bucket absent
+// from a sample counts zero Long Tasks in it.
 function laneTraceAggregate(reports) {
   const traces = reports.map((report) => report.scenarios[0].laneTrace);
   const statuses = [...new Set(traces.map((trace) => trace.status))];
@@ -276,8 +277,23 @@ function laneTraceAggregate(reports) {
     droppedRuns: trace.status === "active" ? trace.droppedRuns : null,
     coordinatorReplaced: trace.status === "active" ? trace.coordinatorReplaced : null,
     lanes: trace.status === "active" ? trace.idle.lanes : null,
+    buckets: trace.idle && trace.idle.buckets ? trace.idle.buckets : null,
+    profileClock: trace.profileClock || null,
   }));
-  if (statuses[0] !== "active") return { status: statuses[0], minimumRunMs: traces[0].minimumRunMs, samples, lanes: {} };
+  if (statuses[0] !== "active") {
+    const bucketIds = [...new Set(traces.flatMap((trace) => Object.keys((trace.idle && trace.idle.buckets) || {})))].sort();
+    if (!bucketIds.length) return { status: statuses[0], minimumRunMs: traces[0].minimumRunMs, samples, lanes: {}, buckets: {} };
+    const buckets = Object.fromEntries(bucketIds.map((bucket) => {
+      const rows = traces.map((trace) => ((trace.idle && trace.idle.buckets) || {})[bucket] || { longTasks: 0, totalMs: 0, maxMs: 0, sampledMs: 0 });
+      return [bucket, {
+        longTasks: numericSummary(rows.map((row) => Number(row.longTasks))),
+        totalMs: numericSummary(rows.map((row) => Number(row.totalMs))),
+        maxMs: numericSummary(rows.map((row) => Number(row.maxMs))),
+        sampledMs: numericSummary(rows.map((row) => Number(row.sampledMs))),
+      }];
+    }).sort((a, b) => b[1].longTasks.median - a[1].longTasks.median || b[1].totalMs.median - a[1].totalMs.median || a[0].localeCompare(b[0])));
+    return { status: statuses[0], minimumRunMs: traces[0].minimumRunMs, samples, lanes: {}, buckets };
+  }
   const laneIds = [...new Set(traces.flatMap((trace) => [...Object.keys(trace.idle.lanes || {}), ...Object.keys(trace.idle.laneAttributed.byLane || {})]))].sort();
   const lanes = Object.fromEntries(laneIds.map((lane) => {
     const rows = traces.map((trace) => trace.idle.lanes[lane] || { runs: 0, totalMs: 0, maxMs: 0, over50Ms: 0 });
@@ -290,7 +306,17 @@ function laneTraceAggregate(reports) {
       longTasks: numericSummary(longTasks),
     }];
   }).sort((a, b) => b[1].totalMs.median - a[1].totalMs.median || a[0].localeCompare(b[0])));
-  return { status: "active", minimumRunMs: traces[0].minimumRunMs, samples, lanes };
+  const bucketIds = [...new Set(traces.flatMap((trace) => Object.keys(trace.idle.buckets || {})))].sort();
+  const buckets = Object.fromEntries(bucketIds.map((bucket) => {
+    const rows = traces.map((trace) => (trace.idle.buckets || {})[bucket] || { longTasks: 0, totalMs: 0, maxMs: 0, sampledMs: 0 });
+    return [bucket, {
+      longTasks: numericSummary(rows.map((row) => Number(row.longTasks))),
+      totalMs: numericSummary(rows.map((row) => Number(row.totalMs))),
+      maxMs: numericSummary(rows.map((row) => Number(row.maxMs))),
+      sampledMs: numericSummary(rows.map((row) => Number(row.sampledMs))),
+    }];
+  }).sort((a, b) => b[1].longTasks.median - a[1].longTasks.median || b[1].totalMs.median - a[1].totalMs.median || a[0].localeCompare(b[0])));
+  return { status: "active", minimumRunMs: traces[0].minimumRunMs, samples, lanes, buckets };
 }
 
 function aggregateBackgroundReports(reports, frozenInput) {
@@ -330,10 +356,19 @@ function laneTraceAggregateMarkdown(trace, fmt) {
   if (trace.status !== "active") {
     const reasons = [...new Set(trace.samples.map((sample) => sample.reason || "unknown"))].join(", ");
     lines.push(`Lane trace unavailable in every sample (${reasons}); idleLongTaskCount is still measured and laneLongTaskCount is n/a.`, "");
+    const unavailableBuckets = Object.entries(trace.buckets || {});
+    if (unavailableBuckets.length) {
+      lines.push("Subsystem buckets are still recorded from the idle CPU profile; a bucket absent from a sample counts as zero.", "", "| Subsystem bucket | Long Tasks median | Long Tasks raw | Total ms median | Sampled ms median |", "| --- | ---: | --- | ---: | ---: |");
+      for (const [bucket, row] of unavailableBuckets) {
+        lines.push(`| ${bucket} | ${fmt(row.longTasks.median)} | ${row.longTasks.rawSamples.map(fmt).join(", ")} | ${fmt(row.totalMs.median)} | ${fmt(row.sampledMs.median)} |`);
+      }
+      lines.push("");
+    }
     return lines;
   }
   lines.push(
     `A Long Task is lane-attributed when a traced lane run of at least ${trace.minimumRunMs} ms overlaps it. Per-lane values cover the idle window; a lane absent from a sample counts as zero.`,
+    `Each idle Long Task is also bucketed to the sanitized subsystem sampled inside its interval; a bucket absent from a sample counts as zero.`,
     "",
     "| Lane | Runs median | Total ms median | Total ms p95 | Max ms p95 | Runs over 50 ms median | Long Tasks median | Long Tasks raw |",
     "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
@@ -345,6 +380,14 @@ function laneTraceAggregateMarkdown(trace, fmt) {
   const replaced = trace.samples.filter((sample) => sample.coordinatorReplaced).length;
   const shortOverlap = trace.samples.map((sample) => sample.unattributed.shortLaneOverlapCount).join(", ");
   lines.push("", `Unattributed idle Long Tasks overlapping only lane runs under ${trace.minimumRunMs} ms, per sample: ${shortOverlap}. Dropped runs: ${dropped}; samples whose coordinator was replaced: ${replaced}.`, "");
+  const buckets = Object.entries(trace.buckets || {});
+  if (buckets.length) {
+    lines.push("### Subsystem buckets (idle Long Tasks by top CPU bucket)", "", "A bucket is a sanitized owner plus, for managed bob-plugins frames only, a function. Freshness memo work lands in bob-ledger-tools buckets.", "", "| Subsystem bucket | Long Tasks median | Long Tasks raw | Total ms median | Sampled ms median |", "| --- | ---: | --- | ---: | ---: |");
+    for (const [bucket, row] of buckets) {
+      lines.push(`| ${bucket} | ${fmt(row.longTasks.median)} | ${row.longTasks.rawSamples.map(fmt).join(", ")} | ${fmt(row.totalMs.median)} | ${fmt(row.sampledMs.median)} |`);
+    }
+    lines.push("");
+  }
   return lines;
 }
 
@@ -537,18 +580,40 @@ function laneTraceComparisonMarkdown(trace, fmt) {
   const describe = (side) => (!side ? "not traced" : side.status === "active" ? "active" : `unavailable (${[...new Set(side.samples.map((sample) => sample.reason || "unknown"))].join(", ")})`);
   const lines = ["", "## Lane trace (idle window)", "", `Baseline trace: ${describe(trace.baseline)}; final trace: ${describe(trace.final)}.`];
   const laneIds = [...new Set([...Object.keys((trace.baseline && trace.baseline.lanes) || {}), ...Object.keys((trace.final && trace.final.lanes) || {})])];
-  if (!laneIds.length) return lines;
+  const bucketIds = [...new Set([...Object.keys((trace.baseline && trace.baseline.buckets) || {}), ...Object.keys((trace.final && trace.final.buckets) || {})])].sort();
+  if (!laneIds.length && !bucketIds.length) return lines;
   const minimumRunMs = (trace.final && trace.final.minimumRunMs) || (trace.baseline && trace.baseline.minimumRunMs);
-  lines.push(
-    `A Long Task is lane-attributed when a traced lane run of at least ${minimumRunMs} ms overlaps it. A lane absent from a sample counts as zero.`,
-    "",
-    "| Lane | Baseline total ms median | Final total ms median | Baseline Long Tasks median | Final Long Tasks median | Final Long Tasks raw |",
-    "| --- | ---: | ---: | ---: | ---: | --- |",
-  );
-  const value = (side, lane, field) => (side && side.lanes && side.lanes[lane] ? side.lanes[lane][field].median : null);
-  for (const lane of laneIds) {
-    const finalRow = trace.final && trace.final.lanes && trace.final.lanes[lane];
-    lines.push(`| ${lane} | ${fmt(value(trace.baseline, lane, "totalMs"))} | ${fmt(value(trace.final, lane, "totalMs"))} | ${fmt(value(trace.baseline, lane, "longTasks"))} | ${fmt(value(trace.final, lane, "longTasks"))} | ${finalRow ? finalRow.longTasks.rawSamples.map(fmt).join(", ") : "n/a"} |`);
+  if (laneIds.length) {
+    lines.push(
+      `A Long Task is lane-attributed when a traced lane run of at least ${minimumRunMs} ms overlaps it. A lane absent from a sample counts as zero.`,
+      "",
+      "| Lane | Baseline total ms median | Final total ms median | Baseline Long Tasks median | Final Long Tasks median | Final Long Tasks raw |",
+      "| --- | ---: | ---: | ---: | ---: | --- |",
+    );
+    const value = (side, lane, field) => (side && side.lanes && side.lanes[lane] ? side.lanes[lane][field].median : null);
+    for (const lane of laneIds) {
+      const finalRow = trace.final && trace.final.lanes && trace.final.lanes[lane];
+      lines.push(`| ${lane} | ${fmt(value(trace.baseline, lane, "totalMs"))} | ${fmt(value(trace.final, lane, "totalMs"))} | ${fmt(value(trace.baseline, lane, "longTasks"))} | ${fmt(value(trace.final, lane, "longTasks"))} | ${finalRow ? finalRow.longTasks.rawSamples.map(fmt).join(", ") : "n/a"} |`);
+    }
+  }
+  if (bucketIds.length) {
+    lines.push(
+      "",
+      "### Subsystem buckets (per-bucket Long Task medians and excess)",
+      "",
+      "A bucket is a sanitized owner plus, for managed bob-plugins frames only, a function. A bucket absent from a sample counts as zero; excess is final median minus baseline median.",
+      "",
+      "| Subsystem bucket | Baseline Long Tasks median | Final Long Tasks median | Excess (final minus baseline) | Final Long Tasks raw |",
+      "| --- | ---: | ---: | ---: | --- |",
+    );
+    const bucketValue = (side, bucket) => (side && side.buckets && side.buckets[bucket] ? side.buckets[bucket].longTasks.median : null);
+    for (const bucket of bucketIds) {
+      const baseline = bucketValue(trace.baseline, bucket);
+      const final = bucketValue(trace.final, bucket);
+      const excess = baseline == null || final == null ? null : Number((final - baseline).toFixed(3));
+      const finalRow = trace.final && trace.final.buckets && trace.final.buckets[bucket];
+      lines.push(`| ${bucket} | ${fmt(baseline)} | ${fmt(final)} | ${fmt(excess)} | ${finalRow ? finalRow.longTasks.rawSamples.map(fmt).join(", ") : "n/a"} |`);
+    }
   }
   return lines;
 }
